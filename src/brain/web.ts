@@ -142,7 +142,58 @@ footer .btn{margin-left:auto;font-weight:500;color:var(--dim);background:none}
 #login h1{font:700 34px/1.1 var(--round);letter-spacing:-.6px;margin:0 0 8px}
 #login p{color:var(--dim);margin:0 0 22px}
 #login form{max-width:none}
-@media (max-width:560px){.lamp{font-size:12px;padding:4px 9px}.switches{gap:4px 16px}.sw{font-size:13.5px}#nums{gap:18px}footer .btn{margin-left:0}.bar,.deck,footer{padding-left:16px;padding-right:16px}form.ask .btn.primary{padding:0 16px}}
+
+/* ---------- look: field. The whole screen is Wingman's state. ---------- */
+body.look-field{--night:#0b0c12;--panel:rgba(255,255,255,.07);--rule:rgba(255,255,255,.12);--dim:rgba(255,255,255,.66);--faint:rgba(255,255,255,.42);background:transparent}html:has(body.look-field){background:#0b0c12}
+body.look-field[data-s=idle]{--s:#5b5ff0}
+body.look-field::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;transition:background 1s;
+  background:radial-gradient(60% 55% at 75% 22%,var(--s),transparent 72%),radial-gradient(55% 50% at 12% 88%,color-mix(in srgb,var(--s) 70%,#3a1060),transparent 72%),radial-gradient(40% 35% at 45% 55%,color-mix(in srgb,var(--s) 30%,transparent),transparent 70%),#0b0c12;
+  filter:blur(30px);animation:drift 18s ease-in-out infinite alternate}
+body.look-field[data-s=working]::before{animation-duration:4s}
+@keyframes drift{to{transform:translate(4%,-3%) scale(1.08)}}
+@media (prefers-reduced-motion:reduce){body.look-field::before{animation:none}}
+.look-field .bar{max-width:980px}.look-field .deck{grid-template-columns:1fr!important;max-width:980px}
+.look-field .stage{position:static;min-height:calc(100svh - 80px);display:grid;align-content:end;justify-items:start;text-align:left;gap:14px;padding:0 0 28px;
+  grid-template-columns:minmax(0,1fr) auto;width:100%;grid-template-areas:"controls controls" "gap gap" "state state" "heard heard" "said said" "meta meta" "ask orb" "sw sw"}
+.look-field .controls{grid-area:controls;justify-content:flex-start;align-self:start;padding-top:6px}
+.look-field .stage::before{content:"";grid-area:gap;height:16vh}
+.look-field #state{grid-area:state;color:#fff;opacity:.8;font-size:17px}
+.look-field #heard{grid-area:heard;font:800 clamp(40px,7vw,84px)/1.02 var(--round);letter-spacing:-2px;max-width:16ch;color:#fff}
+.look-field #heard:empty::before{content:"What do you need?";opacity:.9}
+.look-field #said{grid-area:said;font-size:clamp(19px,2.2vw,24px);max-width:36ch;color:#fff;opacity:.9}
+.look-field .meta{grid-area:meta;color:rgba(255,255,255,.55)}
+.look-field form.ask{grid-area:ask;max-width:none;align-self:center}
+.look-field #ask{background:rgba(0,0,0,.28);border-color:rgba(255,255,255,.18);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);min-height:64px;border-radius:999px;padding:0 24px;font-size:17px}
+.look-field #askForm .btn.primary{display:none}
+.look-field .orbwrap{grid-area:orb;width:88px;margin:0 0 0 12px;align-self:center}
+.look-field .orbwrap::before,.look-field .orbwrap::after{display:none}
+.look-field #dot{width:100%;background:radial-gradient(circle at 38% 30%,#fff 0%,color-mix(in srgb,var(--s) 35%,#fff) 30%,var(--s) 75%);box-shadow:0 0 0 3px rgba(255,255,255,.9),0 0 0 10px rgba(255,255,255,.14),0 14px 50px -4px var(--s)}
+.look-field .switches{grid-area:sw;justify-content:flex-start}
+.look-field .btn{background:rgba(0,0,0,.25);border-color:rgba(255,255,255,.18)}
+.look-field .btn.stop{color:#fff;border-color:rgba(255,255,255,.4)}
+.look-field .sw{color:rgba(255,255,255,.8)}
+.look-field .log{background:rgba(11,12,18,.86);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);border:1px solid rgba(255,255,255,.08);border-radius:32px;padding:28px 28px 20px}
+.look-field .needs{background:rgba(255,255,255,.05)}
+.look-field footer{border-top:0}
+
+/* ---------- look: device. A piece of hardware with one orange button. ---------- */
+body.look-device{--night:#d6d8da;--panel:#e8eaeb;--rule:#bfc4c8;--ink:#141618;--dim:#555c63;--faint:#858c93;--amber:#ff5a1f;--sky:#1f7aff;--green:#14a659;--red:#e0321c;background:#d6d8da}
+body.look-device[data-s=idle]{--s:#ff5a1f}
+.look-device .lamp,.look-device .seg,.look-device select,.look-device .needs,.look-device .flow,.look-device input:not([type=checkbox]),.look-device .btn{background:var(--panel);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(0,0,0,.12)}
+.look-device .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.look-device .stage{background:#e3e5e6;border-radius:36px;padding:28px 22px 24px;box-shadow:inset 0 1px 0 #fff,0 2px 0 #b9bec2,0 18px 40px -20px rgba(0,0,0,.35)}
+.look-device .orbwrap::before{border-color:#b6bbbf;background:repeating-conic-gradient(from 0deg,transparent 0 9deg,#9aa1a7 9deg 9.8deg)}
+.look-device #dot{background:radial-gradient(circle at 40% 32%,color-mix(in srgb,var(--s) 55%,#fff) 0%,var(--s) 55%,color-mix(in srgb,var(--s) 70%,#000) 100%);
+  box-shadow:0 0 0 10px #d0d3d6,0 0 0 11px #b6bbbf,0 14px 24px -6px rgba(0,0,0,.45),inset 0 -6px 14px rgba(0,0,0,.25),inset 0 4px 8px rgba(255,255,255,.45)}
+.look-device #state{color:var(--ink)!important;font-weight:700}
+.look-device .btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+.look-device .btn.stop{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--rule))}
+.look-device .sw input{background:#bfc4c8}.look-device .sw input:checked{background:var(--amber)}.look-device .sw input::after{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.look-device .flowOut{background:#f4f5f6}
+.look-device .mark i{box-shadow:none}
+.look-device footer .btn{box-shadow:none}
+#look{min-height:40px;font-size:14px}
+@media (max-width:560px){.look-field .stage::before{height:6vh}.look-field .orbwrap{width:72px}.lamp{font-size:12px;padding:4px 9px}.switches{gap:4px 16px}.sw{font-size:13.5px}#nums{gap:18px}footer .btn{margin-left:0}.bar,.deck,footer{padding-left:16px;padding-right:16px}form.ask .btn.primary{padding:0 16px}}
 </style></head>
 <body data-s="idle">
 <section id="login" hidden aria-labelledby="lt">
@@ -200,7 +251,7 @@ footer .btn{margin-left:auto;font-weight:500;color:var(--dim);background:none}
   <section aria-labelledby="vt"><h2 id="vt">Devices</h2><ul id="devices"></ul><p class="hint">Open Wingman on a device once so it connects, then tap Pair here and Allow there.</p></section>
 </div>
 </main>
-<footer><div id="nums"></div><button class="btn" id="logout">Forget token on this device</button></footer>
+<footer><div id="nums"></div><label for="look" hidden>Look</label><select id="look" aria-label="Look"><option value="field">Look: Field</option><option value="device">Look: Device</option><option value="cockpit">Look: Cockpit</option></select><button class="btn" id="logout">Forget token on this device</button></footer>
 </div>
 <script>
 (() => {
@@ -359,6 +410,9 @@ function logout() { localStorage.removeItem("wingmanToken"); token = ""; try { w
 $("logout").onclick = logout;
 $("loginForm").onsubmit = ev => { ev.preventDefault(); token = $("tok").value.trim(); localStorage.wingmanToken = token; boot(); };
 
+function applyLook(v) { document.body.classList.remove("look-field", "look-device", "look-cockpit"); document.body.classList.add("look-" + v); $("look").value = v; localStorage.wingmanLook = v; }
+$("look").onchange = e => applyLook(e.target.value);
+applyLook(new URLSearchParams(location.search).get("look") || localStorage.wingmanLook || "field");
 function boot() {
   if (!token) { $("login").hidden = false; $("appUi").hidden = true; return; }
   $("login").hidden = true; $("appUi").hidden = false;
