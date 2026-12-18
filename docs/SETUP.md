@@ -1,5 +1,21 @@
 # Setup
 
+## Use it today, no install: the web dot
+
+Open `https://wingman-brain-production.up.railway.app/app` in Safari on the iPad, paste the owner token
+(Railway: service wingman-brain, then Variables, then `WINGMAN_TOKEN`), then Share and Add to Home Screen.
+Tap the dot and talk, or type. "Always listening" works while the page is open on screen; Safari stops the
+mic when it goes to the background. That needs the native app below. Screen control (tapping other apps)
+needs the iCTRL runner; everything else (answers, memory, rules, Autopilot, reports) works from the page.
+
+## Your iPad: iPad Air (5th generation), iPadOS 27.2.1
+
+- Use the `Wingman-ddi` IPA and the iCTRL runner IPA. The runner is built for iPadOS 17 and later.
+- No paid Apple Developer account is needed. SideStore signs with any free Apple ID (the one you use for
+  the App Store works, or make a free one). Apps last 7 days, and SideStore refreshes them on the iPad.
+- iPadOS 27 on a real device has not been tested with LocalDevVPN and the DDI mount yet. If the mount
+  fails, use dock mode from any computer (`tools/dock`) or keep using the web dot.
+
 ## Brain (Railway service `wingman-brain`, variables)
 
 | Variable | Needed | What |
@@ -30,6 +46,6 @@ Create these in the Shortcuts app, each taking text input: **Wingman Timer**, **
 
 ## Projects
 
-`config/projects.json` seeds Autopilot. School is active and always ranks first. The others start paused
-until you confirm the number each one should move. Turn one on with
-`POST /v1/projects`.
+`config/projects.json` seeds Autopilot. Every project is live and School always ranks first. Pause one
+with `POST /v1/projects` and `"active": false`. Until a model key is set, Autopilot keeps its work queued
+and shows one Needs-you line instead of failing.

@@ -6,6 +6,7 @@ iPad's screen, on the web, or through an API, and reports back in one line. It i
 - **Brain** (`src/`, TypeScript, Node 22): Claude Agent SDK, a router with an instant lane, a screen loop,
   replayable recipes, Autopilot projects, memory (SQLite FTS5 + embeddings), firewall, rules, audit log,
   kill switch, teach mode, nightly evals. Runs on Railway (`Dockerfile`, `railway.toml`).
+- **Web dot** (`/app` on the brain): the dot in any browser. Add it to the iPad Home Screen; no install.
 - **iPad app** (`ios/`, Swift, XcodeGen): the always-listening dot, PiP bubble, Lock Screen Live Activity,
   Siri / Control Center / widget / keyboard / AirPods triggers, and a relay that lets the brain reach the
   on-device iCTRL runner (taps, typing, screen reading).
@@ -15,7 +16,7 @@ iPad's screen, on the web, or through an API, and reports back in one line. It i
 ## Run
 
 ```
-npm ci && npm test            # 10 tests
+npm ci && npm test            # 14 tests
 npx tsx src/evals/run.ts      # 228 eval cases; --gate fails on a regression
 npm run build && node dist/brain/main.js
 ```

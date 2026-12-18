@@ -21,7 +21,8 @@ export const APP_HTML = `<!doctype html>
 <meta name="theme-color" content="#0b0d10">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon.svg">
-<title>Wingman</title>
+<title>Wingman: talk, and it gets done</title>
+<meta name="description" content="Your personal Wingman: say what you want and it does it on your iPad, on the web and across your projects.">
 <style>
 :root{--bg:#0b0d10;--card:#14171c;--line:#232831;--text:#e8ebf0;--dim:#8a93a3;--idle:#5b6472;--listen:#4aa3ff;--work:#f5b14c;--done:#3ddc97;--needs:#ff6b6b}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
@@ -93,7 +94,7 @@ li .x{float:right;margin-left:10px;font-size:13px;color:var(--dim);background:no
 
 <form class="ask" id="askForm" autocomplete="off"><label for="ask" hidden>Type a command</label>
   <input id="ask" type="text" placeholder="Or type: find me the cheapest flight to Denver" enterkeyhint="send">
-  <button class="btn primary">Send</button></form>
+  <button class="btn primary">Do it</button></form>
 
 <div id="confirms"></div>
 <section class="card"><h2>Needs you</h2><ul id="needs"><li class="empty">Nothing.</li></ul></section>
