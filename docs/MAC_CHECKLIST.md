@@ -8,7 +8,7 @@ these short sessions only.
 1. Plug in the iPad and tap Trust.
 2. Install SideStore with iLoader (or AltServer), signed in with your Apple ID.
 3. In the same tool, export the pairing file (`*.mobiledevicepairing`). AirDrop it to the iPad, then
-   import it in SideStore and in Wingman (Setup, then Pairing file).
+   import it in SideStore and in Wingman (Setup, then Mount DDI).
 4. Unplug. You are done with the Mac.
 
 ## On the iPad, not the Mac

@@ -31,5 +31,5 @@ Create these in the Shortcuts app, each taking text input: **Wingman Timer**, **
 ## Projects
 
 `config/projects.json` seeds Autopilot. School is active and always ranks first. The others start paused
-until you confirm the number each one should move. Turn them on in the app (Reports, then Projects) or with
+until you confirm the number each one should move. Turn one on with
 `POST /v1/projects`.
