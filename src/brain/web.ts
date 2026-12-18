@@ -137,16 +137,20 @@ function onEvent(e) {
   else if (e.type === "done") { $("said").textContent = e.say; lastSay = e.say; setState(e.ok ? "done" : "needs-you", e.ok ? "Done" : "Needs you"); $("meta").textContent = "got it " + Math.round(e.ackMs) + " ms · done " + (e.ms / 1000).toFixed(1) + " s · " + e.lane + (e.tokens ? " · " + e.tokens + " tokens" : ""); speak(e.say); setTimeout(() => { if ($("dot").dataset.s === "done") setState("idle"); }, 6000); refresh(); }
   else if (e.type === "speak") speak(e.text);
   else if (e.type === "confirm") showConfirm(e);
+  else if (e.type === "rule-proposed") showCard("New rule", e.text + " (" + e.effect + ")", "Turn it on", "No", ok => ws.send(JSON.stringify({ type: "rule", id: e.id, ok })));
   else if (e.type === "report" || e.type === "brief") { if (e.type === "brief") speak(e.spoken); refresh(); }
   else if (e.type === "result" && e.ref && pending.has(e.ref)) pending.delete(e.ref);
 }
-function showConfirm(e) {
+function showCard(title, text, yesLabel, noLabel, answer, hint) {
   const box = document.createElement("section"); box.className = "card confirm";
-  box.innerHTML = "<h2>Approve?</h2><p>" + esc(e.text) + "</p><p class='hint'>" + esc((e.because || []).join("; ")) + "</p><div class='row'><button class='btn primary'>Yes, do it</button><button class='btn'>No</button></div>";
+  box.innerHTML = "<h2>" + esc(title) + "</h2><p>" + esc(text) + "</p>" + (hint ? "<p class='hint'>" + esc(hint) + "</p>" : "") + "<div class='row'><button class='btn primary'>" + esc(yesLabel) + "</button><button class='btn'>" + esc(noLabel) + "</button></div>";
   const [yes, no] = box.querySelectorAll("button");
-  const answer = ok => { ws.send(JSON.stringify({ type: "confirm", id: e.id, ok })); box.remove(); };
-  yes.onclick = () => answer(true); no.onclick = () => answer(false);
-  $("confirms").prepend(box); speak("I need your OK: " + e.text);
+  yes.onclick = () => { answer(true); box.remove(); }; no.onclick = () => { answer(false); box.remove(); };
+  $("confirms").prepend(box);
+}
+function showConfirm(e) {
+  showCard("Approve?", e.text, "Yes, do it", "No", ok => ws.send(JSON.stringify({ type: "confirm", id: e.id, ok })), (e.because || []).join("; "));
+  speak("I need your OK: " + e.text);
 }
 function say(text) {
   text = text.trim(); if (!text) return;
