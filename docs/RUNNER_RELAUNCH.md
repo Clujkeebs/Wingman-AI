@@ -1,0 +1,36 @@
+# Relaunching the iPad runner with little or no Mac
+
+The hands are OpenMinis' iCTRL runner, an XCUITest bundle. iOS only runs it after a Developer Disk Image
+(DDI) is mounted, and the mount is lost on every reboot. Below is every way to bring it back, and what was
+tested.
+
+## What was tested and what was not
+
+- Tested here: the protocol (Stardive's Python client against Wingman's runner client), the relay, the
+  brain end to end against a fake runner, and an unsigned CI build of the Wingman app.
+  `pymobiledevice3` 11.78.1 installs on Linux and offers every command `tools/dock` uses.
+- Not tested: a real iPad. No device was reachable from the build machine, so the on-device steps below come
+  from iCTRL's, SideStore's and pymobiledevice3's own docs and code, not from a run.
+
+## Options, best first
+
+1. **On the iPad, no computer (recommended).** Wingman's DDI build (`ios/Scripts/add-ddi.sh`, the `ddi` CI
+   artifact) has iCTRL's mount screen. After a reboot: turn on LocalDevVPN, open Wingman, go to Setup and
+   choose Mount DDI, then tap the iCTRL runner's icon. That takes about 20 seconds. The first time needs a
+   pairing file made on any computer (see the Mac checklist).
+2. **Dock mode, any computer over USB or Wi-Fi.** On a Linux, Windows or Mac machine that stays on, run
+   `tools/dock/dock.sh` (or the systemd unit beside it). It runs `pymobiledevice3 mounter auto-mount`, then
+   `developer dvt xcuitest <runner> --userspace`, and restarts the runner whenever it exits. On iOS 17 and
+   later, `--userspace` needs no root.
+3. **StikDebug or the iCTRL app.** Each does the same mount but costs one more sideloaded app slot. A free
+   Apple ID only allows 3.
+
+## Limits that do not go away
+
+- A free Apple ID signs apps for 7 days. SideStore refreshes them on the iPad, over LocalDevVPN, before
+  they expire.
+- A free Apple ID allows 3 apps. The plan is SideStore, the iCTRL runner and Wingman (DDI build).
+- LocalDevVPN takes iOS's only VPN slot, so Tailscale cannot run at the same time. Instead, the app opens
+  an outbound WebSocket to the brain (`/v1/relay`) and passes the encrypted iCTRL traffic through it.
+- While the runner is down, screen steps wait in the device queue and run when the iPad comes back. API, web
+  and Shortcut steps still run.

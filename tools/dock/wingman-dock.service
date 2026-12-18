@@ -1,0 +1,12 @@
+# systemd unit for dock mode on a Linux box: sudo cp wingman-dock.service /etc/systemd/system/ && sudo systemctl enable --now wingman-dock
+[Unit]
+Description=Wingman dock: keep the iPad's iCTRL runner alive
+After=network-online.target usbmuxd.service
+
+[Service]
+ExecStart=/opt/wingman/tools/dock/dock.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

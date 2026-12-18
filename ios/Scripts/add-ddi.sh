@@ -9,11 +9,19 @@ REPO=${ICTRL_REPO:-https://github.com/OpenMinis/iCTRL}
 COMMIT=${ICTRL_COMMIT:-bd053710b614963fe9dfd50862b596ec791bc7f6}
 TMP=$(mktemp -d); git clone -q "$REPO" "$TMP/ictrl"; git -C "$TMP/ictrl" checkout -q "$COMMIT"
 mkdir -p Vendor/iCTRL-DDI
-for f in "$TMP"/ictrl/iCTRLApp/DDI/*.swift "$TMP/ictrl/iCTRLUITests/Localized.swift"; do
+for f in "$TMP"/ictrl/iCTRLApp/DDI/*.swift "$TMP/ictrl/iCTRLUITests/Localized.swift" "$TMP/ictrl/iCTRLKit/NetworkTypeMonitor.swift"; do
   out="Vendor/iCTRL-DDI/$(basename "$f")"
   { echo "// Modified by Wingman (2026): wrapped in #if WINGMAN_DDI. Original: OpenMinis/iCTRL @ $COMMIT, Apache-2.0."; echo "#if WINGMAN_DDI"; cat "$f"; echo; echo "#endif"; } > "$out"
 done
 cp "$TMP/ictrl/LICENSE" Vendor/iCTRL-DDI/LICENSE
+# iCTRL's app logger is not copied; route its log calls to the system log.
+cat > Vendor/iCTRL-DDI/WingmanShim.swift <<'SWIFT'
+#if WINGMAN_DDI
+import os
+private let ddiLog = Logger(subsystem: "wingman", category: "ddi")
+func ictrlLog(_ message: String) { ddiLog.log("\(message, privacy: .public)") }
+#endif
+SWIFT
 (cd "$TMP/ictrl" && ./Scripts/fetch-idevice.sh) && rm -rf Vendor/IDevice.xcframework && cp -R "$TMP/ictrl/Frameworks/IDevice.xcframework" Vendor/
 sed -i '' 's/^WINGMAN_DDI_FLAG =.*/WINGMAN_DDI_FLAG = WINGMAN_DDI/' Config/Base.xcconfig
 python3 - <<'PY'

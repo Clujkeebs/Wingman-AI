@@ -1,0 +1,46 @@
+Wingman
+Copyright 2026 clujkeebs
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes or is derived from the following work. Every licence and attribution is kept.
+
+1. Stardive (https://github.com/DanielOu1208/stardive), Apache-2.0, Copyright 2026 Daniel Ou.
+   - src/ictrl/pagesource.ts follows Stardive's PageSource.swift; src/core/screenloop.ts follows its
+     action-line design; test/fixtures/*page_source.json are Stardive fixtures (see test/fixtures/README.md).
+
+2. iCTRL (https://github.com/OpenMinis/iCTRL), Apache-2.0, copyright the OpenMinis authors.
+   - src/ictrl/crypto.ts is a TypeScript implementation of the iCTRL v1 pairing and envelope protocol.
+   - ios/Scripts/add-ddi.sh copies iCTRL's on-device DDI mount sources (iCTRLApp/DDI, Localized.swift) at
+     commit bd053710b614963fe9dfd50862b596ec791bc7f6 into the app build, each file marked as modified.
+     iCTRL's own third-party notes (idevice, MIT; LocalDevVPN; DeveloperDiskImage mirror) apply to that build.
+   - CI builds the unmodified iCTRL runner from the same commit.
+
+3. Kestrel (https://github.com/Clujkeebs/kestrel, branch claude/intelligent-bell-gb4gje), Apache-2.0, the owner's own.
+   - Ported to TypeScript: firewall.rs → src/core/firewall.ts, audit.rs → src/core/audit.ts,
+     rules.rs → src/core/rules.ts, memory.rs + embed.rs → src/core/memory.ts (RRF of BM25 and cosine),
+     context.rs → src/core/context.ts and src/core/router.ts, initiative.rs + routines.rs →
+     src/core/autopilot.ts, src/core/jobs.ts and src/core/schedule.ts, ghost.rs → src/core/recipes.ts.
+
+4. Freefall (https://github.com/walidboulanouar/freefall), MIT License:
+   - The instant command grammar (src/core/router.ts), the risky-word safety floor (src/core/rules.ts)
+     and bearer-token MCP auth follow Freefall's design.
+
+   MIT License
+   Copyright (c) 2026 Freefall contributors
+   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+   associated documentation files (the "Software"), to deal in the Software without restriction,
+   including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+   subject to the following conditions:
+   The above copyright notice and this permission notice shall be included in all copies or substantial
+   portions of the Software.
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+   LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+5. Used at runtime, not included: Claude Agent SDK / Claude Code (Anthropic, commercial terms),
+   @modelcontextprotocol/sdk (MIT), ws (MIT), zod (MIT), pymobiledevice3 (GPL-3.0, optional, dock mode only,
+   installed separately), SideStore, LocalDevVPN, StikDebug (installed by the owner from their sources).
