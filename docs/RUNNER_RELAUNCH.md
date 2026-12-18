@@ -34,3 +34,5 @@ tested.
   an outbound WebSocket to the brain (`/v1/relay`) and passes the encrypted iCTRL traffic through it.
 - While the runner is down, screen steps wait in the device queue and run when the iPad comes back. API, web
   and Shortcut steps still run.
+- The runner IPA from CI is built without iCTRL's iOS 16 shim, because the CI Xcode does not need it. It
+  targets iPadOS 17 or later. For iPadOS 16, build it on a Mac with an Xcode that applies the shim.
