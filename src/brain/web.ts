@@ -157,7 +157,7 @@ footer .btn{margin-left:auto;font-weight:500;color:var(--dim);background:none}
 
 <div id="appUi" hidden>
 <header class="bar">
-  <h1 class="mark"><i aria-hidden="true"></i>Wingman</h1>
+  <div class="mark"><i aria-hidden="true"></i>Wingman</div>
   <div class="lamps" id="lamps" aria-live="polite"><span class="lamp" id="conn">Offline</span></div>
 </header>
 
