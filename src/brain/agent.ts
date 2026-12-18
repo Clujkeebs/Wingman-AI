@@ -10,6 +10,18 @@ import { HAND_TOOLS } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
 import type { Wingman } from "./wingman.js";
 
+/** One line describing a tool call, for the live step feed. */
+export function describeTool(name: string, input: any): string {
+  const [srv, tool] = name.startsWith("mcp__") ? name.slice(5).split("__") : ["", name];
+  const arg = input?.command ?? input?.url ?? input?.query ?? input?.goal ?? input?.file_path ?? input?.pattern ?? input?.text ?? input?.description ?? "";
+  const label = srv ? `${srv}: ${tool}` : tool;
+  return (label + (arg ? ` ${String(arg).replace(/\s+/g, " ").slice(0, 120)}` : "")).trim();
+}
+function toolSteps(m: SDKMessage, onStep?: (t: string) => void) {
+  if (!onStep || m.type !== "assistant") return;
+  for (const b of ((m as any).message?.content ?? [])) if (b?.type === "tool_use") onStep(describeTool(b.name, b.input));
+}
+
 export interface AgentResult { text: string; sessionId: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number; ok: boolean; rateLimited: boolean; model: string }
 
 /** Build the in-process MCP servers the agent sees: hands (the iPad) and wingman (memory, autopilot, rules). */
@@ -52,7 +64,7 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
   const mcpServers: Options["mcpServers"] = { hands: servers.hands, wingman: servers.wingman };
   const tact = w.tact.mcpConfig();
   if (tact) (mcpServers as any).tact = tact;
-  for (const [name, cfg] of Object.entries(w.extraMcp)) (mcpServers as any)[name] = cfg;
+  for (const [name, cfg] of Object.entries(w.mcpAll())) (mcpServers as any)[name] = cfg;
   const canUseTool: CanUseTool = async (name, input) => {
     const d = await w.gateTool(name, input, scope);
     return d.allow ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: d.reason ?? "needs the owner" };
@@ -106,6 +118,7 @@ export class WarmSession {
       const ev: any = (m as any).event;
       if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta") this.waiting[0]?.onText?.(ev.delta.text);
     }
+    toolSteps(m, t => this.w.emit({ type: "step", text: t }));
     if (m.type === "result") {
       const p = this.waiting.shift();
       const u: any = (m as any).usage ?? {};
@@ -130,13 +143,14 @@ export class WarmSession {
 }
 
 /** One-shot run in a project's own session (resumed), for Autopilot. */
-export async function runProject(w: Wingman, scope: string, prompt: string, resume: string | null, signal: AbortSignal, maxTurns = 40): Promise<AgentResult> {
+export async function runProject(w: Wingman, scope: string, prompt: string, resume: string | null, signal: AbortSignal, maxTurns = 40, onStep?: (t: string) => void): Promise<AgentResult> {
   const t0 = Date.now();
   const ac = new AbortController();
   signal.addEventListener("abort", () => ac.abort());
   const q = query({ prompt, options: baseOptions(w, scope, { resume: resume ?? undefined, abortController: ac, maxTurns, systemPrompt: { type: "preset", preset: "claude_code", append: w.aboutMe() + `\nYou are running UNATTENDED on Autopilot for project "${scope}". Anything that would need the owner becomes a needs_you item; keep going with the rest.` } }) });
   let res: AgentResult = { text: "", sessionId: resume ?? "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: "claude-plan" };
   for await (const m of q) {
+    toolSteps(m, onStep);
     if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") { res.rateLimited = true; w.meter.markLimited("claude-plan", Date.now() + 3_600_000); }
     if (m.type === "result") {
       const u: any = (m as any).usage ?? {};

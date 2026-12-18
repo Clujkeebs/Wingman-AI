@@ -54,6 +54,7 @@ export type Event =
   | { type: "speak"; text: string }
   | { type: "confirm"; id: string; text: string; because: string[] }
   | { type: "rule-proposed"; id: number; text: string; effect: Effect }
+  | { type: "step"; text: string; qid?: number }
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
@@ -529,6 +530,61 @@ export class Wingman {
   }
 
   // ---------- Autopilot ----------
+  /** Record and broadcast one step of a background task. */
+  step(qid: number, text: string) {
+    this.db.prepare("insert into steps(ts,qid,text) values(?,?,?)").run(Date.now(), qid, text.slice(0, 300));
+    this.emit({ type: "step", qid, text });
+  }
+  /** Background tasks, newest first, with a title and their latest step. */
+  queueList(n = 30) {
+    return (this.db.prepare("select id,ts,lane,task,status,attempts,result from queue order by id desc limit ?").all(n) as any[]).map(q => {
+      const t = JSON.parse(q.task); const p = t.project ? this.autopilot.get(t.project) : null;
+      const last = this.db.prepare("select text,ts from steps where qid=? order by id desc limit 1").get(q.id) as any;
+      const count = (this.db.prepare("select count(*) n from steps where qid=?").get(q.id) as any).n;
+      return { id: q.id, ts: q.ts, lane: q.lane, status: q.status, attempts: q.attempts, project: p?.name ?? t.project ?? null,
+        title: q.lane === "project-day" ? `${p?.name ?? t.project}: today's work` : String(t.goal ?? t.steps?.[0] ?? q.lane).slice(0, 160),
+        result: q.result ? String(q.result).slice(0, 600) : null, last_step: last?.text ?? null, steps: count };
+    });
+  }
+  queueItem(id: number) {
+    const q = this.queueList(500).find(x => x.id === id); if (!q) return null;
+    const full = this.db.prepare("select result from queue where id=?").get(id) as any;
+    return { ...q, result: full?.result ?? null, log: this.db.prepare("select ts,text from steps where qid=? order by id").all(id) };
+  }
+  cancelQueued(id: number) { return this.db.prepare("update queue set status='cancelled' where id=? and status='queued'").run(id).changes > 0; }
+  runProjectNow(slug: string) {
+    const p = this.autopilot.get(slug); if (!p) return null;
+    const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "project-day", JSON.stringify({ project: p.slug })).lastInsertRowid);
+    setImmediate(() => this.runQueue().catch(e => this.log("runQueue: " + e.message)));
+    return id;
+  }
+  // ---------- MCP connections: env WINGMAN_EXTRA_MCP plus servers the owner adds in the app ----------
+  mcpAdded(): Record<string, any> { return safeJson(kvGet(this.db, "mcp:servers") ?? "") ?? {}; }
+  mcpAll(): Record<string, any> { return { ...this.extraMcp, ...this.mcpAdded() }; }
+  mcpList() {
+    const all = this.mcpAll(), added = this.mcpAdded();
+    return Object.entries(all).map(([name, c]: any) => ({ name, type: c.type ?? "stdio", url: c.url ?? c.command ?? null, auth: Object.keys(c.headers ?? {}), source: name in added ? "app" : "env" }));
+  }
+  mcpSet(name: string, cfg: any | null) {
+    const m = this.mcpAdded(); if (cfg) m[name] = cfg; else delete m[name];
+    kvSet(this.db, "mcp:servers", JSON.stringify(m));
+    this.warm?.close(); this.warm = null; // next message starts a session that sees the new servers
+    this.audit.log("owner", cfg ? "mcp.connect" : "mcp.remove", name);
+  }
+  async mcpTest(name: string) {
+    const c = this.mcpAll()[name]; if (!c) return { ok: false, error: "not found" };
+    if (!c.url) return { ok: true, tools: [], note: "stdio server: checked when an agent starts" };
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+    const client = new Client({ name: "wingman", version: "1" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } }));
+      const t = await client.listTools();
+      return { ok: true, tools: t.tools.map((x: any) => x.name) };
+    } catch (e: any) { return { ok: false, error: String(e.message ?? e).slice(0, 300) }; }
+    finally { client.close().catch(() => {}); }
+  }
+
   enqueueAutopilot(goal: string, project?: string) {
     const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "autopilot", JSON.stringify({ goal, project: project ?? null, source: this.currentSource })).lastInsertRowid);
     this.audit.log("wingman", "autopilot.queued", goal.slice(0, 200), `#${id}`);
@@ -590,6 +646,7 @@ export class Wingman {
       if (waiting) this.autopilot.report("needs", NO_MODEL_NEEDS);
       return;
     }
+    this.db.prepare("update reports set status='done' where status='open' and text=?").run(NO_MODEL_NEEDS); // a model is here now
     while (this.autopilotActive < max && !this.paused) {
       const it = this.db.prepare("select * from queue where needs_device=0 and status='queued' and lane in ('autopilot','project-day') order by id limit 1").get() as any;
       if (!it) return;
@@ -613,7 +670,7 @@ export class Wingman {
     for (const prov of providers) {
       try {
         if (prov === "claude-plan" || prov === "anthropic-api") {
-          r = await runProject(this, scope, (tact.brief ? `Tact brief: ${tact.brief}\n\n` : "") + prompt, resume, ac);
+          r = await runProject(this, scope, (tact.brief ? `Tact brief: ${tact.brief}\n\n` : "") + prompt, resume, ac, 40, s => this.step(it.id, s));
           if (r.sessionId) { this.db.prepare("update queue set checkpoint=? where id=?").run(r.sessionId, it.id); if (p) this.autopilot.setSession(p.slug, r.sessionId); }
           if (r.rateLimited && !r.ok) { r = null; continue; }
         } else if (prov === "codex") {

@@ -74,3 +74,33 @@ test("Autopilot falls back to an OpenRouter planning pass and files its DONE/NEE
     assert.ok(w.meter.tokensToday("openrouter") >= 340);
   } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
 });
+
+test("background tasks, run-now, step log and MCP connections over the API", async () => {
+  const w = fresh();
+  const srv = startServer(w, 0);
+  await new Promise(r => srv.once("listening", r));
+  const base = `http://127.0.0.1:${(srv.address() as any).port}`;
+  const H = { authorization: "Bearer test-owner-token", "content-type": "application/json" };
+  const q = await (await fetch(`${base}/v1/queue`, { method: "POST", headers: H, body: JSON.stringify({ goal: "Ship one fix to the signup page", project: "kestrel" }) })).json();
+  assert.ok(q.id > 0);
+  w.step(q.id, "github: search_code signup");
+  const item = await (await fetch(`${base}/v1/queue/${q.id}`, { headers: H })).json();
+  assert.equal(item.title, "Ship one fix to the signup page");
+  assert.equal(item.log.length, 1);
+  assert.equal((await (await fetch(`${base}/v1/queue`, { headers: H })).json())[0].last_step, "github: search_code signup");
+  assert.deepEqual(await (await fetch(`${base}/v1/queue/${q.id}/cancel`, { method: "POST", headers: H })).json(), { ok: true });
+  w.autopilot.upsert({ slug: "shop", name: "Shop", goal: "Grow orders", metric: "orders", active: true } as any);
+  const run = await (await fetch(`${base}/v1/projects/shop/run`, { method: "POST", headers: H })).json();
+  assert.ok(run.id > q.id);
+  assert.equal((await fetch(`${base}/v1/projects/nope/run`, { method: "POST", headers: H })).status, 404);
+  assert.equal((await fetch(`${base}/v1/mcp`, { method: "POST", headers: H, body: JSON.stringify({ name: "x", url: "http://insecure" }) })).status, 400);
+  w.mcpSet("demo", { type: "http", url: "https://example.invalid/mcp", headers: { Authorization: "Bearer secret-value" } });
+  const list = await (await fetch(`${base}/v1/mcp`, { headers: H })).json();
+  assert.equal(list[0].name, "demo");
+  assert.deepEqual(list[0].auth, ["Authorization"]);
+  assert.ok(!JSON.stringify(list).includes("secret-value"));
+  assert.ok("demo" in w.mcpAll());
+  await fetch(`${base}/v1/mcp/demo/remove`, { method: "POST", headers: H });
+  assert.ok(!("demo" in w.mcpAll()));
+  srv.close();
+});

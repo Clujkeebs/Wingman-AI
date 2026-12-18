@@ -118,6 +118,21 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/audit/verify") return json(res, 200, w.audit.verify());
       if (p === "/v1/projects" && req.method === "GET") return json(res, 200, w.autopilot.list());
       if (p === "/v1/projects" && req.method === "POST") return json(res, 200, w.autopilot.upsert(JSON.parse(await body(req))));
+      // Background tasks (Autopilot queue) with a live step log
+      if (p === "/v1/queue" && req.method === "GET") return json(res, 200, w.queueList(Number(url.searchParams.get("n") ?? 30)));
+      if (p === "/v1/queue" && req.method === "POST") { const b = JSON.parse(await body(req)); const goal = String(b.goal ?? "").trim(); if (!goal) return json(res, 400, { error: "goal required" }); return json(res, 200, { id: w.enqueueAutopilot(goal, b.project || undefined) }); }
+      { const m = p.match(/^\/v1\/queue\/(\d+)(\/cancel)?$/); if (m) { if (m[2] && req.method === "POST") return json(res, 200, { ok: w.cancelQueued(Number(m[1])) }); const it = w.queueItem(Number(m[1])); return it ? json(res, 200, it) : json(res, 404, { error: "not found" }); } }
+      { const m = p.match(/^\/v1\/projects\/([a-z0-9-]+)\/run$/); if (m && req.method === "POST") { const id = w.runProjectNow(m[1]); return id ? json(res, 200, { id }) : json(res, 404, { error: "no such project" }); } }
+      // MCP connections the agent can use (owner adds them here; values are never sent back)
+      if (p === "/v1/mcp" && req.method === "GET") return json(res, 200, w.mcpList());
+      if (p === "/v1/mcp" && req.method === "POST") {
+        const b = JSON.parse(await body(req)); const name = String(b.name ?? "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+        if (!name || !/^https:\/\//.test(String(b.url ?? ""))) return json(res, 400, { error: "name and an https URL are required" });
+        const headers: Record<string, string> = {}; if (b.token) headers[String(b.header || "Authorization")] = (b.header && b.header !== "Authorization") ? String(b.token) : `Bearer ${b.token}`;
+        w.mcpSet(name, { type: "http", url: String(b.url), headers });
+        return json(res, 200, { name, test: await w.mcpTest(name) });
+      }
+      { const m = p.match(/^\/v1\/mcp\/([a-z0-9_-]+)\/(test|remove)$/); if (m && req.method === "POST") { if (m[2] === "remove") { w.mcpSet(m[1], null); return json(res, 200, { ok: true }); } return json(res, 200, await w.mcpTest(m[1])); } }
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)));
       if (p === "/v1/connector") return json(res, 200, { url: `${w.publicUrl}${connector}` });
       // Flow (dictation) and devices
