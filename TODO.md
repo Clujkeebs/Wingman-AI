@@ -1,0 +1,4 @@
+- [ ] Set CLAUDE_CODE_OAUTH_TOKEN and OPENROUTER_API_KEY on Railway
+- [ ] Sideload Wingman-ddi + iCTRL runner IPAs, pair iPad, mount DDI
+- [ ] Run evals --live against the real iPad and models
+- [ ] Owner confirms which projects to activate and their metrics
