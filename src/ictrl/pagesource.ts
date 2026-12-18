@@ -1,0 +1,83 @@
+// Parser for iCTRL's text `page_source` tree. Logic follows Stardive's PageSource.swift
+// (Apache-2.0): anchor on the trailing frame, peel fields off from the right.
+export interface Frame { x: number; y: number; w: number; h: number }
+export interface Node { depth: number; kind: string; label: string; value: string; id: string; frame: Frame }
+
+const FRAME_RE = /\{\{(-?[\d.]+), (-?[\d.]+)\}, \{(-?[\d.]+), (-?[\d.]+)\}\}\s*$/;
+const START_RE = /^( *)([A-Za-z][A-Za-z0-9]*)(,|$)/;
+
+export function parsePageSource(text: string): Node[] {
+  const nodes: Node[] = [];
+  let record: string | null = null;
+  for (const line of text.split("\n")) {
+    if (START_RE.test(line) && (FRAME_RE.test(line) || line.includes(", label: '") || line.includes(", {{"))) record = line;
+    else if (record !== null) record += "\n" + line;
+    else continue;
+    const n = record !== null ? nodeFrom(record) : null;
+    if (n) { nodes.push(n); record = null; }
+  }
+  return nodes;
+}
+
+function nodeFrom(rec: string): Node | null {
+  const fm = FRAME_RE.exec(rec);
+  if (!fm) return null;
+  const head = rec.slice(0, fm.index).replace(/,\s*$/, "");
+  const sm = START_RE.exec(head);
+  if (!sm) return null;
+  const depth = Math.floor(sm[1].length / 2);
+  let rest = head.slice(sm[1].length + sm[2].length);
+  const take = (marker: string): string => {
+    const i = rest.lastIndexOf(`, ${marker}: '`);
+    if (i < 0) return "";
+    const v = rest.slice(i + marker.length + 5).replace(/'$/, "");
+    rest = rest.slice(0, i);
+    return v;
+  };
+  const id = take("id"), value = take("value"), label = take("label");
+  return { depth, kind: sm[2], label, value, id, frame: { x: +fm[1], y: +fm[2], w: +fm[3], h: +fm[4] } };
+}
+
+const INTERACTIVE = new Set(["Button", "Key", "Cell", "TextField", "SecureTextField", "TextView", "SearchField", "Switch", "Toggle", "Link", "Icon", "Slider", "Tab", "MenuItem", "SegmentedControl", "Picker", "PickerWheel", "Stepper", "Image", "StaticText"]);
+const NOISE_IDS = /^(_Tt|UIView|Mode: )/;
+
+export interface Element { n: number; kind: string; text: string; x: number; y: number; w: number; h: number }
+
+/** Compact numbered element list: only things worth reading or tapping, deduped, centers in points. */
+export function compactElements(nodes: Node[], screen?: Frame): Element[] {
+  const out: Element[] = [];
+  const seen = new Set<string>();
+  for (const nd of nodes) {
+    if (!INTERACTIVE.has(nd.kind)) continue;
+    const text = [nd.label, nd.value && nd.value !== nd.label ? nd.value : "", !nd.label && nd.id && !NOISE_IDS.test(nd.id) ? nd.id : ""].filter(Boolean).join(" = ").replace(/\s+/g, " ").trim();
+    if (!text && nd.kind !== "Button") continue;
+    const f = nd.frame;
+    if (f.w <= 1 || f.h <= 1) continue;
+    if (screen && (f.x + f.w <= screen.x || f.y + f.h <= screen.y || f.x >= screen.x + screen.w || f.y >= screen.y + screen.h)) continue;
+    const key = `${nd.kind}|${text}|${Math.round(f.x)}|${Math.round(f.y)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ n: out.length + 1, kind: nd.kind, text: text.slice(0, 80), x: Math.round(f.x + f.w / 2), y: Math.round(f.y + f.h / 2), w: Math.round(f.w), h: Math.round(f.h) });
+  }
+  return out;
+}
+
+export function renderElements(els: Element[]): string {
+  return els.map(e => `${e.n} ${e.kind}${e.text ? ` "${e.text}"` : ""} @${e.x},${e.y}`).join("\n");
+}
+
+/** Diff two element lists by (kind,text): what appeared / disappeared. Cheap screen-change context. */
+export function diffElements(prev: Element[], next: Element[]): { added: string[]; removed: string[]; same: boolean } {
+  const sig = (e: Element) => `${e.kind} "${e.text}"`;
+  const a = new Set(prev.map(sig)), b = new Set(next.map(sig));
+  const added = [...b].filter(s => !a.has(s)), removed = [...a].filter(s => !b.has(s));
+  return { added, removed, same: added.length === 0 && removed.length === 0 };
+}
+
+/** Stable fingerprint of a screen for recipe replay: app + sorted element signatures. */
+export function screenFingerprint(app: string, els: Element[]): string {
+  const sigs = els.map(e => `${e.kind}:${e.text}`).sort().join("|");
+  let h = 2166136261;
+  for (let i = 0; i < sigs.length; i++) { h ^= sigs.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return `${app}#${(h >>> 0).toString(16)}`;
+}
