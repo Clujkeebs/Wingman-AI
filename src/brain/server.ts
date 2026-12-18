@@ -1,4 +1,4 @@
-// HTTP + WebSocket surface of the brain. Every route but /health needs the owner token.
+// HTTP + WebSocket surface of the brain. Every route but /health and the static web dot (/app) needs the owner token.
 //   POST /v1/say            {text}            -> SSE: ack, delta, done (or JSON with ?json=1)
 //   POST /v1/prefetch       {partial}         speculative prefetch while the owner is still talking
 //   WS   /v1/dot                              the dot/bubble/Live Activity channel (say, partial, confirm in; events out)
@@ -18,6 +18,7 @@ import { Wingman, Event } from "./wingman.js";
 import { buildHandsMcp } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
+import { APP_HTML, MANIFEST, ICON, CSP } from "./web.js";
 
 export function ownerToken(w: Wingman): string {
   if (process.env.WINGMAN_TOKEN) return process.env.WINGMAN_TOKEN;
@@ -77,6 +78,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
       }
+      if ((p === "/" || p === "/app") && req.method === "GET") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-cache" }); return res.end(APP_HTML); }
+      if (p === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json" }); return res.end(MANIFEST); }
+      if (p === "/icon.svg") { res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=86400" }); return res.end(ICON); }
       if (p === connector) return serveMcp(() => wingmanConnector(w), req, res);
       if (p === "/slack/events" && req.method === "POST") return slackEvent(w, req, res);
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });

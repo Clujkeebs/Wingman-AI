@@ -28,6 +28,10 @@ import { Transport } from "../ictrl/client.js";
 import { TeachSession, distill } from "../core/teach.js";
 import { WarmSession, runProject, AgentResult } from "./agent.js";
 
+const TEXT_ONLY_TAIL = 'You cannot call Wingman tools from here; end with lines "DONE: <thing> | <proof>" for anything finished and "NEEDS: <one line>" for anything only the owner can do.';
+const REASON_OR_MODEL = () => process.env.WINGMAN_OR_REASON_MODEL ?? FAST_FALLBACK();
+export const NO_MODEL_NEEDS = "Autopilot is waiting for a model: set CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or OPENROUTER_API_KEY on Railway service wingman-brain.";
+
 export type Source = "voice" | "chat" | "telegram" | "slack" | "mcp" | "shortcut" | "autopilot" | "standing-job";
 export type Event =
   | { type: "ack"; task: number; say: string; ms: number; lane: string }
@@ -471,6 +475,12 @@ export class Wingman {
 
   private async runQueue() {
     const max = Number(process.env.WINGMAN_PARALLEL ?? 3);
+    if (!this.meter.choose("reason").length) {
+      // No model yet: keep the work queued instead of failing it, and say so once.
+      const waiting = (this.db.prepare("select count(*) n from queue where needs_device=0 and status='queued' and lane in ('autopilot','project-day')").get() as any).n;
+      if (waiting) this.autopilot.report("needs", NO_MODEL_NEEDS);
+      return;
+    }
     while (this.autopilotActive < max && !this.paused) {
       const it = this.db.prepare("select * from queue where needs_device=0 and status='queued' and lane in ('autopilot','project-day') order by id limit 1").get() as any;
       if (!it) return;
@@ -498,12 +508,15 @@ export class Wingman {
           if (r.sessionId) { this.db.prepare("update queue set checkpoint=? where id=?").run(r.sessionId, it.id); if (p) this.autopilot.setSession(p.slug, r.sessionId); }
           if (r.rateLimited && !r.ok) { r = null; continue; }
         } else if (prov === "codex") {
-          const text = await codexExec(`${this.aboutMe()}\n\n${prompt}\n\nYou cannot call Wingman tools from here; end with lines "DONE: <thing> | <proof>" and "NEEDS: <one line>".`, 1_800_000);
-          for (const line of text.split("\n")) {
-            const d = line.match(/^DONE:\s*(.+?)(?:\s*\|\s*(.+))?$/); if (d) this.autopilot.report("done", d[1], { project: p?.slug, proof: d[2] });
-            const n = line.match(/^NEEDS:\s*(.+)$/); if (n) this.autopilot.report("needs", n[1], { project: p?.slug });
-          }
+          const text = await codexExec(`${this.aboutMe()}\n\n${prompt}\n\n${TEXT_ONLY_TAIL}`, 1_800_000);
+          this.textReports(text, p?.slug);
           r = { text, sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: true, rateLimited: false, model: "codex" };
+        } else if (prov === "openrouter") {
+          // Last resort: a text-only planning pass. It cannot act, so it only plans and names what it needs.
+          const out = await openrouterChat([{ role: "system", content: this.aboutMe() }, { role: "user", content: `${prompt}\n\nYou have no tools in this pass: plan today's single highest-leverage change concretely (exact copy, steps, numbers). ${TEXT_ONLY_TAIL}` }], { model: REASON_OR_MODEL(), maxTokens: 1500, signal: AbortSignal.any([ac, AbortSignal.timeout(180_000)]) });
+          this.meter.record("openrouter", out.model, out.input, out.output);
+          this.textReports(out.text, p?.slug);
+          r = { text: out.text, sessionId: "", tokensIn: out.input, tokensOut: out.output, costUsd: 0, ms: out.ms, ok: true, rateLimited: false, model: out.model };
         } else continue;
         break;
       } catch (e: any) { error = e.message; if (ac.aborted) break; }
@@ -515,6 +528,14 @@ export class Wingman {
     this.db.prepare("insert into tasks(ts,lane,text,route,done_ms,ok,tokens_in,tokens_out,model,error) values(?,?,?,?,?,?,?,?,?,?)").run(Date.now(), it.lane, (p?.name ?? t.goal).slice(0, 200), "autopilot", r?.ms ?? 0, ok ? 1 : 0, r?.tokensIn ?? 0, r?.tokensOut ?? 0, r?.model ?? "none", error ?? null);
     await this.tact.finish(tact.run, { outcome: ok ? "done" : "failed", summary: (r?.text ?? error ?? "").slice(0, 380) || "autopilot run", proof: `queue #${it.id}, ${r?.tokensIn ?? 0}+${r?.tokensOut ?? 0} tokens` });
     this.emit({ type: "status", state: "idle", text: ok ? `Autopilot finished: ${p?.name ?? t.goal.slice(0, 60)}` : "Autopilot stopped; see Needs you." });
+  }
+
+  /** Turn "DONE: x | proof" and "NEEDS: y" lines from a text-only model into reports. */
+  private textReports(text: string, project?: string) {
+    for (const line of text.split("\n")) {
+      const d = line.match(/^\s*DONE:\s*(.+?)(?:\s*\|\s*(.+))?$/); if (d) this.autopilot.report("done", d[1], { project, proof: d[2] });
+      const n = line.match(/^\s*NEEDS:\s*(.+)$/); if (n) this.autopilot.report("needs", n[1], { project });
+    }
   }
 
   // ---------- numbers ----------

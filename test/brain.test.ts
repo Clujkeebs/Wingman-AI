@@ -188,7 +188,9 @@ test("rule words become deterministic cards; seed puts school first", () => {
   const w = new Wingman(fresh());
   assert.ok(seedProjects(w) > 1);
   assert.equal(w.autopilot.list()[0].slug, "school");
-  assert.equal(w.autopilot.list().length, 1, "only active projects run");
+  assert.ok(w.autopilot.list().length >= 7, "every seeded project is live");
+  w.db.prepare("update projects set active=0 where slug='kestrel'").run();
+  assert.ok(!w.autopilot.list().find(p => p.slug === "kestrel"), "paused projects do not run");
 });
 
 test("teach mode: watch the owner add a note by hand, then replay it with no model", async () => {
