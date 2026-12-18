@@ -46,7 +46,7 @@ h1{font-size:17px;font-weight:600;margin:0;letter-spacing:.2px}
 .meta{font-size:12px;color:var(--dim);text-align:center;min-height:16px}
 form.ask{display:flex;gap:8px}
 input,button{font:inherit;color:inherit}
-input[type=text],input[type=password]{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:46px}
+input:not([type=checkbox]){flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:46px}
 input:focus-visible{outline:2px solid var(--listen);outline-offset:1px}
 .btn{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 16px;min-height:46px;cursor:pointer}
 .btn.primary{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}
@@ -65,6 +65,15 @@ li .x{float:right;margin-left:10px;font-size:13px;color:var(--dim);background:no
 #login{display:none;flex-direction:column;gap:10px}
 .hint{font-size:13px;color:var(--dim)}
 #appUi{display:flex;flex-direction:column;gap:16px}
+.modes{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px;align-self:center}
+.modes button{border:0;background:none;border-radius:9px;padding:8px 18px;min-height:40px;cursor:pointer;color:var(--dim)}
+.modes button[aria-pressed=true]{background:var(--text);color:var(--bg);font-weight:600}
+select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px;min-height:40px}
+.flowOut{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;font-size:17px}
+li .copy{float:right;margin-left:10px;font-size:13px;color:var(--listen);background:none;border:0;cursor:pointer;min-height:32px}
+.mini{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.mini input{min-height:40px;padding:8px 12px;flex:1;min-width:120px}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--dim);margin-left:6px}
+.pill.on{color:var(--done);border-color:color-mix(in srgb,var(--done) 50%,var(--line))}
 [hidden]{display:none!important}
 </style></head>
 <body><main>
@@ -79,6 +88,10 @@ li .x{float:right;margin-left:10px;font-size:13px;color:var(--dim);background:no
 </section>
 
 <div id="appUi" hidden>
+<div class="row" style="align-items:center">
+  <div class="modes" role="group" aria-label="Mode"><button id="mCmd" aria-pressed="true">Command</button><button id="mFlow" aria-pressed="false">Flow</button></div>
+  <label class="toggle" for="dev">Device</label><select id="dev"><option value="">Auto</option></select>
+</div>
 <div class="stage">
   <button id="dot" data-s="idle" aria-label="Talk to Wingman"></button>
   <div id="state" aria-live="polite">Tap the dot and talk</div>
@@ -96,9 +109,20 @@ li .x{float:right;margin-left:10px;font-size:13px;color:var(--dim);background:no
   <input id="ask" type="text" placeholder="Or type: find me the cheapest flight to Denver" enterkeyhint="send">
   <button class="btn primary">Do it</button></form>
 
+<section class="card" id="flowCard" hidden><h2>Flow</h2>
+  <p class="hint">Talk; Wingman removes the ums, applies "no wait" corrections and your dictionary, and types it where the cursor is on the device. If no device is connected, copy it from here.</p>
+  <div class="flowOut" id="flowOut" aria-live="polite"></div>
+  <div class="row" style="justify-content:flex-start"><button class="btn" id="flowCopy">Copy</button><label class="toggle"><input type="checkbox" id="flowSend"> Send after typing</label></div>
+  <h2 style="margin-top:14px">Recent</h2><ul id="flowHist"></ul>
+  <h2 style="margin-top:14px">Dictionary</h2><ul id="dict"></ul>
+  <form class="mini" id="dictForm"><input id="dictWord" placeholder="Word or name, as it should be written" aria-label="Dictionary word"><button class="btn">Add</button></form>
+  <h2 style="margin-top:14px">Snippets</h2><ul id="snips"></ul>
+  <form class="mini" id="snipForm"><input id="snipCue" placeholder="When I say…" aria-label="Snippet cue"><input id="snipText" placeholder="…type this" aria-label="Snippet text"><button class="btn">Add</button></form>
+</section>
 <div id="confirms"></div>
 <section class="card"><h2>Needs you</h2><ul id="needs"><li class="empty">Nothing.</li></ul></section>
 <section class="card"><h2>Done for you</h2><ul id="done"><li class="empty">Nothing yet today.</li></ul></section>
+<section class="card"><h2>Devices</h2><ul id="devices"></ul><p class="hint">Open the Wingman app on each device once so it connects, then tap Pair and Allow on that device.</p></section>
 <section class="card"><h2>Projects</h2><ul id="projects"></ul></section>
 <section class="card"><h2>Numbers</h2><div class="nums" id="nums"></div></section>
 <p class="hint" style="text-align:center"><button class="btn" id="logout">Forget token on this device</button></p>
@@ -141,6 +165,7 @@ function onEvent(e) {
   else if (e.type === "rule-proposed") showCard("New rule", e.text + " (" + e.effect + ")", "Turn it on", "No", ok => ws.send(JSON.stringify({ type: "rule", id: e.id, ok })));
   else if (e.type === "report" || e.type === "brief") { if (e.type === "brief") speak(e.spoken); refresh(); }
   else if (e.type === "result" && e.ref && pending.has(e.ref)) pending.delete(e.ref);
+  else if (e.type === "flow") onFlow(e);
 }
 function showCard(title, text, yesLabel, noLabel, answer, hint) {
   const box = document.createElement("section"); box.className = "card confirm";
@@ -153,12 +178,46 @@ function showConfirm(e) {
   showCard("Approve?", e.text, "Yes, do it", "No", ok => ws.send(JSON.stringify({ type: "confirm", id: e.id, ok })), (e.because || []).join("; "));
   speak("I need your OK: " + e.text);
 }
+let flowMode = false;
+const device = () => $("dev").value || undefined;
+function setMode(f) { flowMode = f; $("mCmd").setAttribute("aria-pressed", String(!f)); $("mFlow").setAttribute("aria-pressed", String(f)); $("flowCard").hidden = !f; $("dot").setAttribute("aria-label", f ? "Dictate" : "Talk to Wingman"); setState("idle", f ? "Tap the dot and dictate" : LABEL.idle); localStorage.wingmanMode = f ? "flow" : "cmd"; if (f) loadFlow(); }
+$("mCmd").onclick = () => setMode(false); $("mFlow").onclick = () => setMode(true);
+$("dev").onchange = () => { localStorage.wingmanDevice = $("dev").value; };
+function dictate(text) {
+  text = text.trim(); if (!text) return;
+  $("heard").textContent = text; setState("working", "Cleaning up");
+  const msg = { type: "dictate", text, device: device(), submit: $("flowSend").checked, ref: Math.random().toString(36).slice(2) };
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
+  else api("/v1/flow", { method: "POST", body: JSON.stringify(msg) }).then(r => onEvent({ type: "flow", ...r })).catch(err => setState("needs-you", err.message));
+}
+function onFlow(e) {
+  if (e.error && !e.text) { setState("needs-you", e.error); return; }
+  $("flowOut").textContent = e.text; $("said").textContent = e.inserted ? "Typed on " + e.device + (e.app ? " (" + e.app + ")" : "") : "Ready to copy" + (e.error ? " (" + e.error + ")" : "");
+  $("meta").textContent = Math.round(e.ms) + " ms" + (e.changes && e.changes.length ? " · " + e.changes.join(", ") : "");
+  setState("done", e.inserted ? "Typed" : "Ready"); setTimeout(() => { if ($("dot").dataset.s === "done") setState("idle", "Tap the dot and dictate"); }, 4000);
+  if (!e.inserted && navigator.clipboard) navigator.clipboard.writeText(e.text).then(() => { $("said").textContent = "Copied to clipboard"; }).catch(() => {});
+  loadFlow();
+}
+async function loadFlow() {
+  try {
+    const [hist, set] = await Promise.all([api("/v1/flow/history?n=8"), api("/v1/flow/settings")]);
+    $("flowHist").innerHTML = hist.map(h => "<li><button class='copy' data-t='" + esc(h.text) + "'>Copy</button>" + esc(h.text) + "<small>" + esc([h.device, h.app, h.inserted ? "typed" : "not typed"].filter(Boolean).join(" · ")) + "</small></li>").join("") || "<li class='empty'>Nothing dictated yet.</li>";
+    $("flowHist").querySelectorAll("button.copy").forEach(b => b.onclick = () => navigator.clipboard && navigator.clipboard.writeText(b.dataset.t));
+    const list = (obj, kind) => Object.entries(obj).map(([k, v]) => "<li><button class='x' data-k='" + esc(k) + "' data-kind='" + kind + "'>Remove</button>" + esc(kind === "dictionary" ? v : k) + (kind === "snippets" ? "<small>" + esc(v) + "</small>" : "") + "</li>").join("") || "<li class='empty'>None yet.</li>";
+    $("dict").innerHTML = list(set.dictionary, "dictionary"); $("snips").innerHTML = list(set.snippets, "snippets");
+    document.querySelectorAll("#dict button.x, #snips button.x").forEach(b => b.onclick = () => api("/v1/flow/" + b.dataset.kind, { method: "POST", body: JSON.stringify({ key: b.dataset.k, value: null }) }).then(loadFlow));
+  } catch {}
+}
+$("flowCopy").onclick = () => navigator.clipboard && navigator.clipboard.writeText($("flowOut").textContent);
+$("dictForm").onsubmit = ev => { ev.preventDefault(); const v = $("dictWord").value.trim(); if (!v) return; api("/v1/flow/dictionary", { method: "POST", body: JSON.stringify({ key: v.toLowerCase(), value: v }) }).then(() => { $("dictWord").value = ""; loadFlow(); }); };
+$("snipForm").onsubmit = ev => { ev.preventDefault(); const k = $("snipCue").value.trim(), v = $("snipText").value.trim(); if (!k || !v) return; api("/v1/flow/snippets", { method: "POST", body: JSON.stringify({ key: k, value: v }) }).then(() => { $("snipCue").value = ""; $("snipText").value = ""; loadFlow(); }); };
 function say(text) {
+  if (flowMode) return dictate(text);
   text = text.trim(); if (!text) return;
   $("heard").textContent = text; $("said").textContent = ""; setState("working", "Sending");
   const ref = Math.random().toString(36).slice(2); pending.set(ref, text);
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "say", text, ref }));
-  else api("/v1/say?json=1", { method: "POST", body: JSON.stringify({ text }) }).then(r => onEvent({ type: "done", ...r, ms: r.doneMs })).catch(err => setState("needs-you", err.message));
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "say", text, ref, device: device() }));
+  else api("/v1/say?json=1", { method: "POST", body: JSON.stringify({ text, device: device() }) }).then(r => onEvent({ type: "done", ...r, ms: r.doneMs })).catch(err => setState("needs-you", err.message));
 }
 
 // ---- voice: tap to talk, optional always-listening with a wake phrase (while this page is open) ----
@@ -200,6 +259,13 @@ async function refresh() {
     $("needs").innerHTML = rep.needs.length ? rep.needs.map(r => li(r, true)).join("") : "<li class='empty'>Nothing.</li>";
     $("done").innerHTML = rep.done.length ? rep.done.map(r => li(r, false)).join("") : "<li class='empty'>Nothing yet today.</li>";
     $("needs").querySelectorAll("button.x").forEach(b => b.onclick = () => api("/v1/reports/" + b.dataset.id, { method: "POST" }).then(refresh));
+    const devs = await api("/v1/devices");
+    const cur = $("dev").value || localStorage.wingmanDevice || "";
+    $("dev").innerHTML = "<option value=''>Auto</option>" + devs.map(d => "<option value='" + esc(d.name) + "'>" + esc(d.name) + "</option>").join("");
+    $("dev").value = devs.find(d => d.name === cur) ? cur : "";
+    $("devices").innerHTML = devs.map(d => "<li>" + (d.paired ? "" : "<button class='x' data-pair='" + esc(d.name) + "'>Pair</button>") + (d.default ? "" : "<button class='x' data-def='" + esc(d.name) + "'>Make default</button>") + esc(d.name) + "<span class='pill" + (d.connected ? " on" : "") + "'>" + (d.connected ? "connected" : "away") + "</span>" + (d.paired ? "<span class='pill on'>paired</span>" : "") + (d.default ? "<span class='pill'>default</span>" : "") + "</li>").join("");
+    $("devices").querySelectorAll("[data-pair]").forEach(b => b.onclick = () => { b.textContent = "Tap Allow on the device"; api("/v1/devices/" + b.dataset.pair + "/pair", { method: "POST" }).then(refresh, refresh); });
+    $("devices").querySelectorAll("[data-def]").forEach(b => b.onclick = () => api("/v1/devices/default", { method: "POST", body: JSON.stringify({ name: b.dataset.def }) }).then(refresh));
     $("projects").innerHTML = projects.map(p => "<li>" + esc(p.name) + (p.active ? "" : " (paused)") + "<small>" + esc(p.goal) + " · " + esc(p.metric) + (p.metric_value != null ? " = " + esc(p.metric_value) : "") + "</small></li>").join("") || "<li class='empty'>No projects.</li>";
     const pr = nums.providers || {}, on = Object.keys(pr).filter(k => pr[k]);
     const cells = [["got it, p95", nums.ack_ms && nums.ack_ms.p95 != null ? Math.round(nums.ack_ms.p95) + " ms" : "–"], ["tasks measured", nums.ack_ms ? nums.ack_ms.n : 0], ["eval pass rate", nums.last_eval ? Math.round(nums.last_eval.pass_rate * 100) + "%" : "–"], ["models on", on.length ? on.join(", ") : "none yet"], ["iPad hands", nums.ipad && nums.ipad.relay ? "connected" : "away"]];
@@ -215,6 +281,7 @@ function boot() {
   $("login").style.display = "none"; $("appUi").hidden = false;
   $("voiceOn").checked = localStorage.wingmanVoice !== "0";
   connect(); setInterval(refresh, 30000);
+  if (localStorage.wingmanMode === "flow") setMode(true);
   if (localStorage.wingmanWake === "1") { $("wake").checked = true; startRec("wake"); }
 }
 boot();

@@ -92,12 +92,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
       if (p === "/v1/say" && req.method === "POST") {
         const b = JSON.parse(await body(req));
-        if (url.searchParams.get("json")) return json(res, 200, await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat" }));
+        if (url.searchParams.get("json")) return json(res, 200, await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) }));
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         let task = -1;
         const off = w.on(e => { if (("task" in e && (e as any).task === task) || e.type === "confirm" || e.type === "speak") res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); });
         const origAck = w.on(e => { if (e.type === "ack" && task < 0) { task = e.task; res.write(`event: ack\ndata: ${JSON.stringify(e)}\n\n`); } });
-        const r = await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat" });
+        const r = await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) });
         off(); origAck();
         res.write(`event: result\ndata: ${JSON.stringify(r)}\n\n`);
         return res.end();
