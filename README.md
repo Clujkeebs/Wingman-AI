@@ -10,14 +10,17 @@ iPad's screen, on the web, or through an API, and reports back in one line. It i
 - **iPad app** (`ios/`, Swift, XcodeGen): the always-listening dot, PiP bubble, Lock Screen Live Activity,
   Siri / Control Center / widget / keyboard / AirPods triggers, and a relay that lets the brain reach the
   on-device iCTRL runner (taps, typing, screen reading).
+- **Flow** (`src/core/flow.ts`): dictation that types for you (fillers, spoken corrections, dictionary,
+  snippets, per-app style), plus a Wingman keyboard on iOS.
+- **Devices**: iPad and iPhone at once ("on my phone"), and a HUD for a second screen.
 - **Hands** (`src/hands`): the `wingman-hands` MCP server (screen_read, tap, type, swipe, open_app,
   screenshot, run_shortcut) over the iCTRL v1 protocol.
 
 ## Run
 
 ```
-npm ci && npm test            # 14 tests
-npx tsx src/evals/run.ts      # 228 eval cases; --gate fails on a regression
+npm ci && npm test            # 16 tests
+npx tsx src/evals/run.ts      # 250 eval cases; --gate fails on a regression
 npm run build && node dist/brain/main.js
 ```
 

@@ -1,14 +1,14 @@
 {
-  "at": "2026-12-18T06:46:35.339Z",
-  "variant": "11c86cb",
-  "cases": 228,
-  "passed": 228,
+  "at": "2026-12-18T14:53:52.875Z",
+  "variant": "b145fa9",
+  "cases": 250,
+  "passed": 250,
   "pass_rate": 1,
-  "ack_p50_ms": 0.27,
-  "ack_p95_ms": 0.42,
-  "done_p95_ms": 5.42,
+  "ack_p50_ms": 0.2,
+  "ack_p95_ms": 0.26,
+  "done_p95_ms": 3.28,
   "tokens_per_task": 376,
   "quick_context_tokens": 814,
   "live": false,
-  "seconds": 1
+  "seconds": 0
 }

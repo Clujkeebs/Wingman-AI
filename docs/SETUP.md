@@ -16,6 +16,29 @@ needs the iCTRL runner; everything else (answers, memory, rules, Autopilot, repo
 - iPadOS 27 on a real device has not been tested with LocalDevVPN and the DDI mount yet. If the mount
   fails, use dock mode from any computer (`tools/dock`) or keep using the web dot.
 
+## Flow: dictation that types for you
+
+Switch the dot (app or web) to **Flow**, or say "type ...", "write this: ...", "dictate ...". Wingman removes
+ums and repeats, applies "no wait / actually / scratch that" corrections, handles "new line", "new
+paragraph", "bullet", "comma", "question mark", fixes capitalization, and matches the app: casual in
+Messages and WhatsApp, formal in Mail and Notes. Say "and send" to press return after typing (your rules
+still apply to sending).
+- "add Kestrel to my dictionary" teaches it how a word is written.
+- "when I say my address, type 12 Oak Street" makes a snippet.
+- It types into the focused field through the runner. Without the runner, use the **Wingman keyboard**:
+  add it in Settings → General → Keyboard → Keyboards, allow Full Access, and switch to it in any field.
+  Anything you dictate in Flow mode is inserted at the cursor while it is up.
+- The web dot copies the result to the clipboard when no device typed it.
+
+## Two devices and a second screen
+
+- Install Wingman on the iPad and the iPhone. Each connects as `ipad` or `iphone`. Pair each runner once
+  from the web dot (Devices → Pair, then Allow on the device). Say "on my phone" or "on the iPad" to pick
+  one; otherwise the default (web dot → Devices → Make default) or whichever is connected.
+- Second screen: on iPad, Setup → Open the HUD window, then drag it to the external monitor (Stage
+  Manager). On iPhone, plug into a display and the HUD shows there instead of a mirror. On the web, open
+  `/app` on the second screen too: both dots stay live.
+
 ## Brain (Railway service `wingman-brain`, variables)
 
 | Variable | Needed | What |
