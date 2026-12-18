@@ -1,6 +1,6 @@
 // Entry point: the always-on brain (Railway). Boots the orchestrator, HTTP/WS server, Telegram,
 // the scheduler heartbeat and a warm Claude session so the first request has no cold start.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { Wingman } from "./wingman.js";
 import { startServer } from "./server.js";
 import { startTelegram } from "./telegram.js";
@@ -13,6 +13,7 @@ export function seedProjects(w: Wingman, path = process.env.WINGMAN_SEED ?? "con
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.env.HOME) mkdirSync(process.env.HOME, { recursive: true });
   const w = new Wingman();
   const n = seedProjects(w);
   if (n) w.log(`seeded ${n} projects`);

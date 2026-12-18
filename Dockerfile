@@ -13,7 +13,6 @@ RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no
 ARG WITH_CODEX=0
 RUN if [ "$WITH_CODEX" = "1" ]; then npm i -g @openai/codex; fi
 ENV NODE_ENV=production WINGMAN_DATA=/data PORT=8787 HOME=/data/home
-RUN mkdir -p /data/home && chown -R node:node /data /app
-USER node
+# Railway mounts the volume at /data as root; the brain creates its folders there at boot.
 EXPOSE 8787
 CMD ["node", "--no-warnings=ExperimentalWarning", "dist/brain/main.js"]
