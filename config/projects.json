@@ -1,0 +1,12 @@
+{
+  "_note": "Seed projects. School always ranks first. Projects with active=false are known but idle until you say 'turn on <name>' or set active=true here. Metrics and allowed resources are placeholders until you confirm them.",
+  "projects": [
+    { "slug": "school", "name": "School", "goal": "Stay ahead on every class: assignments done before they are due, study plan for each exam.", "metric": "assignments_on_time_pct", "priority": 100, "schedule": "daily 06:45", "budget_usd": 0, "resources": [], "active": true },
+    { "slug": "kestrel", "name": "Kestrel", "goal": "Grow Kestrel's active users.", "metric": "weekly_active_users", "priority": 60, "schedule": "daily 07:30", "budget_usd": 0, "resources": ["github:clujkeebs/kestrel", "railway:kestrel"], "active": false },
+    { "slug": "tact-mcp", "name": "Tact", "goal": "Grow Tact's connected clients.", "metric": "weekly_active_clients", "priority": 60, "schedule": "daily 07:40", "budget_usd": 0, "resources": ["railway:tact-mcp"], "active": false },
+    { "slug": "halflight-store", "name": "Halflight Store", "goal": "Grow Halflight store revenue.", "metric": "weekly_revenue_usd", "priority": 55, "schedule": "daily 07:50", "budget_usd": 0, "resources": ["railway:halflight-store"], "active": false },
+    { "slug": "squishy-supply-house", "name": "Squishy Supply House", "goal": "Grow store orders.", "metric": "weekly_orders", "priority": 55, "schedule": "daily 08:00", "budget_usd": 0, "resources": ["railway:squishy-supply-house"], "active": false },
+    { "slug": "tcg-speed-shipper", "name": "TCG Speed Shipper", "goal": "Grow listings sold.", "metric": "weekly_sales", "priority": 55, "schedule": "daily 08:10", "budget_usd": 0, "resources": ["railway:tcg-speed-shipper"], "active": false },
+    { "slug": "pokerly-trainer", "name": "Pokerly Trainer", "goal": "Grow active players.", "metric": "weekly_active_users", "priority": 50, "schedule": "daily 08:20", "budget_usd": 0, "resources": ["railway:pokerly-trainer"], "active": false }
+  ]
+}

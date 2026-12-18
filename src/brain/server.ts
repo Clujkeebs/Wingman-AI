@@ -1,0 +1,178 @@
+// HTTP + WebSocket surface of the brain. Every route but /health needs the owner token.
+//   POST /v1/say            {text}            -> SSE: ack, delta, done (or JSON with ?json=1)
+//   POST /v1/prefetch       {partial}         speculative prefetch while the owner is still talking
+//   WS   /v1/dot                              the dot/bubble/Live Activity channel (say, partial, confirm in; events out)
+//   WS   /v1/relay                            the iPad app's tunnel to the local iCTRL runner
+//   POST /v1/confirm        {id, ok}          double-verify answer
+//   /v1/numbers /v1/reports /v1/memory /v1/rules /v1/audit /v1/projects /v1/tasks
+//   POST /hooks/:id?k=…                       standing-job webhooks (per-hook key)
+//   /mcp/hands                                wingman-hands over Streamable HTTP (bearer) for any Claude Code session
+//   /mcp/wingman/<secret>                     remote MCP connector so any Claude chat can dispatch to Wingman
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { WebSocketServer, WebSocket } from "ws";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+import { Wingman, Event } from "./wingman.js";
+import { buildHandsMcp } from "../hands/mcp.js";
+import { kvGet, kvSet } from "../core/db.js";
+import { randomBytes } from "node:crypto";
+
+export function ownerToken(w: Wingman): string {
+  if (process.env.WINGMAN_TOKEN) return process.env.WINGMAN_TOKEN;
+  let t = kvGet(w.db, "owner_token");
+  if (!t) { t = randomBytes(24).toString("base64url"); kvSet(w.db, "owner_token", t); w.log(`generated owner token (set WINGMAN_TOKEN to pin it): ${t}`); }
+  return t;
+}
+export const connectorPath = (w: Wingman) => `/mcp/wingman/${w.derivedSecret("connector").slice(0, 32)}`;
+
+const eq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+async function body(req: IncomingMessage, limit = 1_000_000): Promise<string> {
+  let n = 0; const chunks: Buffer[] = [];
+  for await (const c of req) { n += c.length; if (n > limit) throw new Error("body too large"); chunks.push(c); }
+  return Buffer.concat(chunks).toString("utf8");
+}
+const json = (res: ServerResponse, code: number, obj: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+
+function wingmanConnector(w: Wingman): McpServer {
+  const s = new McpServer({ name: "wingman", version: "0.1.0" });
+  const txt = (text: string) => ({ content: [{ type: "text" as const, text }] });
+  s.tool("wingman_do", "Send a command to the owner's Wingman (their iPad + cloud agent). Quick things finish now; big things go to Autopilot.", { text: z.string() }, async a => {
+    const r = await w.handle(a.text, { source: "mcp" });
+    return txt(`${r.say}\n(lane ${r.lane}, ack ${r.ackMs.toFixed(0)}ms, done ${r.doneMs.toFixed(0)}ms)`);
+  });
+  s.tool("wingman_status", "What Wingman is doing now, the queue and what needs the owner.", {}, async () => txt(w.statusLine()));
+  s.tool("wingman_reports", "Done-for-you (24h, with proof) and Needs-you items.", {}, async () => txt(w.autopilot.brief("evening").bubble));
+  s.tool("wingman_remember", "Store a fact about the owner in Wingman's memory.", { text: z.string() }, async a => { await w.memory.add("semantic", a.text, { scope: "me" }); return txt("stored"); });
+  s.tool("wingman_numbers", "Measured latency, tokens per task, eval pass rate.", {}, async () => txt(JSON.stringify(w.numbers(), null, 1)));
+  return s;
+}
+
+async function serveMcp(make: () => McpServer, req: IncomingMessage, res: ServerResponse) {
+  const server = make();
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on("close", () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
+  await server.connect(transport);
+  const raw = req.method === "POST" ? await body(req) : "";
+  await transport.handleRequest(req as any, res, raw ? JSON.parse(raw) : undefined);
+}
+
+export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787)) {
+  const token = ownerToken(w);
+  const authed = (req: IncomingMessage, url: URL) => {
+    const h = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "";
+    return !!h && eq(h, token);
+  };
+  const started = Date.now();
+  const connector = connectorPath(w);
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    const p = url.pathname;
+    try {
+      if (p === "/health") return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - started) / 1000), ipad: w.relay.connected ? "relay" : "away", paused: w.paused });
+      if (p.startsWith("/hooks/") && req.method === "POST") {
+        const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
+        return json(res, ok ? 202 : 404, { ok });
+      }
+      if (p === connector) return serveMcp(() => wingmanConnector(w), req, res);
+      if (p === "/slack/events" && req.method === "POST") return slackEvent(w, req, res);
+      if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
+
+      if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
+      if (p === "/v1/say" && req.method === "POST") {
+        const b = JSON.parse(await body(req));
+        if (url.searchParams.get("json")) return json(res, 200, await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat" }));
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+        let task = -1;
+        const off = w.on(e => { if (("task" in e && (e as any).task === task) || e.type === "confirm" || e.type === "speak") res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); });
+        const origAck = w.on(e => { if (e.type === "ack" && task < 0) { task = e.task; res.write(`event: ack\ndata: ${JSON.stringify(e)}\n\n`); } });
+        const r = await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat" });
+        off(); origAck();
+        res.write(`event: result\ndata: ${JSON.stringify(r)}\n\n`);
+        return res.end();
+      }
+      if (p === "/v1/prefetch" && req.method === "POST") { w.prefetch(String(JSON.parse(await body(req)).partial ?? "")); return json(res, 202, { ok: true }); }
+      if (p === "/v1/confirm" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { ok: w.answerConfirm(String(b.id), !!b.ok) }); }
+      if (p === "/v1/numbers") return json(res, 200, w.numbers());
+      if (p === "/v1/status") return json(res, 200, { status: w.statusLine() });
+      if (p === "/v1/reports") return json(res, 200, { ...w.autopilot.open(), brief: w.autopilot.brief("evening") });
+      if (p.startsWith("/v1/reports/") && req.method === "POST") { w.autopilot.resolve(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
+      if (p === "/v1/memory" && req.method === "GET") return json(res, 200, url.searchParams.get("q") ? await w.memory.recall(url.searchParams.get("q")!, ["me", ...(url.searchParams.get("scope") ? [url.searchParams.get("scope")!] : [])], 20) : w.memory.list(url.searchParams.get("scope") ?? "me"));
+      if (p === "/v1/memory" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { id: await w.memory.add(b.layer ?? "semantic", String(b.text), { scope: b.scope ?? "me", key: b.key }) }); }
+      if (p.startsWith("/v1/memory/") && req.method === "DELETE") { w.memory.forget(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
+      if (p === "/v1/rules" && req.method === "GET") return json(res, 200, w.db.prepare("select * from rules order by id").all());
+      if (p === "/v1/rules" && req.method === "POST") { const b = JSON.parse(await body(req)); const id = w.rules.add(String(b.text), b.match ?? {}, b.effect ?? "confirm"); return json(res, 200, { id }); }
+      if (p.match(/^\/v1\/rules\/\d+$/) && req.method === "POST") { const b = JSON.parse(await body(req)); w.approveRule(Number(p.split("/")[3]), !!b.active); return json(res, 200, { ok: true }); }
+      if (p === "/v1/audit") return json(res, 200, w.audit.recent(Number(url.searchParams.get("n") ?? 100)));
+      if (p === "/v1/audit/verify") return json(res, 200, w.audit.verify());
+      if (p === "/v1/projects" && req.method === "GET") return json(res, 200, w.autopilot.list());
+      if (p === "/v1/projects" && req.method === "POST") return json(res, 200, w.autopilot.upsert(JSON.parse(await body(req))));
+      if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)));
+      if (p === "/v1/connector") return json(res, 200, { url: `${w.publicUrl}${connector}` });
+      if (p === "/v1/kill" && req.method === "POST") return json(res, 200, await w.handle("stop everything", { source: "chat" }));
+      return json(res, 404, { error: "not found" });
+    } catch (e: any) {
+      if (!res.headersSent) json(res, 500, { error: e.message }); else res.end();
+    }
+  });
+
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
+    wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws) : onDot(w, ws));
+  });
+
+  server.listen(port, () => w.log(`brain listening on :${port}; connector ${w.publicUrl}${connector.slice(0, 20)}…`));
+  return server;
+}
+
+function onRelay(w: Wingman, ws: WebSocket) {
+  w.log("iPad relay connected");
+  w.audit.log("ipad", "relay.connect");
+  w.relay.attach(ws);
+  ws.on("close", () => { w.log("iPad relay closed"); w.audit.log("ipad", "relay.close"); });
+}
+
+function onDot(w: Wingman, ws: WebSocket) {
+  const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
+  ws.send(JSON.stringify({ type: "status", state: "idle", text: w.statusLine() }));
+  ws.on("message", async raw => {
+    let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
+    if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
+    if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
+    if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
+    if (m.type === "say") {
+      const r = await w.handle(String(m.text ?? ""), { source: "voice" }).catch(e => ({ error: e.message }));
+      ws.send(JSON.stringify({ type: "result", ...r, ref: m.ref }));
+    }
+    if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));
+  });
+  ws.on("close", off);
+}
+
+// ---------- Slack (owner-only) ----------
+import { createHmac } from "node:crypto";
+async function slackEvent(w: Wingman, req: IncomingMessage, res: ServerResponse) {
+  const raw = await body(req);
+  const ts = String(req.headers["x-slack-request-timestamp"] ?? "");
+  const sig = String(req.headers["x-slack-signature"] ?? "");
+  const secret = process.env.SLACK_SIGNING_SECRET;
+  if (!secret || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return json(res, 401, {});
+  const mine = "v0=" + createHmac("sha256", secret).update(`v0:${ts}:${raw}`).digest("hex");
+  if (!eq(mine, sig)) return json(res, 401, {});
+  const b = JSON.parse(raw);
+  if (b.type === "url_verification") return json(res, 200, { challenge: b.challenge });
+  json(res, 200, {});
+  const ev = b.event;
+  if (ev?.type !== "message" || ev.bot_id || ev.subtype || ev.user !== process.env.SLACK_OWNER_ID) return; // commands only from the owner
+  const r = await w.handle(String(ev.text ?? ""), { source: "slack" });
+  await slackPost(ev.channel, r.say);
+}
+export async function slackPost(channel: string, text: string) {
+  if (!process.env.SLACK_BOT_TOKEN) return;
+  await fetch("https://slack.com/api/chat.postMessage", { method: "POST", headers: { authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ channel, text }) }).catch(() => {});
+}

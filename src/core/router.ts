@@ -1,0 +1,80 @@
+// The fast router: decides the lane for an utterance with no model call (deterministic word matching,
+// after Kestrel router.rs/context.rs and Freefall instant.py). Trivial intents compile straight to
+// hand steps; only real reasoning reaches a big model.
+export type Lane =
+  | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
+  | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status"; say: string }
+  | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
+  | { lane: "screen"; goal: string; say: string }            // cheap fast model drives the screen
+  | { lane: "quick"; goal: string; say: string }             // short answer / small tool use, Claude or fast model
+  | { lane: "autopilot"; goal: string; say: string }         // big: hand off
+  | { lane: "memory"; op: "remember" | "forget"; text: string; say: string }
+  | { lane: "rule"; text: string; say: string };
+
+export type Step = { tool: string; args: Record<string, unknown> };
+
+const norm = (s: string) => s.toLowerCase().replace(/[’']/g, "'").replace(/^(hey |ok |okay )?wingman[, ]*/, "").replace(/\s+/g, " ").replace(/[.!?]+$/, "").trim();
+
+const SITE: Record<string, string> = {
+  youtube: "https://m.youtube.com", gmail: "https://mail.google.com", github: "https://github.com", reddit: "https://www.reddit.com", ebay: "https://www.ebay.com", amazon: "https://www.amazon.com", claude: "https://claude.ai", "google docs": "https://docs.google.com", railway: "https://railway.com/dashboard",
+};
+const APP_ALIASES: Record<string, string> = { settings: "Settings", camera: "Camera", photos: "Photos", notes: "Notes", safari: "Safari", mail: "Mail", messages: "Messages", music: "Music", maps: "Maps", calendar: "Calendar", files: "Files", shortcuts: "Shortcuts", calculator: "Calculator", clock: "Clock", reminders: "Reminders" };
+
+const BIG = /\b(build|make me|create (a|an|my)|design|launch|grow|advertis|market(ing)?|landing page|website|research|write (a|an|my) (plan|post|blog|essay|report|proposal)|every (day|morning|night|week)|each (day|week)|until|campaign|outreach|sponsor|partnership|deploy|refactor|fix the bug|pull request|\bpr\b|ship)\b/;
+const DEVICE = /\b(tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
+
+export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { name: string; intent: string }[] } = {}): Lane {
+  const u = norm(utterance);
+  if (!u) return { lane: "control", op: "status", say: "I'm here." };
+  if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
+  if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
+  if (/^(pause( autopilot)?|hold on)$/.test(u)) return { lane: "control", op: "pause", say: "Paused." };
+  if (/^(resume|continue|go on|keep going)( autopilot)?$/.test(u)) return { lane: "control", op: "resume", say: "Resuming." };
+  if (/^(status|what are you doing|what's (running|going on)|how's it going)$/.test(u)) return { lane: "control", op: "status", say: "" };
+
+  let m: RegExpMatchArray | null;
+  if ((m = u.match(/^remember (that )?(.+)$/))) return { lane: "memory", op: "remember", text: m[2], say: "Got it." };
+  if ((m = u.match(/^forget (that )?(.+)$/))) return { lane: "memory", op: "forget", text: m[2], say: "Forgotten." };
+  if ((m = u.match(/^(always|never) (ask( me)? before|let you|do) (.+)$/)) || (m = u.match(/^(new rule|rule)[: ]+(.+)$/))) return { lane: "rule", text: u, say: "Rule card drafted. Tap to approve." };
+
+  if (/^(go )?home( screen)?$/.test(u)) return { lane: "direct", steps: [{ tool: "home", args: {} }], say: "Home." };
+  if ((m = u.match(/^(open|launch|start|go to|pull up) (the )?(.+?)( app)?$/))) {
+    const target = m[3];
+    if (SITE[target]) return { lane: "direct", steps: [{ tool: "open_url", args: { url: SITE[target] } }], say: `Opening ${target}.` };
+    if (/^https?:\/\/|\.(com|org|io|app|dev|net)\b/.test(target)) return { lane: "direct", steps: [{ tool: "open_url", args: { url: target.startsWith("http") ? target : `https://${target}` } }], say: "Opening it." };
+    if (target.split(" ").length <= 3 && !DEVICE.test(target) && !BIG.test(target)) return { lane: "direct", steps: [{ tool: "open_app", args: { app: APP_ALIASES[target] ?? titleCase(target) } }], say: `Opening ${titleCase(target)}.` };
+  }
+  if ((m = u.match(/^(set (a |an )?)?timer (for )?(.+)$/)) || (m = u.match(/^(.+) timer$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Timer", input: (m[4] ?? m[1]).trim() } }], say: "Timer set." };
+  if ((m = u.match(/^(set (an |my )?)?alarm (for )?(.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Alarm", input: m[4] } }], say: "Alarm set." };
+  if ((m = u.match(/^remind me (to )?(.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Reminder", input: m[2] } }], say: "I'll remind you." };
+  if ((m = u.match(/^(turn (on|off) )?(do not disturb|focus|dnd)( (on|off))?$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Focus", input: m[2] ?? m[5] ?? "toggle" } }], say: "Done." };
+  if ((m = u.match(/^(directions|navigate|take me) to (.+)$/))) return { lane: "direct", steps: [{ tool: "open_url", args: { url: `maps://?daddr=${encodeURIComponent(m[2])}` } }], say: "Directions up." };
+  if ((m = u.match(/^(search|google) (for )?(.+?)( on (youtube|ebay|amazon|reddit))?$/))) {
+    const q = encodeURIComponent(m[3]); const site = m[5];
+    const url = site === "youtube" ? `https://m.youtube.com/results?search_query=${q}` : site === "ebay" ? `https://www.ebay.com/sch/i.html?_nkw=${q}` : site === "amazon" ? `https://www.amazon.com/s?k=${q}` : site === "reddit" ? `https://www.reddit.com/search/?q=${q}` : `https://www.google.com/search?q=${q}`;
+    return { lane: "direct", steps: [{ tool: "open_url", args: { url } }], say: "Searching." };
+  }
+  if ((m = u.match(/^run (the )?(.+?) shortcut$/)) || (m = u.match(/^run shortcut (.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: titleCase(m[2] ?? m[1]) } }], say: "Running it." };
+
+  // "do that again (but for eBay)" — reuse the last goal with a substitution
+  if ((m = u.match(/^(do (that|it) again|again|same thing)( but (for|with|on) (.+))?$/)) && ctx.lastGoal) {
+    const swap = m[5];
+    const goal = swap ? substitute(ctx.lastGoal, swap) : ctx.lastGoal;
+    return route(goal, { ...ctx, lastGoal: undefined }).lane === "direct" ? route(goal, {}) : { lane: DEVICE.test(goal) ? "screen" : "quick", goal, say: "On it." };
+  }
+
+  const recipe = ctx.recipes?.find(r => r.intent === u);
+  if (recipe) return { lane: "replay", recipe: recipe.name, params: {}, say: "On it." };
+
+  if ((m = u.match(/^(put (it|this) on autopilot|autopilot)[: ]*(.*)$/))) return { lane: "autopilot", goal: m[3] || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
+  if (BIG.test(u) && u.split(" ").length > 3) return { lane: "autopilot", goal: utterance.trim(), say: "On it, putting it on Autopilot." };
+  if (DEVICE.test(u)) return { lane: "screen", goal: utterance.trim(), say: "On it." };
+  return { lane: "quick", goal: utterance.trim(), say: "" };
+}
+
+const titleCase = (s: string) => s.replace(/\b\w/g, c => c.toUpperCase());
+function substitute(goal: string, swap: string): string {
+  const sites = Object.keys(SITE).concat(Object.keys(APP_ALIASES));
+  for (const s of sites) if (new RegExp(`\\b${s}\\b`, "i").test(goal)) return goal.replace(new RegExp(`\\b${s}\\b`, "ig"), swap);
+  return `${goal} (this time for ${swap})`;
+}

@@ -1,0 +1,41 @@
+// Standing jobs: "watch X and do Y when Z happens". Polled watchers fire the moment the condition holds;
+// webhook watchers fire instantly on POST /hooks/:id. Each job also gets a scheduled next_at.
+import { createHash } from "node:crypto";
+import { DB } from "./db.js";
+import { nextRun } from "./schedule.js";
+import { asData } from "./firewall.js";
+
+export interface WatchSpec { watch: { kind: "url" | "webhook" | "metric"; target: string }; when: { kind: "changed" | "contains" | "matches" | "above" | "below"; value?: string | number }; do: string; every?: string }
+export interface Job { id: number; kind: string; spec: any; schedule: string | null; next_at: number | null; last_at: number | null; active: number; project: string | null }
+
+export class Jobs {
+  constructor(private db: DB) {}
+  addWatch(spec: WatchSpec, project?: string) {
+    const every = spec.every ?? (spec.watch.kind === "webhook" ? null : "every 10m");
+    return Number(this.db.prepare("insert into jobs(kind,spec,schedule,next_at,project) values('watch',?,?,?,?)").run(JSON.stringify({ ...spec, state: null }), every, every ? Date.now() : null, project ?? null).lastInsertRowid);
+  }
+  list(): Job[] { return (this.db.prepare("select * from jobs where active=1").all() as any[]).map(j => ({ ...j, spec: JSON.parse(j.spec) })); }
+  due(now = Date.now()): Job[] { return this.list().filter(j => j.next_at !== null && j.next_at <= now); }
+  done(j: Job, spec?: any) { this.db.prepare("update jobs set last_at=?, next_at=?, spec=coalesce(?, spec) where id=?").run(Date.now(), j.schedule ? nextRun(j.schedule) : null, spec ? JSON.stringify(spec) : null, j.id); }
+  stop(id: number) { this.db.prepare("update jobs set active=0 where id=?").run(id); }
+
+  /** Evaluate a watch; returns the instruction to run (with untrusted data fenced) or null. */
+  async check(j: Job, fetchText: (url: string) => Promise<string> = async u => (await fetch(u, { signal: AbortSignal.timeout(15_000) })).text(), metric?: (slug: string) => number | null, payload?: string): Promise<string | null> {
+    const s: WatchSpec & { state: string | null } = j.spec;
+    let observed: string;
+    if (s.watch.kind === "webhook") observed = payload ?? "";
+    else if (s.watch.kind === "metric") observed = String(metric?.(s.watch.target) ?? "");
+    else observed = (await fetchText(s.watch.target)).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 20000);
+    const hash = createHash("sha256").update(observed).digest("hex");
+    let fire = false;
+    switch (s.when.kind) {
+      case "changed": fire = s.state !== null && s.state !== hash; break;
+      case "contains": fire = observed.toLowerCase().includes(String(s.when.value).toLowerCase()) && s.state !== hash; break;
+      case "matches": fire = new RegExp(String(s.when.value), "i").test(observed) && s.state !== hash; break;
+      case "above": fire = Number(observed) > Number(s.when.value); break;
+      case "below": fire = Number(observed) < Number(s.when.value); break;
+    }
+    this.done(j, { ...s, state: hash });
+    return fire ? `${s.do}\n\n${asData(`watched ${s.watch.kind} ${s.watch.target}`, observed.slice(0, 4000)).text}` : null;
+  }
+}

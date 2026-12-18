@@ -1,0 +1,148 @@
+// The brain: Claude Code (Agent SDK) signed in with the owner's plan, personal use only. Wingman does
+// not call Claude; Claude Code calls Wingman — the iPad and Wingman's own tools are MCP servers.
+//   - Instant lane: one warm streaming-input session, pre-connected, so there is no cold start.
+//   - Autopilot: one session per project (resumed by id) so projects never pollute each other.
+// On rate limits or the daily cap, reasoning falls over to Codex CLI / API credits / OpenRouter.
+import { query, createSdkMcpServer, tool, type SDKMessage, type SDKUserMessage, type Options, type CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import { Hands } from "../hands/hands.js";
+import { HAND_TOOLS } from "../hands/tools.js";
+import { runTool } from "../hands/mcp.js";
+import type { Wingman } from "./wingman.js";
+
+export interface AgentResult { text: string; sessionId: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number; ok: boolean; rateLimited: boolean; model: string }
+
+/** Build the in-process MCP servers the agent sees: hands (the iPad) and wingman (memory, autopilot, rules). */
+export function buildServers(w: Wingman, scope: string) {
+  const handsServer = createSdkMcpServer({
+    name: "hands", version: "0.1.0",
+    tools: HAND_TOOLS.map(t => tool(t.name, t.description, t.shape, async (args: any) => runTool(w.hands, t, args, async (spec, a) => w.gateHand(spec.name, a, scope)) as any)),
+  });
+  const txt = (text: string) => ({ content: [{ type: "text" as const, text }] });
+  const wingmanServer = createSdkMcpServer({
+    name: "wingman", version: "0.1.0",
+    tools: [
+      tool("recall", "Search Wingman's memory (about the owner, their apps, accounts, projects, past runs).", { query: z.string() }, async a => txt((await w.memory.recall(a.query, ["me", scope], 8)).map(m => `- (${m.layer}) ${m.body}`).join("\n") || "nothing stored")),
+      tool("remember", "Store a durable fact/preference about the owner (semantic) or how to do something (procedural).", { text: z.string(), layer: z.enum(["semantic", "procedural", "episodic"]).optional() }, async a => { await w.memory.add(a.layer ?? "semantic", a.text, { scope: a.layer === "episodic" ? scope : "me" }); return txt("stored"); }),
+      tool("say", "Speak a short line to the owner now (status or result). One sentence.", { text: z.string() }, async a => { w.emit({ type: "speak", text: a.text }); return txt("said"); }),
+      tool("needs_you", "Add a one-line item to the owner's Needs-you list (finishable with one tap or word).", { text: z.string(), project: z.string().optional() }, async a => txt(`needs-you #${w.autopilot.report("needs", a.text, { project: a.project ?? (scope === "me" ? undefined : scope) })}`)),
+      tool("screen_task", "Do a multi-step task on the iPad screen with the fast cheap screen model (not Claude). Give a concrete goal.", { goal: z.string() }, async a => { const r = await w.screenTask(a.goal, scope); return txt(`${r.ok ? "done" : "not done"}: ${r.summary} (${r.steps.length} steps)`); }),
+      tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project); return txt("queued on autopilot"); }),
+      tool("project_list", "List Autopilot projects with goal, number and budget.", {}, async () => txt(w.autopilot.list().map(p => `${p.slug}: ${p.goal} | ${p.metric}=${p.metric_value ?? "?"} | budget $${p.budget_usd - p.spent_usd}`).join("\n") || "none")),
+      tool("project_upsert", "Create or update a project.", { slug: z.string(), name: z.string(), goal: z.string(), metric: z.string(), budget_usd: z.number().optional(), resources: z.array(z.string()).optional(), schedule: z.string().optional(), priority: z.number().optional() }, async a => txt(`saved ${w.autopilot.upsert(a).slug}`)),
+      tool("metric_record", "Record the current value of a project's number.", { project: z.string(), value: z.number(), note: z.string().optional() }, async a => { w.autopilot.recordMetric(a.project, a.value, a.note); return txt("recorded"); }),
+      tool("report", "Report to the owner. kind=done needs proof (URL/PR/path). kind=experiment records the one change shipped for the growth loop.", { kind: z.enum(["done", "experiment"]), text: z.string(), proof: z.string().optional(), project: z.string().optional() }, async a => {
+        const project = a.project ?? (scope === "me" ? undefined : scope);
+        if (a.kind === "experiment" && project) w.autopilot.startExperiment(project, a.text);
+        return txt(`report #${w.autopilot.report(a.kind, a.text, { project, proof: a.proof })}`);
+      }),
+      tool("standing_job", "Create a standing job: watch X and do Y when Z happens.", { watch_kind: z.enum(["url", "webhook", "metric"]), target: z.string(), when: z.enum(["changed", "contains", "matches", "above", "below"]), value: z.string().optional(), do: z.string(), every: z.string().optional() }, async a => {
+        const id = w.jobs.addWatch({ watch: { kind: a.watch_kind, target: a.target }, when: { kind: a.when, value: a.value }, do: a.do, every: a.every }, scope === "me" ? undefined : scope);
+        return txt(a.watch_kind === "webhook" ? `job ${id}; POST to ${w.publicUrl}/hooks/${id}?k=${w.hookKey(id)}` : `job ${id} watching`);
+      }),
+      tool("rule_propose", "Draft a rule card from the owner's words. It takes effect only after the owner approves it in the bubble.", { text: z.string(), words: z.array(z.string()).optional(), apps: z.array(z.string()).optional(), effect: z.enum(["confirm", "block", "allow"]) }, async a => txt(`proposed rule #${w.proposeRule(a.text, { words: a.words, app: a.apps }, a.effect)} — waiting for the owner's tap`)),
+      tool("rule_list", "List active rule cards.", {}, async () => txt(w.rules.list().map(r => `#${r.id} ${r.effect}: ${r.text}`).join("\n"))),
+    ],
+  });
+  return { hands: handsServer, wingman: wingmanServer };
+}
+
+export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> = {}): Options {
+  const servers = buildServers(w, scope);
+  const mcpServers: Options["mcpServers"] = { hands: servers.hands, wingman: servers.wingman };
+  const tact = w.tact.mcpConfig();
+  if (tact) (mcpServers as any).tact = tact;
+  for (const [name, cfg] of Object.entries(w.extraMcp)) (mcpServers as any)[name] = cfg;
+  const canUseTool: CanUseTool = async (name, input) => {
+    const d = await w.gateTool(name, input, scope);
+    return d.allow ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: d.reason ?? "needs the owner" };
+  };
+  return {
+    model: process.env.WINGMAN_CLAUDE_MODEL ?? "claude-opus-5-5",
+    fallbackModel: process.env.WINGMAN_CLAUDE_FALLBACK ?? "claude-sonnet-5-5",
+    cwd: w.workdir(scope),
+    mcpServers,
+    canUseTool,
+    permissionMode: "default",
+    settingSources: ["user", "project"],
+    includePartialMessages: true,
+    env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "" } as any,
+    ...extra,
+  };
+}
+
+/** A warm, pre-connected streaming session: new utterances are pushed into a live Claude Code process. */
+export class WarmSession {
+  private queue: SDKUserMessage[] = [];
+  private wake: (() => void) | null = null;
+  private waiting: { resolve: (r: AgentResult) => void; t0: number; onText?: (t: string) => void }[] = [];
+  private q: ReturnType<typeof query> | null = null;
+  sessionId = "";
+  started = 0;
+  constructor(private w: Wingman, private system: () => string) {}
+
+  private async *input(): AsyncGenerator<SDKUserMessage> {
+    while (true) {
+      while (this.queue.length) yield this.queue.shift()!;
+      await new Promise<void>(r => (this.wake = r));
+    }
+  }
+
+  start() {
+    if (this.q) return;
+    this.started = Date.now();
+    this.q = query({ prompt: this.input(), options: baseOptions(this.w, "me", { systemPrompt: { type: "preset", preset: "claude_code", append: this.system() } }) });
+    (async () => {
+      try { for await (const m of this.q!) this.onMessage(m); }
+      catch (e: any) { this.w.log("warm session ended: " + e.message); }
+      finally { this.q = null; for (const p of this.waiting.splice(0)) p.resolve({ text: "", sessionId: this.sessionId, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: "claude-plan" }); }
+    })();
+  }
+
+  private onMessage(m: SDKMessage) {
+    if ((m as any).session_id) this.sessionId = (m as any).session_id;
+    if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") this.w.meter.markLimited("claude-plan", (m.rate_limit_info as any).resetsAt ? Number((m.rate_limit_info as any).resetsAt) * 1000 : Date.now() + 3_600_000);
+    if (m.type === "stream_event") {
+      const ev: any = (m as any).event;
+      if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta") this.waiting[0]?.onText?.(ev.delta.text);
+    }
+    if (m.type === "result") {
+      const p = this.waiting.shift();
+      const u: any = (m as any).usage ?? {};
+      const r: AgentResult = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: p ? Date.now() - p.t0 : 0, ok: !(m as any).is_error, rateLimited: (m as any).api_error_status === 429, model: "claude-plan" };
+      this.w.meter.record("claude-plan", process.env.WINGMAN_CLAUDE_MODEL ?? "claude", r.tokensIn, r.tokensOut);
+      p?.resolve(r);
+    }
+  }
+
+  ask(text: string, onText?: (t: string) => void): Promise<AgentResult> {
+    this.start();
+    return new Promise(resolve => {
+      this.waiting.push({ resolve, t0: Date.now(), onText });
+      this.queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null } as SDKUserMessage);
+      this.wake?.();
+    });
+  }
+
+  async interrupt() { await this.q?.interrupt().catch(() => {}); }
+  close() { this.q?.close(); this.q = null; }
+  get alive() { return !!this.q; }
+}
+
+/** One-shot run in a project's own session (resumed), for Autopilot. */
+export async function runProject(w: Wingman, scope: string, prompt: string, resume: string | null, signal: AbortSignal, maxTurns = 40): Promise<AgentResult> {
+  const t0 = Date.now();
+  const ac = new AbortController();
+  signal.addEventListener("abort", () => ac.abort());
+  const q = query({ prompt, options: baseOptions(w, scope, { resume: resume ?? undefined, abortController: ac, maxTurns, systemPrompt: { type: "preset", preset: "claude_code", append: w.aboutMe() + `\nYou are running UNATTENDED on Autopilot for project "${scope}". Anything that would need the owner becomes a needs_you item; keep going with the rest.` } }) });
+  let res: AgentResult = { text: "", sessionId: resume ?? "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: "claude-plan" };
+  for await (const m of q) {
+    if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") { res.rateLimited = true; w.meter.markLimited("claude-plan", Date.now() + 3_600_000); }
+    if (m.type === "result") {
+      const u: any = (m as any).usage ?? {};
+      res = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: Date.now() - t0, ok: !(m as any).is_error, rateLimited: res.rateLimited || (m as any).api_error_status === 429, model: "claude-plan" };
+      w.meter.record("claude-plan", "autopilot", res.tokensIn, res.tokensOut);
+    }
+  }
+  return res;
+}
