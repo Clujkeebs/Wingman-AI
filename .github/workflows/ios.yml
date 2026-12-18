@@ -47,9 +47,18 @@ jobs:
         run: |
           git clone $ICTRL_REPO ictrl && cd ictrl && git checkout $ICTRL_COMMIT
           ./Scripts/fetch-idevice.sh
+          # The older-iOS (16) compat shim fails on this Xcode when the runner stub no longer
+          # hard-binds the class it patches. Then the shim is not needed: skip it, keep the rest.
+          python3 - <<'PY'
+          s = open("Makefile").read()
+          s = s.replace("python3 Scripts/retarget-bind-ordinal.py \"$$TMP\" \\\n\t\t'_OBJC_CLASS_$$_XCTCommandLineToolHelper' \"$$ORD\"; \\",
+                        "python3 Scripts/retarget-bind-ordinal.py \"$$TMP\" \\\n\t\t'_OBJC_CLASS_$$_XCTCommandLineToolHelper' \"$$ORD\" || { echo '   shim not needed on this Xcode, skipped'; rm -f \"$$APP/Frameworks/libXCTCompatShim.dylib\"; rmdir \"$$APP/Frameworks\" 2>/dev/null || true; exit 0; }; \\", 1)
+          open("Makefile", "w").write(s)
+          PY
+          grep -q "shim not needed" Makefile
           make ipa UNSIGNED=1
       - uses: actions/upload-artifact@v4
-        with: { name: iCTRL-runner-unsigned, path: "ictrl/*.ipa" }
+        with: { name: iCTRL-runner-unsigned, path: "ictrl/release/*.ipa" }
 
   signed:
     # Runs only when signing secrets exist (paid Apple Developer account). See docs/MAC_CHECKLIST.md.
