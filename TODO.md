@@ -4,3 +4,4 @@
 - [ ] Owner confirms which projects to activate and their metrics
 - [ ] Owner: set CLAUDE_CODE_OAUTH_TOKEN or OPENROUTER_API_KEY on Railway
 - [ ] Owner: sideload app on iPad and iPhone, enable Wingman keyboard with Full Access, pair iPhone from web dot
+- [ ] Restyle the iOS SwiftUI dot and HUD to match the new web palette (night navy, amber orb, radar sweep)
