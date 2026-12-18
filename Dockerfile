@@ -1,0 +1,19 @@
+# Wingman brain. Node 22 (built-in SQLite + FTS5), Claude Code (Agent SDK runtime), optional Codex CLI.
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.json ./
+COPY src ./src
+COPY config ./config
+COPY evals ./evals
+RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx
+# Codex CLI is the failover brain (ChatGPT plan); installed only when asked for at build time.
+ARG WITH_CODEX=0
+RUN if [ "$WITH_CODEX" = "1" ]; then npm i -g @openai/codex; fi
+ENV NODE_ENV=production WINGMAN_DATA=/data PORT=8787 HOME=/data/home
+RUN mkdir -p /data/home && chown -R node:node /data /app
+USER node
+EXPOSE 8787
+CMD ["node", "--no-warnings=ExperimentalWarning", "dist/brain/main.js"]
