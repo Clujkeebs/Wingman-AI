@@ -26,6 +26,11 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
 	<key>WingmanAppGroup</key>
 	<string>$(WINGMAN_APP_GROUP)</string>
 </dict>

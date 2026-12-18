@@ -5,6 +5,7 @@ import SwiftUI
 
 @main
 struct WingmanApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var phase
     @StateObject private var brain = Brain.shared
     @StateObject private var voice = Voice.shared
@@ -22,9 +23,14 @@ struct WingmanApp: App {
         .commands {
             CommandMenu("Wingman") {
                 Button("Talk") { Voice.shared.talk() }.keyboardShortcut(.space, modifiers: [.command, .shift])
+                Button("Flow mode on/off") { SharedConfig.flowMode.toggle() }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Stop everything") { Brain.shared.kill() }.keyboardShortcut(".", modifiers: [.command, .shift])
                 Button("Show bubble") { Bubble.shared.start() }.keyboardShortcut("b", modifiers: [.command, .shift])
             }
+        }
+        // A second window for another screen: drag it to an external monitor (Stage Manager) or keep it beside your work.
+        WindowGroup("Wingman HUD", id: "hud") {
+            HUDView().environmentObject(brain).environmentObject(voice).environmentObject(relay)
         }
     }
 }
@@ -45,7 +51,7 @@ enum Wiring {
             if on { bubble.update(state: "listening", text: voice.transcript, ackMs: brain.lastAckMs); LiveStatus.update(state: "listening", text: "", ackMs: nil) }
         }
         voice.onPartial = { t in brain.partial(t); bubble.update(state: "listening", text: t, ackMs: brain.lastAckMs) }
-        voice.onCommand = { t in brain.say(t) }
+        voice.onCommand = { t in SharedConfig.flowMode ? brain.dictate(t) : brain.say(t) }
         bubble.onTalk = { voice.talk() }
         bubble.onStop = { brain.kill() }
         await voice.requestAuth()

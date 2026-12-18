@@ -21,6 +21,7 @@ targets:
       - path: Wingman
     dependencies:
       - target: WingmanWidgets
+      - target: WingmanKeyboard
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(WINGMAN_BUNDLE_PREFIX).wingman"
@@ -29,7 +30,7 @@ targets:
         INFOPLIST_FILE: Wingman/Info.plist
         CODE_SIGN_ENTITLEMENTS: Wingman/Wingman.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(WINGMAN_DDI_FLAG)"
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: NO
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Wingman listens for \"Hey Wingman\" and your commands."
@@ -43,11 +44,27 @@ targets:
     sources:
       - path: Widgets
       - path: Wingman/Shared
+      - path: Wingman/Config
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(WINGMAN_BUNDLE_PREFIX).wingman.widgets"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Widgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
+        INFOPLIST_KEY_CFBundleDisplayName: Wingman
+        SKIP_INSTALL: YES
+  WingmanKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+        excludes: [Info.plist, Keyboard.entitlements]
+      - path: Wingman/Config
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(WINGMAN_BUNDLE_PREFIX).wingman.keyboard"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Keyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: Wingman
         SKIP_INSTALL: YES

@@ -2,6 +2,7 @@
 // prefetch), confirmations and the live event stream. REST for the setup/memory/rules/history screens.
 import Foundation
 import SwiftUI
+import UIKit
 
 struct PendingConfirm: Identifiable, Equatable { let id: String; let text: String; let because: [String] }
 struct ProposedRule: Identifiable, Equatable { let id: Int; let text: String; let effect: String }
@@ -17,6 +18,8 @@ final class Brain: ObservableObject {
     @Published var lastDoneMs: Double?
     @Published var confirms: [PendingConfirm] = []
     @Published var rules: [ProposedRule] = []
+    @Published var lastFlow = ""             // last Flow dictation, cleaned
+    @Published var lastFlowNote = ""         // "Typed on ipad" / "Copied"
     var onSpeak: ((String) -> Void)?
     var onState: ((String, String) -> Void)?
 
@@ -27,7 +30,7 @@ final class Brain: ObservableObject {
 
     func connect() {
         guard SharedConfig.configured, ws == nil else { return }
-        let wsURL = SharedConfig.brainURL.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://") + "/v1/dot"
+        let wsURL = SharedConfig.wsBase + "/v1/dot?device=" + SharedConfig.deviceName
         guard let url = URL(string: wsURL) else { return }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(SharedConfig.token)", forHTTPHeaderField: "Authorization")
@@ -96,6 +99,8 @@ final class Brain: ObservableObject {
             setState("needs-you", e["text"] as? String ?? "")
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
+        case "flow":
+            onFlow(e)
         case "brief":
             if let s = e["spoken"] as? String { onSpeak?(s) }
         default: break
@@ -115,6 +120,25 @@ final class Brain: ObservableObject {
         setState("working", t)
         if connected { send(["type": "say", "text": t, "ref": ref]) }
         else { Task { let r = try? await SharedConfig.post("/v1/say?json=1", ["text": t]); if let say = r?["say"] as? String { onSpeak?(say); setState("done", say) } } }
+    }
+    /// Flow: send dictation to be cleaned and typed where the cursor is. If nothing typed it (no runner),
+    /// it lands on the clipboard and in the Wingman keyboard.
+    func dictate(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        ref += 1
+        setState("working", "Cleaning up")
+        if connected { send(["type": "dictate", "text": t, "ref": ref]) }
+        else { Task { if let r = try? await SharedConfig.post("/v1/flow", ["text": t, "device": SharedConfig.deviceName]) { var e = r; e["type"] = "flow"; onFlow(e) } } }
+    }
+    private func onFlow(_ e: [String: Any]) {
+        let text = e["text"] as? String ?? ""
+        let inserted = e["inserted"] as? Bool ?? false
+        lastFlow = text
+        if !inserted, !text.isEmpty { UIPasteboard.general.string = text }
+        lastFlowNote = inserted ? "Typed on \(e["device"] as? String ?? "device")" : "Copied. Paste it, or tap it in the Wingman keyboard."
+        lastDoneMs = e["ms"] as? Double
+        setState("done", inserted ? "Typed" : "Copied")
     }
     func partial(_ text: String) { send(["type": "partial", "text": text]) }
     func answer(_ c: PendingConfirm, _ ok: Bool) { send(["type": "confirm", "id": c.id, "ok": ok]); confirms.removeAll { $0.id == c.id } }

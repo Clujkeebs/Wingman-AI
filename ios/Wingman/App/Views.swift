@@ -24,10 +24,14 @@ struct DotView: View {
     @EnvironmentObject var relay: Relay
     @EnvironmentObject var bubble: Bubble
     @State private var typed = ""
+    @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     var color: Color { switch voice.mode == .command ? "listening" : brain.state { case "listening": .blue; case "working": .orange; case "needs-you": .red; case "done": .green; default: .gray } }
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
+                Picker("Mode", selection: $flowMode) { Text("Command").tag(false); Text("Flow").tag(true) }
+                    .pickerStyle(.segmented).frame(maxWidth: 320)
+                    .accessibilityHint("Flow types what you say where the cursor is")
                 Button { voice.talk() } label: {
                     Circle().fill(color.gradient).frame(width: 140, height: 140).shadow(color: color.opacity(0.6), radius: 24)
                         .overlay(Image(systemName: voice.mode == .command ? "waveform" : "mic.fill").font(.system(size: 44)).foregroundStyle(.white))
@@ -39,6 +43,15 @@ struct DotView: View {
                     Metric("Brain", brain.connected ? "on" : "off")
                     Metric("iPad link", relay.connected ? (relay.runnerUp ? "ready" : "no runner") : "off")
                 }
+                if flowMode {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Flow").font(.headline)
+                        Text(brain.lastFlow.isEmpty ? "Talk and it gets typed where your cursor is, without the ums and with your corrections applied. With no runner, it goes to the clipboard and the Wingman keyboard." : brain.lastFlow)
+                            .foregroundStyle(brain.lastFlow.isEmpty ? .secondary : .primary).textSelection(.enabled)
+                        if !brain.lastFlowNote.isEmpty { Text(brain.lastFlowNote).font(.caption).foregroundStyle(.secondary) }
+                        if !brain.lastFlow.isEmpty { Button("Copy") { UIPasteboard.general.string = brain.lastFlow }.buttonStyle(.bordered) }
+                    }.padding().frame(maxWidth: .infinity, alignment: .leading).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
                 ForEach(brain.confirms) { c in
                     Card(title: "Needs your OK", text: c.text, sub: c.because.joined(separator: " · ")) { brain.answer(c, true) } no: { brain.answer(c, false) }
                 }
@@ -46,8 +59,8 @@ struct DotView: View {
                     Card(title: "New rule card (\(r.effect))", text: r.text, sub: nil) { brain.answer(r, true) } no: { brain.answer(r, false) }
                 }
                 HStack {
-                    TextField("Type a command", text: $typed).textFieldStyle(.roundedBorder).onSubmit { brain.say(typed); typed = "" }
-                    Button("Send") { brain.say(typed); typed = "" }
+                    TextField(flowMode ? "Type to clean up" : "Type a command", text: $typed).textFieldStyle(.roundedBorder).onSubmit { flowMode ? brain.dictate(typed) : brain.say(typed); typed = "" }
+                    Button(flowMode ? "Clean up" : "Send") { flowMode ? brain.dictate(typed) : brain.say(typed); typed = "" }
                 }
                 HStack {
                     Button(bubble.active ? "Hide bubble" : "Float bubble") { bubble.active ? bubble.stop() : bubble.start() }.buttonStyle(.bordered)
@@ -100,6 +113,8 @@ struct SetupView: View {
     @AppStorage("alwaysListen") private var alwaysListen = true
     @AppStorage("airpodsControl") private var airpods = false
     @State private var check = ""
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var multiWindow
     var body: some View {
         NavigationStack {
             Form {
@@ -119,6 +134,17 @@ struct SetupView: View {
                 #if WINGMAN_DDI
                 Section("Developer image (after every restart)") { NavigationLink("Mount without a Mac") { DDIMountView() } }
                 #endif
+                Section("Second screen") {
+                    if multiWindow { Button("Open the HUD window") { openWindow(id: "hud") } }
+                    Text("On iPad, drag the HUD window to your external monitor. On iPhone, plug into a display and Wingman shows the HUD there instead of mirroring.").font(.callout)
+                }
+                Section("Flow keyboard") {
+                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Wingman, then turn on Allow Full Access (it only talks to your brain). In any text field, switch to it: whatever you dictate to Wingman in Flow mode appears there and is inserted for you.").font(.callout)
+                }
+                Section("This device") {
+                    LabeledContent("Name on the brain", value: SharedConfig.deviceName)
+                    Text("Say \"on my phone\" or \"on the iPad\" to pick a device. Pair each one once from the web dot (Devices → Pair).").font(.callout)
+                }
                 Section("Use from anywhere") {
                     Text("Claude chats: add a custom connector with the URL from GET /v1/connector. Claude Code: claude mcp add --transport http wingman-hands <brain>/mcp/hands --header \"Authorization: Bearer <token>\".").font(.callout)
                 }

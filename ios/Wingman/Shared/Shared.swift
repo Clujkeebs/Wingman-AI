@@ -4,37 +4,6 @@ import Foundation
 import ActivityKit
 import AppIntents
 
-enum SharedConfig {
-    static var group: String { (Bundle.main.object(forInfoDictionaryKey: "WingmanAppGroup") as? String) ?? "group.wingman" }
-    static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
-    static var brainURL: String {
-        get { defaults.string(forKey: "brainURL") ?? "" }
-        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/")), forKey: "brainURL") }
-    }
-    /// The owner token. Kept in the shared keychain-less App Group container so the widget's Stop works;
-    /// it only grants access to your own brain.
-    static var token: String {
-        get { defaults.string(forKey: "token") ?? "" }
-        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "token") }
-    }
-    static var lastStatus: String {
-        get { defaults.string(forKey: "lastStatus") ?? "Idle" }
-        set { defaults.set(newValue, forKey: "lastStatus") }
-    }
-    static var configured: Bool { !brainURL.isEmpty && !token.isEmpty }
-
-    static func post(_ path: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
-        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 120)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: req)
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-    }
-}
-
 struct WingmanActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var state: String      // listening | working | done | needs-you | idle

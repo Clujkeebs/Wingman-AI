@@ -22,7 +22,7 @@ final class Relay: ObservableObject {
 
     func start() {
         guard SharedConfig.configured, ws == nil else { return }
-        let wsURL = SharedConfig.brainURL.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://") + "/v1/relay"
+        let wsURL = SharedConfig.wsBase + "/v1/relay?device=" + SharedConfig.deviceName
         guard let url = URL(string: wsURL) else { return }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(SharedConfig.token)", forHTTPHeaderField: "Authorization")
