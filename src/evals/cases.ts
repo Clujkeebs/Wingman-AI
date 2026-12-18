@@ -1,5 +1,8 @@
 // Eval cases. Each failure Wingman hits in real use adds a case here (via kv evalcase:* → export).
 export const ROUTER_CASES: [string, string][] = [
+  ["type hey are you free tomorrow", "flow"], ["write this: thanks for the update and send", "flow"], ["dictate meeting notes for monday", "flow"],
+  ["add Kestrel to my dictionary", "flow"], ["when I say my address, type 12 Oak Street", "flow"], ["type see you soon on my phone", "flow"],
+  ["write a blog post about our launch", "autopilot"], ["text mom on my phone that I'm running late", "screen"],
   ["hey wingman open calculator", "direct"], ["open youtube", "direct"], ["launch settings", "direct"], ["go home", "direct"],
   ["set a timer for 10 minutes", "direct"], ["remind me to email Mr. Lopez tomorrow", "direct"], ["alarm for 6:30", "direct"],
   ["search for lego 10305 on ebay", "direct"], ["google how tall is everest", "direct"], ["directions to the library", "direct"],
@@ -74,4 +77,22 @@ export const SCREEN_CASES: { goal: string; check: (ipad: any) => boolean }[] = [
   { goal: "on the ipad add a note saying call coach", check: i => i.notes.includes("call coach") },
   { goal: "on the ipad compute 9 times 9 in calculator", check: i => i.calc === "81" },
   { goal: "on the ipad add a note saying essay due friday", check: i => i.notes.includes("essay due friday") },
+];
+
+/** Flow dictation: raw speech, options, the text that should be typed. */
+export const FLOW_CASES: [string, Record<string, any>, string][] = [
+  ["um so i think we should uh ship it on friday", {}, "I think we should ship it on Friday."],
+  ["lets meet at 5 no wait at 6", { app: "com.apple.MobileSMS" }, "Lets meet at 6"],
+  ["send the report to sam, actually, to jordan", {}, "Send the report to jordan."],
+  ["the the deadline is is tomorrow", {}, "The deadline is tomorrow."],
+  ["hi team new paragraph here is the plan colon new line bullet finish slides bullet send invoice", { app: "com.apple.mobilemail" }, "Hi team\n\nHere is the plan:\n- Finish slides\n- Send invoice"],
+  ["can you call me question mark", {}, "Can you call me?"],
+  ["i love it. scratch that. it looks good", {}, "It looks good."],
+  ["update on tact mcp for kingmcw", { dictionary: { "tact mcp": "Tact MCP", kingmcw: "kingmcw" } }, "Update on Tact MCP for kingmcw."],
+  ["here is my email", { snippets: { "my email": "me@example.com" } }, "Here is me@example.com."],
+  ["yeah sounds good", { style: "very-casual" }, "yeah sounds good"],
+  ["it was a long period of time", {}, "It was a long period of time."],
+  ["i'm going to the store you know, to get milk", {}, "I'm going to the store to get milk."],
+  ["ok see you there", { app: "net.whatsapp.WhatsApp" }, "Ok see you there"],
+  ["we raised 2 million actually 3 million", {}, "We raised 3 million."],
 ];

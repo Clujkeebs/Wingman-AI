@@ -3,10 +3,10 @@
 // computer the iPad is plugged into (USB + iproxy) and is what the tests use.
 import WebSocket from "ws";
 
-export function runRelayClient(brainWs: string, token: string, runner = process.env.WINGMAN_RUNNER ?? "127.0.0.1:8200", log = (s: string) => console.log(`[relay] ${s}`)) {
+export function runRelayClient(brainWs: string, token: string, runner = process.env.WINGMAN_RUNNER ?? "127.0.0.1:8200", log = (s: string) => console.log(`[relay] ${s}`), device = process.env.WINGMAN_DEVICE ?? "ipad") {
   let ws: WebSocket | null = null, stopped = false, backoff = 500;
   const connect = () => {
-    ws = new WebSocket(`${brainWs.replace(/\/$/, "")}/v1/relay`, { headers: { authorization: `Bearer ${token}` } });
+    ws = new WebSocket(`${brainWs.replace(/\/$/, "")}/v1/relay?device=${encodeURIComponent(device)}`, { headers: { authorization: `Bearer ${token}` } });
     ws.on("open", () => { backoff = 500; log("connected"); });
     ws.on("message", async raw => {
       const m = JSON.parse(String(raw));

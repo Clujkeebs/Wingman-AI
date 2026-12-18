@@ -14,7 +14,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { Wingman, Event } from "./wingman.js";
+import { Wingman, Event, DEVICE_NAME } from "./wingman.js";
 import { buildHandsMcp } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
@@ -43,6 +43,10 @@ function wingmanConnector(w: Wingman): McpServer {
   s.tool("wingman_do", "Send a command to the owner's Wingman (their iPad + cloud agent). Quick things finish now; big things go to Autopilot.", { text: z.string() }, async a => {
     const r = await w.handle(a.text, { source: "mcp" });
     return txt(`${r.say}\n(lane ${r.lane}, ack ${r.ackMs.toFixed(0)}ms, done ${r.doneMs.toFixed(0)}ms)`);
+  });
+  s.tool("wingman_type", "Clean up dictated text (fillers, spoken corrections, your dictionary) and type it into the focused field on the owner's iPad or iPhone.", { text: z.string(), device: z.string().optional(), send: z.boolean().optional() }, async a => {
+    const r = await w.flow(a.text, { device: a.device && DEVICE_NAME.test(a.device) ? a.device : undefined, submit: !!a.send });
+    return txt(r.inserted ? `typed on ${r.device}: ${r.text}` : `not typed (${r.error ?? "device not paired"}): ${r.text}`);
   });
   s.tool("wingman_status", "What Wingman is doing now, the queue and what needs the owner.", {}, async () => txt(w.statusLine()));
   s.tool("wingman_reports", "Done-for-you (24h, with proof) and Needs-you items.", {}, async () => txt(w.autopilot.brief("evening").bubble));
@@ -116,6 +120,14 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/projects" && req.method === "POST") return json(res, 200, w.autopilot.upsert(JSON.parse(await body(req))));
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)));
       if (p === "/v1/connector") return json(res, 200, { url: `${w.publicUrl}${connector}` });
+      // Flow (dictation) and devices
+      if (p === "/v1/flow" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, await w.flow(String(b.text ?? ""), { app: b.app, device: devName(b.device), submit: !!b.submit, insert: b.insert, style: b.style, polish: !!b.polish })); }
+      if (p === "/v1/flow/history") return json(res, 200, w.flowHistory(Number(url.searchParams.get("n") ?? 20)));
+      if (p === "/v1/flow/settings" && req.method === "GET") return json(res, 200, w.flowSettings());
+      if ((p === "/v1/flow/dictionary" || p === "/v1/flow/snippets") && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, w.setFlowEntry(p.endsWith("dictionary") ? "dictionary" : "snippets", String(b.key ?? ""), b.value == null ? null : String(b.value))); }
+      if (p === "/v1/devices" && req.method === "GET") return json(res, 200, w.listDevices());
+      if (p === "/v1/devices/default" && req.method === "POST") { const n = devName(JSON.parse(await body(req)).name); if (!n) return json(res, 400, { error: "bad name" }); w.setDefaultDevice(n); return json(res, 200, w.listDevices()); }
+      if (p.match(/^\/v1\/devices\/[a-z0-9-]+\/pair$/) && req.method === "POST") { const n = devName(p.split("/")[3]); if (!n) return json(res, 400, { error: "bad name" }); return json(res, 200, await w.pairDevice(n)); }
       if (p === "/v1/kill" && req.method === "POST") return json(res, 200, await w.handle("stop everything", { source: "chat" }));
       return json(res, 404, { error: "not found" });
     } catch (e: any) {
@@ -127,21 +139,25 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", "http://x");
     if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
-    wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws) : onDot(w, ws));
+    const device = devName(url.searchParams.get("device") ?? "ipad");
+    if (!device) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
+    wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws, device) : onDot(w, ws, device));
   });
 
   server.listen(port, () => w.log(`brain listening on :${port}; connector ${w.publicUrl}${connector.slice(0, 20)}…`));
   return server;
 }
 
-function onRelay(w: Wingman, ws: WebSocket) {
-  w.log("iPad relay connected");
-  w.audit.log("ipad", "relay.connect");
-  w.relay.attach(ws);
-  ws.on("close", () => { w.log("iPad relay closed"); w.audit.log("ipad", "relay.close"); });
+const devName = (v: unknown): string | undefined => { const n = typeof v === "string" ? v.toLowerCase().trim() : ""; return n && DEVICE_NAME.test(n) ? n : undefined; };
+
+function onRelay(w: Wingman, ws: WebSocket, device: string) {
+  w.log(`${device} relay connected`);
+  w.audit.log(device, "relay.connect");
+  w.deviceFor(device).relay.attach(ws);
+  ws.on("close", () => { w.log(`${device} relay closed`); w.audit.log(device, "relay.close"); });
 }
 
-function onDot(w: Wingman, ws: WebSocket) {
+function onDot(w: Wingman, ws: WebSocket, from: string) {
   const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
   ws.send(JSON.stringify({ type: "status", state: "idle", text: w.statusLine() }));
   ws.on("message", async raw => {
@@ -149,8 +165,13 @@ function onDot(w: Wingman, ws: WebSocket) {
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
     if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
+    if (m.type === "dictate") {
+      // Flow from a dot: the text goes to the field on the device named, else the one this dot runs on.
+      const r = await w.flow(String(m.text ?? ""), { app: m.app, device: devName(m.device) ?? from, submit: !!m.submit, insert: m.insert, polish: !!m.polish }).catch(e => ({ error: e.message }));
+      return ws.send(JSON.stringify({ type: "flow", ...r, ref: m.ref }));
+    }
     if (m.type === "say") {
-      const r = await w.handle(String(m.text ?? ""), { source: "voice" }).catch(e => ({ error: e.message }));
+      const r = await w.handle(String(m.text ?? ""), { source: "voice", device: devName(m.device) }).catch(e => ({ error: e.message }));
       ws.send(JSON.stringify({ type: "result", ...r, ref: m.ref }));
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));

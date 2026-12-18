@@ -3,6 +3,7 @@
 // Telegram/Slack). Commands enter ONLY through handle() from owner channels; everything read from
 // screens, the web or tools is fenced as data by the firewall before any model sees it.
 import { createHmac, randomBytes } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DB, openDb, kvGet, kvSet } from "../core/db.js";
@@ -26,10 +27,22 @@ import { runTool } from "../hands/mcp.js";
 import { loadKey } from "../hands/keystore.js";
 import { Transport } from "../ictrl/client.js";
 import { TeachSession, distill } from "../core/teach.js";
+import { flowClean, flowPolish, styleFor, Style } from "../core/flow.js";
+import { KeyRecord } from "../ictrl/crypto.js";
 import { WarmSession, runProject, AgentResult } from "./agent.js";
 
 const TEXT_ONLY_TAIL = 'You cannot call Wingman tools from here; end with lines "DONE: <thing> | <proof>" for anything finished and "NEEDS: <one line>" for anything only the owner can do.';
 const REASON_OR_MODEL = () => process.env.WINGMAN_OR_REASON_MODEL ?? FAST_FALLBACK();
+/** One phone or tablet Wingman can act on: its relay tunnel and its hands. */
+export interface Device { name: string; relay: RelayTransport; hands: Hands }
+export const DEVICE_NAME = /^[a-z0-9][a-z0-9-]{0,23}$/;
+/** "on my phone" / "on the iPad": which device a command is for. */
+export function deviceFromText(text: string): string | undefined {
+  const t = text.toLowerCase();
+  if (/\bon (my|the) (iphone|phone)\b|\b(my|the) (iphone|phone)'s\b/.test(t)) return "iphone";
+  if (/\bon (my|the) ipad\b/.test(t)) return "ipad";
+  return undefined;
+}
 export const NO_MODEL_NEEDS = "Autopilot is waiting for a model: set CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or OPENROUTER_API_KEY on Railway service wingman-brain.";
 
 export type Source = "voice" | "chat" | "telegram" | "slack" | "mcp" | "shortcut" | "autopilot" | "standing-job";
@@ -59,8 +72,13 @@ export class Wingman {
   jobs: Jobs;
   tact: Tact;
   meter: UsageMeter;
-  relay: RelayTransport;
-  hands: Hands;
+  devices = new Map<string, Device>();
+  private scope = new AsyncLocalStorage<{ device: string }>();
+  private defaultTransport?: Transport;
+  /** The device the current task runs on (per async task), else the default. */
+  get device(): Device { return this.deviceFor(this.scope.getStore()?.device); }
+  get relay(): RelayTransport { return this.device.relay; }
+  get hands(): Hands { return this.device.hands; }
   extraMcp: Record<string, any>;
   publicUrl: string;
   dataDir: string;
@@ -91,10 +109,8 @@ export class Wingman {
     this.jobs = new Jobs(this.db);
     this.tact = new Tact();
     this.meter = new UsageMeter(this.db);
-    this.relay = new RelayTransport();
-    this.hands = new Hands(opts.transport ?? this.relay, loadKey());
-    this.hands.onAction = (m, p, ms) => { if (m !== "page_source" && m !== "screenshot") this.audit.log("wingman", `hands.${m}`, undefined, `${JSON.stringify(redactPrivate(JSON.stringify(p), false)).slice(0, 200)} ${ms.toFixed(0)}ms`); };
-    this.relay.onUp = () => { this.drainDeviceQueue().catch(e => this.log("drain: " + e.message)); };
+    this.defaultTransport = opts.transport;
+    this.addDevice("ipad");
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
     this.secret = kvGet(this.db, "secret") ?? (() => { const s = randomBytes(32).toString("hex"); kvSet(this.db, "secret", s); return s; })();
@@ -197,7 +213,12 @@ export class Wingman {
   }
 
   /** Handle one owner utterance. Acks in well under a second, then does the work. */
-  async handle(text: string, opts: { source?: Source; onText?: (t: string) => void } = {}): Promise<HandleResult> {
+  async handle(text: string, opts: { source?: Source; onText?: (t: string) => void; device?: string } = {}): Promise<HandleResult> {
+    const device = opts.device ?? deviceFromText(text);
+    return this.onDevice(device, () => this.handleOn(text, opts));
+  }
+
+  private async handleOn(text: string, opts: { source?: Source; onText?: (t: string) => void } = {}): Promise<HandleResult> {
     const source = opts.source ?? "chat";
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
     const t0 = performance.now();
@@ -220,7 +241,7 @@ export class Wingman {
       say = r.say; ok = r.ok; tokens = r.tokens; model = r.model;
     } catch (e: any) {
       ok = false; error = e.message;
-      say = e instanceof DeviceOffline ? "The iPad is away; I queued it for when it's back." : `That failed: ${e.message.slice(0, 120)}`;
+      say = e instanceof DeviceOffline ? `The ${this.device.name === "iphone" ? "iPhone" : "iPad"} is away; I queued it for when it's back.` : `That failed: ${e.message.slice(0, 120)}`;
     }
     const doneMs = performance.now() - t0;
     this.running.delete(task);
@@ -238,6 +259,11 @@ export class Wingman {
     const none = { tokens: 0, model: "none" };
     switch (lane.lane) {
       case "control": return { ...none, ok: true, say: this.control(lane.op) || lane.say };
+      case "flow": {
+        if (lane.op !== "type") { this.setFlowEntry(lane.op === "dictionary" ? "dictionary" : "snippets", lane.key, lane.value); return { ...none, ok: true, say: lane.say }; }
+        const r = await this.flow(lane.text, { submit: lane.submit });
+        return { ...none, ok: r.inserted || !r.error, say: r.inserted ? (lane.submit ? "Typed and sent." : "Typed.") : r.error ? `Couldn't type it (${r.error}). Text: ${r.text}` : r.text };
+      }
       case "memory": {
         if (lane.op === "remember") { await this.memory.add("semantic", lane.text, { scope: "me" }); return { ...none, ok: true, say: lane.say }; }
         const hits = await this.memory.recall(lane.text, ["me"], 1);
@@ -397,15 +423,98 @@ export class Wingman {
     return a.elements.some(e => e.text === t) ? t : null;
   }
 
+  // ---------- devices ----------
+  addDevice(name: string): Device {
+    if (!DEVICE_NAME.test(name)) throw new Error("bad device name");
+    const existing = this.devices.get(name); if (existing) return existing;
+    const relay = new RelayTransport(name === "ipad" ? undefined : null);
+    const saved = kvGet(this.db, `handskey:${name}`);
+    const key: KeyRecord | null = saved ? JSON.parse(saved) : name === "ipad" ? loadKey() : null;
+    const hands = new Hands(name === "ipad" && this.defaultTransport ? this.defaultTransport : relay, key);
+    hands.onAction = (m, p, ms) => { if (m !== "page_source" && m !== "screenshot") this.audit.log("wingman", `hands.${m}`, name, `${JSON.stringify(redactPrivate(JSON.stringify(p), false)).slice(0, 200)} ${ms.toFixed(0)}ms`); };
+    relay.onUp = () => { this.emit({ type: "status", state: "idle", text: `${name === "iphone" ? "iPhone" : name === "ipad" ? "iPad" : name} connected.` }); this.onDevice(name, () => this.drainDeviceQueue(name)).catch(e => this.log("drain: " + e.message)); };
+    const d = { name, relay, hands };
+    this.devices.set(name, d);
+    return d;
+  }
+  /** Named device; with no name: the default if it is connected, else any connected one, else the default. */
+  deviceFor(name?: string): Device {
+    if (name) return this.devices.get(name) ?? this.addDevice(name);
+    const def = kvGet(this.db, "default_device") ?? "ipad";
+    const d = this.devices.get(def) ?? this.addDevice(def);
+    if (d.relay.connected || this.defaultTransport) return d;
+    for (const o of this.devices.values()) if (o.relay.connected) return o;
+    return d;
+  }
+  setDefaultDevice(name: string) { this.addDevice(name); kvSet(this.db, "default_device", name); }
+  /** Run fn with every hands call inside it going to the named device. */
+  onDevice<T>(name: string | undefined, fn: () => Promise<T>): Promise<T> { return name ? this.scope.run({ device: name }, fn) : fn(); }
+  /** Pair the brain with a device's runner over its relay. The owner taps Allow on the device. */
+  async pairDevice(name: string): Promise<{ fingerprint: string }> {
+    const d = this.deviceFor(name);
+    let fp = "";
+    const rec = await d.hands.client.pair("wingman-brain", f => { fp = f; this.emit({ type: "status", state: "needs-you", text: `Tap Allow on the ${name}. Key ${f}.` }); });
+    kvSet(this.db, `handskey:${name}`, JSON.stringify(rec));
+    this.audit.log("owner", "device.pair", name, fp);
+    return { fingerprint: fp };
+  }
+  listDevices() {
+    const def = kvGet(this.db, "default_device") ?? "ipad";
+    return [...this.devices.values()].map(d => ({ name: d.name, connected: d.relay.connected, paired: d.hands.paired, last_seen: d.relay.lastSeen || null, default: d.name === def }));
+  }
+
+  // ---------- Flow (dictation) ----------
+  flowSettings(): { dictionary: Record<string, string>; snippets: Record<string, string> } {
+    return { dictionary: safeJson(kvGet(this.db, "flow:dictionary")) ?? {}, snippets: safeJson(kvGet(this.db, "flow:snippets")) ?? {} };
+  }
+  setFlowEntry(kind: "dictionary" | "snippets", key: string, value: string | null) {
+    const cur = this.flowSettings()[kind];
+    if (value === null) delete cur[key.toLowerCase()]; else cur[key.toLowerCase().trim()] = value.trim();
+    kvSet(this.db, `flow:${kind}`, JSON.stringify(cur));
+    return cur;
+  }
+  /** Clean dictated speech and type it into the focused field of a device (or just return it). */
+  async flow(raw: string, opts: { app?: string; device?: string; submit?: boolean; insert?: boolean; style?: Style; polish?: boolean } = {}) {
+    const t0 = performance.now();
+    return this.onDevice(opts.device, async () => {
+      const hands = this.hands;
+      let app = opts.app;
+      const wantInsert = opts.insert !== false;
+      if (!app && wantInsert && hands.paired) app = (hands.last && Date.now() - hands.last.at < 5000 ? hands.last : (await hands.read().catch(() => null))?.screen)?.app;
+      const out = flowClean(raw, { ...this.flowSettings(), app, style: opts.style });
+      let text = out.text;
+      if (opts.polish && text.split(/\s+/).length > 25 && this.meter.choose("fast").length) {
+        text = await flowPolish(text, out.style, async (sys, user) => (await openrouterChat([{ role: "system", content: sys }, { role: "user", content: user }], { maxTokens: 800 })).text).catch(() => text);
+      }
+      let inserted = false, error: string | undefined;
+      if (wantInsert && hands.paired && opts.submit) {
+        // Sending is an action on someone else's screen: the owner's rules (money, public posts, ...) apply.
+        const g = await this.gateHand("type", { text, submit: true }, "me");
+        if (!g.allow) { error = `not sent: ${g.reason}`; opts = { ...opts, submit: false }; }
+      }
+      if (wantInsert && hands.paired) {
+        try { await hands.type(text, !!opts.submit); inserted = true; }
+        catch (e: any) { error = e instanceof DeviceOffline ? "device away" : e.message; }
+      }
+      const ms = performance.now() - t0;
+      this.db.prepare("insert into flow_history(ts,raw,text,app,device,inserted,ms) values(?,?,?,?,?,?,?)").run(Date.now(), redactPrivate(raw, false).slice(0, 4000), text.slice(0, 4000), app ?? null, this.device.name, inserted ? 1 : 0, ms);
+      this.audit.log("owner", "flow", this.device.name, `${text.length} chars${inserted ? " typed" : ""}`);
+      return { text, style: out.style, changes: out.changes, inserted, device: this.device.name, app: app ?? null, ms, error };
+    });
+  }
+  flowHistory(n = 20) { return this.db.prepare("select id, ts, text, app, device, inserted from flow_history order by id desc limit ?").all(n); }
+
   // ---------- device queue ----------
-  queueDevice(task: { steps?: Step[]; goal?: string; scope?: string }) {
+  queueDevice(task: { steps?: Step[]; goal?: string; scope?: string; device?: string }) {
+    task.device ??= this.device.name;
     this.db.prepare("insert into queue(ts,lane,task,needs_device) values(?,?,?,1)").run(Date.now(), task.steps ? "direct" : "screen", JSON.stringify(task));
     this.audit.log("wingman", "queue.device", task.goal ?? task.steps?.map(s => s.tool).join(","));
   }
-  async drainDeviceQueue() {
+  async drainDeviceQueue(device = "ipad") {
     const items = this.db.prepare("select * from queue where needs_device=1 and status='queued' order by id").all() as any[];
     for (const it of items) {
       const t = JSON.parse(it.task);
+      if ((t.device ?? "ipad") !== device) continue;
       this.db.prepare("update queue set status='running', attempts=attempts+1 where id=?").run(it.id);
       try {
         if (t.steps) for (const s of t.steps) await this.runStep(s, t.scope ?? "me");
@@ -545,7 +654,7 @@ export class Wingman {
     const pct = (arr: number[], p: number) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : null;
     const byLane = q("select lane, count(*) n, avg(done_ms) avg_ms, avg(tokens_in+tokens_out) tokens, avg(ok) ok from tasks group by lane");
     const ev = q("select * from evals order by id desc limit 1")[0] ?? null;
-    return { ack_ms: { p50: pct(acks, 0.5), p95: pct(acks, 0.95), n: acks.length }, lanes: byLane, usage_today: this.meter.today(), providers: this.meter.available(), last_eval: ev, ipad: { relay: this.relay.connected, paired: this.hands.paired, hands_avg_ms: this.hands.stats.calls ? this.hands.stats.ms / this.hands.stats.calls : null } };
+    return { ack_ms: { p50: pct(acks, 0.5), p95: pct(acks, 0.95), n: acks.length }, lanes: byLane, usage_today: this.meter.today(), providers: this.meter.available(), last_eval: ev, ipad: { relay: this.relay.connected, paired: this.hands.paired, hands_avg_ms: this.hands.stats.calls ? this.hands.stats.ms / this.hands.stats.calls : null }, devices: this.listDevices(), flow: this.db.prepare("select count(*) n, avg(ms) avg_ms from flow_history where ts>?").get(Date.now() - 7 * 86_400_000) };
   }
 }
 

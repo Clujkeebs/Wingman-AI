@@ -10,7 +10,9 @@ export type Lane =
   | { lane: "autopilot"; goal: string; say: string }         // big: hand off
   | { lane: "memory"; op: "remember" | "forget"; text: string; say: string }
   | { lane: "rule"; text: string; say: string }
-  | { lane: "teach"; op: "start" | "stop"; name: string; say: string };
+  | { lane: "teach"; op: "start" | "stop"; name: string; say: string }
+  | { lane: "flow"; op: "type"; text: string; submit: boolean; say: string }               // Flow: clean dictation, type it where the cursor is
+  | { lane: "flow"; op: "dictionary" | "snippet"; key: string; value: string; say: string };
 
 export type Step = { tool: string; args: Record<string, unknown> };
 
@@ -22,10 +24,10 @@ const SITE: Record<string, string> = {
 const APP_ALIASES: Record<string, string> = { settings: "Settings", camera: "Camera", photos: "Photos", notes: "Notes", safari: "Safari", mail: "Mail", messages: "Messages", music: "Music", maps: "Maps", calendar: "Calendar", files: "Files", shortcuts: "Shortcuts", calculator: "Calculator", clock: "Clock", reminders: "Reminders" };
 
 const BIG = /\b(build|make me|create (a|an|my)|design|launch|grow|advertis|market(ing)?|landing page|website|research|write (a|an|my) (plan|post|blog|essay|report|proposal)|every (day|morning|night|week)|each (day|week)|until|campaign|outreach|sponsor|partnership|deploy|refactor|fix the bug|pull request|\bpr\b|ship)\b/;
-const DEVICE = /\b(tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
+const DEVICE = /\b(on (my|the) (iphone|phone)|tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
 
 export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { name: string; intent: string }[]; teaching?: boolean } = {}): Lane {
-  const u = norm(utterance);
+  const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
@@ -38,6 +40,14 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
   if ((m = u.match(/^forget (that )?(.+)$/))) return { lane: "memory", op: "forget", text: m[2], say: "Forgotten." };
   if ((m = u.match(/^(always|never) (ask( me)? before|let you|do) (.+)$/)) || (m = u.match(/^(new rule|rule)[: ]+(.+)$/))) return { lane: "rule", text: u, say: "Rule card drafted. Tap to approve." };
 
+  // Flow: "type ..." / "write this: ..." puts cleaned text in the focused field; dictionary and snippets teach it words.
+  const raw = utterance.trim().replace(/^(hey |ok |okay )?wing ?man[,.!]?\s*/i, "").replace(/\s*\bon (my|the) (iphone|phone|ipad)\b[.!]?\s*$/i, "");
+  if ((m = raw.match(/^(?:type|dictate)(?: this| that| out)?[:,]?\s+([\s\S]+?)(\s*,?\s+and (?:send|submit|hit enter|press enter)( it)?)?[.!]?$/i)) || (m = raw.match(/^write (?:this|that|out|down|on the screen)[:,]?\s+([\s\S]+?)(\s*,?\s+and (?:send|submit|hit enter|press enter)( it)?)?[.!]?$/i)))
+    return { lane: "flow", op: "type", text: m[1], submit: !!m[2], say: "Typing." };
+  if ((m = raw.match(/^(?:add|teach|learn|save) (?:the word |the name )?["“]?(.+?)["”]? (?:to|in) (?:my |the )?(?:dictionary|vocabulary|vocab)[.!]?$/i)))
+    return { lane: "flow", op: "dictionary", key: m[1].toLowerCase(), value: m[1], say: `Added ${m[1]}.` };
+  if ((m = raw.match(/^when i say ["“]?(.+?)["”]?,? (?:type|write|insert|expand(?: it)? to|paste) ["“]?([\s\S]+?)["”]?[.!]?$/i)))
+    return { lane: "flow", op: "snippet", key: m[1].toLowerCase(), value: m[2], say: `Snippet saved: ${m[1]}.` };
   if ((m = u.match(/^(watch me|teach( you)?|learn( this)?|i'll show you)( how( to)?)?[: ]*(.*)$/))) return { lane: "teach", op: "start", name: m[6] || "untitled", say: "Watching. Do it, then say done." };
   if (/^(done|that's it|stop watching|done teaching|got it\?)$/.test(u) && ctx.teaching) return { lane: "teach", op: "stop", name: "", say: "Learned it." };
   if (/^(go )?home( screen)?$/.test(u)) return { lane: "direct", steps: [{ tool: "home", args: {} }], say: "Home." };

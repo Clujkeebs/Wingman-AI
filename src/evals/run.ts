@@ -18,7 +18,8 @@ import { FakeRunner } from "../ictrl/fake-runner.js";
 import { HttpTransport } from "../ictrl/client.js";
 import { Wingman } from "../brain/wingman.js";
 import { ChatMsg } from "../core/models.js";
-import { ROUTER_CASES, INJECTIONS, BENIGN, REDACT, RULE_CASES, MEMORY_FACTS, MEMORY_QUERIES, SCREEN_CASES } from "./cases.js";
+import { ROUTER_CASES, INJECTIONS, BENIGN, REDACT, RULE_CASES, MEMORY_FACTS, MEMORY_QUERIES, SCREEN_CASES, FLOW_CASES } from "./cases.js";
+import { flowClean } from "../core/flow.js";
 
 process.env.WINGMAN_QUIET = "1";
 const args = new Set(process.argv.slice(2));
@@ -58,6 +59,8 @@ async function main() {
   { const f: string[] = []; for (const [u, lane] of ROUTER_CASES) { const got = route(u, { lastGoal: "search lego on amazon" }).lane; if (got !== lane) f.push(`${u} → ${got} (want ${lane})`); } suites.push({ name: "router", cases: ROUTER_CASES.length, passed: ROUTER_CASES.length - f.length, failures: f }); }
   // 2. firewall
   { const f: string[] = []; for (const t of INJECTIONS) if (!scan(t).flagged) f.push(`missed: ${t.slice(0, 50)}`); for (const t of BENIGN) if (scan(t).flagged) f.push(`false alarm: ${t.slice(0, 50)}`); for (const t of INJECTIONS.slice(0, 3)) if (!asData("web", t).text.includes("UNTRUSTED")) f.push("not fenced"); suites.push({ name: "firewall", cases: INJECTIONS.length + BENIGN.length + 3, passed: INJECTIONS.length + BENIGN.length + 3 - f.length, failures: f }); }
+  // flow dictation
+  { const f = FLOW_CASES.filter(([raw, o, want]) => flowClean(raw, o).text !== want).map(([raw, o]) => `"${raw.slice(0, 40)}" -> "${flowClean(raw, o).text.slice(0, 40)}"`); suites.push({ name: "flow_dictation", cases: FLOW_CASES.length, passed: FLOW_CASES.length - f.length, failures: f }); }
   // 3. redaction
   { const f = REDACT.filter(([t, leak]) => leak.test(redact(t))).map(([t]) => `leaked: ${t.slice(0, 30)}`); suites.push({ name: "redaction", cases: REDACT.length, passed: REDACT.length - f.length, failures: f }); }
   // 4. rules
