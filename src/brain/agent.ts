@@ -22,7 +22,7 @@ function toolSteps(m: SDKMessage, onStep?: (t: string) => void) {
   for (const b of ((m as any).message?.content ?? [])) if (b?.type === "tool_use") onStep(describeTool(b.name, b.input));
 }
 
-export interface AgentResult { text: string; sessionId: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number; ok: boolean; rateLimited: boolean; model: string }
+export interface AgentResult { error?: string; text: string; sessionId: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number; ok: boolean; rateLimited: boolean; model: string }
 
 /** Build the in-process MCP servers the agent sees: hands (the iPad) and wingman (memory, autopilot, rules). */
 export function buildServers(w: Wingman, scope: string) {
@@ -90,6 +90,7 @@ export class WarmSession {
   private waiting: { resolve: (r: AgentResult) => void; t0: number; onText?: (t: string) => void }[] = [];
   private q: ReturnType<typeof query> | null = null;
   sessionId = "";
+  lastError = "";
   started = 0;
   constructor(private w: Wingman, private system: () => string) {}
 
@@ -106,8 +107,8 @@ export class WarmSession {
     this.q = query({ prompt: this.input(), options: baseOptions(this.w, "me", { systemPrompt: { type: "preset", preset: "claude_code", append: this.system() } }) });
     (async () => {
       try { for await (const m of this.q!) this.onMessage(m); }
-      catch (e: any) { this.w.log("warm session ended: " + e.message); }
-      finally { this.q = null; for (const p of this.waiting.splice(0)) p.resolve({ text: "", sessionId: this.sessionId, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: "claude-plan" }); }
+      catch (e: any) { this.lastError = e.message; this.w.log("warm session ended: " + e.message); }
+      finally { this.q = null; for (const p of this.waiting.splice(0)) p.resolve({ error: this.lastError || "Claude Code session ended", text: "", sessionId: this.sessionId, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: "claude-plan" }); }
     })();
   }
 
@@ -122,7 +123,7 @@ export class WarmSession {
     if (m.type === "result") {
       const p = this.waiting.shift();
       const u: any = (m as any).usage ?? {};
-      const r: AgentResult = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: p ? Date.now() - p.t0 : 0, ok: !(m as any).is_error, rateLimited: (m as any).api_error_status === 429, model: "claude-plan" };
+      const r: AgentResult = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: p ? Date.now() - p.t0 : 0, ok: !(m as any).is_error, error: errText(m), rateLimited: (m as any).api_error_status === 429, model: "claude-plan" };
       this.w.meter.record("claude-plan", process.env.WINGMAN_CLAUDE_MODEL ?? "claude", r.tokensIn, r.tokensOut);
       p?.resolve(r);
     }
@@ -154,9 +155,16 @@ export async function runProject(w: Wingman, scope: string, prompt: string, resu
     if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") { res.rateLimited = true; w.meter.markLimited("claude-plan", Date.now() + 3_600_000); }
     if (m.type === "result") {
       const u: any = (m as any).usage ?? {};
-      res = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: Date.now() - t0, ok: !(m as any).is_error, rateLimited: res.rateLimited || (m as any).api_error_status === 429, model: "claude-plan" };
+      res = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: Date.now() - t0, ok: !(m as any).is_error, error: errText(m), rateLimited: res.rateLimited || (m as any).api_error_status === 429, model: "claude-plan" };
       w.meter.record("claude-plan", "autopilot", res.tokensIn, res.tokensOut);
     }
   }
   return res;
+}
+
+/** The error text of a failed result message, for logs and the owner. */
+function errText(m: any): string | undefined {
+  if (!m?.is_error) return undefined;
+  const e = Array.isArray(m.errors) && m.errors.length ? m.errors.join("; ") : (m.result || m.subtype || "error");
+  return String(e).slice(0, 300);
 }
