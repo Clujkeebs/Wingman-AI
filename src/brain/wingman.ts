@@ -116,6 +116,21 @@ export class Wingman {
     this.secret = kvGet(this.db, "secret") ?? (() => { const s = randomBytes(32).toString("hex"); kvSet(this.db, "secret", s); return s; })();
     // Crash recovery: anything left running restarts from its checkpoint (session id) on the next tick.
     this.db.prepare("update queue set status='queued' where status='running'").run();
+    this.bootReport();
+  }
+
+  /** At boot, print what recently failed so problems show in the host's logs, not only in the DB. */
+  private bootReport() {
+    try {
+      const rows = this.db.prepare("select id, lane, ok, model, error, done_ms from tasks order by id desc limit 300").all() as any[];
+      const failed = rows.filter(r => !r.ok);
+      this.log(`last ${rows.length} tasks: ${rows.length - failed.length} ok, ${failed.length} failed; providers ${JSON.stringify(this.meter.available())}`);
+      for (const r of failed.slice(0, 15)) this.log(`  failed #${r.id} ${r.lane} via ${r.model}: ${String(r.error ?? "(no error saved)").slice(0, 200)}`);
+      const q = this.db.prepare("select status, count(*) n from queue group by status").all();
+      this.log(`queue: ${JSON.stringify(q)}`);
+      const lastQ = this.db.prepare("select id, lane, status, attempts, substr(result,1,200) r from queue order by id desc limit 8").all() as any[];
+      for (const x of lastQ) this.log(`  queue #${x.id} ${x.lane} ${x.status} x${x.attempts}: ${x.r ?? ""}`);
+    } catch (e: any) { this.log("boot report: " + e.message); }
   }
 
   // ---------- plumbing used by agent.ts ----------
@@ -246,6 +261,7 @@ export class Wingman {
     const doneMs = performance.now() - t0;
     this.running.delete(task);
     this.db.prepare("update tasks set done_ms=?, ok=?, tokens_in=?, model=?, error=? where id=?").run(doneMs, ok ? 1 : 0, tokens, model, error ?? null, task);
+    this.log(`task #${task} ${lane.lane} ${ok ? "ok" : "FAILED"} via ${model} in ${doneMs.toFixed(0)}ms${ok ? "" : `: ${(error ?? say).slice(0, 200)}`}`);
     this.history.push({ role: "assistant", text: say, ts: Date.now() });
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
     if (lane.lane !== "control" && lane.lane !== "memory") this.lastGoal = "goal" in lane ? lane.goal : text;
@@ -352,14 +368,21 @@ export class Wingman {
     if (pre) await pre.mem.catch(() => {});
     const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: ["me"], about: this.aboutMe(), lane: "quick" });
     const emit = (t: string) => { this.emit({ type: "delta", task, text: t }); onText?.(t); };
+    let lastErr = "";
+    const tried: string[] = [];
     for (const p of this.meter.choose("reason")) {
+      tried.push(p);
       try {
         if (p === "claude-plan" || p === "anthropic-api") {
           const warm = this.ensureWarm();
           if (!warm) continue;
           const r: AgentResult = await raceAbort(warm.ask(ctx.prompt, emit), this.fg.signal);
-          if (r.rateLimited || !r.ok) { if (r.rateLimited) continue; }
           if (r.ok) return { say: r.text.trim(), ok: true, tokens: r.tokensIn + r.tokensOut, model: p };
+          lastErr = `${p}: ${r.error ?? "error result"}`;
+          this.log(`quick via ${p} failed: ${r.error ?? "error result"}${r.rateLimited ? " (rate limited)" : ""}`);
+          // A dead session must not stay cached: the next request starts a fresh one.
+          this.warm?.close(); this.warm = null;
+          continue;
         } else if (p === "codex") {
           const text = await codexExec(`${ctx.system}\n\n${ctx.prompt}\n\nAnswer in one or two short spoken sentences.`, 120_000);
           this.meter.record("codex", "codex", estTokens(ctx.system + ctx.prompt), estTokens(text));
@@ -372,10 +395,12 @@ export class Wingman {
       } catch (e: any) {
         if (this.fg.signal.aborted) return { say: "Cancelled.", ok: false, tokens: 0, model: p };
         if (/429|rate|limit|quota/i.test(e.message)) this.meter.markLimited(p, Date.now() + 15 * 60_000);
+        lastErr = `${p}: ${e.message}`;
         this.log(`quick via ${p} failed: ${e.message}`);
       }
     }
-    return { say: "No model is connected yet. Add the Claude token or an OpenRouter key on the brain.", ok: false, tokens: 0, model: "none" };
+    if (lastErr) return { say: `I couldn't reach the model (${lastErr.slice(0, 160)}).`, ok: false, tokens: 0, model: "none" };
+    return { say: tried.length ? "Every model is busy or capped right now; try again shortly." : "No model is connected yet. Add the Claude token or an OpenRouter key on the brain.", ok: false, tokens: 0, model: "none" };
   }
 
   /** Multi-step iPad work on the cheap fast model. Successful runs become replay recipes. */
@@ -631,6 +656,8 @@ export class Wingman {
       } catch (e: any) { error = e.message; if (ac.aborted) break; }
     }
     const ok = !!r?.ok;
+    if (!ok && r?.error) error = error ?? r.error;
+    this.log(`autopilot #${it.id} ${it.lane} ${p?.slug ?? "inbox"} ${ok ? "ok" : "FAILED"} via ${r?.model ?? "none"}${ok ? "" : `: ${(error ?? "no provider available").slice(0, 200)}`}`);
     this.db.prepare("update queue set status=?, result=? where id=?").run(ac.aborted ? "queued" : ok ? "done" : "failed", (r?.text ?? error ?? "no provider available").slice(0, 2000), it.id);
     if (!ok && !ac.aborted) this.autopilot.report("needs", `Autopilot couldn't finish "${(p?.name ?? t.goal).slice(0, 80)}": ${(error ?? (r ? "model error" : "no model available")).slice(0, 120)}`, { project: p?.slug });
     if (p && r) this.db.prepare("update projects set spent_usd=spent_usd+? where slug=?").run(r.costUsd && process.env.WINGMAN_COUNT_PLAN_COST === "1" ? r.costUsd : 0, p.slug);
