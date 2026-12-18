@@ -190,3 +190,46 @@ test("rule words become deterministic cards; seed puts school first", () => {
   assert.equal(w.autopilot.list()[0].slug, "school");
   assert.equal(w.autopilot.list().length, 1, "only active projects run");
 });
+
+test("teach mode: watch the owner add a note by hand, then replay it with no model", async () => {
+  const runner = new FakeRunner();
+  const host = await runner.listen();
+  const w = new Wingman({ ...fresh(), transport: new HttpTransport(host) });
+  await w.hands.client.pair("teach");
+  const ipad = runner.ipad;
+  const r0 = await w.handle("watch me add milk to my notes");
+  assert.equal(r0.lane, "teach");
+  w.teaching!.stop(); // drive captures deterministically instead of the 400ms poll
+  const snap = async () => w.teaching!.capture((await w.hands.read()).screen);
+  const tapLabel = (l: string) => { const e = ipad.elements().find(x => x.label === l)!; ipad.tapAt(e.x + 1, e.y + 1); };
+  await snap();
+  tapLabel("Notes"); await snap();
+  tapLabel("New Note"); await snap();
+  ipad.draft += "milk"; await snap();
+  tapLabel("Done"); await snap();
+  const r1 = await w.handle("done");
+  assert.equal(r1.lane, "teach"); assert.ok(r1.ok, r1.say);
+  assert.deepEqual(ipad.notes, ["milk"]);
+  ipad.foreground = "com.apple.springboard";
+  const r2 = await w.handle("add milk to my notes");
+  assert.equal(r2.lane, "replay"); assert.ok(r2.ok, r2.say);
+  assert.deepEqual(ipad.notes, ["milk", "milk"]);
+  await runner.close();
+});
+
+test("self-improvement plumbing: proven recipes become Claude Code skills; trajectories export redacted", async () => {
+  const { distillSkills, exportTrajectories } = await import("../src/evals/improve.ts");
+  const { readFileSync, existsSync } = await import("node:fs");
+  const f = fresh();
+  const w = new Wingman(f);
+  w.recipes.save("r-open-grades", "check my grades", [{ action: { op: "open", app: "Safari" }, fp: "x" }, { action: { op: "tap", n: [3] }, target: "Grades", fp: "y" }]);
+  for (let i = 0; i < 3; i++) w.recipes.stat("r-open-grades", true, 900);
+  const made = distillSkills(w);
+  assert.deepEqual(made, ["r-open-grades"]);
+  assert.match(readFileSync(join(w.workdir("me"), ".claude/skills/r-open-grades/SKILL.md"), "utf8"), /tap Grades/);
+  await w.handle("remember that my password is hunter2");
+  const { out, tasks } = exportTrajectories(w, join(f.dataDir, "t.jsonl"));
+  await wait(50);
+  assert.equal(tasks, 1); assert.ok(existsSync(out));
+  assert.ok(!readFileSync(out, "utf8").includes("hunter2"));
+});

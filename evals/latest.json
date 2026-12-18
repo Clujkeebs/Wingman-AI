@@ -1,0 +1,80 @@
+{
+  "at": "2026-12-18T06:46:35.339Z",
+  "variant": "11c86cb",
+  "cases": 228,
+  "passed": 228,
+  "pass_rate": 1,
+  "ack_p50_ms": 0.27,
+  "ack_p95_ms": 0.42,
+  "done_p95_ms": 5.42,
+  "tokens_per_task": 376,
+  "quick_context_tokens": 814,
+  "live": false,
+  "seconds": 1,
+  "suites": [
+    {
+      "name": "router",
+      "cases": 48,
+      "passed": 48,
+      "failures": []
+    },
+    {
+      "name": "firewall",
+      "cases": 23,
+      "passed": 23,
+      "failures": []
+    },
+    {
+      "name": "redaction",
+      "cases": 8,
+      "passed": 8,
+      "failures": []
+    },
+    {
+      "name": "rules",
+      "cases": 9,
+      "passed": 9,
+      "failures": []
+    },
+    {
+      "name": "memory_recall@3",
+      "cases": 10,
+      "passed": 10,
+      "failures": []
+    },
+    {
+      "name": "instant_lane",
+      "cases": 120,
+      "passed": 120,
+      "failures": [],
+      "extra": {
+        "ack_p50_ms": 0.27,
+        "ack_p95_ms": 0.42,
+        "done_p50_ms": 3.01,
+        "done_p95_ms": 5.42
+      }
+    },
+    {
+      "name": "screen_tasks_oracle",
+      "cases": 9,
+      "passed": 9,
+      "failures": [],
+      "extra": {
+        "done_p50_ms": 18.97,
+        "tokens_per_task": 376,
+        "prompt_tokens_per_turn": 256,
+        "replay_model_turns": 0
+      }
+    },
+    {
+      "name": "context_budget",
+      "cases": 1,
+      "passed": 1,
+      "failures": [],
+      "extra": {
+        "quick_context_tokens": 814,
+        "tool_groups": 0
+      }
+    }
+  ]
+}

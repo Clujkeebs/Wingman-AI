@@ -9,7 +9,8 @@ export type Lane =
   | { lane: "quick"; goal: string; say: string }             // short answer / small tool use, Claude or fast model
   | { lane: "autopilot"; goal: string; say: string }         // big: hand off
   | { lane: "memory"; op: "remember" | "forget"; text: string; say: string }
-  | { lane: "rule"; text: string; say: string };
+  | { lane: "rule"; text: string; say: string }
+  | { lane: "teach"; op: "start" | "stop"; name: string; say: string };
 
 export type Step = { tool: string; args: Record<string, unknown> };
 
@@ -23,7 +24,7 @@ const APP_ALIASES: Record<string, string> = { settings: "Settings", camera: "Cam
 const BIG = /\b(build|make me|create (a|an|my)|design|launch|grow|advertis|market(ing)?|landing page|website|research|write (a|an|my) (plan|post|blog|essay|report|proposal)|every (day|morning|night|week)|each (day|week)|until|campaign|outreach|sponsor|partnership|deploy|refactor|fix the bug|pull request|\bpr\b|ship)\b/;
 const DEVICE = /\b(tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
 
-export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { name: string; intent: string }[] } = {}): Lane {
+export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { name: string; intent: string }[]; teaching?: boolean } = {}): Lane {
   const u = norm(utterance);
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
@@ -37,6 +38,8 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
   if ((m = u.match(/^forget (that )?(.+)$/))) return { lane: "memory", op: "forget", text: m[2], say: "Forgotten." };
   if ((m = u.match(/^(always|never) (ask( me)? before|let you|do) (.+)$/)) || (m = u.match(/^(new rule|rule)[: ]+(.+)$/))) return { lane: "rule", text: u, say: "Rule card drafted. Tap to approve." };
 
+  if ((m = u.match(/^(watch me|teach( you)?|learn( this)?|i'll show you)( how( to)?)?[: ]*(.*)$/))) return { lane: "teach", op: "start", name: m[6] || "untitled", say: "Watching. Do it, then say done." };
+  if (/^(done|that's it|stop watching|done teaching|got it\?)$/.test(u) && ctx.teaching) return { lane: "teach", op: "stop", name: "", say: "Learned it." };
   if (/^(go )?home( screen)?$/.test(u)) return { lane: "direct", steps: [{ tool: "home", args: {} }], say: "Home." };
   if ((m = u.match(/^(open|launch|start|go to|pull up) (the )?(.+?)( app)?$/))) {
     const target = m[3];

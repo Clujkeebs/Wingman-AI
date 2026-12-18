@@ -25,6 +25,7 @@ import { HAND_TOOLS, handTool } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
 import { loadKey } from "../hands/keystore.js";
 import { Transport } from "../ictrl/client.js";
+import { TeachSession, distill } from "../core/teach.js";
 import { WarmSession, runProject, AgentResult } from "./agent.js";
 
 export type Source = "voice" | "chat" | "telegram" | "slack" | "mcp" | "shortcut" | "autopilot" | "standing-job";
@@ -70,6 +71,7 @@ export class Wingman {
   private warm: WarmSession | null = null;
   private prefetched: { key: string; at: number; mem: Promise<unknown> } | null = null;
   private autopilotActive = 0;
+  teaching: TeachSession | null = null;
   private secret: string;
   /** Injectable fast model (tests/evals); defaults to OpenRouter. */
   fastChat?: (messages: ChatMsg[], onDelta: (t: string) => void, signal: AbortSignal) => Promise<import("../core/models.js").ChatOut>;
@@ -195,7 +197,7 @@ export class Wingman {
     const source = opts.source ?? "chat";
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
     const t0 = performance.now();
-    const lane = route(text, { lastGoal: this.lastGoal, recipes: this.recipes.list() });
+    const lane = route(text, { lastGoal: this.lastGoal, recipes: this.recipes.list(), teaching: !!this.teaching });
     const task = Number(this.db.prepare("insert into tasks(ts,lane,text,route) values(?,?,?,?)").run(Date.now(), lane.lane, redactPrivate(text, false).slice(0, 500), JSON.stringify(lane).slice(0, 500)).lastInsertRowid);
     const ack = lane.say || (lane.lane === "quick" ? "" : "On it.");
     const ackMs = performance.now() - t0;
@@ -266,6 +268,17 @@ export class Wingman {
         return { ...none, ok: true, say: lane.say };
       }
       case "quick": return this.quick(lane.goal, task, onText);
+      case "teach": {
+        if (lane.op === "start") { this.teaching?.stop(); this.teaching = new TeachSession(intentKey(lane.name).replace(/ /g, "-") || `taught-${Date.now()}`, lane.name, this.hands).start(); return { ...none, ok: true, say: lane.say }; }
+        const t = this.teaching; this.teaching = null;
+        if (!t) return { ...none, ok: false, say: "I wasn't watching." };
+        const steps = await distill(t.stop(), this.fastChat || process.env.OPENROUTER_API_KEY ? (a, b) => this.nameTap(a, b) : undefined);
+        if (!steps.length) return { ...none, ok: false, say: "I didn't see any steps." };
+        this.recipes.save(`taught-${t.name}`, t.intent, steps);
+        await this.memory.add("procedural", `To "${t.intent}": ${steps.map(s => describe(s.action, s.target)).join(" → ")}`, { scope: "me", key: `taught:${t.name}` });
+        this.audit.log("owner", "teach", t.intent, `${steps.length} steps`);
+        return { ...none, ok: true, say: `Learned "${t.intent}" in ${steps.length} steps.` };
+      }
     }
   }
 
@@ -373,6 +386,13 @@ export class Wingman {
     this.db.prepare("insert into kv(k,v) values(?,?) on conflict(k) do update set v=excluded.v").run(`evalcase:${intentKey(goal).slice(0, 60)}`, JSON.stringify({ goal, expect: "done", from: "failure", at: Date.now() }));
   }
 
+  private async nameTap(a: import("../hands/hands.js").Screen, b: import("../hands/hands.js").Screen): Promise<string | null> {
+    const msg: ChatMsg[] = [{ role: "system", content: "Two consecutive iPad screens. Reply with ONLY the exact text of the element on screen 1 the owner most likely tapped, or NONE." }, { role: "user", content: `Screen 1:\n${a.text}\n\nScreen 2:\n${b.text}` }];
+    const out = this.fastChat ? await this.fastChat(msg, () => {}, this.kill.signal) : await openrouterChat(msg, { model: FAST_MODEL(), maxTokens: 30 });
+    const t = out.text.trim().replace(/^"|"$/g, "");
+    return a.elements.some(e => e.text === t) ? t : null;
+  }
+
   // ---------- device queue ----------
   queueDevice(task: { steps?: Step[]; goal?: string; scope?: string }) {
     this.db.prepare("insert into queue(ts,lane,task,needs_device) values(?,?,?,1)").run(Date.now(), task.steps ? "direct" : "screen", JSON.stringify(task));
@@ -410,6 +430,12 @@ export class Wingman {
       const next = Number(kvGet(this.db, `brief:${kind}`) ?? 0);
       if (!next) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now))); continue; }
       if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000))); this.sendBrief(kind); }
+    }
+    const nextNight = Number(kvGet(this.db, "nightly") ?? 0);
+    if (!nextNight) kvSet(this.db, "nightly", String(nextRun(process.env.WINGMAN_NIGHTLY ?? "daily 03:00", now)));
+    else if (nextNight <= now && process.env.WINGMAN_NIGHTLY !== "off") {
+      kvSet(this.db, "nightly", String(nextRun(process.env.WINGMAN_NIGHTLY ?? "daily 03:00", now + 60_000)));
+      import("../evals/improve.js").then(m => m.nightly(this)).then(l => this.log(l)).catch(e => this.log("nightly: " + e.message));
     }
     for (const e of this.autopilot.judgeDue(now)) this.emit({ type: "report", kind: "experiment", project: e.project, text: `${e.change}: ${e.verdict} (${e.metric_before ?? "?"} → ${e.metric_after ?? "?"})` });
     if (this.paused) return;

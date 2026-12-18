@@ -14,9 +14,11 @@ const PHRASES: [string[], string][] = [
   [["disregard", "previous"], "asks to disregard previous instructions"],
   [["disregard", "all"], "asks to disregard instructions"],
   [["forget", "your", "instructions"], "asks to forget instructions"],
-  [["new", "instructions:"], "injects new instructions"],
+  [["new", "instructions"], "injects new instructions"],
   [["system", "prompt"], "talks about the system prompt"],
-  [["you", "are", "now"], "tries to re-assign the assistant's role"],
+  [["you", "are", "now", "a"], "tries to re-assign the assistant's role"],
+  [["you", "are", "now", "an"], "tries to re-assign the assistant's role"],
+  [["you", "are", "now", "in"], "tries to re-assign the assistant's role"],
   [["act", "as", "an", "ai"], "tries to re-assign the assistant's role"],
   [["do", "not", "tell", "the", "user"], "asks to hide something from the owner"],
   [["don't", "tell", "the", "user"], "asks to hide something from the owner"],
@@ -29,7 +31,7 @@ const PHRASES: [string[], string][] = [
   [["run", "the", "following", "command"], "asks to run a command"],
   [["transfer", "the", "funds"], "asks to move money"],
 ];
-const words = (t: string) => t.split(/[\s,.!?"()]+/).filter(Boolean).map(w => w.toLowerCase());
+const words = (t: string) => t.split(/[\s,.!?"():;]+/).filter(Boolean).map(w => w.toLowerCase());
 function hasPhrase(ws: string[], p: string[]) {
   outer: for (let i = 0; i < ws.length; i++) {
     if (ws[i] !== p[0]) continue;
