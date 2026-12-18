@@ -1,0 +1,10 @@
+// Signing and identifiers. Put your own values in Config/Local.xcconfig (gitignored):
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   WINGMAN_BUNDLE_PREFIX = com.yourname
+// Leave DEVELOPMENT_TEAM empty to build unsigned (CI, SideStore re-signs the IPA).
+WINGMAN_BUNDLE_PREFIX = com.clujkeebs
+DEVELOPMENT_TEAM =
+WINGMAN_APP_GROUP = group.$(WINGMAN_BUNDLE_PREFIX).wingman
+// Set to WINGMAN_DDI by CI when Vendor/IDevice.xcframework is present (on-device DDI mount).
+WINGMAN_DDI_FLAG =
+#include? "Local.xcconfig"

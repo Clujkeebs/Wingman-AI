@@ -11,3 +11,5 @@ ios/*.xcodeproj
 ios/Config/Local.xcconfig
 .DS_Store
 .evaldata/
+ios/Vendor/
+ios/Payload/

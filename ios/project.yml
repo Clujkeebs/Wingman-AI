@@ -1,0 +1,53 @@
+name: Wingman
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Wingman:
+    type: application
+    platform: iOS
+    sources:
+      - path: Wingman
+    dependencies:
+      - target: WingmanWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(WINGMAN_BUNDLE_PREFIX).wingman"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Wingman/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Wingman/Wingman.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(WINGMAN_DDI_FLAG)"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Wingman listens for \"Hey Wingman\" and your commands."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Wingman turns your voice into commands on this iPad."
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Wingman forwards your brain's requests to the automation runner on this iPad and mounts the developer image through LocalDevVPN."
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Wingman
+  WingmanWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Wingman/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(WINGMAN_BUNDLE_PREFIX).wingman.widgets"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
+        INFOPLIST_KEY_CFBundleDisplayName: Wingman
+        SKIP_INSTALL: YES

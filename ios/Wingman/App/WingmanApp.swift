@@ -1,0 +1,67 @@
+// Wingman for iPad: the dot. No app to open in daily use — it listens in the background, floats as a
+// PiP bubble, shows on the Lock Screen, and answers Siri, Control Center, AirPods and the keyboard.
+// The full app is only for setup, memory, rules and history.
+import SwiftUI
+
+@main
+struct WingmanApp: App {
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var brain = Brain.shared
+    @StateObject private var voice = Voice.shared
+    @StateObject private var relay = Relay.shared
+    @StateObject private var bubble = Bubble.shared
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(brain).environmentObject(voice).environmentObject(relay).environmentObject(bubble)
+                .task { await Wiring.boot() }
+                .onOpenURL { url in if url.host == "talk" { voice.talk() } else if url.host == "stop" { brain.kill() } }
+                .onChange(of: phase) { _, p in if p == .active { Wiring.onActive() } }
+        }
+        .commands {
+            CommandMenu("Wingman") {
+                Button("Talk") { Voice.shared.talk() }.keyboardShortcut(.space, modifiers: [.command, .shift])
+                Button("Stop everything") { Brain.shared.kill() }.keyboardShortcut(".", modifiers: [.command, .shift])
+                Button("Show bubble") { Bubble.shared.start() }.keyboardShortcut("b", modifiers: [.command, .shift])
+            }
+        }
+    }
+}
+
+@MainActor
+enum Wiring {
+    static var booted = false
+    static func boot() async {
+        guard !booted else { return }
+        booted = true
+        let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
+        brain.onSpeak = { voice.say($0) }
+        brain.onState = { s, t in
+            bubble.update(state: s, text: t, ackMs: brain.lastAckMs)
+            LiveStatus.update(state: s, text: t, ackMs: brain.lastAckMs)
+        }
+        voice.onListening = { on in
+            if on { bubble.update(state: "listening", text: voice.transcript, ackMs: brain.lastAckMs); LiveStatus.update(state: "listening", text: "", ackMs: nil) }
+        }
+        voice.onPartial = { t in brain.partial(t); bubble.update(state: "listening", text: t, ackMs: brain.lastAckMs) }
+        voice.onCommand = { t in brain.say(t) }
+        bubble.onTalk = { voice.talk() }
+        bubble.onStop = { brain.kill() }
+        await voice.requestAuth()
+        guard SharedConfig.configured else { return }
+        start()
+    }
+    static func start() {
+        Brain.shared.connect()
+        Relay.shared.start()
+        Bubble.shared.setup()
+        if UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true { Voice.shared.startListening(mixWithOthers: !(UserDefaults.standard.bool(forKey: "airpodsControl"))) }
+        LiveStatus.update(state: "idle", text: "Say \"Hey Wingman\"", ackMs: nil)
+    }
+    static func onActive() {
+        let at = SharedConfig.defaults.double(forKey: "talkRequestedAt")
+        if at > 0, Date().timeIntervalSince1970 - at < 10 { SharedConfig.defaults.set(0, forKey: "talkRequestedAt"); Voice.shared.talk() }
+        Brain.shared.connect(); Relay.shared.start()
+    }
+}
