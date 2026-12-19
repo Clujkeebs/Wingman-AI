@@ -6,7 +6,6 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.json ./
 COPY src ./src
-COPY config ./config
 COPY evals ./evals
 RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx
 # Codex CLI is the failover brain (ChatGPT plan); installed only when asked for at build time.
