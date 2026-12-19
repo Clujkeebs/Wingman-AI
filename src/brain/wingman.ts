@@ -428,7 +428,9 @@ export class Wingman {
       }
     }
     if (lastErr) return { say: `I couldn't reach the model (${lastErr.slice(0, 160)}).`, ok: false, tokens: 0, model: "none" };
-    return { say: tried.length ? "Every model is busy or capped right now; try again shortly." : "No model is connected yet. Add the Claude token or an OpenRouter key on the brain.", ok: false, tokens: 0, model: "none" };
+    const why = this.meter.why("claude-plan");
+    this.autopilot.report("needs", `Wingman can't think right now: ${why}.`);
+    return { say: tried.length ? "Every model is busy or capped right now; try again shortly." : `${why}.`, ok: false, tokens: 0, model: "none" };
   }
 
   /** Multi-step iPad work on the cheap fast model. Successful runs become replay recipes. */

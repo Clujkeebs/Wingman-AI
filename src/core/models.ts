@@ -14,7 +14,8 @@ export type Need = "reason" | "fast";
 const today = () => new Date().toISOString().slice(0, 10);
 
 export class UsageMeter {
-  constructor(private db: DB, public caps: { claudeDailyTokens: number } = { claudeDailyTokens: Number(process.env.WINGMAN_CLAUDE_DAILY_TOKENS ?? 2_000_000) }) {}
+  // No cap by default: the plan reports its own limits (rate_limit_event) and those switch providers. A cap is opt-in.
+  constructor(private db: DB, public caps: { claudeDailyTokens: number } = { claudeDailyTokens: Number(process.env.WINGMAN_CLAUDE_DAILY_TOKENS ?? Infinity) }) {}
   record(provider: Provider, model: string, input: number, output: number) {
     this.db.prepare("insert into usage(day,provider,model,input,output,requests) values(?,?,?,?,?,1) on conflict(day,provider,model) do update set input=input+excluded.input, output=output+excluded.output, requests=requests+1").run(today(), provider, model, input, output);
   }
@@ -29,6 +30,15 @@ export class UsageMeter {
       codex: process.env.WINGMAN_CODEX === "1" && !this.limited("codex"),
       openrouter: !!process.env.OPENROUTER_API_KEY && !this.limited("openrouter"),
     };
+  }
+  /** Why a provider is off, in words the owner can act on. */
+  why(provider: Provider): string {
+    if (provider === "claude-plan") {
+      if (!(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.WINGMAN_CLAUDE_LOGIN)) return "Claude isn't signed in on the brain (CLAUDE_CODE_OAUTH_TOKEN is not set)";
+      if (this.limited("claude-plan")) { const v = Number((this.db.prepare("select v from kv where k=?").get("limited:claude-plan") as any)?.v); return `Claude hit its plan limit; it resets around ${new Date(v).toISOString().slice(11, 16)} UTC`; }
+      if (this.tokensToday("claude-plan") >= this.caps.claudeDailyTokens) return `Claude reached the daily cap set in WINGMAN_CLAUDE_DAILY_TOKENS (${this.caps.claudeDailyTokens})`;
+    }
+    return `${provider} is not set up`;
   }
   /** Ordered providers for a need; the first available wins. */
   choose(need: Need): Provider[] {

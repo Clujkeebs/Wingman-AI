@@ -156,7 +156,7 @@ export class WarmSession {
     if (m.type === "result") {
       const p = this.waiting.shift();
       const u: any = (m as any).usage ?? {};
-      const r: AgentResult = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: p ? Date.now() - p.t0 : 0, ok: !(m as any).is_error, error: errText(m), rateLimited: (m as any).api_error_status === 429, model: "claude-plan" };
+      const r: AgentResult = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: p ? Date.now() - p.t0 : 0, ok: !(m as any).is_error, error: errText(m), rateLimited: (m as any).api_error_status === 429, model: "claude-plan" };
       this.w.meter.record("claude-plan", process.env.WINGMAN_CLAUDE_MODEL ?? "claude", r.tokensIn, r.tokensOut);
       p?.resolve(r);
     }
@@ -188,7 +188,7 @@ export async function runProject(w: Wingman, scope: string, prompt: string, resu
     if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") { res.rateLimited = true; w.meter.markLimited("claude-plan", Date.now() + 3_600_000); }
     if (m.type === "result") {
       const u: any = (m as any).usage ?? {};
-      res = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: Date.now() - t0, ok: !(m as any).is_error, error: errText(m), rateLimited: res.rateLimited || (m as any).api_error_status === 429, model: "claude-plan" };
+      res = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: Date.now() - t0, ok: !(m as any).is_error, error: errText(m), rateLimited: res.rateLimited || (m as any).api_error_status === 429, model: "claude-plan" };
       w.meter.record("claude-plan", "autopilot", res.tokensIn, res.tokensOut);
     }
   }
