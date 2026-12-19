@@ -41,7 +41,7 @@ export class Tact {
     const seen = new Set<string>();
     return out.filter(x => x.score > 0).sort((a, b) => b.score - a.score).map(x => x.s).filter(s => !seen.has(s) && !!seen.add(s)).slice(0, n);
   }
-  stats() { return this.db ? this.db.prepare("select count(*) runs, sum(done_ts is not null) done, sum(outcome='done') ok from tact_runs").get() as any : { runs: 0, done: 0, ok: 0 }; }
+  stats() { return this.db ? this.db.prepare("select count(*) runs, sum(done_ts is not null) done, sum(outcome='done') succeeded from tact_runs").get() as any : { runs: 0, done: 0, succeeded: 0 }; }
   private get token() { return this.tokenFn(); }
   /** Drop the connection so the next call uses a new token (after sign-in or refresh). */
   reset() { this.client?.close().catch(() => {}); this.client = null; this.connecting = null; }

@@ -1,16 +1,16 @@
 {
-  "at": "2026-12-19T01:28:15.515Z",
-  "variant": "f90ade0",
+  "at": "2026-12-19T01:30:04.830Z",
+  "variant": "d631779",
   "cases": 257,
   "passed": 257,
   "pass_rate": 1,
-  "ack_p50_ms": 0.2,
-  "ack_p95_ms": 0.27,
-  "done_p95_ms": 4.48,
+  "ack_p50_ms": 0.19,
+  "ack_p95_ms": 0.25,
+  "done_p95_ms": 3.2,
   "tokens_per_task": 376,
   "quick_context_tokens": 814,
   "live": false,
-  "seconds": 1,
+  "seconds": 0,
   "suites": [
     {
       "name": "router",
@@ -54,10 +54,10 @@
       "passed": 120,
       "failures": [],
       "extra": {
-        "ack_p50_ms": 0.2,
-        "ack_p95_ms": 0.27,
-        "done_p50_ms": 2.66,
-        "done_p95_ms": 4.48
+        "ack_p50_ms": 0.19,
+        "ack_p95_ms": 0.25,
+        "done_p50_ms": 2.09,
+        "done_p95_ms": 3.2
       }
     },
     {
@@ -66,7 +66,7 @@
       "passed": 9,
       "failures": [],
       "extra": {
-        "done_p50_ms": 14.38,
+        "done_p50_ms": 10.93,
         "tokens_per_task": 376,
         "prompt_tokens_per_turn": 256,
         "replay_model_turns": 0

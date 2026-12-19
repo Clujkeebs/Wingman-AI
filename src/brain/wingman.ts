@@ -822,7 +822,7 @@ export class Wingman {
     const claude = { ok: !!process.env.CLAUDE_CODE_OAUTH_TOKEN && (!lastClaude || !!lastClaude.ok), token: !!process.env.CLAUDE_CODE_OAUTH_TOKEN, warm: !!this.warm?.alive, last: lastClaude ?? null, error: this.warm?.lastError || (lastClaude && !lastClaude.ok ? lastClaude.error : null) || (process.env.CLAUDE_CODE_OAUTH_TOKEN ? null : "CLAUDE_CODE_OAUTH_TOKEN is not set") };
     const tact = { ok: false, url: process.env.TACT_MCP_URL ?? null, token: !!(process.env.TACT_MCP_TOKEN || accessToken(this.db, "tact")), error: null as string | null, tools: 0 };
     const p = await this.tact.ping(); tact.ok = p.ok; tact.tools = p.tools; tact.error = p.error ?? null;
-    Object.assign(tact, { builtIn: true, remote: this.tact.remote, ...this.tact.stats() });
+    Object.assign(tact, this.tact.stats(), { builtIn: true, remote: this.tact.remote, ok: p.ok });
     const mcps = await Promise.all(this.mcpList().map(async m => ({ ...m, ...(test ? await this.mcpTest(m.name).then((r: any) => ({ ok: !!r.ok, detail: r.note ?? (r.tools ? `${r.tools.length} tools` : r.error) })).catch((e: any) => ({ ok: false, detail: e.message })) : {}) })));
     return { claude, tact, mcps, connectors: connectorInfo(), session_mcp: this.sessionMcp, devices: this.listDevices(), transcription: ((p) => p === "local" ? "Whisper running on the brain" : p ?? null)(transcribeProvider()) };
   }
