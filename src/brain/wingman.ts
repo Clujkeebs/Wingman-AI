@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DB, openDb, kvGet, kvSet } from "../core/db.js";
 import { accessToken, refreshDue, signedIn } from "../core/oauth.js";
+import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
@@ -76,6 +77,7 @@ export class Wingman {
   jobs: Jobs;
   tact: Tact;
   meter: UsageMeter;
+  chatgpt: ChatGPT;
   devices = new Map<string, Device>();
   private scope = new AsyncLocalStorage<{ device: string }>();
   private defaultTransport?: Transport;
@@ -118,6 +120,7 @@ export class Wingman {
     this.jobs = new Jobs(this.db);
     this.tact = new Tact(undefined, () => process.env.TACT_MCP_TOKEN || accessToken(this.db, "tact"), undefined, this.db);
     this.meter = new UsageMeter(this.db);
+    this.chatgpt = new ChatGPT(this.dataDir);
     this.defaultTransport = opts.transport;
     this.addDevice("ipad");
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
@@ -242,6 +245,36 @@ export class Wingman {
     return this.warm;
   }
 
+  /** ChatGPT is an explicit, separate conversation. Never interpret a question as
+   * a device command or pass it to the general providers, memory, or Autopilot. */
+  async askChatGPT(text: string, ref?: string, previous?: number): Promise<HandleResult> {
+    const t0 = performance.now(), lane = "codex";
+    const context = previous ? this.db.prepare("select text,reply from tasks where id=? and lane='codex' and ok=1").get(previous) : null;
+    const task = Number(this.db.prepare("insert into tasks(ts,lane,text,client_ref,model) values(?,?,?,?,?)")
+      .run(Date.now(), lane, redactPrivate(text, false).slice(0, 4000), ref ?? null, "codex").lastInsertRowid);
+    const ackMs = performance.now() - t0;
+    this.running.set(task, { lane, text, started: Date.now() });
+    this.emit({ type: "ack", task, ref, say: "", ms: ackMs, lane });
+    let ok = false, say = "", tokens = 0;
+    const prompt = ["You are the Codex advice mode of Wingman. Answer the question directly. You cannot make changes, run commands or control devices. Never claim you did.",
+      context ? "Previous exchange for context: " + JSON.stringify(context) : "", "Current request: " + text].join("\n");
+    try {
+      say = await this.chatgpt.ask(prompt, this.kill.signal, chunk => this.emit({ type: "delta", task, text: chunk }));
+      tokens = estTokens(prompt + say);
+      this.meter.record("codex", "codex", estTokens(prompt), estTokens(say));
+      ok = true;
+    } catch (error) {
+      say = error instanceof Error ? error.message : "Codex is unavailable.";
+    } finally {
+      this.running.delete(task);
+    }
+    const doneMs = performance.now() - t0;
+    this.db.prepare("update tasks set ack_ms=?,done_ms=?,ok=?,reply=? where id=?")
+      .run(ackMs, doneMs, Number(ok), redactPrivate(say, false).slice(0, 16000), task);
+    this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane, tokens });
+    return { task, lane, say, ok, ackMs, doneMs, tokens };
+  }
+
   /** Handle one owner utterance. Acks in well under a second, then does the work. */
   async handle(text: string, opts: { ref?: string; source?: Source; onText?: (t: string) => void; device?: string } = {}): Promise<HandleResult> {
     const device = opts.device ?? deviceFromText(text);
@@ -253,7 +286,7 @@ export class Wingman {
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
     const t0 = performance.now();
     const lane = route(text, { lastGoal: this.lastGoal, recipes: this.recipes.list(), teaching: !!this.teaching });
-    const task = Number(this.db.prepare("insert into tasks(ts,lane,text,route) values(?,?,?,?)").run(Date.now(), lane.lane, redactPrivate(text, false).slice(0, 500), JSON.stringify(lane).slice(0, 500)).lastInsertRowid);
+    const task = Number(this.db.prepare("insert into tasks(ts,lane,text,route,client_ref) values(?,?,?,?,?)").run(Date.now(), lane.lane, redactPrivate(text, false).slice(0, 500), JSON.stringify(lane).slice(0, 500), opts.ref ?? null).lastInsertRowid);
     const ack = lane.say || (lane.lane === "quick" ? "" : "On it.");
     const ackMs = performance.now() - t0;
     this.db.prepare("update tasks set ack_ms=? where id=?").run(ackMs, task);

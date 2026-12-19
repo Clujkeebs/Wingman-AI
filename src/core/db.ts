@@ -32,7 +32,8 @@ export function openDb(path = process.env.WINGMAN_DB ?? "data/wingman.db"): DB {
   const db = new DatabaseSync(path);
   db.exec("pragma journal_mode=wal; pragma busy_timeout=3000;");
   db.exec(SCHEMA);
-  for (const col of ["tasks add column reply text"]) { try { db.exec(`alter table ${col}`); } catch { /* already there */ } }
+  for (const col of ["tasks add column reply text", "tasks add column client_ref text"]) { try { db.exec(`alter table ${col}`); } catch { /* already there */ } }
+  db.exec("create index if not exists task_ref on tasks(client_ref) where client_ref is not null");
   return db;
 }
 

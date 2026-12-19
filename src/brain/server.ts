@@ -16,7 +16,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { Wingman, Event, DEVICE_NAME } from "./wingman.js";
+import { deviceFromText, Wingman, Event, DEVICE_NAME } from "./wingman.js";
 import { buildHandsMcp } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
@@ -114,6 +114,24 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         } catch (e: any) { w.log(`oauth callback: ${e.message}`); return page(e.message); }
       }
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
+      if (p.startsWith("/v1/codex/")) {
+        res.setHeader("Cache-Control", "no-store");
+        if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
+        const action = p.slice("/v1/codex/".length);
+        if (action === "status" && req.method === "GET") return json(res, 200, await w.chatgpt.account());
+        if (req.method !== "POST") return json(res, 405, { error: "POST required" });
+        if (action === "login" || action === "cancel" || action === "logout") {
+          return json(res, 200, await w.chatgpt.account(action));
+        }
+        if (action === "ask") {
+          const b = JSON.parse(await body(req, 128_000));
+          const text = String(b.text ?? "").trim();
+          if (!text) return json(res, 400, { error: "A question is required" });
+          return json(res, 200, await w.askChatGPT(text, typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
+            Number.isSafeInteger(b.previous) ? b.previous : undefined));
+        }
+        return json(res, 404, { error: "Unknown Codex action" });
+      }
       const om = p.match(/^\/v1\/oauth\/([a-z0-9_-]+)\/(start|signout)$/);
       if (om && req.method === "POST") {
         const name = om[1];
@@ -132,7 +150,14 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
       if (p === "/v1/say" && req.method === "POST") {
         const b = JSON.parse(await body(req));
-        if (url.searchParams.get("json")) return json(res, 200, await w.handle(String(b.text ?? ""), { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) }));
+        if (url.searchParams.get("json")) {
+          const text = String(b.text ?? "");
+          return json(res, 200, await w.handle(text, {
+            ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
+            source: b.source === "shortcut" ? "shortcut" : "chat",
+            device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
+          }));
+        }
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         let task = -1;
         const off = w.on(e => { if (("task" in e && (e as any).task === task) || e.type === "confirm" || e.type === "speak") res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); });
@@ -213,6 +238,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
     wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws, device) : onDot(w, ws, device));
   });
 
+  server.once("close", () => w.chatgpt.close());
   server.listen(port, () => w.log(`brain listening on :${port}; connector ${w.publicUrl}${connector.slice(0, 20)}…`));
   return server;
 }

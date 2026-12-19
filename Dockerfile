@@ -15,9 +15,8 @@ COPY src ./src
 COPY evals ./evals
 RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx \
  && rm -rf node_modules/onnxruntime-node/bin/napi-v*/darwin node_modules/onnxruntime-node/bin/napi-v*/win32
-# Codex CLI is the failover brain (ChatGPT plan); installed only when asked for at build time.
-ARG WITH_CODEX=0
-RUN if [ "$WITH_CODEX" = "1" ]; then npm i -g @openai/codex; fi
+# Official account/device-code protocol and read-only Codex requests from the native app.
+RUN npm i -g @openai/codex@0.179.0 --no-audit --no-fund && codex --version
 ENV NODE_ENV=production WINGMAN_DATA=/data PORT=8787 HOME=/data/home
 # Railway mounts the volume at /data as root; the brain creates its folders there at boot.
 EXPOSE 8787

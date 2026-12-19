@@ -1,0 +1,174 @@
+// Private, owner-initiated ChatGPT sign-in via the official Codex app-server.
+// Only a verification code and plan status cross the native app boundary.
+// The SDK manages its own credentials on the persistent Wingman volume.
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+
+type AccountState = { connected: boolean; plan?: string; userCode?: string; message?: string };
+type Call = { resolve: (value: any) => void; reject: (error: Error) => void };
+const unavailable = () => new Error("Codex is unavailable. Check the Wingman server and try again.");
+const loginError = "Couldn’t sign in. Enable device code login in ChatGPT Settings → Security and try again.";
+
+export class ChatGPT {
+  private server?: ChildProcessWithoutNullStreams;
+  private requests = new Map<number, Call>();
+  private nextID = 0;
+  private pending?: { id: string; code: string };
+  private message?: string;
+  private timer?: NodeJS.Timeout;
+  private chain = Promise.resolve();
+  private active = new AbortController();
+  private readonly home: string;
+  private readonly cwd: string;
+
+  constructor(dataDir: string, private bin = process.env.CODEX_BIN || "codex") {
+    this.home = resolve(dataDir, "wingman-codex");
+    this.cwd = resolve(this.home, "empty");
+  }
+
+  private launch(args: string[]) {
+    mkdirSync(this.home, { recursive: true, mode: 0o700 });
+    mkdirSync(this.cwd, { recursive: true, mode: 0o700 });
+    // No inherited API keys, provider settings, app secrets, or owner workspace.
+    const env = { PATH: process.env.PATH, HOME: this.home, CODEX_HOME: this.home, LANG: "C.UTF-8" };
+    const child = spawn(this.bin, args, { cwd: this.cwd, env, stdio: "pipe" });
+    child.stdin.on("error", () => {}); // process exit rejects outstanding calls
+    return child;
+  }
+
+  private stop(server = this.server) {
+    if (!server || this.server !== server) return;
+    this.server = undefined;
+    clearTimeout(this.timer);
+    if (this.pending) this.message = "Sign-in ended. Request a new code.";
+    this.pending = undefined;
+    for (const call of this.requests.values()) call.reject(unavailable());
+    this.requests.clear();
+    server.kill();
+  }
+
+  private timeout() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.stop(), this.pending ? 15 * 60_000 : 60_000);
+    this.timer.unref();
+  }
+
+  private async rpc(method: string, params: Record<string, unknown> = {}) {
+    const server = this.server;
+    if (!server) throw unavailable();
+    const id = ++this.nextID;
+    const alarm = setTimeout(() => this.stop(server), 12_000);
+    try {
+      return await new Promise<any>((resolve, reject) => {
+        this.requests.set(id, { resolve, reject });
+        server.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+      });
+    } finally {
+      clearTimeout(alarm);
+      this.requests.delete(id);
+    }
+  }
+
+  private async start() {
+    if (this.server) return;
+    const server = this.server = this.launch(["app-server"]);
+    server.once("error", () => this.stop(server));
+    server.once("close", () => this.stop(server));
+    server.stderr.resume();
+    createInterface({ input: server.stdout }).on("line", line => {
+      if (this.server !== server) return;
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (msg.method === "account/login/completed" && this.pending && msg.params?.loginId === this.pending.id) {
+        this.pending = undefined;
+        this.message = msg.params.success ? undefined : loginError;
+        this.timeout();
+      } else if (!msg.method) {
+        const call = this.requests.get(msg.id);
+        if (msg.error) call?.reject(unavailable());
+        else call?.resolve(msg.result);
+      }
+    });
+    this.timeout();
+    await this.rpc("initialize", { clientInfo: { name: "wingman_native", title: "Wingman", version: "0.2.0" } });
+    server.stdin.write('{"method":"initialized"}\n');
+  }
+
+  // Serialize login, logout and polling so two devices never start competing logins.
+  account(action: "status" | "login" | "cancel" | "logout" = "status"): Promise<AccountState> {
+    const result = this.chain.then(() => this.update(action));
+    this.chain = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private async update(action: string): Promise<AccountState> {
+    await this.start();
+    if (action === "cancel" || action === "logout") {
+      if (this.pending) await this.rpc("account/login/cancel", { loginId: this.pending.id });
+      this.pending = undefined;
+      this.message = undefined;
+      if (action === "logout") {
+        this.active.abort();
+        this.active = new AbortController();
+        await this.rpc("account/logout");
+      }
+    }
+    if (this.pending) return { connected: false, userCode: this.pending.code };
+    this.timeout();
+    const { account } = await this.rpc("account/read", { refreshToken: false });
+    if (account?.type === "chatgpt") return { connected: true, plan: account.planType };
+    if (action === "login") {
+      this.message = undefined;
+      try {
+        const login = await this.rpc("account/login/start", { type: "chatgptDeviceCode" });
+        if (login.type !== "chatgptDeviceCode" || login.verificationUrl !== "https://auth.openai.com/codex/device" ||
+            !login.loginId || !/^[A-Z0-9-]{6,20}$/i.test(login.userCode ?? "")) throw unavailable();
+        this.pending = { id: login.loginId, code: login.userCode };
+        this.timeout();
+        return { connected: false, userCode: this.pending.code };
+      } catch {
+        this.stop();
+        this.message = loginError;
+      }
+    }
+    return { connected: false, message: this.message };
+  }
+
+  async ask(prompt: string, signal: AbortSignal, onText: (text: string) => void): Promise<string> {
+    const cancelled = AbortSignal.any([signal, this.active.signal, AbortSignal.timeout(150_000)]);
+    if (!(await this.account()).connected) throw new Error("Connect ChatGPT in Wingman → Setup first.");
+    if (cancelled.aborted) throw new Error("Cancelled.");
+    // Explicit advice only. No Wingman tools, device commands or shell execution.
+    const child = this.launch(["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
+      "--no-subagents", "--disable", "shell_tool", "--disable", "plugins", "-c", 'web_search="disabled"', "--json", "-"]);
+    return new Promise((resolve, reject) => {
+      const interrupt = () => { child.kill("SIGTERM"); };
+      cancelled.addEventListener("abort", interrupt, { once: true });
+      let reply = "", limited = false;
+      const check = (text: string) => { if (/usage limit|rate.limit|quota|too many requests/i.test(text)) limited = true; };
+      child.stderr.on("data", d => check(String(d)));
+      createInterface({ input: child.stdout }).on("line", line => {
+        let event;
+        try { event = JSON.parse(line); } catch { return; }
+        if (event.type === "error" || event.type === "turn.failed") check(line);
+        if (event.type === "item.completed" && event.item?.type === "agent_message" && typeof event.item.text === "string" && !cancelled.aborted) {
+          const chunk = (reply ? "\n\n" : "") + event.item.text;
+          reply += chunk;
+          onText(chunk);
+        }
+      });
+      child.once("error", () => reject(unavailable()));
+      child.once("close", code => {
+        cancelled.removeEventListener("abort", interrupt);
+        if (cancelled.aborted) return reject(new Error(cancelled.reason?.name === "TimeoutError" ? "ChatGPT timed out." : "Cancelled."));
+        if (code === 0 && reply.trim()) return resolve(reply.trim());
+        reject(new Error(limited ? "Codex usage limit reached. Check your ChatGPT plan." : "Codex could not reply. Check your ChatGPT connection in Setup."));
+      });
+      child.stdin.end(prompt);
+    });
+  }
+
+  close() { this.active.abort(); this.stop(); }
+}
