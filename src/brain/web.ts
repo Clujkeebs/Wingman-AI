@@ -60,6 +60,7 @@ h1,h2,h3{font-family:var(--head);margin:0;font-weight:600;letter-spacing:-.01em}
 .orbBtn canvas{width:100%;height:100%;display:block}
 .status{font:600 clamp(26px,3.4vw,38px)/1.15 var(--head);letter-spacing:-.025em;text-align:center;margin-top:8px;max-width:30ch}
 .sub{color:var(--dim);font-size:15px;text-align:center;min-height:24px;max-width:46ch;overflow-wrap:anywhere}
+.sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .sub.err{color:#FFB4AE}
 .ask{display:flex;align-items:center;gap:8px;width:min(560px,100%);margin:18px auto 0;background:var(--s1);border:1px solid var(--line2);border-radius:16px;padding:6px 6px 6px 18px}
 .ask:focus-within{border-color:var(--dim)}
@@ -162,7 +163,7 @@ td.e{color:var(--bad)}
       <button class="orbBtn" id="orbBtn" aria-label="Talk to Wingman"><canvas id="orb"></canvas></button>
       <div class="status" id="status" aria-live="polite">Standing by</div>
       <div class="sub" id="sub"></div>
-      <form class="ask" id="askForm"><label for="ask" hidden>Tell Wingman what to do</label><input id="ask" autocomplete="off" placeholder="Tell Wingman what to do"><button class="send" id="send" disabled aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
+      <form class="ask" id="askForm"><label for="ask" hidden>Tell Wingman what to do</label><input id="ask" autocomplete="off" placeholder="Tell Wingman what to do"><button class="send" id="send" disabled aria-label="Send to Wingman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
     </div>
   </section>
   <section class="right" id="stream" aria-label="Activity"></section>

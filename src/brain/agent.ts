@@ -13,9 +13,23 @@ import type { Wingman } from "./wingman.js";
 /** One line describing a tool call, for the live step feed. */
 export function describeTool(name: string, input: any): string {
   const [srv, tool] = name.startsWith("mcp__") ? name.slice(5).split("__") : ["", name];
-  const arg = input?.command ?? input?.url ?? input?.query ?? input?.goal ?? input?.file_path ?? input?.pattern ?? input?.text ?? input?.description ?? "";
-  const label = srv ? `${srv}: ${tool}` : tool;
-  return (label + (arg ? ` ${String(arg).replace(/\s+/g, " ").slice(0, 120)}` : "")).trim();
+  const one = (v: any, n = 90) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const host = (u: any) => one(u).replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const file = (f: any) => one(f).split("/").pop() || "a file";
+  switch (tool) {
+    case "Bash": return input?.description ? one(input.description) : "Running a check";
+    case "Read": return "Reading " + file(input?.file_path);
+    case "Write": return "Writing " + file(input?.file_path);
+    case "Edit": case "MultiEdit": return "Editing " + file(input?.file_path);
+    case "Glob": case "Grep": return "Searching the code";
+    case "WebFetch": return "Opening " + host(input?.url);
+    case "WebSearch": return "Searching the web for " + one(input?.query, 70);
+    case "Task": case "Agent": return one(input?.description) || "Handing off a sub-task";
+    case "TodoWrite": return "Planning the steps";
+  }
+  const arg = input?.goal ?? input?.query ?? input?.text ?? input?.description ?? input?.url ?? "";
+  const label = (srv === "wingman" || srv === "hands" ? "" : srv + " ") + tool.replace(/[_-]+/g, " ");
+  return (label.trim()[0].toUpperCase() + label.trim().slice(1) + (arg ? ": " + one(arg, 80) : "")).trim();
 }
 function toolSteps(m: SDKMessage, onStep?: (t: string) => void) {
   if (!onStep || m.type !== "assistant") return;
