@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -43,7 +43,9 @@ if (args[0] === "app-server") {
   process.stdin.on("data", d => input += d);
   process.stdin.on("end", () => {
     if (input.includes("wait forever")) return setInterval(()=>{},1000);
-    const text = input.includes("Previous exchange") ? "follow-up" : "advice";
+    const photo = args.indexOf("--image");
+    if (photo > 0 && require("node:fs").readFileSync(args[photo+1]).length !== 8) process.exit(2);
+    const text = photo > 0 ? args[photo+1] : input.includes("Previous exchange") ? "follow-up" : "advice";
     send({type:"item.completed",item:{type:"agent_message",text}});
   });
 }`, { mode: 0o700 });
@@ -81,6 +83,14 @@ test("native ChatGPT is owner-only, pairs once, isolates commands and supports c
   assert.equal(w.queueList().length, 0);
   assert.equal(w.db.prepare("select client_ref from tasks where id=?").get(answer.task)?.client_ref, "iphone-1");
   assert.equal((await post("codex/ask", { text:"why?", previous:answer.task })).say, "follow-up");
+  const jpeg = Buffer.from([255,216,1,2,3,4,255,217]).toString("base64");
+  const attached = await post("codex/ask", { text: "describe the attached diagram", jpeg });
+  assert.ok(attached.ok);
+  assert.match(attached.say, /wingman-.*jpg$/);
+  assert.equal(existsSync(attached.say), false);
+  assert.equal(w.db.prepare("select * from tasks where text like ? or reply like ?").get("%" + jpeg + "%", "%" + jpeg + "%"), undefined);
+  const bad = await fetch(base + "codex/ask", { headers, method: "POST", body: JSON.stringify({text:"test",jpeg:"bad"}) });
+  assert.equal(bad.status, 400);
   const pending = w.askChatGPT("wait forever");
   await new Promise(r => setTimeout(r, 100));
   await w.handle("stop everything");

@@ -124,11 +124,19 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
           return json(res, 200, await w.chatgpt.account(action));
         }
         if (action === "ask") {
-          const b = JSON.parse(await body(req, 128_000));
+          const b = JSON.parse(await body(req, 3_000_000));
+          let image: Buffer | undefined;
+          if (b.jpeg !== undefined) {
+            if (typeof b.jpeg !== "string") return json(res, 400, { error: "Invalid image" });
+            image = Buffer.from(b.jpeg, "base64");
+            if (image.length > 2_000_000 || image.length < 4 || image.readUInt16BE(0) !== 0xffd8 || image.readUInt16BE(image.length - 2) !== 0xffd9) {
+              return json(res, 400, { error: "Attach a JPEG up to 2 MB." });
+            }
+          }
           const text = String(b.text ?? "").trim();
           if (!text) return json(res, 400, { error: "A question is required" });
           return json(res, 200, await w.askChatGPT(text, typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
-            Number.isSafeInteger(b.previous) ? b.previous : undefined));
+            Number.isSafeInteger(b.previous) ? b.previous : undefined, image));
         }
         return json(res, 404, { error: "Unknown Codex action" });
       }

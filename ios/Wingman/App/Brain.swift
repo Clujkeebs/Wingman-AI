@@ -155,12 +155,13 @@ final class Brain: ObservableObject {
         setState("idle", "New ChatGPT conversation")
     }
 
-    func say(_ text: String, codex: Bool = false) {
+    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         let id = UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
         if codex {
+            if let jpeg { payload["jpeg"] = jpeg.base64EncodedString() }
             if let previous = requests.first(where: { $0.codex && $0.finished && !$0.failed })?.task {
                 payload["previous"] = previous
             }

@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 struct RootView: View {
     @EnvironmentObject var brain: Brain
@@ -26,12 +27,16 @@ struct DotView: View {
     @State private var showAccount = false
     @State private var newChat = false
     @State private var showDevices = false
+    @State private var picture: PhotosPickerItem?
+    @State private var jpeg: Data?
+    @State private var preparing = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @FocusState private var editing: Bool
     private var mode: Binding<Int> {
         Binding(get: { flowMode ? 2 : codex ? 1 : 0 }, set: { value in
             voice.cancelCommand()
+            picture = nil; jpeg = nil
             flowMode = value == 2
             codex = value == 1
         })
@@ -111,8 +116,9 @@ struct DotView: View {
                 }
             }
             .confirmationDialog("Start a new ChatGPT conversation? Previous answers stay in History.", isPresented: $newChat) {
-                Button("Start new chat") { brain.newChat() }
+                Button("Start new chat") { picture = nil; jpeg = nil; brain.newChat() }
             }
+            .task(id: picture) { await prepareImage() }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await brain.recover() }
             .safeAreaInset(edge: .bottom) { inputBar }
@@ -133,8 +139,30 @@ struct DotView: View {
         }
     }
 
+    private func prepareImage() async {
+        jpeg = nil
+        guard let selected = picture else { preparing = false; return }
+        preparing = true
+        let data = try? await selected.loadTransferable(type: Data.self)
+        let resized = await Task.detached(priority: .userInitiated) { data.flatMap(WingmanPhoto.jpeg) }.value
+        guard !Task.isCancelled, picture == selected else { return }
+        preparing = false
+        jpeg = resized
+        if jpeg == nil { picture = nil; brain.notice = "Couldn’t prepare that image. Try another photo." }
+    }
+
     private var inputBar: some View {
         VStack(spacing: 10) {
+            if codex && !flowMode, picture != nil {
+                HStack {
+                    if let jpeg, let preview = UIImage(data: jpeg) {
+                        Image(uiImage: preview).resizable().scaledToFit().frame(width: 58, height: 58)
+                        Text("Included with your next typed question").font(.caption)
+                    } else { ProgressView("Preparing image…") }
+                    Spacer()
+                    Button("Remove") { picture = nil; jpeg = nil }
+                }
+            }
             if listening {
                 HStack {
                     Text(voice.transcript.isEmpty ? "Listening…" : voice.transcript).lineLimit(5)
@@ -147,13 +175,18 @@ struct DotView: View {
                     Image(systemName: listening ? "stop.fill" : "mic.fill")
                         .font(.title2).foregroundStyle(.black).frame(width: 58, height: 58).background(accent.gradient, in: Circle())
                 }.accessibilityLabel(listening ? "Finish and send" : "Talk")
+                if codex && !flowMode {
+                    PhotosPicker(selection: $picture, matching: .images) {
+                        Image(systemName: "photo").font(.title3).frame(minWidth: 34, minHeight: 44)
+                    }.accessibilityLabel("Attach a screenshot or photo")
+                }
                 TextField(flowMode ? "Text to clean up" : codex ? "Ask ChatGPT" : "Give a command", text: $typed, axis: .vertical)
                     .lineLimit(1...6).focused($editing).disabled(listening)
                 Button {
-                    if flowMode { brain.dictate(typed) } else { brain.say(typed, codex: codex) }
-                    typed = ""; editing = false
+                    if flowMode { brain.dictate(typed) } else { brain.say(typed, codex: codex, jpeg: codex ? jpeg : nil) }
+                    typed = ""; editing = false; picture = nil; jpeg = nil
                 } label: { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
-                    .disabled(listening || typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled((picture != nil && jpeg == nil) || preparing || listening || typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("Send")
             }
         }.padding().frame(maxWidth: 720).frame(maxWidth: .infinity).background(.regularMaterial)

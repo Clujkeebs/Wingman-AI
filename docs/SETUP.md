@@ -1,6 +1,16 @@
 # Setup
 
-## Use it today, no install: the web dot
+## Native Wingman on iPhone and iPad
+
+1. Download the **Wingman-ddi-unsigned** build from the latest successful **ipad** workflow in GitHub Actions. Unzip the download in Files. Open SideStore, tap **+** and select the Wingman IPA.
+2. Open Wingman, enter your Railway owner key and tap **Save and connect**. Check that the connection says **Live**. This key is for your Wingman server.
+3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Setup → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
+4. Select **ChatGPT** and ask a coding question. The photo button attaches a picture to a typed question. **New chat** starts over and leaves completed answers in History. **Setup → Disconnect ChatGPT** signs the server out.
+5. For control of other apps, install the iCTRL runner, start it, then select **Setup → Pair this device** and approve the pairing prompt. Say “Open Notes” and check the app that opens. **Runs** shows queued work and individual stop controls.
+
+ChatGPT mode uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume. Requests in this mode send your question, up to five preceding exchanges in this conversation and any attached photo to Codex for a read-only answer. Wingman deletes its temporary JPEG after the request. Question and response text stay in Wingman History. The ChatGPT connection does not provide API credits or replace the separate screen-control model or Autopilot providers.
+
+## Optional browser access
 
 Open `https://wingman-brain-production.up.railway.app/app` in Safari on the iPad, paste the owner token
 (Railway: service wingman-brain, then Variables, then `WINGMAN_TOKEN`), then Share and Add to Home Screen.
@@ -33,7 +43,7 @@ still apply to sending).
 ## Two devices and a second screen
 
 - Install Wingman on the iPad and the iPhone. Each connects as `ipad` or `iphone`. Pair each runner once
-  from the web dot (Devices → Pair, then Allow on the device). Say "on my phone" or "on the iPad" to pick
+  in Setup (Pair this device, then Allow on the device). Say "on my phone" or "on the iPad" to pick
   one; otherwise the default (web dot → Devices → Make default) or whichever is connected.
 - Second screen: on iPad, Setup → Open the HUD window, then drag it to the external monitor (Stage
   Manager). On iPhone, plug into a display and the HUD shows there instead of a mirror. On the web, open
