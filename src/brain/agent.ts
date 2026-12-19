@@ -53,6 +53,12 @@ export function buildServers(w: Wingman, scope: string) {
         return txt(a.watch_kind === "webhook" ? `job ${id}; POST to ${w.publicUrl}/hooks/${id}?k=${w.hookKey(id)}` : `job ${id} watching`);
       }),
       tool("rule_propose", "Draft a rule card from the owner's words. It takes effect only after the owner approves it in the bubble.", { text: z.string(), words: z.array(z.string()).optional(), apps: z.array(z.string()).optional(), effect: z.enum(["confirm", "block", "allow"]) }, async a => txt(`proposed rule #${w.proposeRule(a.text, { words: a.words, app: a.apps }, a.effect)} — waiting for the owner's tap`)),
+      tool("recent_tasks", "What Wingman did recently: each task and background run with its result and the real error when it failed. Use for 'what failed', 'what did you do', 'why didn't X work'.", { failed_only: z.boolean().optional(), limit: z.number().optional() }, async a => {
+        const n = Math.min(100, a.limit ?? 30);
+        const t = w.db.prepare(`select id, ts, lane, text, ok, model, error, done_ms from tasks${a.failed_only ? " where ok=0" : ""} order by id desc limit ?`).all(n) as any[];
+        const q = w.db.prepare(`select id, ts, lane, status, substr(result,1,300) r from queue${a.failed_only ? " where status='failed'" : ""} order by id desc limit ?`).all(Math.min(20, n)) as any[];
+        return txt(["Tasks:", ...t.map(x => `#${x.id} ${new Date(x.ts).toISOString().slice(0, 16)} [${x.lane} via ${x.model ?? "?"}] ${x.ok ? "ok" : "FAILED"} "${String(x.text).slice(0, 100)}"${x.ok ? "" : ` -> ${x.error ?? "no error saved"}`}`), "Background runs:", ...q.map(x => `#${x.id} ${x.lane} ${x.status}: ${String(x.r ?? "").replace(/\s+/g, " ")}`)].join("\n"));
+      }),
       tool("rule_list", "List active rule cards.", {}, async () => txt(w.rules.list().map(r => `#${r.id} ${r.effect}: ${r.text}`).join("\n"))),
     ],
   });
@@ -91,6 +97,8 @@ export class WarmSession {
   private q: ReturnType<typeof query> | null = null;
   sessionId = "";
   lastError = "";
+  /** The owner profile this session's system prompt was built with. */
+  about = "";
   started = 0;
   constructor(private w: Wingman, private system: () => string) {}
 
@@ -104,6 +112,7 @@ export class WarmSession {
   start() {
     if (this.q) return;
     this.started = Date.now();
+    this.about = this.w.aboutMe();
     this.q = query({ prompt: this.input(), options: baseOptions(this.w, "me", { systemPrompt: { type: "preset", preset: "claude_code", append: this.system() } }) });
     (async () => {
       try { for await (const m of this.q!) this.onMessage(m); }

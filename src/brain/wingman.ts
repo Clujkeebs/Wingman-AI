@@ -63,7 +63,7 @@ export type Event =
 export interface HandleResult { task: number; lane: string; say: string; ok: boolean; ackMs: number; doneMs: number; tokens: number }
 
 const OWNER_SOURCES: Source[] = ["voice", "chat", "telegram", "slack", "mcp", "shortcut"];
-const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say)|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
+const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say|recent_tasks)|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
 
 export class Wingman {
   db: DB;
@@ -399,7 +399,8 @@ export class Wingman {
         if (p === "claude-plan" || p === "anthropic-api") {
           const warm = this.ensureWarm();
           if (!warm) continue;
-          const r: AgentResult = await raceAbort(warm.ask(ctx.prompt, emit), this.fg.signal);
+          const about = this.aboutMe(); // profile changed since the session started: send the current one
+          const r: AgentResult = await raceAbort(warm.ask(about && about !== warm.about ? `${about}\n\n${ctx.prompt}` : ctx.prompt, emit), this.fg.signal);
           if (r.ok) return { say: r.text.trim(), ok: true, tokens: r.tokensIn + r.tokensOut, model: p };
           lastErr = `${p}: ${r.error ?? "error result"}`;
           this.log(`quick via ${p} failed: ${r.error ?? "error result"}${r.rateLimited ? " (rate limited)" : ""}`);
