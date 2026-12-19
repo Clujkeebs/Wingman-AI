@@ -42,7 +42,7 @@ enum Wiring {
         guard !booted else { return }
         booted = true
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
-        brain.onSpeak = { voice.say($0) }
+        brain.onSpeak = { if UserDefaults.standard.object(forKey: "speakReplies") as? Bool ?? true { voice.say($0) } }
         brain.onState = { s, t in
             bubble.update(state: s, text: t, ackMs: brain.lastAckMs)
             LiveStatus.update(state: s, text: t, ackMs: brain.lastAckMs)
@@ -50,8 +50,8 @@ enum Wiring {
         voice.onListening = { on in
             if on { bubble.update(state: "listening", text: voice.transcript, ackMs: brain.lastAckMs); LiveStatus.update(state: "listening", text: "", ackMs: nil) }
         }
-        voice.onPartial = { t in brain.partial(t); bubble.update(state: "listening", text: t, ackMs: brain.lastAckMs) }
-        voice.onCommand = { t in SharedConfig.flowMode ? brain.dictate(t) : brain.say(t) }
+        voice.onPartial = { t in if !SharedConfig.flowMode && !SharedConfig.useChatGPT { brain.partial(t) }; bubble.update(state: "listening", text: t, ackMs: brain.lastAckMs) }
+        voice.onCommand = { t in SharedConfig.flowMode ? brain.dictate(t) : brain.say(t, codex: SharedConfig.useChatGPT) }
         bubble.onTalk = { voice.talk() }
         bubble.onStop = { brain.kill() }
         await voice.requestAuth()
@@ -69,5 +69,6 @@ enum Wiring {
         let at = SharedConfig.defaults.double(forKey: "talkRequestedAt")
         if at > 0, Date().timeIntervalSince1970 - at < 10 { SharedConfig.defaults.set(0, forKey: "talkRequestedAt"); Voice.shared.talk() }
         Brain.shared.connect(); Relay.shared.start()
+        Task { await Brain.shared.recover() }
     }
 }

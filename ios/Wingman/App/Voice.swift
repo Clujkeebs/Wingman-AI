@@ -25,6 +25,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static let shared = Voice()
     enum Mode { case off, wake, command }
     @Published var mode: Mode = .off
+    @Published var problem = ""
+    private var recognitionID = 0
+    private var alwaysOn: Bool { UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true }
+    private var useAirPods: Bool { UserDefaults.standard.bool(forKey: "airpodsControl") }
     @Published var transcript = ""
     @Published var speaking = false
     @Published var authorized = false
@@ -46,7 +50,11 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var heardAt = Date()
     private var tapInstalled = false
 
-    override init() { super.init(); synth.delegate = self }
+    override init() {
+        super.init()
+        synth.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+    }
 
     func requestAuth() async {
         let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) } }
@@ -63,54 +71,98 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     /// Start the always-on dot. Survives backgrounding because the audio session stays active.
-    func startListening(mixWithOthers: Bool = true) {
-        guard authorized else { return }
+    func startListening(mixWithOthers: Bool = true, manual: Bool = false) {
+        guard authorized else { problem = "Enable Speech Recognition and Microphone for Wingman in Settings."; return }
+        guard recognizer?.isAvailable == true else { problem = "Speech recognition is unavailable. You can still type."; return }
+        problem = ""
         do {
             try configureSession(mix: mixWithOthers)
             if !tapInstalled {
                 try? engine.inputNode.setVoiceProcessingEnabled(true) // echo cancellation for barge-in
                 let fmt = engine.inputNode.outputFormat(forBus: 0)
+                guard fmt.channelCount > 0, fmt.sampleRate > 0 else { throw URLError(.cannotDecodeRawData) }
                 engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in
                     self?.request?.append(buf)
                 }
                 tapInstalled = true
             }
             if !engine.isRunning { engine.prepare(); try engine.start() }
-            mode = .wake
-            beginTask()
-            setupRemoteCommands()
-            NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
-        } catch { mode = .off }
+            if useAirPods { setupRemoteCommands() }
+            if manual { return }
+            if alwaysOn && recognizer?.supportsOnDeviceRecognition == true {
+                mode = .wake
+                beginTask()
+            } else if alwaysOn {
+                problem = "Hey Wingman needs on-device speech recognition. Tap to talk instead."
+                stopListening()
+            }
+        } catch { stopListening(); problem = "Microphone unavailable. Check the audio input and try again." }
     }
 
     func stopListening() {
-        task?.cancel(); request?.endAudio(); engine.stop(); mode = .off
+        recognitionID += 1
+        endpoint?.cancel(); restart?.cancel()
+        task?.cancel(); request?.endAudio(); request = nil
+        engine.stop()
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+        mode = .off
+        onListening?(false)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    /// Tap to talk (bubble, PiP play button, AirPods, keyboard shortcut, Siri/Control).
+    func applySettings() {
+        stopListening()
+        if !useAirPods {
+            let center = MPRemoteCommandCenter.shared()
+            center.togglePlayPauseCommand.removeTarget(nil)
+            center.nextTrackCommand.removeTarget(nil)
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
+        if alwaysOn && SharedConfig.configured { startListening(mixWithOthers: !useAirPods) }
+    }
+
+    func cancelCommand() {
+        guard mode == .command else { return }
+        transcript = ""
+        finishCommand()
+    }
+
     func talk() {
-        if mode == .off { startListening() }
+        if mode == .command { finishCommand(); return }
         stopSpeaking()
-        mode = .command; commandText = ""; transcript = ""
+        if mode == .off { startListening(mixWithOthers: !useAirPods, manual: true) }
+        guard engine.isRunning else { return }
+        mode = .command; commandText = ""; transcript = ""; problem = ""
         onListening?(true)
         beginTask()
+        scheduleEndpoint(delay: 7000)
     }
 
     @objc private func interrupted(_ n: Notification) {
-        guard let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, t == AVAudioSession.InterruptionType.ended.rawValue else { return }
-        Task { @MainActor in self.startListening() }
+        guard let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+        if t == AVAudioSession.InterruptionType.began.rawValue { stopListening() }
+        else if alwaysOn && SharedConfig.configured { startListening(mixWithOthers: !useAirPods) }
     }
 
     private func beginTask() {
+        recognitionID += 1
+        let current = recognitionID
         task?.cancel(); request?.endAudio()
-        guard let recognizer, recognizer.isAvailable else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            problem = "Speech recognition unavailable. Tap to retry."
+            stopListening()
+            return
+        }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         req.taskHint = .dictation
         request = req
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
-            Task { @MainActor in self?.onResult(result, error) }
+            Task { @MainActor in
+                guard let self, self.recognitionID == current else { return }
+                self.onResult(result, error)
+            }
         }
         // Recognition tasks are capped at about a minute; roll them over.
         restart?.cancel()
@@ -122,7 +174,19 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func onResult(_ result: SFSpeechRecognitionResult?, _ error: Error?) {
-        if error != nil, result == nil { if mode != .off { beginTask() }; return }
+        if error != nil, result == nil {
+            if mode == .command {
+                problem = "Speech stopped. Nothing was sent. Tap to try again."
+                cancelCommand()
+            } else if mode == .wake {
+                restart?.cancel()
+                restart = Task {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    if mode == .wake { beginTask() }
+                }
+            }
+            return
+        }
         guard let result else { return }
         let text = result.bestTranscription.formattedString
         if speaking, text.split(separator: " ").count >= 2 { stopSpeaking() } // barge-in
@@ -133,10 +197,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 mode = .command; commandText = after; transcript = after
                 onListening?(true)
                 Haptics.tick()
-                scheduleEndpoint()
+                scheduleEndpoint(delay: after.isEmpty ? 7000 : 1200)
                 // Fresh task so the wake phrase isn't part of the command transcript.
                 beginTask()
-            } else { heardAt = Date() }
+            } else { heardAt = Date(); if result.isFinal { beginTask() } }
         case .command:
             let t = commandText.isEmpty ? text : (text.hasPrefix(commandText) ? text : commandText + " " + text)
             transcript = t
@@ -147,22 +211,24 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func scheduleEndpoint() {
+    private func scheduleEndpoint(delay: Int = 1200) {
         endpoint?.cancel()
         endpoint = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(900)) // end of utterance
+            try? await Task.sleep(for: .milliseconds(delay)) // end of utterance
             guard let self, !Task.isCancelled else { return }
             self.finishCommand()
         }
     }
 
     private func finishCommand() {
+        guard mode == .command else { return }
         endpoint?.cancel()
         let t = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         mode = .wake; commandText = ""
         onListening?(false)
+        if alwaysOn && recognizer?.supportsOnDeviceRecognition == true { beginTask() }
+        else { stopListening() }
         if !t.isEmpty { onCommand?(t) }
-        beginTask()
     }
 
     func say(_ text: String) {

@@ -25,8 +25,20 @@ final class Brain: ObservableObject {
 
     private var ws: URLSessionWebSocketTask?
     private var backoff: Double = 0.5
-    private var sentAt: [Int: Date] = [:]
-    private var ref = 0
+    @Published var requests: [Request] = []
+    @Published var notice = ""
+    private var session = UUID()
+    struct Request: Identifiable {
+        let id: String
+        let text: String
+        let codex: Bool
+        var task: Int?
+        var progress = "Sending…"
+        var reply = ""
+        var finished = false
+        var failed = false
+        var uncertain = false
+    }
 
     func connect() {
         guard SharedConfig.configured, ws == nil else { return }
@@ -41,13 +53,23 @@ final class Brain: ObservableObject {
         ping(task)
     }
 
-    func disconnect() { ws?.cancel(with: .goingAway, reason: nil); ws = nil; connected = false }
+    func disconnect() {
+        session = UUID()
+        ws?.cancel(with: .goingAway, reason: nil)
+        ws = nil; connected = false
+        requests = []; confirms = []; rules = []
+        lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
+        setState("idle", "Connecting…")
+    }
 
     private func ping(_ task: URLSessionWebSocketTask) {
         Task { [weak self] in
             while let self, self.ws === task {
                 try? await Task.sleep(for: .seconds(20))
-                task.sendPing { _ in }
+                guard self.ws === task else { return }
+                task.sendPing { error in
+                    if error != nil { task.cancel(with: .goingAway, reason: nil) }
+                }
             }
         }
     }
@@ -63,6 +85,7 @@ final class Brain: ObservableObject {
                     try? await Task.sleep(for: .seconds(delay))
                     self.connect()
                 case .success(let msg):
+                    if !self.connected { Task { await self.recover() } }
                     self.connected = true; self.backoff = 0.5
                     if case .string(let s) = msg, let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(obj) }
                     self.receive(task)
@@ -80,17 +103,23 @@ final class Brain: ObservableObject {
         let type = e["type"] as? String ?? ""
         switch type {
         case "ack":
+            guard let ref = e["ref"] as? String, let i = requests.firstIndex(where: { $0.id == ref && !$0.finished }) else { return }
+            requests[i].task = e["task"] as? Int
             lastAckMs = e["ms"] as? Double
-            if let say = e["say"] as? String, !say.isEmpty { onSpeak?(say); setState("working", say) }
-        case "status":
-            setState(e["state"] as? String ?? "idle", e["text"] as? String ?? "")
-        case "done":
-            lastDoneMs = e["ms"] as? Double
-            let say = e["say"] as? String ?? ""
-            lastSay = say
-            // Only speak the result if it says more than the ack did.
-            if !say.isEmpty, say != "On it.", (e["lane"] as? String) != "direct" { onSpeak?(say) }
-            setState("done", say)
+            requests[i].progress = requests[i].codex ? "Asking ChatGPT…" : "Working…"
+        case "delta", "step", "status", "done":
+            guard let task = e["task"] as? Int else {
+                if type == "status", let text = e["text"] as? String, !requests.contains(where: { !$0.finished }) {
+                    setState(e["state"] as? String ?? "idle", text)
+                }
+                return
+            }
+            guard let i = requests.firstIndex(where: { $0.task == task && !$0.finished }) else { return }
+            if type == "done" { complete(requests[i].id, e); return }
+            if let text = e["text"] as? String {
+                if type == "delta" { requests[i].reply += text }
+                else { requests[i].progress = text; setState("working", text) }
+            }
         case "speak":
             if let t = e["text"] as? String { onSpeak?(t) }
         case "confirm":
@@ -112,28 +141,84 @@ final class Brain: ObservableObject {
         ws.send(.string(s)) { _ in }
     }
 
-    func say(_ text: String) {
+    func say(_ text: String, codex: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        ref += 1
-        sentAt[ref] = Date()
-        setState("working", t)
-        if connected { send(["type": "say", "text": t, "ref": ref]) }
-        else { Task { let r = try? await SharedConfig.post("/v1/say?json=1", ["text": t]); if let say = r?["say"] as? String { onSpeak?(say); setState("done", say) } } }
+        let id = UUID().uuidString
+        var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
+        if codex {
+            if let previous = requests.first(where: { $0.codex && $0.finished && !$0.failed })?.task {
+                payload["previous"] = previous
+            }
+        }
+        requests.insert(Request(id: id, text: t, codex: codex), at: 0)
+        if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
+        setState("working", codex ? "Asking ChatGPT…" : "Working…")
+        // One POST owns delivery. The socket supplies progress, never a second attempt.
+        Task {
+            do { complete(id, try await SharedConfig.post(codex ? "/v1/codex/ask" : "/v1/say?json=1", payload)) }
+            catch {
+                guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
+                requests[i].uncertain = true
+                requests[i].progress = "Delivery unconfirmed. Check History before repeating this command."
+                setState("needs-you", error.localizedDescription)
+                await recover()
+            }
+        }
     }
-    /// Flow: send dictation to be cleaned and typed where the cursor is. If nothing typed it (no runner),
-    /// it lands on the clipboard and in the Wingman keyboard.
+
+    private func complete(_ id: String, _ e: [String: Any], speak: Bool = true) {
+        guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }), let ok = e["ok"] as? Bool else { return }
+        let say = e["say"] as? String ?? ""
+        requests[i].task = e["task"] as? Int ?? requests[i].task
+        requests[i].finished = true
+        requests[i].failed = !ok
+        requests[i].uncertain = false
+        requests[i].reply = say.isEmpty ? (ok ? "Done." : "Couldn’t complete this request.") : say
+        requests[i].progress = ok ? "Done" : "Needs attention"
+        lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
+        lastSay = requests[i].reply
+        if speak && !say.isEmpty && say != "On it." && (e["lane"] as? String) != "direct" {
+            onSpeak?(say.count > 420 ? "Your answer is ready in Wingman." : say)
+        }
+        if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
+        else { setState(ok ? "done" : "needs-you", lastSay) }
+    }
+
+    func recover() async {
+        guard requests.contains(where: { !$0.finished }), let items = await get("/v1/tasks?n=100") as? [[String: Any]] else { return }
+        for r in requests where !r.finished {
+            guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
+                  let ok = row["ok"] as? Int else { continue }
+            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "See History."], speak: false)
+        }
+    }
+
     func dictate(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        ref += 1
+        let current = session
         setState("working", "Cleaning up")
-        if connected { send(["type": "dictate", "text": t, "ref": ref]) }
-        else { Task { if let r = try? await SharedConfig.post("/v1/flow", ["text": t, "device": SharedConfig.deviceName]) { var e = r; e["type"] = "flow"; onFlow(e) } } }
+        Task {
+            do {
+                let result = try await SharedConfig.post("/v1/flow", ["text": t, "device": SharedConfig.deviceName])
+                if session == current { onFlow(result) }
+            } catch {
+                guard session == current else { return }
+                lastFlow = t
+                lastFlowNote = "Could not confirm insertion. Original text saved here."
+                setState("needs-you", error.localizedDescription)
+            }
+        }
     }
     private func onFlow(_ e: [String: Any]) {
         let text = e["text"] as? String ?? ""
         let inserted = e["inserted"] as? Bool ?? false
+        guard !text.isEmpty else {
+            lastFlowNote = "Nothing was typed or copied."
+            setState("needs-you", lastFlowNote)
+            return
+        }
         lastFlow = text
         if !inserted, !text.isEmpty { UIPasteboard.general.string = text }
         lastFlowNote = inserted ? "Typed on \(e["device"] as? String ?? "device")" : "Copied. Paste it, or tap it in the Wingman keyboard."
@@ -141,15 +226,31 @@ final class Brain: ObservableObject {
         setState("done", inserted ? "Typed" : "Copied")
     }
     func partial(_ text: String) { send(["type": "partial", "text": text]) }
-    func answer(_ c: PendingConfirm, _ ok: Bool) { send(["type": "confirm", "id": c.id, "ok": ok]); confirms.removeAll { $0.id == c.id } }
-    func answer(_ r: ProposedRule, _ ok: Bool) { send(["type": "rule", "id": r.id, "ok": ok]); rules.removeAll { $0.id == r.id } }
-    func kill() { say("stop everything") }
+    func answer(_ c: PendingConfirm, _ ok: Bool) {
+        Task {
+            do {
+                let response = try await SharedConfig.post("/v1/confirm", ["id": c.id, "ok": ok])
+                confirms.removeAll { $0.id == c.id }
+                if response["ok"] as? Bool != true { notice = "That approval already expired or was answered." }
+            } catch { notice = "Approval not confirmed. " + error.localizedDescription }
+        }
+    }
+    func answer(_ r: ProposedRule, _ ok: Bool) {
+        Task {
+            do {
+                _ = try await SharedConfig.post("/v1/rules/\(r.id)", ["active": ok])
+                rules.removeAll { $0.id == r.id }
+            } catch { notice = error.localizedDescription }
+        }
+    }
+    func kill() {
+        Voice.shared.cancelCommand()
+        Voice.shared.stopSpeaking()
+        say("stop everything")
+    }
 
     // REST for the full app
     func get(_ path: String) async -> Any? {
-        guard let url = URL(string: SharedConfig.brainURL + path) else { return nil }
-        var req = URLRequest(url: url); req.setValue("Bearer \(SharedConfig.token)", forHTTPHeaderField: "Authorization")
-        guard let (d, _) = try? await URLSession.shared.data(for: req) else { return nil }
-        return try? JSONSerialization.jsonObject(with: d)
+        try? await SharedConfig.get(path)
     }
 }

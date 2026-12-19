@@ -30,23 +30,62 @@ enum SharedConfig {
     }
     static var wsBase: String { brainURL.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://") }
 
+    enum APIError: LocalizedError {
+        case rejected, invalid, server(Int)
+        var errorDescription: String? {
+            switch self {
+            case .rejected: return "The owner key was rejected. Check Setup."
+            case .invalid: return "That server didn't return a Wingman response."
+            case .server(let status): return "Wingman returned HTTP \(status). Check the connection before retrying."
+            }
+        }
+    }
+
+    static func checked(_ data: Data, _ response: URLResponse) throws -> Any {
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalid }
+        if http.statusCode == 401 { throw APIError.rejected }
+        guard (200..<300).contains(http.statusCode) else { throw APIError.server(http.statusCode) }
+        return try JSONSerialization.jsonObject(with: data)
+    }
+
+    // Verify changes before replacing the working app, widget and keyboard connection.
+    static func verify(_ address: String, key: String) async throws -> String {
+        let base = address.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: base + "/v1/status"), url.host != nil, url.user == nil,
+              url.password == nil, url.query == nil, url.fragment == nil,
+              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1"].contains(url.host ?? "")) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let obj = try checked(data, response) as? [String: Any], obj["status"] is String else { throw APIError.invalid }
+        return base
+    }
+
     static func get(_ path: String) async throws -> Any {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, _) = try await URLSession.shared.data(for: req)
-        return try JSONSerialization.jsonObject(with: data)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        return try checked(data, response)
     }
 
     static func post(_ path: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 120)
+        var req = URLRequest(url: url, timeoutInterval: 190)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: req)
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let obj = try checked(data, response) as? [String: Any] else { throw APIError.invalid }
+        return obj
     }
 }
 
+
+extension SharedConfig {
+    static var useChatGPT: Bool {
+        get { defaults.bool(forKey: "useChatGPT") }
+        set { defaults.set(newValue, forKey: "useChatGPT") }
+    }
+}
