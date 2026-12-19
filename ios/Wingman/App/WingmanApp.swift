@@ -48,10 +48,16 @@ enum Wiring {
             LiveStatus.update(state: s, text: t, ackMs: brain.lastAckMs)
         }
         voice.onListening = { on in
+            if !on { bubble.update(state: brain.state, text: brain.statusText, ackMs: brain.lastAckMs); LiveStatus.update(state: brain.state, text: brain.statusText, ackMs: nil) }
             if on { bubble.update(state: "listening", text: voice.transcript, ackMs: brain.lastAckMs); LiveStatus.update(state: "listening", text: "", ackMs: nil) }
         }
         voice.onPartial = { t in if !SharedConfig.flowMode && !SharedConfig.useChatGPT { brain.partial(t) }; bubble.update(state: "listening", text: t, ackMs: brain.lastAckMs) }
-        voice.onCommand = { t in SharedConfig.flowMode ? brain.dictate(t) : brain.say(t, codex: SharedConfig.useChatGPT) }
+        voice.onCommand = { t in
+            let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            if phrase == "stop everything" { brain.kill() }
+            else if SharedConfig.flowMode { brain.dictate(t) }
+            else { brain.say(t, codex: SharedConfig.useChatGPT) }
+        }
         bubble.onTalk = { voice.talk() }
         bubble.onStop = { brain.kill() }
         await voice.requestAuth()

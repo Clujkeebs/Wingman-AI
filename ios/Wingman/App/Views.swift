@@ -23,6 +23,9 @@ struct DotView: View {
     @EnvironmentObject var relay: Relay
     @EnvironmentObject var bubble: Bubble
     @State private var typed = ""
+    @State private var showAccount = false
+    @State private var newChat = false
+    @State private var showDevices = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @FocusState private var editing: Bool
@@ -49,7 +52,9 @@ struct DotView: View {
                         Label(brain.connected ? "Live" : "Reconnecting", systemImage: brain.connected ? "bolt.fill" : "arrow.triangle.2.circlepath")
                             .foregroundStyle(brain.connected ? Color.green : Color.orange)
                         Spacer()
-                        Label(relay.runnerUp && relay.connected ? "Runner online" : "Runner offline", systemImage: "ipad.and.iphone")
+                        Button { showDevices = true } label: {
+                            Label(relay.runnerUp && relay.connected ? "Runner online" : "Device setup", systemImage: "ipad.and.iphone")
+                        }
                     }.font(.caption.weight(.medium))
                     if !brain.notice.isEmpty {
                         Button { brain.notice = "" } label: { Label(brain.notice, systemImage: "xmark.circle") }
@@ -68,7 +73,13 @@ struct DotView: View {
                         if !brain.lastFlow.isEmpty { Button("Copy") { UIPasteboard.general.string = brain.lastFlow } }
                     } else {
                         if codex {
-                            Text("ChatGPT via Codex · Advice and code only. Connect in Setup.")
+                            HStack {
+                                Button { showAccount = true } label: { Label("ChatGPT via Codex", systemImage: "person.crop.circle") }
+                                Spacer()
+                                Button("New chat") { newChat = true }
+                                    .disabled(brain.requests.contains { $0.codex && !$0.finished && !$0.uncertain })
+                            }.font(.subheadline)
+                            Text("Ask for advice or code. Device controls stay in Command mode.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         if brain.requests.isEmpty {
@@ -78,10 +89,29 @@ struct DotView: View {
                             }
                         }
                         ForEach(brain.requests) { request in
-                            RequestView(request: request) { typed = request.text; editing = true }
+                            RequestView(request: request) {
+                                mode.wrappedValue = request.codex ? 1 : 0
+                                typed = request.text
+                                editing = true
+                            }
                         }
                     }
                 }.padding().frame(maxWidth: 720).frame(maxWidth: .infinity)
+            }
+            .sheet(isPresented: $showAccount) {
+                NavigationStack {
+                    Form { ChatGPTSection() }.navigationTitle("ChatGPT")
+                        .toolbar { Button("Done") { showAccount = false } }
+                }
+            }
+            .sheet(isPresented: $showDevices) {
+                NavigationStack {
+                    Form { DeviceSection() }.navigationTitle("This device")
+                        .toolbar { Button("Done") { showDevices = false } }
+                }
+            }
+            .confirmationDialog("Start a new ChatGPT conversation? Previous answers stay in History.", isPresented: $newChat) {
+                Button("Start new chat") { brain.newChat() }
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await brain.recover() }

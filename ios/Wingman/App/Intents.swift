@@ -6,7 +6,7 @@ struct AskWingmanIntent: AppIntent {
     static var description = IntentDescription("Send a command to Wingman and hear the short answer.")
     @Parameter(title: "Command", requestValueDialog: "What should I do?") var command: String
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        let r = try await SharedConfig.post("/v1/say?json=1", ["text": command, "source": "shortcut"])
+        let r = try await SharedConfig.post("/v1/say?json=1", ["text": command, "source": "shortcut", "originDevice": SharedConfig.deviceName])
         let say = (r["say"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
         return .result(value: say, dialog: "\(say)")
     }
@@ -15,7 +15,7 @@ struct AskWingmanIntent: AppIntent {
 struct WingmanStatusIntent: AppIntent {
     static var title: LocalizedStringResource = "Wingman Status"
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let r = try await SharedConfig.post("/v1/say?json=1", ["text": "status", "source": "shortcut"])
+        let r = try await SharedConfig.post("/v1/say?json=1", ["text": "status", "source": "shortcut", "originDevice": SharedConfig.deviceName])
         return .result(dialog: "\((r["say"] as? String) ?? "Idle.")")
     }
 }

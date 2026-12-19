@@ -31,21 +31,25 @@ final class Relay: ObservableObject {
         ws = task
         task.resume()
         receive(task)
+        task.send(.string(#"{"type":"ping"}"#)) { _ in }
         Task { await checkRunner() }
         Task { [weak self] in
             while let self, self.ws === task {
-                try? await Task.sleep(for: .seconds(20))
+                try? await Task.sleep(for: .seconds(self.runnerUp ? 20 : 6))
+                guard self.ws === task else { return }
                 if let d = try? JSONSerialization.data(withJSONObject: ["type": "ping"]), let s = String(data: d, encoding: .utf8) { task.send(.string(s)) { _ in } }
                 await self.checkRunner()
             }
         }
     }
 
-    func stop() { ws?.cancel(with: .goingAway, reason: nil); ws = nil; connected = false }
+    func stop() { ws?.cancel(with: .goingAway, reason: nil); ws = nil; connected = false; runnerUp = false }
 
     func checkRunner() async {
         guard let url = URL(string: runner + "/whoami") else { return }
-        let ok = (try? await session.data(from: url)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 200 } ?? false
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        let ok = (try? await session.data(for: request)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 200 } ?? false
+        if ok && !runnerUp { ws?.send(.string(#"{"type":"runner-ready"}"#)) { _ in } }
         runnerUp = ok
     }
 
@@ -73,6 +77,7 @@ final class Relay: ObservableObject {
               let path = m["path"] as? String, let method = m["method"] as? String, let url = URL(string: runner + path) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        if path == "/pair" { req.timeoutInterval = 95 }
         if let body = m["body"], !(body is NSNull) {
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

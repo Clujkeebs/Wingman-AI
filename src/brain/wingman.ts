@@ -56,6 +56,7 @@ export type Event =
   | { type: "delta"; task: number; text: string }
   | { type: "done"; task: number; say: string; ok: boolean; ms: number; ackMs: number; lane: string; tokens: number }
   | { type: "speak"; text: string }
+  | { type: "confirm-closed"; id: string }
   | { type: "confirm"; id: string; text: string; because: string[] }
   | { type: "rule-proposed"; id: number; text: string; effect: Effect }
   | { type: "step"; task?: number; text: string; qid?: number }
@@ -99,7 +100,7 @@ export class Wingman {
   private parentTask = new AsyncLocalStorage<number>();
   private workers = new Map<number, AbortController>();
   private fg = new AbortController();
-  private confirms = new Map<string, { resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>();
+  private confirms = new Map<string, { text: string; because: string[]; resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>();
   private running = new Map<number, { lane: string; text: string; started: number }>();
   private warm: WarmSession | null = null;
   private prefetched: { key: string; at: number; mem: Promise<unknown> } | null = null;
@@ -172,14 +173,18 @@ export class Wingman {
     this.emit({ type: "confirm", id, text, because });
     this.emit({ type: "status", state: "needs-you", text });
     return new Promise(resolve => {
-      const timer = setTimeout(() => { this.confirms.delete(id); this.autopilot.report("needs", `Approve: ${text}`); resolve(false); }, Number(process.env.WINGMAN_CONFIRM_TIMEOUT_MS ?? 120_000));
-      this.confirms.set(id, { resolve, timer });
+      const timer = setTimeout(() => { this.confirms.delete(id); this.emit({ type: "confirm-closed", id }); this.autopilot.report("needs", `Approve: ${text}`); resolve(false); }, Number(process.env.WINGMAN_CONFIRM_TIMEOUT_MS ?? 120_000));
+      this.confirms.set(id, { text, because, resolve, timer });
     });
+  }
+  pendingApprovals() {
+    return Array.from(this.confirms, ([id, { text, because }]) => ({ id, text, because }));
   }
   answerConfirm(id: string, ok: boolean): boolean {
     const c = this.confirms.get(id);
     if (!c) return false;
     clearTimeout(c.timer); this.confirms.delete(id);
+    this.emit({ type: "confirm-closed", id });
     this.audit.log("owner", ok ? "confirm.yes" : "confirm.no", id);
     c.resolve(ok);
     return true;
@@ -348,7 +353,7 @@ export class Wingman {
         const p = this.findProject(lane.name);
         if (!p) { const all = this.autopilot.list(); return { ...none, ok: false, say: all.length ? `No project called ${lane.name}. You have: ${all.map(x => x.name).join(", ")}.` : `You have no projects yet. Say "new project ${lane.name}: what it should achieve" to make one.` }; }
         const qid = this.runProjectNow(p.slug)!;
-        return { ...none, ok: true, say: `Working on ${p.name} now (background task #${qid}). Follow it under Activity.` };
+        return { ...none, ok: true, say: `Working on ${p.name} now (background task #${qid}). Follow it under Runs.` };
       }
       case "rule": {
         const { match, effect } = ruleFromWords(lane.text);
@@ -356,8 +361,16 @@ export class Wingman {
         return { ...none, ok: true, say: lane.say };
       }
       case "direct": {
-        try { for (const s of lane.steps) await this.runStep(s, "me"); }
-        catch (e) { if (e instanceof DeviceOffline) { this.queueDevice({ steps: lane.steps }); return { ...none, ok: false, say: "The iPad is away; queued for when it's back." }; } throw e; }
+        const name = this.device.name === "iphone" ? "iPhone" : "iPad";
+        if (!this.hands.paired) return { ...none, ok: false, say: `Open Setup on the ${name} and tap Pair this device first.` };
+        for (const [index, step] of lane.steps.entries()) {
+          try { await this.runStep(step, "me"); }
+          catch (e) {
+            if (!(e instanceof DeviceOffline)) throw e;
+            this.queueDevice({ steps: lane.steps.slice(index), title: textForStep(step) });
+            return { ...none, ok: false, say: `The ${name} is away. I queued the remaining work in Runs.` };
+          }
+        }
         return { ...none, ok: true, say: lane.say };
       }
       case "replay": {
@@ -412,7 +425,11 @@ export class Wingman {
         this.audit.log("owner", "kill-switch", "stopped everything");
         return "Stopped everything. Autopilot is paused until you say resume.";
       case "pause": kvSet(this.db, "paused", "1"); return "Autopilot paused.";
-      case "resume": kvSet(this.db, "paused", "0"); this.tick().catch(() => {}); return "Resuming.";
+      case "resume":
+        kvSet(this.db, "paused", "0");
+        for (const d of this.devices.values()) if (d.relay.connected) void this.drainDeviceQueue(d.name).catch(e => this.log("drain: " + e.message));
+        this.tick().catch(() => {});
+        return "Resuming.";
       case "status": return this.statusLine();
     }
   }
@@ -473,7 +490,7 @@ export class Wingman {
   }
 
   /** Multi-step iPad work on the cheap fast model. Successful runs become replay recipes. */
-  async screenTask(goal: string, scope: string, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<LoopResult> {
+  async screenTask(goal: string, scope: string, signal?: AbortSignal, onStatus?: (s: string) => void, queueWhenOffline = true): Promise<LoopResult> {
     const sig = anySignal([signal, this.kill.signal]);
     const recall = await this.memory.recall(goal, ["me", scope], 3, ["procedural"]).catch(() => []);
     const source: Facts["source"] = scope === "me" ? "owner" : "autopilot";
@@ -497,7 +514,7 @@ export class Wingman {
       if (!r.ok && !r.question) await this.lessonFromFailure(goal, r);
       return r;
     } catch (e) {
-      if (e instanceof DeviceOffline) { this.queueDevice({ goal, scope }); return { ok: false, summary: "The iPad is away; queued for when it's back.", steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false }; }
+      if (e instanceof DeviceOffline && queueWhenOffline) { this.queueDevice({ goal, scope }); return { ok: false, summary: `The ${this.device.name === "iphone" ? "iPhone" : "iPad"} is away. I queued this in Runs.`, steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false }; }
       throw e;
     }
   }
@@ -550,6 +567,7 @@ export class Wingman {
     const rec = await d.hands.client.pair("wingman-brain", f => { fp = f; this.emit({ type: "status", state: "needs-you", text: `Tap Allow on the ${name}. Key ${f}.` }); });
     kvSet(this.db, `handskey:${name}`, JSON.stringify(rec));
     this.audit.log("owner", "device.pair", name, fp);
+    void this.drainDeviceQueue(name).catch(e => this.log("drain: " + e.message));
     return { fingerprint: fp };
   }
   listDevices() {
@@ -596,15 +614,26 @@ export class Wingman {
       return { text, style: out.style, changes: out.changes, inserted, device: this.device.name, app: app ?? null, ms, error };
     });
   }
-  flowHistory(n = 20) { return this.db.prepare("select id, ts, text, app, device, inserted from flow_history order by id desc limit ?").all(n); }
+  flowHistory(n = 20, device?: string) {
+    const fields = "select id, ts, text, app, device, inserted from flow_history";
+    return device ? this.db.prepare(fields + " where device=? order by id desc limit ?").all(device, n)
+      : this.db.prepare(fields + " order by id desc limit ?").all(n);
+  }
 
   // ---------- device queue ----------
-  queueDevice(task: { steps?: Step[]; goal?: string; scope?: string; device?: string }) {
+  queueDevice(task: { title?: string; steps?: Step[]; goal?: string; scope?: string; device?: string }) {
     task.device ??= this.device.name;
     this.db.prepare("insert into queue(ts,lane,task,needs_device) values(?,?,?,1)").run(Date.now(), task.steps ? "direct" : "screen", JSON.stringify({ ...task, parentTask: this.parentTask.getStore() }));
     this.audit.log("wingman", "queue.device", task.goal ?? task.steps?.map(s => s.tool).join(","));
   }
+  private draining = new Set<string>();
   async drainDeviceQueue(device = "ipad") {
+    if (this.draining.has(device) || !this.deviceFor(device).hands.paired || this.paused) return;
+    this.draining.add(device);
+    try { await this.onDevice(device, () => this.drainConnected(device)); }
+    finally { this.draining.delete(device); }
+  }
+  private async drainConnected(device: string) {
     const signal = this.kill.signal;
     const items = this.db.prepare("select * from queue where needs_device=1 and status='queued' order by id").all() as any[];
     for (const it of items) {
@@ -616,19 +645,24 @@ export class Wingman {
       this.workers.set(it.id, worker);
       const ac = AbortSignal.any([worker.signal, signal]);
       try {
-        if (t.steps) for (const s of t.steps) {
+        if (t.steps) for (const [index, s] of t.steps.entries()) {
           ac.throwIfAborted();
+          this.step(it.id, textForStep(s));
           await this.runStep(s, t.scope ?? "me");
+          if (index + 1 < t.steps.length) {
+            this.db.prepare("update queue set task=? where id=?").run(JSON.stringify({ ...t, steps: t.steps.slice(index + 1) }), it.id);
+          }
         } else {
-          const result = await this.screenTask(t.goal, t.scope ?? "me", ac);
+          const result = await this.screenTask(t.goal, t.scope ?? "me", ac, text => this.step(it.id, text), false);
           if (!result.ok) throw new Error(result.summary);
         }
         ac.throwIfAborted();
         this.db.prepare("update queue set status='done' where id=?").run(it.id);
-        this.autopilot.report("done", `Ran queued iPad step: ${t.goal ?? t.steps.map((s: Step) => s.tool).join(", ")}`, { proof: `queue #${it.id}` });
+        this.autopilot.report("done", `Ran queued ${device} step: ${t.goal ?? t.steps.map((s: Step) => s.tool).join(", ")}`, { proof: `queue #${it.id}` });
       } catch (e: any) {
         if (ac.aborted) continue;
-        this.db.prepare("update queue set status=? where id=?").run(e instanceof DeviceOffline ? "queued" : "failed", it.id);
+        this.db.prepare("update queue set status=?,result=? where id=?").run(e instanceof DeviceOffline ? "queued" : "failed",
+          e instanceof DeviceOffline ? null : redactPrivate(String(e.message ?? "Device action failed"), false).slice(0, 300), it.id);
         if (e instanceof DeviceOffline) return;
       } finally { this.workers.delete(it.id); }
     }
@@ -652,7 +686,7 @@ export class Wingman {
     const last = this.db.prepare("select text,ts from steps where qid=? order by id desc limit 1").get(q.id) as any;
     const count = (this.db.prepare("select count(*) n from steps where qid=?").get(q.id) as any).n;
     return { id: q.id, parentTask: t.parentTask, device: t.device, ts: q.ts, lane: q.lane, status: q.status, attempts: q.attempts, project: p?.name ?? t.project ?? null,
-      title: q.lane === "project-day" ? `${p?.name ?? t.project}: today's work` : String(t.goal ?? t.steps?.[0]?.tool ?? q.lane).slice(0, 160),
+      title: q.lane === "project-day" ? `${p?.name ?? t.project}: today's work` : String(t.title ?? t.goal ?? t.steps?.[0]?.tool ?? q.lane).slice(0, 160),
       result: q.result ? String(q.result).slice(0, 600) : null, last_step: last?.text ?? null, steps: count };
   }
   queueItem(id: number) {
@@ -947,5 +981,11 @@ function anySignal(signals: (AbortSignal | undefined)[]): AbortSignal { return A
 function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(new Error("aborted"));
   return new Promise((res, rej) => { signal.addEventListener("abort", () => rej(new Error("aborted")), { once: true }); p.then(res, rej); });
+}
+function textForStep(s: Step) {
+  if (s.tool === "open_app") return "Open " + String(s.args.app);
+  if (s.tool === "run_shortcut") return "Run " + String(s.args.name);
+  if (s.tool === "open_url") return "Open link";
+  return s.tool.replaceAll("_", " ");
 }
 export { HAND_TOOLS };

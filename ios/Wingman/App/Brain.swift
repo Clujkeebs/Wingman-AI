@@ -122,6 +122,14 @@ final class Brain: ObservableObject {
             }
         case "speak":
             if let t = e["text"] as? String { onSpeak?(t) }
+        case "approvals":
+            let items = e["items"] as? [[String: Any]] ?? []
+            confirms = items.compactMap { item in
+                guard let id = item["id"] as? String, let text = item["text"] as? String else { return nil }
+                return PendingConfirm(id: id, text: text, because: item["because"] as? [String] ?? [])
+            }
+        case "confirm-closed":
+            if let id = e["id"] as? String { confirms.removeAll { $0.id == id } }
         case "confirm":
             confirms.append(PendingConfirm(id: e["id"] as? String ?? "", text: e["text"] as? String ?? "", because: e["because"] as? [String] ?? []))
             onSpeak?("Needs your OK.")
@@ -139,6 +147,12 @@ final class Brain: ObservableObject {
     private func send(_ obj: [String: Any]) {
         guard let ws, let d = try? JSONSerialization.data(withJSONObject: obj), let s = String(data: d, encoding: .utf8) else { return }
         ws.send(.string(s)) { _ in }
+    }
+
+    func newChat() {
+        requests.removeAll { $0.codex && $0.finished }
+        lastSay = ""
+        setState("idle", "New ChatGPT conversation")
     }
 
     func say(_ text: String, codex: Bool = false) {
@@ -159,6 +173,10 @@ final class Brain: ObservableObject {
             do { complete(id, try await SharedConfig.post(codex ? "/v1/codex/ask" : "/v1/say?json=1", payload)) }
             catch {
                 guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
+                if let error = error as? SharedConfig.APIError {
+                    complete(id, ["ok": false, "say": error.localizedDescription], speak: false)
+                    return
+                }
                 requests[i].uncertain = true
                 requests[i].progress = "Delivery unconfirmed. Check History before repeating this command."
                 setState("needs-you", error.localizedDescription)
@@ -206,7 +224,7 @@ final class Brain: ObservableObject {
             } catch {
                 guard session == current else { return }
                 lastFlow = t
-                lastFlowNote = "Could not confirm insertion. Original text saved here."
+                lastFlowNote = "Could not confirm insertion. Your dictation is here to copy."
                 setState("needs-you", error.localizedDescription)
             }
         }

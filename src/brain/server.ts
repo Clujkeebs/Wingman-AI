@@ -216,7 +216,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/connector") return json(res, 200, { url: `${w.publicUrl}${connector}` });
       // Flow (dictation) and devices
       if (p === "/v1/flow" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, await w.flow(String(b.text ?? ""), { app: b.app, device: devName(b.device), submit: !!b.submit, insert: b.insert, style: b.style, polish: !!b.polish })); }
-      if (p === "/v1/flow/history") return json(res, 200, w.flowHistory(Number(url.searchParams.get("n") ?? 20)));
+      if (p === "/v1/flow/history") return json(res, 200, w.flowHistory(Number(url.searchParams.get("n") ?? 20), devName(url.searchParams.get("device"))));
       if (p === "/v1/flow/settings" && req.method === "GET") return json(res, 200, w.flowSettings());
       if ((p === "/v1/flow/dictionary" || p === "/v1/flow/snippets") && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, w.setFlowEntry(p.endsWith("dictionary") ? "dictionary" : "snippets", String(b.key ?? ""), b.value == null ? null : String(b.value))); }
       if (p === "/v1/devices" && req.method === "GET") return json(res, 200, w.listDevices());
@@ -255,6 +255,7 @@ function onRelay(w: Wingman, ws: WebSocket, device: string) {
 function onDot(w: Wingman, ws: WebSocket, from: string) {
   const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
   ws.send(JSON.stringify({ type: "status", state: "idle", text: w.statusLine() }));
+  ws.send(JSON.stringify({ type: "approvals", items: w.pendingApprovals() }));
   ws.on("message", async raw => {
     let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));

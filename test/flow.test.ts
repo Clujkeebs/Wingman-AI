@@ -68,3 +68,53 @@ test("two devices: iPad and iPhone relays, pairing over the relay, 'on my phone'
   assert.equal((await fetch(`${base}/v1/relay?device=../x`)).status, 401);
   dot.close(); r1.stop?.(); r2.stop?.(); srv.close();
 });
+
+test("keyboard only gets its device's dictation and approvals survive a reconnect", async t => {
+  const w = fresh();
+  const srv = startServer(w, 0);
+  await new Promise(r => srv.once("listening", r));
+  const port = (srv.address() as any).port, base = `http://127.0.0.1:${port}`;
+  const ready = w.askConfirm("Use the selected item?", ["owner rule"], false);
+  const dot = new WebSocket(`ws://127.0.0.1:${port}/v1/dot`, { headers: H });
+  t.after(() => { dot.close(); srv.close(); });
+  const events: any[] = [];
+  dot.on("message", m => events.push(JSON.parse(String(m))));
+  for (let i = 0; i < 50 && !events.find(e => e.type === "approvals"); i++) await wait(10);
+  const [prompt] = events.find(e => e.type === "approvals").items;
+  assert.deepEqual(prompt.because, ["owner rule"]);
+  assert.ok(w.answerConfirm(prompt.id, false));
+  assert.equal(await ready, false);
+  assert.equal(w.pendingApprovals().length, 0);
+  await w.flow("for the phone", { device: "iphone", insert: false });
+  await w.flow("for the tablet", { device: "ipad", insert: false });
+  const list = await (await fetch(base + "/v1/flow/history?device=iphone", {headers:H})).json();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].device, "iphone");
+  assert.ok(events.some(e => e.type === "confirm-closed" && e.id === prompt.id));
+});
+
+test("native commands default to their source, explicit device names win, and queued screen work stays unique", async t => {
+  const w = fresh();
+  const srv = startServer(w, 0);
+  await new Promise(r => srv.once("listening", r));
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${(srv.address() as any).port}`;
+  const send = async (text: string) => (await fetch(base + "/v1/say?json=1", {
+    method: "POST", headers: H, body: JSON.stringify({ text, originDevice:"iphone" })
+  })).json();
+  assert.match((await send("open calculator")).say, /iPhone/);
+  assert.match((await send("open calculator on my iPad")).say, /iPad/);
+  const runner = new FakeRunner();
+  const client = w.deviceFor("iphone").hands.client;
+  const relay = client.transport;
+  client.transport = new HttpTransport(await runner.listen());
+  await client.pair("offline-test");
+  client.transport = relay;
+  w.queueDevice({ device:"iphone", goal:"read my screen" });
+  await w.drainDeviceQueue("iphone");
+  assert.equal(w.queueList().length, 1);
+  assert.equal(w.queueList()[0].status, "queued");
+  await w.handle("stop everything");
+  await w.drainDeviceQueue("iphone");
+  assert.equal(w.queueList()[0].attempts, 1);
+});

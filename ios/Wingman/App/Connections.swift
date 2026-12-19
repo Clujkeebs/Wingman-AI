@@ -62,7 +62,7 @@ struct ChatGPTSection: View {
             plan = result["plan"] as? String ?? ""
             code = result["userCode"] as? String ?? ""
             note = result["message"] as? String ?? ""
-            if !connected && code.isEmpty { SharedConfig.useChatGPT = false }
+
         } catch {
             if !Task.isCancelled { note = error.localizedDescription }
         }
