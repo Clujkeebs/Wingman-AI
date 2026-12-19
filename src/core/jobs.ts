@@ -10,6 +10,25 @@ export interface Job { id: number; kind: string; spec: any; schedule: string | n
 
 export class Jobs {
   constructor(private db: DB) {}
+  addRoutine(goal: string, schedule: string, timezone: string, device: string) {
+    const at = nextRun(schedule, Date.now(), timezone);
+    const spec = JSON.stringify({ goal, timezone, device });
+    return Number(this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('routine',?,?,?)").run(spec, schedule, at).lastInsertRowid);
+  }
+  /** Claim a due slot once. A missed week creates one run, never seven catch-up runs. */
+  fireRoutine(j: Job, now: number) {
+    if (j.kind !== "routine" || !j.schedule || !j.next_at || j.next_at > now) return;
+    const next = nextRun(j.schedule, now, j.spec.timezone);
+    this.db.exec("begin immediate");
+    try {
+      const claimed = this.db.prepare("update jobs set last_at=?,next_at=? where kind='routine' and active=1 and id=? and next_at=?").run(now, next, j.id, j.next_at);
+      const task = JSON.stringify({ goal: j.spec.goal, routine: j.id, device: j.spec.device, source: "routine" });
+      if (claimed.changes && !this.db.prepare("select 1 from queue where status in ('queued','running') and lane='autopilot' and task=?").get(task)) {
+        this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(now,"autopilot",task);
+      }
+      this.db.exec("commit");
+    } catch (e) { this.db.exec("rollback"); throw e; }
+  }
   addWatch(spec: WatchSpec, project?: string) {
     const every = spec.every ?? (spec.watch.kind === "webhook" ? null : "every 10m");
     return Number(this.db.prepare("insert into jobs(kind,spec,schedule,next_at,project) values('watch',?,?,?,?)").run(JSON.stringify({ ...spec, state: null }), every, every ? Date.now() : null, project ?? null).lastInsertRowid);

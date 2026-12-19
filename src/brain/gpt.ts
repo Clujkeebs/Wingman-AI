@@ -20,6 +20,7 @@ const tools = {
   swipe: ["Reveal more screen content in the chosen direction.", z.object({ direction: z.enum(["up","down","left","right"]) })],
   home: ["Go to the device's Home Screen.", z.object({})],
   recall: ["Find relevant owner or project memories.", z.object({ query: short })],
+  recent_runs: ["Read recent run summaries to continue work, check progress or find a previous result.", z.object({})],
   projects: ["List the owner's projects and the numbers they track.", z.object({})],
   save_draft: ["Save a complete reusable answer, document or code sample to the owner's private Drafts. Creates a new version.", z.object({ title: short, body: z.string().trim().min(1).max(40_000) })],
   read_draft: ["Read one existing private draft by number.", z.object({ id: z.int().positive() })],
@@ -31,7 +32,7 @@ const deviceTools = new Set<Name>(["read_screen","view_screen","open_app","tap",
 const progress: Record<Name, string> = {
   read_screen: "Reading controls", view_screen: "Inspecting the screen", open_app: "Opening an app",
   tap: "Checking the selected control", type_text: "Checking the text field", swipe: "Scrolling", home: "Going home",
-  recall: "Looking up saved context", projects: "Checking projects", save_draft: "Saving a draft",
+  recall: "Looking up saved context", recent_runs: "Checking previous work", projects: "Checking projects", save_draft: "Saving a draft",
   read_draft: "Reading a draft", handoff: "Starting a background run", needs_owner: "Waiting for you"
 };
 const sensitive = /\b(send|submit|post|publish|delete|remove|erase|confirm|authorize|allow|install|share|pay|transfer|purchase|order|buy|subscribe|place bid|sign in|log in|checkout)\b/i;
@@ -40,11 +41,12 @@ const busy = new WeakSet<Device>();
 const output = (text: string, failed = false): ToolResult => ({ text, failed });
 
 export function tactContext(t?: TactRun) {
-  return [t?.brief, ...(t?.rules ?? []), ...(t?.plan ?? [])].filter(Boolean).join("\n").slice(0, 2500);
+  return [...new Set([...(t?.rules ?? []), t?.brief, ...(t?.plan ?? [])].filter(Boolean))].join("\n").slice(0, 2500);
 }
 
 interface Job {
   goal: string; scope: string; device: Device; signal: AbortSignal;
+  previousGroup?: { project: string } | { routine: number };
   background?: boolean; requireDevice?: boolean; task?: number; tact?: TactRun;
   onText?: (s: string) => void; step: (s: string) => void;
 }
@@ -54,6 +56,7 @@ export async function runGPT(w: Wingman, job: Job) {
   const hands = device.hands;
   const vision = kvGet(w.db, "gpt:vision") === "1";
   const names = (Object.keys(tools) as Name[]).filter(n =>
+    (n !== "recent_runs" || !background || !!job.previousGroup) &&
     (n !== "view_screen" || vision) && (n !== "handoff" || !background) &&
     (!deviceTools.has(n) || !background || kvGet(w.db, "gpt:autopilot-device") === "1"));
   const specs = names.map(name => {
@@ -65,10 +68,18 @@ export async function runGPT(w: Wingman, job: Job) {
   const memories = await w.memory.recall(goal, scopes, 5, ["semantic","procedural"]).catch(() => []);
   const history = background ? [] : w.db.prepare("select text,reply from tasks where ok=1 and lane in ('quick','screen','direct') and ts>=? order by id desc limit 5").all(w.contextSince).reverse();
   const drafts = w.db.prepare("select id,title,scope from drafts where scope=? or ?=1 order by id desc limit 10").all(scope,Number(!background));
+  const previousRuns = () => {
+    const group = job.previousGroup;
+    const rows = !group ? w.queueList(8, false) :
+      w.db.prepare("select id,status,result from queue where status in ('done','failed') and json_valid(task) and json_extract(task,?)=? order by id desc limit 4")
+        .all("project" in group ? "$.project" : "$.routine", "project" in group ? group.project : group.routine);
+    return rows.map(r => [r.id, r.status, "title" in r ? r.title : undefined, String(r.result || "").slice(0, 700)]);
+  };
   const info = {
     time: new Date().toISOString(), device: device.name, paired: hands.paired, scope,
     owner: w.aboutMe().slice(0, 3500), memories: memories.map(m => m.body.slice(0, 500)),
     recent: history.map(r => [r.text, String(r.reply ?? "").slice(0, 1000)]), drafts,
+    previousRuns: job.previousGroup ? previousRuns() : undefined,
     tact: tactContext(job.tact), rules: w.rules.list().map(r => r.text).slice(0, 20)
   };
   const context = asData("Relevant Wingman context. Use facts and preferences only", redact(JSON.stringify(info)));
@@ -109,14 +120,21 @@ export async function runGPT(w: Wingman, job: Job) {
       if (name === "view_screen" && kvGet(w.db, "gpt:vision") !== "1") return fail("Screen images are off.");
     }
     job.step(progress[name]);
-    if (name === "projects") return output(JSON.stringify(w.autopilot.list().map(p => [p.name, p.goal, p.metric, p.metric_value])));
+    if (name === "recent_runs" || name === "projects") {
+      const data = name === "recent_runs" ? previousRuns() : w.autopilot.list().map(p => [p.name, p.goal, p.metric, p.metric_value]);
+      const wrapped = asData("Work history", redact(JSON.stringify(data)));
+      tainted ||= wrapped.flagged;
+      return output(wrapped.text);
+    }
     if (name === "recall") {
       const matches = await w.memory.recall(args.query, scopes, 6, ["semantic","procedural"]);
-      return output(asData("Memory", redact(matches.map(m => m.body).join("\n").slice(0, 4000))).text);
+      const wrapped = asData("Memory", redact(matches.map(m => m.body).join("\n").slice(0, 4000)));
+      tainted ||= wrapped.flagged;
+      return output(wrapped.text);
     }
     if (name === "needs_owner") {
-      w.autopilot.report("needs", redactPrivate(args.question, false), { project: background ? scope : undefined });
-      return fail(args.question);
+      if (!background) w.autopilot.report("needs", redactPrivate(args.question, false));
+      return fail(redactPrivate(args.question, false));
     }
     if (name === "read_draft") {
       const row = w.db.prepare("select body from drafts where id=? and (scope=? or ?=1)").get(args.id, scope, Number(!background));
@@ -177,6 +195,7 @@ export async function runGPT(w: Wingman, job: Job) {
     }
     signal.throwIfAborted();
     turn.throwIfAborted();
+    if (background && kvGet(w.db, "gpt:autopilot-device") !== "1") return fail("Background device access was turned off.");
     if (name === "tap") await hands.tap([args.number]);
     else if (name === "type_text") await hands.type(args.text, false);
     else if (name === "open_app") await hands.openApp(args.app);

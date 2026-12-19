@@ -32,6 +32,7 @@ struct DotView: View {
     @State private var picture: PhotosPickerItem?
     @State private var jpeg: Data?
     @State private var preparing = false
+    @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @FocusState private var editing: Bool
@@ -83,6 +84,7 @@ struct DotView: View {
                     }
                     if !voice.problem.isEmpty { Text(voice.problem).font(.callout).foregroundStyle(.orange) }
                     if flowMode {
+                        Toggle("Polish longer dictation with AI", isOn: $polish)
                         Text(brain.lastFlow.isEmpty ? "Dictate to the current field. If the runner is offline, Wingman copies your text." : brain.lastFlow)
                             .textSelection(.enabled)
                         Text(brain.lastFlowNote).font(.caption).foregroundStyle(.secondary)

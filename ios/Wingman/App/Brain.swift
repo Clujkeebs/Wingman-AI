@@ -7,6 +7,23 @@ import UIKit
 struct PendingConfirm: Identifiable, Equatable { let id: String; let text: String; let because: [String] }
 struct ProposedRule: Identifiable, Equatable { let id: Int; let text: String; let effect: String }
 
+// Ask iOS for time to finish one command if the runner opens another app.
+// End on completion or system expiry. Background time is never guaranteed.
+@MainActor
+private final class CommandWindow {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+    init() {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Finish Wingman command") { [weak self] in
+            Task { @MainActor in self?.finish() }
+        }
+    }
+    func finish() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
+
 @MainActor
 final class Brain: ObservableObject {
     static let shared = Brain()
@@ -170,7 +187,9 @@ final class Brain: ObservableObject {
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT…" : "Working…")
         // One POST owns delivery. The socket supplies progress, never a second attempt.
+        let window = codex ? nil : CommandWindow()
         Task {
+            defer { window?.finish() }
             do { complete(id, try await SharedConfig.post(codex ? "/v1/codex/ask" : "/v1/say?json=1", payload)) }
             catch {
                 guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
@@ -220,7 +239,7 @@ final class Brain: ObservableObject {
         setState("working", "Cleaning up")
         Task {
             do {
-                let result = try await SharedConfig.post("/v1/flow", ["text": t, "device": SharedConfig.deviceName])
+                let result = try await SharedConfig.post("/v1/flow", ["text": t, "device": SharedConfig.deviceName, "polish": SharedConfig.defaults.bool(forKey: "flowPolish")])
                 if session == current { onFlow(result) }
             } catch {
                 guard session == current else { return }

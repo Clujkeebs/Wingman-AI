@@ -14,7 +14,7 @@ The native app uses [Codex device login](https://developers.openai.com/codex/aut
 
 **Context and Tact** shows personal facts and lessons. Swipe a row to forget it locally. Start fresh clears the recent conversation across devices. Tact learns locally without a login. Connecting Tact MCP also sends redacted requests, corrections and summaries to Tact. Return to Wingman after browser authorization.
 
-Try “Autopilot: prepare a three-part checklist for tomorrow and save a draft.” Open **Runs**, resume if paused, and open **Drafts**. For a device test, pair the runner and use “Open Calculator and tap 7.” Verify the screen changed. On an iPad keep the relay active while the runner is in use. Requests involving sensitive buttons require your confirmation. Autopilot cannot grant that confirmation itself.
+Try “Autopilot: prepare a three-part checklist for tomorrow and save a draft.” Open **Runs**, resume if paused, and open **Drafts**. Use **Runs → +** to send a task to a specific device or repeat it daily, on weekdays, or on Mondays in your current time zone. Swipe a schedule to end it. Jobs already queued have their own stop buttons. For a device test, pair the runner and use “Open Calculator and tap 7.” Verify the screen changed. On an iPad keep the relay active while the runner is in use. Requests involving sensitive buttons require your confirmation. Autopilot cannot grant that confirmation itself.
 
 ## Optional browser access
 

@@ -117,9 +117,34 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         } catch (e: any) { w.log(`oauth callback: ${e.message}`); return page(e.message); }
       }
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
-      if (/^\/v1\/(assistant|context|tact|drafts)(\/|$)/.test(p)) {
+      if (/^\/v1\/(assistant|context|tact|drafts|routines)(\/|$)/.test(p)) {
         res.setHeader("Cache-Control", "no-store");
         if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
+        if (p === "/v1/routines" && req.method === "GET") {
+          return json(res, 200, w.jobs.list().filter(job => job.kind === "routine").map(job => ({
+            id: job.id, schedule: job.schedule, next: job.next_at, ...job.spec,
+          })));
+        }
+        if (p === "/v1/routines" && req.method === "POST") {
+          const parsed = z.object({
+            goal: z.string().trim().min(1).max(4000),
+            device: z.enum(["ipad","iphone"]),
+            schedule: z.string().regex(/^(daily|weekdays|weekly (sun|mon|tue|wed|thu|fri|sat)) ([01]\d|2[0-3]):[0-5]\d$/),
+            timezone: z.string().min(1).max(100)
+          }).strict().safeParse(JSON.parse(await body(req)));
+          if (!parsed.success) return json(res, 400, { error: "Check the task, device and schedule." });
+          const {goal, schedule, timezone, device} = parsed.data;
+          try { new Intl.DateTimeFormat("en-US", {timeZone:timezone}); }
+          catch { return json(res, 400, { error: "Invalid timezone." }); }
+          const id = w.jobs.addRoutine(goal, schedule, timezone, device);
+          w.audit.log("owner", "routine.created", String(id), schedule);
+          return json(res, 200, { id });
+        }
+        const stopRoutine = p.match(/^\/v1\/routines\/(\d+)\/stop$/);
+        if (stopRoutine && req.method === "POST") {
+          const stopped = w.db.prepare("update jobs set active=0 where kind='routine' and active=1 and id=?").run(Number(stopRoutine[1]));
+          return json(res, 200, { ok: !!stopped.changes });
+        }
         if (p === "/v1/assistant" && req.method === "GET") return json(res, 200, w.settings());
         if (p === "/v1/assistant" && req.method === "POST") {
           const opts = z.object({ use: z.boolean().optional(), vision: z.boolean().optional(), unattended: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
@@ -236,7 +261,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/projects" && req.method === "POST") return json(res, 200, w.autopilot.upsert(JSON.parse(await body(req))));
       // Background tasks (Autopilot queue) with a live step log
       if (p === "/v1/queue" && req.method === "GET") return json(res, 200, w.queueList(Number(url.searchParams.get("n") ?? 30), url.searchParams.has("active")));
-      if (p === "/v1/queue" && req.method === "POST") { const b = JSON.parse(await body(req)); const goal = String(b.goal ?? "").trim(); if (!goal) return json(res, 400, { error: "goal required" }); return json(res, 200, { id: w.enqueueAutopilot(goal, b.project || undefined) }); }
+      if (p === "/v1/queue" && req.method === "POST") { const b = JSON.parse(await body(req)); const goal = String(b.goal ?? "").trim(); if (!goal) return json(res, 400, { error: "goal required" }); return json(res, 200, { id: w.enqueueAutopilot(goal, b.project || undefined, null, devName(b.device) ?? deviceFromText(goal)) }); }
       { const m = p.match(/^\/v1\/queue\/(\d+)(\/cancel)?$/); if (m) { if (m[2] && req.method === "POST") return json(res, 200, { ok: w.cancelQueued(Number(m[1])) }); const it = w.queueItem(Number(m[1])); return it ? json(res, 200, it) : json(res, 404, { error: "not found" }); } }
       { const m = p.match(/^\/v1\/projects\/([a-z0-9-]+)\/run$/); if (m && req.method === "POST") { const id = w.runProjectNow(m[1]); return id ? json(res, 200, { id }) : json(res, 404, { error: "no such project" }); } }
       // MCP connections the agent can use (owner adds them here; values are never sent back)

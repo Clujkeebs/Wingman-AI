@@ -225,3 +225,92 @@ test("drafts and assistant controls require the owner and never cache private da
   assert.equal((await get("drafts"))[0].body,undefined);
   assert.equal((await get("drafts/1")).body,"Body");
 });
+
+test("native routines preserve timezone and target, do not duplicate a missed slot and can be stopped", async t => {
+  const {w} = await fixture(t,false);
+  const server = startServer(w,0);
+  await once(server,"listening");
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:"+(server.address() as any).port+"/v1/routines";
+  const headers = {authorization:"Bearer gpt-test","content-type":"application/json"};
+  const routine = {goal:"DRAFT_CASE weekly report",schedule:"weekdays 08:30",timezone:"America/Chicago",device:"iphone"};
+  const post = (path:string,data:object) => fetch(base+path,{method:"POST",headers,body:JSON.stringify(data)});
+  assert.equal((await fetch(base)).status,401);
+  assert.equal((await post("",{...routine,schedule:"daily 32:00"})).status,400);
+  assert.equal((await post("",{...routine,timezone:"Invalid/Zone"})).status,400);
+  const id = ((await (await post("",routine)).json()) as any).id;
+  const list = async () => await (await fetch(base,{headers})).json() as any[];
+  const [row] = await list();
+  assert.equal(row.id,id);
+  assert.equal(row.timezone,routine.timezone);
+  assert.equal(row.device,"iphone");
+  const now = Date.now();
+  w.db.prepare("update jobs set next_at=? where id=?").run(now-14*86400000,id);
+  await w.handle("pause autopilot");
+  await w.tick();
+  assert.equal(w.queueList().length,0);
+  const due = w.jobs.due().find(j => j.id === id)!;
+  await w.handle("resume autopilot");
+  await w.tick();
+  w.jobs.fireRoutine(due, now);
+  await waitFor(() => w.queueList()[0]?.status === "done");
+  assert.equal(w.queueList().length,1);
+  assert.equal(w.queueList()[0].device,"iphone");
+  assert.ok((await list())[0].next>now);
+  assert.equal(w.db.prepare("select scope from drafts").get()?.scope,"routine-"+id);
+  assert.equal((await post("/"+id+"/stop",{})).status,200);
+  assert.equal((await list()).length,0);
+});
+
+test("GPT project days receive previous project results and exclude other runs", async t => {
+  const {w} = await fixture(t,false);
+  w.autopilot.upsert({slug:"alpha",name:"Alpha",goal:"Write a checklist",metric:"views",schedule:"manual"});
+  for (const slug of ["alpha","beta"]) {
+    w.db.prepare("insert into queue(ts,lane,task,status,result) values(?,?,?,?,?)")
+      .run(Date.now(),"project-day",JSON.stringify({project:slug}),"done",slug+"-previous-result");
+  }
+  const id = w.runProjectNow("alpha")!;
+  await waitFor(() => w.queueItem(id)?.status === "done");
+  const answer = String(w.queueItem(id)?.result);
+  assert.match(answer,/alpha-previous-result/);
+  assert.doesNotMatch(answer,/beta-previous-result/);
+  assert.doesNotMatch(answer,/report kind=experiment/);
+});
+
+test("Tact MCP receives redacted starts, finishes and owner corrections over Streamable HTTP", async t => {
+  const {createServer} = await import("node:http");
+  const {Tact} = await import("../src/core/tact.ts");
+  const calls: any[] = [];
+  const server = createServer(async (req,res) => {
+    if (req.headers.authorization !== "Bearer fixture") { res.writeHead(401).end(); return; }
+    if (req.method !== "POST") { res.writeHead(405).end(); return; }
+    let raw = "";
+    for await (const part of req) raw += part;
+    const {method,id,params} = JSON.parse(raw);
+    if (id == null) { res.writeHead(202).end(); return; }
+    let result;
+    if (method === "initialize") result = {protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"fixture",version:"1"}};
+    if (method === "tools/call") {
+      calls.push(params);
+      const data = params.name === "start" ? {run:"remote-1",brief:"Keep this brief",know:{preferences:["Use metric"]}} : {ok:true};
+      result = {content:[{type:"text",text:JSON.stringify(data)}]};
+    }
+    res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({jsonrpc:"2.0",id,result}));
+  });
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const db = openDb(":memory:");
+  const tact = new Tact("http://127.0.0.1:"+(server.address() as any).port+"/mcp",()=>"fixture",true,db);
+  t.after(()=>{tact.reset();server.close();});
+  const run = await tact.start("Make a draft, password: example-only","alpha","grow");
+  assert.match(run.brief ?? "",/Keep this brief/);
+  assert.ok(run.rules?.includes("Use metric"));
+  await tact.finish(run.run,{outcome:"done",summary:"Saved draft",proof:"Draft 1"});
+  await tact.lesson("Lead with the shortest solution");
+  assert.equal(tact.stats().done,1);
+  assert.deepEqual(calls.map(c=>c.name),["start","finish","remember"]);
+  assert.equal(calls[0].arguments.kind,"improve");
+  assert.equal(calls[1].arguments.run,"remote-1");
+  assert.equal(calls[2].arguments.scope,"wingman");
+  assert.doesNotMatch(JSON.stringify(calls),/example-only/);
+});

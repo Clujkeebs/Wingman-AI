@@ -19,6 +19,8 @@ struct RunsView: View {
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var assistant = AssistantState.shared
     @State private var changing = false
+    @State private var adding = false
+    @State private var routines: [RoutineItem] = []
     @State private var items: [RunItem] = []
     @State private var errorText = ""
     @State private var loaded = false
@@ -49,10 +51,32 @@ struct RunsView: View {
                 } footer: {
                     Text("Pause holds new jobs. Stop an active run below.")
                 }
+                if !routines.isEmpty {
+                    Section("Scheduled") {
+                        ForEach(routines) { routine in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(routine.goal).font(.headline).lineLimit(4)
+                                Text("\(routine.schedule) · \(routine.timezone) · \(routine.device)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Text("Next \(routine.next.formatted(date: .abbreviated, time: .shortened))").font(.callout)
+                            }
+                            .swipeActions(allowsFullSwipe: false) {
+                                Button("End schedule", role: .destructive) {
+                                    Task {
+                                        do {
+                                            _ = try await SharedConfig.post("/v1/routines/\(routine.id)/stop")
+                                            await load()
+                                        } catch { errorText = error.localizedDescription }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if !errorText.isEmpty { Text(errorText).foregroundStyle(.orange) }
                 if !loaded { ProgressView() }
-                else if items.isEmpty && errorText.isEmpty {
-                    ContentUnavailableView("No background work yet", systemImage: "checklist", description: Text("Ask Wingman to put a task on Autopilot."))
+                else if items.isEmpty && routines.isEmpty && errorText.isEmpty {
+                    ContentUnavailableView("No background work yet", systemImage: "checklist", description: Text("Tap + to queue a task or schedule a routine."))
                 }
                 ForEach([true, false], id: \.self) { active in
                     let runs = items.filter { $0.active == active }
@@ -79,6 +103,10 @@ struct RunsView: View {
                 }
             }
             .navigationTitle("Runs").refreshable { await load() }
+            .toolbar {
+                Button { adding = true } label: { Label("New run", systemImage: "plus") }
+            }
+            .sheet(isPresented: $adding, onDismiss: { Task { await load() } }) { NewRunView() }
             .task(id: phase) {
                 while phase == .active && !Task.isCancelled {
                     await load()
@@ -94,6 +122,8 @@ struct RunsView: View {
         do {
             guard let rows = try await SharedConfig.get("/v1/queue?n=40&active=1") as? [[String: Any]] else { throw SharedConfig.APIError.invalid }
             items = rows.compactMap(RunItem.init)
+            let scheduled = try await SharedConfig.get("/v1/routines") as? [[String: Any]] ?? []
+            routines = scheduled.compactMap(RoutineItem.init)
             errorText = ""
         } catch { if !Task.isCancelled { errorText = error.localizedDescription } }
     }
@@ -138,5 +168,100 @@ private struct RunDetail: View {
             result = row["result"] as? String ?? ""
             steps = (row["log"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
         } catch { if !Task.isCancelled { status = error.localizedDescription } }
+    }
+}
+
+private struct RoutineItem: Identifiable {
+    let id: Int
+    let goal: String
+    let next: Date
+    let schedule: String
+    let device: String
+    let timezone: String
+
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? Int, let goal = row["goal"] as? String,
+              let next = row["next"] as? Double, let schedule = row["schedule"] as? String else { return nil }
+        self.id = id
+        self.goal = goal
+        self.next = Date(timeIntervalSince1970: next / 1000)
+        self.schedule = schedule.capitalized
+        self.device = row["device"] as? String == "iphone" ? "iPhone" : "iPad"
+        self.timezone = row["timezone"] as? String ?? ""
+    }
+}
+
+private struct NewRunView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var assistant = AssistantState.shared
+    @State private var task = ""
+    @State private var cadence = "once"
+    @State private var device = SharedConfig.deviceName
+    @State private var when = Date.now
+    @State private var sending = false
+    @State private var note = ""
+
+    private var clean: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var recurring: Bool { cadence != "once" }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("What should Wingman do?") {
+                    TextField("Prepare a short draft using my project notes…", text: $task, axis: .vertical)
+                        .lineLimit(4...12)
+                    if clean.utf16.count > 4000 { Text("Keep this task under 4,001 characters.").foregroundStyle(.orange) }
+                }
+                Section {
+                    Picker("Run", selection: $cadence) {
+                        Text("Once").tag("once")
+                        Text("Every day").tag("daily")
+                        Text("Weekdays").tag("weekdays")
+                        Text("Every Monday").tag("weekly mon")
+                    }
+                    if recurring {
+                        DatePicker("At", selection: $when, displayedComponents: .hourAndMinute)
+                        Text(TimeZone.current.identifier).foregroundStyle(.secondary)
+                    }
+                    Picker("Target device", selection: $device) {
+                        Text("iPad").tag("ipad")
+                        Text("iPhone").tag("iphone")
+                    }
+                } footer: {
+                    Text("For screen tasks, pair the selected device and enable background access in Setup. Writing and planning can run with the device offline.")
+                }
+                if assistant.paused { Text("Autopilot is paused. Resume in Runs when you’re ready.").foregroundStyle(.orange) }
+                if !assistant.active { Text("ChatGPT is inactive. Connect in Setup to use your plan. Other configured providers may process this job.") }
+                if !note.isEmpty { Text(note).foregroundStyle(.orange) }
+            }
+            .disabled(sending)
+            .navigationTitle("New run").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(recurring ? "Schedule" : "Queue") { submit() }
+                        .disabled(sending || clean.isEmpty || clean.utf16.count > 4000)
+                }
+            }
+            .interactiveDismissDisabled(sending)
+        }
+    }
+
+    private func submit() {
+        var data: [String: Any] = ["goal": clean, "device": device]
+        if recurring {
+            let clock = Calendar.current.dateComponents([.hour, .minute], from: when)
+            data["schedule"] = cadence + String(format: " %02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
+            data["timezone"] = TimeZone.current.identifier
+        }
+        sending = true
+        Task {
+            defer { sending = false }
+            do {
+                let response = try await SharedConfig.post(recurring ? "/v1/routines" : "/v1/queue", data)
+                guard response["id"] is Int else { throw SharedConfig.APIError.invalid }
+                dismiss()
+            } catch { note = "Check Runs before resubmitting. " + error.localizedDescription }
+        }
     }
 }
