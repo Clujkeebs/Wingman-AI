@@ -1,5 +1,9 @@
 # Measured numbers
 
+**These are regression checks, not proof Wingman works.** The local eval drives a fake iPad runner and an
+oracle model. It catches routing, firewall and overhead regressions only. Whether Wingman actually works is
+judged by the live acceptance tests against the deployed brain (`test/live.test.ts`).
+
 From `npx tsx src/evals/run.ts` (2026-12-18, `evals/latest.json`, baseline in `evals/baseline.json`).
 The local run uses a fake iCTRL runner and an oracle model, so it measures Wingman's own overhead, not network
 or model time.

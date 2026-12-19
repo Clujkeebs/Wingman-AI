@@ -9,6 +9,7 @@ import { Hands } from "../hands/hands.js";
 import { HAND_TOOLS } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
 import type { Wingman } from "./wingman.js";
+import { publishSite, siteName, listSites } from "./sites.js";
 
 /** One line describing a tool call, for the live step feed. */
 export function describeTool(name: string, input: any): string {
@@ -56,6 +57,14 @@ export function buildServers(w: Wingman, scope: string) {
       tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project); return txt("queued on autopilot"); }),
       tool("project_list", "List Autopilot projects with goal, number and budget.", {}, async () => txt(w.autopilot.list().map(p => `${p.slug}: ${p.goal} | ${p.metric}=${p.metric_value ?? "?"} | budget $${p.budget_usd - p.spent_usd}`).join("\n") || "none")),
       tool("project_upsert", "Create or update a project.", { slug: z.string(), name: z.string(), goal: z.string(), metric: z.string(), budget_usd: z.number().optional(), resources: z.array(z.string()).optional(), schedule: z.string().optional(), priority: z.number().optional() }, async a => txt(`saved ${w.autopilot.upsert(a).slug}`)),
+      tool("publish_site", "Put a website online right now, with no keys: the brain hosts it at a public URL. Give html for a one-page site, or dir for a built folder with index.html (e.g. a dist/ folder you just built). Returns the live URL. Open the URL with WebFetch to check it before you report it.", { name: z.string(), html: z.string().optional(), dir: z.string().optional() }, async a => {
+        const n = publishSite(w.dataDir, a.name, { html: a.html, dir: a.dir });
+        const url = `${w.publicUrl}/s/${siteName(a.name)}/`;
+        w.audit.log(scope === "me" ? "owner" : "autopilot", "site.publish", siteName(a.name), `${n} files`);
+        return txt(`live at ${url} (${n} files)`);
+      }),
+      tool("site_list", "List the sites the brain hosts, with their URLs.", {}, async () => txt(listSites(w.dataDir).map(s => `${s}: ${w.publicUrl}/s/${s}/`).join("\n") || "none")),
+      tool("project_run", "Start a project's run now, in the background. Use right after creating a project the owner asked for.", { slug: z.string() }, async a => { const id = w.runProjectNow(a.slug); return txt(id ? `run started (background task #${id})` : `no project ${a.slug}`); }),
       tool("metric_record", "Record the current value of a project's number.", { project: z.string(), value: z.number(), note: z.string().optional() }, async a => { w.autopilot.recordMetric(a.project, a.value, a.note); return txt("recorded"); }),
       tool("report", "Report to the owner. kind=done needs proof (URL/PR/path). kind=experiment records the one change shipped for the growth loop.", { kind: z.enum(["done", "experiment"]), text: z.string(), proof: z.string().optional(), project: z.string().optional() }, async a => {
         const project = a.project ?? (scope === "me" ? undefined : scope);

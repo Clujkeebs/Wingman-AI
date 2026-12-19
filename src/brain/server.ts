@@ -22,6 +22,7 @@ import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
 import { APP_HTML, MANIFEST, ICON, CSP } from "./web.js";
 import { ICON_180, ICON_512 } from "./icons.js";
+import { siteFile, readSite, SITE_CSP } from "./sites.js";
 
 export function ownerToken(w: Wingman): string {
   if (process.env.WINGMAN_TOKEN) return process.env.WINGMAN_TOKEN;
@@ -86,6 +87,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
     const p = url.pathname;
     try {
       if (p === "/health") return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - started) / 1000), ipad: w.relay.connected ? "relay" : "away", paused: w.paused });
+      if (p.startsWith("/s/") && req.method === "GET") {
+        if (/^\/s\/[a-z0-9-]+$/.test(p)) { res.writeHead(301, { location: p + "/" }); return res.end(); }
+        const f = siteFile(w.dataDir, p);
+        if (!f) { res.writeHead(404, { "content-type": "text/plain" }); return res.end("Not found"); }
+        res.writeHead(200, { "content-type": f.type, "content-security-policy": SITE_CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-cache" });
+        return res.end(readSite(f.file));
+      }
       if (p.startsWith("/hooks/") && req.method === "POST") {
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
