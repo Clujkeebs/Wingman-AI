@@ -9,6 +9,8 @@ export type Lane =
   | { lane: "quick"; goal: string; say: string }             // short answer / small tool use, Claude or fast model
   | { lane: "autopilot"; goal: string; say: string }         // big: hand off
   | { lane: "memory"; op: "remember" | "forget"; text: string; say: string }
+  | { lane: "project"; op: "run"; name: string; say: string }
+  | { lane: "project"; op: "create"; name: string; goal: string; say: string }
   | { lane: "rule"; text: string; say: string }
   | { lane: "teach"; op: "start" | "stop"; name: string; say: string }
   | { lane: "flow"; op: "type"; text: string; submit: boolean; say: string }               // Flow: clean dictation, type it where the cursor is
@@ -36,8 +38,12 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
   if (/^(status|what are you doing|what's (running|going on)|how's it going)$/.test(u)) return { lane: "control", op: "status", say: "" };
 
   let m: RegExpMatchArray | null;
-  if ((m = u.match(/^remember (that )?(.+)$/))) return { lane: "memory", op: "remember", text: m[2], say: "Got it." };
-  if ((m = u.match(/^forget (that )?(.+)$/))) return { lane: "memory", op: "forget", text: m[2], say: "Forgotten." };
+  // memory keeps the owner's own casing and punctuation
+  const said = utterance.trim().replace(/^(hey |ok |okay )?wingman[,:]?\s+/i, "");
+  if ((m = said.match(/^(?:please\s+)?remember(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1], say: "Got it." };
+  if ((m = said.match(/^(?:please\s+)?forget(?:\s+that)?(?:\s+about)?[,:]?\s+(.+?)\.?$/i)) && !/^(it|that|everything)$/i.test(m[1])) return { lane: "memory", op: "forget", text: m[1], say: "Forgotten." };
+  if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
+  if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };
   if ((m = u.match(/^(always|never) (ask( me)? before|let you|do) (.+)$/)) || (m = u.match(/^(new rule|rule)[: ]+(.+)$/))) return { lane: "rule", text: u, say: "Rule card drafted. Tap to approve." };
 
   // Flow: "type ..." / "write this: ..." puts cleaned text in the focused field; dictionary and snippets teach it words.

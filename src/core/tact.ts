@@ -21,9 +21,18 @@ export class Tact {
         const c = new Client({ name: "wingman", version: "0.1.0" });
         await c.connect(new StreamableHTTPClientTransport(new URL(this.url!), { requestInit: { headers: this.token ? { authorization: `Bearer ${this.token}` } : {} } }));
         this.client = c; return c;
-      } catch { this.connecting = null; return null; }
+      } catch (e: any) { this.lastError = redact(String(e.message ?? e)).slice(0, 200); this.connecting = null; return null; }
     })();
     return this.connecting;
+  }
+
+  lastError = "";
+  /** Connect and list tools: proves the URL and token work. */
+  async ping(): Promise<{ ok: boolean; tools: number; error?: string }> {
+    if (!this.url) return { ok: false, tools: 0, error: "TACT_MCP_URL is not set" };
+    const c = await this.connect();
+    if (!c) return { ok: false, tools: 0, error: this.lastError || "could not connect" };
+    try { return { ok: true, tools: (await c.listTools()).tools.length }; } catch (e: any) { this.client = null; this.connecting = null; return { ok: false, tools: 0, error: e.message }; }
   }
 
   private parse(res: any): any { const t = res?.content?.find((c: any) => c.type === "text")?.text; try { return JSON.parse(t); } catch { return { text: t }; } }

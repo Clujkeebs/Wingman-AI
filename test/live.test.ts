@@ -96,8 +96,9 @@ test("background tasks, run-now, step log and MCP connections over the API", asy
   assert.equal((await fetch(`${base}/v1/mcp`, { method: "POST", headers: H, body: JSON.stringify({ name: "x", url: "http://insecure" }) })).status, 400);
   w.mcpSet("demo", { type: "http", url: "https://example.invalid/mcp", headers: { Authorization: "Bearer secret-value" } });
   const list = await (await fetch(`${base}/v1/mcp`, { headers: H })).json();
-  assert.equal(list[0].name, "demo");
-  assert.deepEqual(list[0].auth, ["Authorization"]);
+  const demo = list.find((m: any) => m.name === "demo");
+  assert.equal(demo.source, "app");
+  assert.deepEqual(demo.auth, ["Authorization"]);
   assert.ok(!JSON.stringify(list).includes("secret-value"));
   assert.ok("demo" in w.mcpAll());
   await fetch(`${base}/v1/mcp/demo/remove`, { method: "POST", headers: H });

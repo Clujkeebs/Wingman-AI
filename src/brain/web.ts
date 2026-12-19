@@ -87,6 +87,13 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .composer select{border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:5px 8px;font-size:13px;min-height:34px}
 .composer .send{margin-left:auto}
 .heard{font-size:13px;color:var(--dim);max-width:820px;margin:0 auto 6px;min-height:0}
+.micerr{max-width:820px;margin:0 auto 8px;padding:8px 12px;border-radius:10px;border:1px solid color-mix(in srgb,var(--bad) 40%,var(--line));background:color-mix(in srgb,var(--bad) 7%,var(--bg));color:var(--bad);font-size:13.5px;display:flex;gap:10px;align-items:center}
+.micerr[hidden]{display:none}.micerr span{flex:1}
+.level{display:inline-block;width:60px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle;margin-left:8px;overflow:hidden}.level i{display:block;height:100%;background:var(--bad);width:0}
+.msg.ai.err .b{color:var(--bad)}
+table.tbl{width:100%;border-collapse:collapse;font-size:13px}.tbl th{text-align:left;color:var(--dim);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line)}.tbl td{padding:7px 8px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}.tbl td.e{color:var(--bad)}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}.kv div{border:1px solid var(--line);border-radius:10px;padding:10px 12px}.kv b{display:block;font-size:20px;font-weight:600}.kv small{color:var(--dim);font-size:12px}
+.feed{font:12.5px/1.6 var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:12px;padding:10px 12px;max-height:280px;overflow:auto}.feed .bad{color:var(--bad)}.feed .ok{color:var(--ok)}
 h2.sec{font-size:13px;font-weight:600;color:var(--faint);margin:22px 0 8px}
 .list{border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .item{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-top:1px solid var(--line)}.item:first-child{border-top:0}
@@ -123,9 +130,15 @@ h2.sec{font-size:13px;font-weight:600;color:var(--faint);margin:22px 0 8px}
   <button class="newbtn" id="newChat">+ New chat</button>
   <nav aria-label="Sections">
     <button data-view="chat" aria-current="page">Chat</button>
+    <button data-view="activity">Activity <span class="n" id="errN"></span></button>
+    <button data-view="autopilot">Autopilot runs <span class="n" id="runN"></span></button>
     <button data-view="needs">Needs you <span class="n" id="needsN"></span></button>
     <button data-view="projects">Projects <span class="n" id="projN"></span></button>
+    <button data-view="memory">Memory</button>
     <button data-view="mcp">Connections <span class="n" id="mcpN"></span></button>
+    <button data-view="usage">Model and usage</button>
+    <button data-view="audit">Audit log</button>
+    <button data-view="changelog">Changelog</button>
     <button data-view="devices">Devices <span class="n" id="devN"></span></button>
   </nav>
   <div class="side-h">Background tasks</div>
@@ -137,7 +150,8 @@ h2.sec{font-size:13px;font-weight:600;color:var(--faint);margin:22px 0 8px}
     <div class="r"><span class="pill" id="stateP">Idle</span><button class="btn danger" id="stop">Stop all</button></div></div>
   <div class="view" id="view"><div class="wrap" id="wrap"></div></div>
   <div class="composer" id="composer">
-    <div class="heard" id="heard"></div>
+    <div class="micerr" id="micErr" role="alert" hidden><span id="micErrT"></span><button type="button" class="btn" id="micErrX">Dismiss</button></div>
+    <div class="heard" id="heard" aria-live="polite"></div>
     <form id="askForm" autocomplete="off">
       <label for="ask" hidden>Message</label>
       <textarea id="ask" rows="1" placeholder="Tell Wingman what to do" enterkeyhint="send"></textarea>
@@ -160,7 +174,8 @@ if (frag.get("token")) { localStorage.wingmanToken = frag.get("token"); history.
 let token = localStorage.wingmanToken || "";
 let ws, retry = 0, view = "chat", openTask = null, mode = "now";
 let thread = JSON.parse(localStorage.wingmanThread || "[]"), cur = null;
-let S = { needs: [], done: [], confirms: [], projects: [], queue: [], mcp: [], devices: [] };
+let S = { needs: [], done: [], confirms: [], projects: [], queue: [], mcp: [], devices: [], tasks: [], live: [], memory: [], audit: [], numbers: null, conn: null, changelog: [] };
+const live = (text, cls) => { S.live.unshift({ ts: Date.now(), text, cls }); S.live.length = Math.min(S.live.length, 300); if (view === "activity") drawSoon(); };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ago = ts => { const s = (Date.now() - ts) / 1000; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + "m ago" : s < 86400 ? Math.round(s / 3600) + "h ago" : new Date(ts).toLocaleDateString(); };
 const save = () => localStorage.wingmanThread = JSON.stringify(thread.slice(-60));
@@ -181,6 +196,9 @@ function connect() {
   ws.onmessage = m => { let e; try { e = JSON.parse(m.data); } catch { return; } onEvent(e); };
 }
 function onEvent(e) {
+  if (e.type === "step") live((e.qid ? "#" + e.qid + " " : "") + e.text);
+  else if (e.type === "done") live((e.ok ? "done: " : "FAILED: ") + (e.say || ""), e.ok ? "ok" : "bad");
+  else if (e.type === "status" && e.text) live(e.state + ": " + e.text, e.state === "needs-you" ? "bad" : "");
   if (e.type === "ack") { setState("working", "Working"); if (cur) { cur.ack = e.ms; draw(); } }
   else if (e.type === "delta") { if (cur) { cur.text = (cur.text || "") + e.text; drawSoon(); } }
   else if (e.type === "step") {
@@ -188,7 +206,7 @@ function onEvent(e) {
     else if (cur) { (cur.steps = cur.steps || []).push(e.text); drawSoon(); }
   }
   else if (e.type === "done") {
-    if (cur) { cur.text = e.say; cur.done = true; cur.ok = e.ok; cur.meta = (e.ms / 1000).toFixed(1) + " s" + (e.tokens ? ", " + e.tokens.toLocaleString() + " tokens" : ""); cur = null; save(); draw(); }
+    if (cur) { cur.text = e.say; cur.done = true; cur.ok = e.ok; cur.err = !e.ok; cur.meta = (e.ms / 1000).toFixed(1) + " s" + (e.tokens ? ", " + e.tokens.toLocaleString() + " tokens" : ""); cur = null; save(); draw(); }
     setState(e.ok ? "done" : "needs-you"); speak(e.say); setTimeout(() => setState("idle"), 5000); refresh();
   }
   else if (e.type === "status") { if (e.text && /^Autopilot/.test(e.text)) refreshQueue(); if (!cur) setState(e.state, e.text && e.text.length < 48 ? e.text : undefined); }
@@ -229,7 +247,7 @@ $("stop").onclick = () => { speechSynthesis.cancel(); api("/v1/kill", { method: 
 $("newChat").onclick = () => { thread = []; cur = null; save(); go("chat"); };
 
 // ---------- navigation ----------
-function go(v) { view = v; openTask = null; document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-current", b.dataset.view === v ? "page" : "false")); $("composer").hidden = !(v === "chat"); $("app") ; $("appUi").classList.remove("open"); draw(); drawTasks(); if (v === "mcp") refreshMcp(); }
+function go(v) { view = v; openTask = null; document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-current", b.dataset.view === v ? "page" : "false")); $("composer").hidden = !(v === "chat"); $("app") ; $("appUi").classList.remove("open"); draw(); drawTasks(); if (v === "mcp") { refreshMcp(); loadConn(false); } loadView(v); }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.view));
 $("menu").onclick = () => $("appUi").classList.add("open"); $("scrim").onclick = () => $("appUi").classList.remove("open");
 async function showTask(id) { view = "task"; document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-current", "false")); $("composer").hidden = true; $("appUi").classList.remove("open"); openTask = await api("/v1/queue/" + id); draw(); drawTasks(); }
@@ -257,10 +275,10 @@ function draw() {
   if (view === "chat") {
     $("title").textContent = "Chat";
     if (S.needs.length) h += "<div class='banner'><b>Needs you (" + S.needs.length + ")</b><ul>" + S.needs.slice(0, 3).map(r => "<li><span>" + esc(r.text) + "</span><button class='btn' data-handled='" + r.id + "'>Handled</button></li>").join("") + "</ul></div>";
-    if (!thread.length) h += "<div class='empty'><h2>What should we get done?</h2><p>Ask for anything. Big jobs can run in the background while you keep going.</p><div class='sugg'>" + ["Plan my week from my projects", "What did you do for my projects today?", "Run Kestrel's growth work now", "Check my Railway services"].map(s => "<button data-s='" + esc(s) + "'>" + esc(s) + "</button>").join("") + "</div></div>";
+    if (!thread.length) h += "<div class='empty'><h2>What should we get done?</h2><p>Ask for anything. Big jobs can run in the background while you keep going.</p><div class='sugg'>" + ["What do you know about me?", "What tools and MCP servers can you use right now?", "Check my Railway services", "What failed recently and why?"].map(s => "<button data-s='" + esc(s) + "'>" + esc(s) + "</button>").join("") + "</div></div>";
     for (const m of thread) {
       if (m.me) h += "<div class='msg me'><div class='b'>" + esc(m.text) + "</div></div>";
-      else h += "<div class='msg ai'>" + (m.steps && m.steps.length ? "<ul class='steps'>" + m.steps.map((s, i) => "<li class='" + (!m.done && i === m.steps.length - 1 ? "live" : "") + "'>" + esc(s) + "</li>").join("") + "</ul>" : "") + "<div class='b'>" + (m.text ? esc(m.text) : "<span class='hint'>" + (m.done ? "" : "Working…") + "</span>") + "</div>" + (m.meta ? "<div class='meta'>" + esc(m.meta) + "</div>" : "") + "</div>";
+      else h += "<div class='msg ai" + (m.err ? " err" : "") + "'>" + (m.steps && m.steps.length ? "<ul class='steps'>" + m.steps.map((s, i) => "<li class='" + (!m.done && i === m.steps.length - 1 ? "live" : "") + "'>" + esc(s) + "</li>").join("") + "</ul>" : "") + "<div class='b'>" + (m.text ? esc(m.text) : "<span class='hint'>" + (m.done ? "" : "Working…") + "</span>") + "</div>" + (m.meta ? "<div class='meta'>" + esc(m.meta) + "</div>" : "") + "</div>";
     }
   } else if (view === "task" && openTask) {
     const t = openTask; $("title").textContent = t.title;
@@ -274,12 +292,59 @@ function draw() {
     h += "<h2 class='sec'>Done for you today</h2><div class='list'>" + (S.done.map(r => "<div class='item'><div class='t'>" + esc(r.text) + (r.proof ? "<small>" + esc(r.proof) + "</small>" : "") + "</div></div>").join("") || "<div class='item'><div class='t hint'>Nothing yet today.</div></div>") + "</div>";
   } else if (view === "projects") {
     $("title").textContent = "Projects";
-    h += "<p class='hint'>Each project runs on its own schedule in the background. Run now starts today's work immediately; watch it under Background tasks.</p><div class='list'>" + S.projects.map(p => "<div class='item'><div class='t'><b>" + esc(p.name) + "</b>" + (p.active ? "" : " <span class='pill'>paused</span>") + "<small>" + esc(p.goal) + "</small><small>" + esc((p.metric || "").replace(/_/g, " ")) + ": " + esc(p.metric_value ?? "not measured yet") + ", runs " + esc(p.schedule || "manually") + (p.resources && p.resources.length ? ", uses " + esc(p.resources.join(", ")) : "") + "</small></div><div class='acts'><button class='btn primary' data-run='" + esc(p.slug) + "'>Run now</button></div></div>").join("") + "</div>";
+    h += "<p class='hint'>Only projects you create exist here. Say “new project NAME: what it should achieve”, then “work on NAME now”.</p><div class='list'>" + (S.projects.length ? "" : "<div class='item'><div class='t hint'>No projects yet.</div></div>") + S.projects.map(p => "<div class='item'><div class='t'><b>" + esc(p.name) + "</b>" + (p.active ? "" : " <span class='pill'>paused</span>") + "<small>" + esc(p.goal) + "</small><small>" + esc((p.metric || "").replace(/_/g, " ")) + ": " + esc(p.metric_value ?? "not measured yet") + ", runs " + esc(p.schedule || "manually") + (p.resources && p.resources.length ? ", uses " + esc(p.resources.join(", ")) : "") + "</small></div><div class='acts'><button class='btn primary' data-run='" + esc(p.slug) + "'>Run now</button></div></div>").join("") + "</div>";
   } else if (view === "mcp") {
     $("title").textContent = "Connections";
+    const c = S.conn;
+    if (c) {
+      const row = (name, ok, detail) => "<div class='item'><div class='t'><b>" + esc(name) + "</b> <span class='pill " + (ok ? "ok" : "bad") + "'>" + (ok ? "connected" : "off") + "</span><small" + (ok ? "" : " style='color:var(--bad)'") + ">" + esc(detail || "") + "</small></div></div>";
+      h += "<h2 class='sec' style='margin-top:0'>Status <button class='btn' id='connTest'>Test all</button></h2><div class='list'>";
+      h += row("Claude", c.claude.ok, c.claude.error || (c.claude.last ? "last task " + ago(c.claude.last.ts) + " via " + c.claude.last.model : "signed in with your plan"));
+      h += row("Tact", c.tact.ok, c.tact.ok ? c.tact.tools + " tools at " + c.tact.url : c.tact.error);
+      for (const k of c.connectors) { const m = c.mcps.find(x => x.name === k.name); h += row(k.name, k.ready && (!m || m.ok !== false), !k.ready ? "needs " + k.needs.join(", ") + " in Railway" : m && m.detail ? m.detail : k.note); }
+      h += row("Dictation", !!c.transcription, c.transcription ? "server speech to text via " + c.transcription : "needs OPENAI_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY in Railway");
+      for (const d of c.devices) h += row(d.name === "ipad" ? "iPad" : d.name === "iphone" ? "iPhone" : d.name, d.connected, d.connected ? (d.paired ? "paired" : "connected, not paired") : "away: open the Wingman app on it");
+      h += "</div>";
+      if (c.session_mcp && c.session_mcp.length) h += "<p class='hint'>The agent's last session reported these MCP servers: " + esc(c.session_mcp.map(x => x.name + " (" + x.status + ")").join(", ")) + ".</p>";
+    }
     h += "<p class='hint'>MCP servers your agent can use in every chat, task and project. Sign-in-only connectors from claude.ai can't be shared with a server; use a token-based server here instead.</p>";
     h += "<div class='list'>" + (S.mcp.map(m => "<div class='item'><div class='t'><b>" + esc(m.name) + "</b> <span class='pill' id='mt-" + esc(m.name) + "'>" + (m.test ? (m.test.ok ? m.test.tools.length + " tools" : "error") : m.source === "env" ? "built in" : "added") + "</span><small>" + esc(m.url || "") + "</small>" + (m.test && !m.test.ok ? "<small style='color:var(--bad)'>" + esc(m.test.error) + "</small>" : "") + "</div><div class='acts'><button class='btn' data-test='" + esc(m.name) + "'>Test</button>" + (m.source === "app" ? "<button class='btn danger' data-rm='" + esc(m.name) + "'>Remove</button>" : "") + "</div></div>").join("") || "<div class='item'><div class='t hint'>No extra servers yet. Tact is built in.</div></div>") + "</div>";
     h += "<h2 class='sec'>Add a server</h2><form class='form' id='mcpForm'><div class='row'><select id='mPre'><option value=''>Custom</option><option value='github|https://api.githubcopilot.com/mcp/'>GitHub (personal access token)</option><option value='stripe|https://mcp.stripe.com'>Stripe (secret or restricted key)</option><option value='supabase|https://mcp.supabase.com/mcp'>Supabase (access token)</option></select><input id='mName' placeholder='Name, e.g. github' required></div><input id='mUrl' placeholder='https:// server URL' required><input id='mTok' type='password' placeholder='Token or API key (sent as Bearer)'><button class='btn primary'>Connect and test</button><p class='hint' id='mMsg'></p></form>";
+  } else if (view === "activity") {
+    $("title").textContent = "Activity";
+    const running = S.queue.filter(q => q.status === "running");
+    h += "<h2 class='sec' style='margin-top:0'>Now</h2>" + (running.length || cur ? "<div class='list'>" + (cur ? "<div class='item'><div class='t'><b>Chat request</b><small>" + esc((cur.steps || []).slice(-1)[0] || "thinking") + "</small></div>" + pillFor("running") + "</div>" : "") + running.map(q => "<div class='item'><div class='t'><b>" + esc(q.title) + "</b><small>" + esc(q.last_step || "starting") + ", " + q.steps + " steps</small></div><div class='acts'><button class='btn' data-q2='" + q.id + "'>Open</button></div></div>").join("") + "</div>" : "<p class='hint'>Nothing running right now.</p>");
+    h += "<h2 class='sec'>Live feed</h2><div class='feed'>" + (S.live.length ? S.live.map(l => "<div class='" + (l.cls || "") + "'>" + new Date(l.ts).toLocaleTimeString() + "  " + esc(l.text) + "</div>").join("") : "Every step the agent takes shows here as it happens.") + "</div>";
+    const fails = S.tasks.filter(t => t.ok === 0).length;
+    h += "<h2 class='sec'>History (" + S.tasks.length + " tasks, " + fails + " failed)</h2><table class='tbl'><thead><tr><th>When</th><th>Request</th><th>Lane</th><th>Model</th><th>Time</th><th>Result</th></tr></thead><tbody>" + S.tasks.map(t => "<tr><td>" + esc(ago(t.ts)) + "</td><td>" + esc(t.text) + "</td><td>" + esc(t.lane) + "</td><td>" + esc(t.model || "") + "</td><td>" + (t.done_ms != null ? (t.done_ms / 1000).toFixed(1) + "s" : "") + "</td><td class='" + (t.ok === 0 ? "e" : "") + "'>" + (t.ok === 1 ? "ok" : t.ok === 0 ? esc(t.error || "failed (no error saved)") : "running") + "</td></tr>").join("") + "</tbody></table>";
+  } else if (view === "autopilot") {
+    $("title").textContent = "Autopilot runs";
+    h += "<p class='hint'>Background work and project runs. Say “work on NAME now” to start one of your projects.</p><div class='list'>" + (S.queue.map(q => "<div class='item'><div class='t'><b>#" + q.id + " " + esc(q.title) + "</b> " + pillFor(q.status) + "<small>" + esc(ago(q.ts)) + ", " + q.steps + " steps" + (q.attempts > 1 ? ", attempt " + q.attempts : "") + "</small>" + (q.result ? "<small" + (q.status === "failed" ? " style='color:var(--bad)'" : "") + ">" + esc(q.result.slice(0, 400)) + "</small>" : "") + "</div><div class='acts'><button class='btn' data-q2='" + q.id + "'>Open</button></div></div>").join("") || "<div class='item'><div class='t hint'>No runs yet.</div></div>") + "</div>";
+  } else if (view === "memory") {
+    $("title").textContent = "Memory";
+    h += "<form class='form' id='memForm'><div class='row'><input id='memT' placeholder='Remember something about you, e.g. I study at…' required><button class='btn primary'>Remember</button></div><p class='hint'>Or say “remember …” and “forget …”. Facts below are loaded into every prompt.</p></form>";
+    const byL = l => S.memory.filter(m => m.layer === l);
+    for (const [l, label] of [["semantic", "About you (in every prompt)"], ["procedural", "How to do things"], ["episodic", "What worked and what failed"]]) {
+      const rows = byL(l); if (!rows.length && l !== "semantic") continue;
+      h += "<h2 class='sec'>" + label + " (" + rows.length + ")</h2><div class='list'>" + (rows.map(m => "<div class='item'><div class='t'>" + esc(m.body) + (m.key ? "<small>" + esc(m.key) + "</small>" : "") + "</div><div class='acts'><button class='btn danger' data-forget='" + m.id + "'>Forget</button></div></div>").join("") || "<div class='item'><div class='t hint'>Nothing stored yet.</div></div>") + "</div>";
+    }
+  } else if (view === "usage") {
+    $("title").textContent = "Model and usage";
+    const n = S.numbers;
+    if (!n) h += "<p class='hint'>Loading</p>"; else {
+      const u = n.usage_today || [];
+      const tot = u.reduce((a, x) => ({ i: a.i + (x.input || 0), o: a.o + (x.output || 0), r: a.r + (x.requests || 0) }), { i: 0, o: 0, r: 0 });
+      h += "<div class='kv'><div><b>" + tot.r + "</b><small>model requests today</small></div><div><b>" + (tot.i + tot.o).toLocaleString() + "</b><small>tokens today</small></div><div><b>" + (n.ack_ms.p50 != null ? n.ack_ms.p50.toFixed(0) + " ms" : "n/a") + "</b><small>ack p50</small></div><div><b>" + (n.last_eval ? Math.round(n.last_eval.passed / Math.max(1, n.last_eval.cases) * 100) + "%" : "n/a") + "</b><small>last eval pass rate</small></div></div>";
+      h += "<h2 class='sec'>Today by model</h2><table class='tbl'><thead><tr><th>Provider</th><th>Model</th><th>Requests</th><th>In</th><th>Out</th><th>Rate limited</th></tr></thead><tbody>" + (u.map(x => "<tr><td>" + esc(x.provider) + "</td><td>" + esc(x.model) + "</td><td>" + x.requests + "</td><td>" + (x.input || 0).toLocaleString() + "</td><td>" + (x.output || 0).toLocaleString() + "</td><td>" + (x.limited ? "yes" : "") + "</td></tr>").join("") || "<tr><td colspan=6 class='hint'>No model calls today.</td></tr>") + "</tbody></table>";
+      h += "<h2 class='sec'>Providers available</h2><p>" + esc(JSON.stringify(n.providers)) + "</p>";
+      h += "<h2 class='sec'>By lane</h2><table class='tbl'><thead><tr><th>Lane</th><th>Tasks</th><th>Avg time</th><th>Avg tokens</th><th>Success</th></tr></thead><tbody>" + (n.lanes || []).map(l => "<tr><td>" + esc(l.lane) + "</td><td>" + l.n + "</td><td>" + ((l.avg_ms || 0) / 1000).toFixed(1) + "s</td><td>" + Math.round(l.tokens || 0) + "</td><td>" + Math.round((l.ok || 0) * 100) + "%</td></tr>").join("") + "</tbody></table>";
+    }
+  } else if (view === "audit") {
+    $("title").textContent = "Audit log";
+    h += "<table class='tbl'><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th><th>Result</th></tr></thead><tbody>" + (S.audit.map(a => "<tr><td>" + esc(ago(a.ts)) + "</td><td>" + esc(a.actor) + "</td><td>" + esc(a.action) + "</td><td>" + esc(a.why || "") + "</td><td class='" + (/denied|fail/i.test(a.result || "") ? "e" : "") + "'>" + esc(a.result || "") + "</td></tr>").join("") || "<tr><td colspan=5 class='hint'>Empty.</td></tr>") + "</tbody></table>";
+  } else if (view === "changelog") {
+    $("title").textContent = "Changelog";
+    h += "<p class='hint'>What Wingman changed about itself. Weekly it reviews what failed, proposes changes to its own prompts and tools, and merges them only if the evals and tests pass.</p><div class='list'>" + (S.changelog.map(c => "<div class='item'><div class='t'><b>" + esc(c.kind) + "</b> <span class='hint'>" + esc(ago(c.ts)) + "</span><small>" + esc(c.text) + "</small>" + (c.url ? "<small><a href='" + esc(c.url) + "' target='_blank' rel='noopener'>" + esc(c.url) + "</a></small>" : "") + "</div></div>").join("") || "<div class='item'><div class='t hint'>No self-changes yet. The first weekly review runs Sunday 04:00.</div></div>") + "</div>";
   } else if (view === "devices") {
     $("title").textContent = "Devices";
     h += "<div class='list'>" + (S.devices.map(d => "<div class='item'><div class='t'><b>" + esc(d.name === "ipad" ? "iPad" : d.name === "iphone" ? "iPhone" : d.name) + "</b> " + "<span class='pill " + (d.connected ? "ok" : "") + "'>" + (d.connected ? "connected" : "away") + "</span>" + (d.paired ? " <span class='pill ok'>paired</span>" : "") + (d.default ? " <span class='pill'>default</span>" : "") + "</div><div class='acts'>" + (d.paired ? "" : "<button class='btn' data-pair='" + esc(d.name) + "'>Pair</button>") + (d.default ? "" : "<button class='btn' data-def='" + esc(d.name) + "'>Make default</button>") + "</div></div>").join("") || "<div class='item'><div class='t hint'>No devices yet.</div></div>") + "</div><p class='hint'>Open the Wingman app on a device so it connects, then tap Pair and Allow on the device.</p>";
@@ -287,6 +352,10 @@ function draw() {
     h += "<p style='margin-top:20px'><button class='btn danger' id='logout'>Forget token on this device</button></p>";
   }
   w.innerHTML = h; bindBanners();
+  w.querySelectorAll("[data-q2]").forEach(b => b.onclick = () => showTask(Number(b.dataset.q2)));
+  w.querySelectorAll("[data-forget]").forEach(b => b.onclick = () => api("/v1/memory/" + b.dataset.forget, { method: "DELETE" }).then(() => loadView("memory")));
+  if ($("memForm")) $("memForm").onsubmit = ev => { ev.preventDefault(); api("/v1/memory", { method: "POST", body: JSON.stringify({ text: $("memT").value, layer: "semantic" }) }).then(() => loadView("memory")); };
+  if ($("connTest")) $("connTest").onclick = () => { $("connTest").textContent = "Testing"; loadConn(true); };
   w.querySelectorAll("[data-s]").forEach(b => b.onclick = () => send(b.dataset.s));
   w.querySelectorAll("[data-handled]").forEach(b => b.onclick = () => api("/v1/reports/" + b.dataset.handled, { method: "POST" }).then(refresh));
   w.querySelectorAll("[data-run]").forEach(b => b.onclick = () => { b.disabled = true; b.textContent = "Starting"; api("/v1/projects/" + b.dataset.run + "/run", { method: "POST" }).then(r => refreshQueue().then(() => showTask(r.id))); });
@@ -302,10 +371,24 @@ function draw() {
   if ($("wake")) { $("wake").checked = localStorage.wingmanWake === "1"; $("wake").onchange = e => { localStorage.wingmanWake = e.target.checked ? "1" : ""; e.target.checked ? startRec("wake") : stopRec(); }; $("voiceOn").checked = localStorage.wingmanVoice !== "0"; $("voiceOn").onchange = e => localStorage.wingmanVoice = e.target.checked ? "1" : "0"; $("logout").onclick = logout; }
   if (view === "chat") $("view").scrollTop = $("view").scrollHeight;
   $("needsN").textContent = S.needs.length || ""; $("needsN").className = "n" + (S.needs.length ? " hot" : "");
+  const errs = S.tasks.filter(t => t.ok === 0 && Date.now() - t.ts < 86400000).length; $("errN").textContent = errs || ""; $("errN").className = "n" + (errs ? " hot" : "");
+  const runs = S.queue.filter(q => q.status === "running").length; $("runN").textContent = runs || "";
   $("projN").textContent = S.projects.length || ""; $("mcpN").textContent = S.mcp.length || ""; $("devN").textContent = S.devices.filter(d => d.connected).length + "/" + S.devices.length;
 }
 
 // ---------- data ----------
+async function loadConn(test) { try { S.conn = await api("/v1/connections" + (test ? "?test=1" : "")); if (view === "mcp") draw(); } catch {} }
+async function loadView(v) {
+  try {
+    if (v === "activity") S.tasks = await api("/v1/tasks?n=100");
+    else if (v === "memory") { const [a, b, c] = await Promise.all([api("/v1/memory"), api("/v1/memory?layer=procedural"), api("/v1/memory?layer=episodic")]); const seen = new Set(); S.memory = [...a, ...b, ...c].filter(m => !seen.has(m.id) && seen.add(m.id)); }
+    else if (v === "usage") S.numbers = await api("/v1/numbers");
+    else if (v === "audit") S.audit = await api("/v1/audit?n=200");
+    else if (v === "changelog") S.changelog = await api("/v1/changelog");
+    else return;
+    if (view === v) draw();
+  } catch (e) { live("could not load " + v + ": " + e.message, "bad"); }
+}
 async function refreshQueue() { try { S.queue = await api("/v1/queue?n=30"); drawTasks(); if (openTask) { openTask = await api("/v1/queue/" + openTask.id); if (view === "task") draw(); } } catch {} }
 async function refreshMcp() { try { const old = Object.fromEntries(S.mcp.map(m => [m.name, m.test])); S.mcp = (await api("/v1/mcp")).map(m => ({ ...m, test: old[m.name] })); draw(); } catch {} }
 async function refresh() {
@@ -319,31 +402,84 @@ async function refresh() {
   } catch {}
 }
 
-// ---------- voice: tap the mic, or "Hey Wingman" while the page is open ----------
+// ---------- voice ----------
+// Tap the mic: record with MediaRecorder, stop on tap or after a pause, send the audio to the brain,
+// which transcribes it server-side. Every failure is shown on screen; nothing fails silently.
+// Hey Wingman (optional) still uses the browser's speech API where it exists.
+function micError(msg) { $("micErrT").textContent = msg; $("micErr").hidden = false; setState("needs-you", "Mic problem"); live("mic: " + msg, "bad"); }
+$("micErrX").onclick = () => { $("micErr").hidden = true; setState("idle"); };
+let mr = null, mrStream = null, mrChunks = [], mrTimer = null, mrStart = 0, mrCtx = null, mrSpoke = false, mrQuiet = 0;
+const pickMime = () => ["audio/webm;codecs=opus", "audio/webm", "audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/aac", "audio/ogg;codecs=opus"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
+function micErrText(e) {
+  const n = e && e.name;
+  if (n === "NotAllowedError" || n === "SecurityError") return "Microphone blocked. On iPad: Settings > Safari > Microphone > Allow (or Settings > Wingman if added to the Home Screen), then reload.";
+  if (n === "NotFoundError" || n === "OverconstrainedError") return "No microphone found on this device.";
+  if (n === "NotReadableError" || n === "AbortError") return "The microphone is in use by another app (a call, dictation or another tab). Close it and try again.";
+  return "Couldn't start the microphone: " + ((e && (e.message || e.name)) || "unknown error");
+}
+async function startRecording() {
+  $("micErr").hidden = true;
+  if (!window.isSecureContext) return micError("The mic needs HTTPS. Open Wingman at its https:// address.");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return micError("This browser has no microphone access (getUserMedia missing). Update iPadOS/Safari.");
+  if (!window.MediaRecorder) return micError("This browser can't record audio (MediaRecorder missing). Update iPadOS/Safari.");
+  try { mrStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { return micError(micErrText(e)); }
+  const mime = pickMime(); mrChunks = [];
+  try { mr = mime ? new MediaRecorder(mrStream, { mimeType: mime }) : new MediaRecorder(mrStream); }
+  catch (e) { stopTracks(); return micError("Couldn't start recording: " + e.message); }
+  mr.ondataavailable = ev => { if (ev.data && ev.data.size) mrChunks.push(ev.data); };
+  mr.onerror = ev => { micError("Recording failed: " + ((ev.error && ev.error.message) || "unknown")); cleanupRec(); };
+  mr.onstop = () => upload(new Blob(mrChunks, { type: mr ? mr.mimeType || mime || "audio/webm" : mime }));
+  mr.start(250); mrStart = Date.now(); mrSpoke = false; mrQuiet = 0;
+  speechSynthesis.cancel(); setState("listening", "Listening"); $("dot").classList.add("on");
+  // level meter + stop after ~1.6 s of quiet once you've spoken (max 2 minutes)
+  try {
+    mrCtx = new (window.AudioContext || window.webkitAudioContext)(); const an = mrCtx.createAnalyser(); an.fftSize = 512;
+    mrCtx.createMediaStreamSource(mrStream).connect(an); const buf = new Uint8Array(an.fftSize);
+    mrTimer = setInterval(() => {
+      an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      const lvl = Math.min(1, peak / 60), secs = ((Date.now() - mrStart) / 1000).toFixed(0);
+      $("heard").innerHTML = "Recording " + secs + "s <span class='level'><i style='width:" + Math.round(lvl * 100) + "%'></i></span> <span class='hint'>tap the mic to send</span>";
+      if (lvl > 0.12) { mrSpoke = true; mrQuiet = 0; } else if (mrSpoke) mrQuiet += 100;
+      if ((mrSpoke && mrQuiet > 1600) || Date.now() - mrStart > 120000) stopRecording();
+    }, 100);
+  } catch { $("heard").textContent = "Recording. Tap the mic to send."; }
+}
+function stopTracks() { if (mrStream) mrStream.getTracks().forEach(t => t.stop()); mrStream = null; }
+function cleanupRec() { clearInterval(mrTimer); mrTimer = null; if (mrCtx) { mrCtx.close().catch(() => {}); mrCtx = null; } stopTracks(); $("dot").classList.remove("on"); }
+function stopRecording() { if (mr && mr.state !== "inactive") { try { mr.stop(); } catch (e) { micError("Couldn't stop recording: " + e.message); } } cleanupRec(); }
+async function upload(blob) {
+  mr = null;
+  if (!mrSpoke && blob.size < 2000) { $("heard").textContent = ""; return micError("I didn't hear anything. Check the mic isn't muted and speak a little closer."); }
+  $("heard").textContent = "Transcribing"; setState("working", "Transcribing");
+  try {
+    const r = await fetch("/v1/transcribe", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": blob.type || "audio/webm" }, body: blob });
+    const j = await r.json().catch(() => ({ error: "bad reply (" + r.status + ")" }));
+    if (!r.ok) { $("heard").textContent = ""; return micError(j.error || ("Transcription failed (" + r.status + ")")); }
+    $("heard").textContent = "";
+    if (!j.text) return micError("Nothing recognisable in that recording. Try again.");
+    live("heard via " + j.provider + " in " + j.ms + "ms: " + j.text);
+    setState("idle"); send(j.text);
+  } catch (e) { $("heard").textContent = ""; micError("Couldn't reach Wingman to transcribe: " + e.message); }
+}
+$("dot").onclick = () => { spoke = true; if (rmode === "wake") stopRec(); if (mr && mr.state === "recording") stopRecording(); else startRecording(); };
+document.addEventListener("keydown", ev => { if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === "Space") { ev.preventDefault(); $("dot").click(); } });
+
+// optional wake word: browser speech API (unreliable on iPad); errors are shown, not swallowed
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, rmode = "off", finalText = "", endTimer;
+let rec = null, rmode = "off";
 const WAKE = /\\b(hey|hi|okay|ok)[ ,]*wing ?man\\b[ ,.:]*/i;
 function startRec(m) {
-  if (!SR) { setState("needs-you", "No speech input in this browser"); return; }
-  stopRec(); rmode = m; finalText = "";
+  if (!SR) { micError("“Hey Wingman” needs the browser speech API, which this browser lacks. Tap the mic instead."); localStorage.wingmanWake = ""; return; }
+  stopRec(); rmode = "wake";
   rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = true;
-  rec.onresult = ev => {
-    let interim = "";
-    for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) finalText += t + " "; else interim += t; }
-    let text = (finalText + interim).trim();
-    if (rmode === "wake") { const mm = text.match(WAKE); if (!mm) return; text = text.slice(mm.index + mm[0].length); speechSynthesis.cancel(); setState("listening"); }
-    $("heard").textContent = text;
-    clearTimeout(endTimer); endTimer = setTimeout(() => { if (!text) return; const keep = rmode; finalText = ""; $("heard").textContent = ""; if (keep === "tap") stopRec(); send(text); if (keep === "wake") restartSoon(); }, 900);
-  };
-  rec.onerror = ev => { if (ev.error === "not-allowed") { setState("needs-you", "Allow the microphone"); rmode = "off"; $("dot").classList.remove("on"); } };
-  rec.onend = () => { if (rmode === "wake") restartSoon(); else { rmode = "off"; $("dot").classList.remove("on"); } };
-  try { rec.start(); } catch {}
-  if (m === "tap") { speechSynthesis.cancel(); setState("listening"); $("dot").classList.add("on"); }
+  rec.onresult = ev => { let t = ""; for (let i = ev.resultIndex; i < ev.results.length; i++) t += ev.results[i][0].transcript; if (WAKE.test(t)) { stopRec(); startRecording(); } };
+  rec.onerror = ev => { if (ev.error === "no-speech" || ev.error === "aborted") return; micError("Wake word stopped: " + ev.error + (ev.error === "not-allowed" ? ". Allow the microphone for this site." : "")); rmode = "off"; };
+  rec.onend = () => { if (rmode === "wake") restartSoon(); };
+  try { rec.start(); } catch (e) { micError("Wake word couldn't start: " + e.message); }
 }
-function restartSoon() { setTimeout(() => { if (localStorage.wingmanWake === "1") startRec("wake"); }, 300); }
-function stopRec() { const r = rec; rec = null; rmode = "off"; clearTimeout(endTimer); $("dot").classList.remove("on"); if (r) { r.onend = null; try { r.stop(); } catch {} } }
-$("dot").onclick = () => { spoke = true; if (rmode === "tap") { stopRec(); setState("idle"); } else startRec("tap"); };
-document.addEventListener("keydown", ev => { if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === "Space") { ev.preventDefault(); $("dot").click(); } });
+function restartSoon() { setTimeout(() => { if (localStorage.wingmanWake === "1" && !(mr && mr.state === "recording")) startRec("wake"); }, 400); }
+function stopRec() { const r = rec; rec = null; rmode = "off"; if (r) { r.onend = null; try { r.stop(); } catch {} } }
 
 function logout() { localStorage.removeItem("wingmanToken"); token = ""; try { ws && ws.close(); } catch {} location.reload(); }
 $("loginForm").onsubmit = ev => { ev.preventDefault(); token = $("tok").value.trim(); localStorage.wingmanToken = token; boot(); };

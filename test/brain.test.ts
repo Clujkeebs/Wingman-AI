@@ -12,7 +12,7 @@ import { Wingman, ruleFromWords } from "../src/brain/wingman.ts";
 import { startServer, connectorPath } from "../src/brain/server.ts";
 import { runRelayClient } from "../src/hands/relay-client.ts";
 import { openDb } from "../src/core/db.ts";
-import { seedProjects } from "../src/brain/main.ts";
+import { unseedProjects } from "../src/brain/main.ts";
 
 process.env.WINGMAN_QUIET = "1";
 process.env.WINGMAN_TOKEN = "test-owner-token";
@@ -181,14 +181,26 @@ test("brain server: auth, iPad relay tunnel, SSE say, remote MCP connector, hook
   srv.close(); await runner.close();
 });
 
-test("rule words become deterministic cards; seed puts school first", () => {
+test("rule words become deterministic cards; seeded projects are removed once; only owner projects run", async () => {
   assert.deepEqual(ruleFromWords("always ask me before paying over $50"), { match: { words: ["paying"], amount_over: 50 }, effect: "confirm" });
   assert.equal(ruleFromWords("never post on twitter").effect, "block");
   assert.equal(ruleFromWords("never ask before opening youtube").effect, "allow");
   const w = new Wingman(fresh());
-  assert.ok(seedProjects(w) > 1);
-  assert.equal(w.autopilot.list()[0].slug, "school");
-  assert.ok(w.autopilot.list().length >= 7, "every seeded project is live");
+  for (const slug of ["school", "kestrel"]) w.autopilot.upsert({ slug, name: slug, goal: "g", metric: "m" });
+  w.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "project-day", JSON.stringify({ project: "kestrel" }));
+  assert.equal(unseedProjects(w), 2);
+  assert.equal(w.autopilot.list().length, 0);
+  assert.equal((w.db.prepare("select count(*) n from queue").get() as any).n, 0, "seeded project-day jobs deleted");
+  assert.equal((w.db.prepare("select count(*) n from jobs where kind='project-day'").get() as any).n, 0);
+  w.autopilot.upsert({ slug: "kestrel", name: "Kestrel", goal: "mine now", metric: "m" });
+  assert.equal(unseedProjects(w), 0, "runs once: a project the owner re-creates later stays");
+  // voice: create, then "work on X now"
+  const c = await w.handle("new project Halflight: get 10 sales", { source: "chat" });
+  assert.equal(c.lane, "project"); assert.ok(w.autopilot.get("halflight"));
+  const r = await w.handle("work on halflight now", { source: "chat" });
+  assert.match(r.say, /Working on Halflight now \(background task #\d+\)/);
+  const miss = await w.handle("work on nothing-here now", { source: "chat" });
+  assert.match(miss.say, /No project called/);
   w.db.prepare("update projects set active=0 where slug='kestrel'").run();
   assert.ok(!w.autopilot.list().find(p => p.slug === "kestrel"), "paused projects do not run");
 });

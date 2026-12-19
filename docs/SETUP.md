@@ -69,6 +69,7 @@ Create these in the Shortcuts app, each taking text input: **Wingman Timer**, **
 
 ## Projects
 
-`config/projects.json` seeds Autopilot. Every project is live and School always ranks first. Pause one
-with `POST /v1/projects` and `"active": false`. Until a model key is set, Autopilot keeps its work queued
+Nothing is seeded. A project exists only when the owner creates it: say "new project Name: what it should
+achieve", or `POST /v1/projects`. Start one now with "work on Name now". Pause one with `POST /v1/projects`
+and `"active": false`. Until a model key is set, Autopilot keeps its work queued
 and shows one Needs-you line instead of failing.

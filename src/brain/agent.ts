@@ -120,6 +120,7 @@ export class WarmSession {
       if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta") this.waiting[0]?.onText?.(ev.delta.text);
     }
     toolSteps(m, t => this.w.emit({ type: "step", text: t }));
+    if (m.type === "system" && (m as any).subtype === "init") this.w.sessionMcp = ((m as any).mcp_servers ?? []).map((x: any) => ({ name: x.name, status: x.status }));
     if (m.type === "result") {
       const p = this.waiting.shift();
       const u: any = (m as any).usage ?? {};

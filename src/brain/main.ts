@@ -1,22 +1,52 @@
 // Entry point: the always-on brain (Railway). Boots the orchestrator, HTTP/WS server, Telegram,
 // the scheduler heartbeat and a warm Claude session so the first request has no cold start.
-import { readFileSync, existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { connectorInfo } from "./connectors.js";
+import { transcribeProvider } from "./transcribe.js";
 import { Wingman } from "./wingman.js";
 import { startServer } from "./server.js";
 import { startTelegram } from "./telegram.js";
 
-export function seedProjects(w: Wingman, path = process.env.WINGMAN_SEED ?? "config/projects.json") {
-  if (!existsSync(path) || w.db.prepare("select count(*) n from projects").get() && (w.db.prepare("select count(*) n from projects").get() as any).n) return 0;
-  const { projects } = JSON.parse(readFileSync(path, "utf8"));
-  for (const p of projects) { w.autopilot.upsert(p); if (p.active === false) w.db.prepare("update projects set active=0 where slug=?").run(p.slug); }
-  return projects.length;
+/** The 7 projects an old build seeded from config/projects.json. Removed once; projects now exist
+ *  only when the owner creates them. */
+export const SEEDED = ["school", "kestrel", "tact-mcp", "halflight-store", "squishy-supply-house", "tcg-speed-shipper", "pokerly-trainer"];
+export function unseedProjects(w: Wingman): number {
+  if (w.db.prepare("select 1 from kv where k='migr:unseed-projects'").get()) return 0;
+  const q = SEEDED.map(() => "?").join(",");
+  const n = w.db.prepare(`delete from projects where slug in (${q})`).run(...SEEDED).changes;
+  w.db.prepare(`delete from jobs where project in (${q})`).run(...SEEDED);
+  w.db.prepare(`delete from experiments where project in (${q})`).run(...SEEDED);
+  w.db.prepare(`delete from metrics where project in (${q})`).run(...SEEDED);
+  const jobs = (w.db.prepare("select id, task from queue where lane in ('project-day','autopilot') and status in ('queued','running','failed')").all() as any[]).filter(r => { try { return SEEDED.includes(JSON.parse(r.task).project); } catch { return false; } });
+  for (const r of jobs) { w.db.prepare("delete from steps where qid=?").run(r.id); w.db.prepare("delete from queue where id=?").run(r.id); }
+  w.db.prepare(`update reports set status='closed' where status='open' and project in (${q})`).run(...SEEDED);
+  w.db.prepare("insert into kv(k,v) values('migr:unseed-projects',?)").run(String(Date.now()));
+  w.audit.log("wingman", "migration.unseed-projects", `${n} projects`, `${jobs.length} queued jobs removed`);
+  return Number(n);
+}
+
+/** Loud boot banner: what is on, what is off, and why. */
+export function bootBanner(w: Wingman) {
+  const line = "=".repeat(72);
+  const off: string[] = [];
+  if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) off.push("CLAUDE: no CLAUDE_CODE_OAUTH_TOKEN, the agent cannot think");
+  if (!process.env.TACT_MCP_URL) off.push("TACT IS OFF: TACT_MCP_URL is not set (no start/finish, no lessons)");
+  else if (!process.env.TACT_MCP_TOKEN) off.push("TACT: TACT_MCP_URL is set but TACT_MCP_TOKEN is not (tactmcp.com needs a tct_live_ key)");
+  for (const c of connectorInfo()) if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
+  if (!transcribeProvider()) off.push("DICTATION: no OPENAI_API_KEY / DEEPGRAM_API_KEY / ELEVENLABS_API_KEY, the mic cannot transcribe");
+  w.log(line);
+  w.log(`WINGMAN BOOT  mcps: ${Object.keys(w.mcpAll()).join(", ") || "none"}  tact: ${process.env.TACT_MCP_URL ? "configured" : "OFF"}`);
+  for (const o of off) w.log(`!! ${o}`);
+  w.log(line);
+  w.tact.ping().then(p => w.log(p.ok ? `tact: connected, ${p.tools} tools` : `!! TACT NOT CONNECTED: ${p.error}`)).catch(() => {});
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.env.HOME) mkdirSync(process.env.HOME, { recursive: true });
   const w = new Wingman();
-  const n = seedProjects(w);
-  if (n) w.log(`seeded ${n} projects`);
+  const n = unseedProjects(w);
+  if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
+  bootBanner(w);
   startServer(w);
   startTelegram(w);
   if (process.env.WINGMAN_WARM !== "0") w.ensureWarm();

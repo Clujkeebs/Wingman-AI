@@ -8,6 +8,7 @@
 //   POST /hooks/:id?k=…                       standing-job webhooks (per-hook key)
 //   /mcp/hands                                wingman-hands over Streamable HTTP (bearer) for any Claude Code session
 //   /mcp/wingman/<secret>                     remote MCP connector so any Claude chat can dispatch to Wingman
+import { transcribe, SttError } from "./transcribe.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
@@ -34,6 +35,11 @@ async function body(req: IncomingMessage, limit = 1_000_000): Promise<string> {
   let n = 0; const chunks: Buffer[] = [];
   for await (const c of req) { n += c.length; if (n > limit) throw new Error("body too large"); chunks.push(c); }
   return Buffer.concat(chunks).toString("utf8");
+}
+async function rawBody(req: IncomingMessage, limit = 25 * 1024 * 1024): Promise<Buffer> {
+  let n = 0; const chunks: Buffer[] = [];
+  for await (const c of req) { n += c.length; if (n > limit) throw new Error("body too large"); chunks.push(c); }
+  return Buffer.concat(chunks);
 }
 const json = (res: ServerResponse, code: number, obj: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
 
@@ -108,7 +114,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/status") return json(res, 200, { status: w.statusLine() });
       if (p === "/v1/reports") return json(res, 200, { ...w.autopilot.open(), brief: w.autopilot.brief("evening") });
       if (p.startsWith("/v1/reports/") && req.method === "POST") { w.autopilot.resolve(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
-      if (p === "/v1/memory" && req.method === "GET") return json(res, 200, url.searchParams.get("q") ? await w.memory.recall(url.searchParams.get("q")!, ["me", ...(url.searchParams.get("scope") ? [url.searchParams.get("scope")!] : [])], 20) : w.memory.list(url.searchParams.get("scope") ?? "me"));
+      if (p === "/v1/memory" && req.method === "GET") return json(res, 200, url.searchParams.get("q") ? await w.memory.recall(url.searchParams.get("q")!, ["me", ...(url.searchParams.get("scope") ? [url.searchParams.get("scope")!] : [])], 20) : w.memory.list(url.searchParams.get("scope") ?? "me", (url.searchParams.get("layer") as any) || undefined));
       if (p === "/v1/memory" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { id: await w.memory.add(b.layer ?? "semantic", String(b.text), { scope: b.scope ?? "me", key: b.key }) }); }
       if (p.startsWith("/v1/memory/") && req.method === "DELETE") { w.memory.forget(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
       if (p === "/v1/rules" && req.method === "GET") return json(res, 200, w.db.prepare("select * from rules order by id").all());
@@ -133,6 +139,15 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         return json(res, 200, { name, test: await w.mcpTest(name) });
       }
       { const m = p.match(/^\/v1\/mcp\/([a-z0-9_-]+)\/(test|remove)$/); if (m && req.method === "POST") { if (m[2] === "remove") { w.mcpSet(m[1], null); return json(res, 200, { ok: true }); } return json(res, 200, await w.mcpTest(m[1])); } }
+      // Dictation: audio in, text out (server-side speech to text; audio is not stored)
+      if (p === "/v1/transcribe" && req.method === "POST") {
+        try { const r = await transcribe(await rawBody(req), String(req.headers["content-type"] ?? "audio/webm"), Object.values(w.flowSettings().dictionary).join(", ")); w.audit.log("owner", "dictation.transcribed", r.provider, `${r.text.length} chars in ${r.ms}ms`); return json(res, 200, r); }
+        catch (e: any) { w.log(`transcribe failed: ${e.message}`); return json(res, e instanceof SttError ? e.status : 500, { error: e.message }); }
+      }
+      if (p === "/v1/connections") return json(res, 200, await w.connections(url.searchParams.get("test") === "1"));
+      if (p === "/v1/changelog") return json(res, 200, w.changelog());
+      { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { w.memory.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
+      if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)));
       if (p === "/v1/connector") return json(res, 200, { url: `${w.publicUrl}${connector}` });
       // Flow (dictation) and devices

@@ -2,6 +2,7 @@
 export function nextRun(spec: string, from = Date.now(), tz = process.env.WINGMAN_TZ ?? "America/New_York"): number {
   const s = spec.trim().toLowerCase();
   let m: RegExpMatchArray | null;
+  if (s === "manual" || s === "off") return 8.64e15; // never by itself: only "work on X now"
   if ((m = s.match(/^every (\d+)\s*(m|min|h|hr|d)$/))) return from + Number(m[1]) * (m[2].startsWith("m") ? 60_000 : m[2].startsWith("h") ? 3_600_000 : 86_400_000);
   const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   let allowed = [0, 1, 2, 3, 4, 5, 6], hm = "07:30";
