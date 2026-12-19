@@ -31,6 +31,7 @@ export function openDb(path = process.env.WINGMAN_DB ?? "data/wingman.db"): DB {
   const db = new DatabaseSync(path);
   db.exec("pragma journal_mode=wal; pragma busy_timeout=3000;");
   db.exec(SCHEMA);
+  for (const col of ["tasks add column reply text"]) { try { db.exec(`alter table ${col}`); } catch { /* already there */ } }
   return db;
 }
 

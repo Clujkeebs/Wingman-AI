@@ -148,8 +148,9 @@ export class Wingman {
   derivedSecret(label: string) { return createHmac("sha256", this.secret).update(label).digest("hex"); }
   workdir(scope: string) { const d = join(this.dataDir, "work", scope.replace(/[^a-z0-9-_]/gi, "_")); mkdirSync(d, { recursive: true }); return d; }
   aboutMe(): string {
-    const facts = this.memory.list("me", "semantic").slice(0, 25).map(m => `- ${m.body}`);
-    return facts.length ? `About the owner:\n${facts.join("\n")}` : "";
+    const facts = this.memory.list("me", "semantic").slice(0, 40).map(m => `- ${m.body}`);
+    const built = this.products().map(p => `- ${p.name}${p.url ? ` (${p.url})` : ""}${p.what ? `: ${p.what}` : ""}`);
+    return [facts.length ? `About the owner:\n${facts.join("\n")}` : "", built.length ? `What the owner has built (their own products):\n${built.join("\n")}` : ""].filter(Boolean).join("\n\n");
   }
 
   // ---------- trust: rule cards + double-verify ----------
@@ -267,7 +268,7 @@ export class Wingman {
     }
     const doneMs = performance.now() - t0;
     this.running.delete(task);
-    this.db.prepare("update tasks set done_ms=?, ok=?, tokens_in=?, model=?, error=? where id=?").run(doneMs, ok ? 1 : 0, tokens, model, error ?? null, task);
+    this.db.prepare("update tasks set done_ms=?, ok=?, tokens_in=?, model=?, error=?, reply=? where id=?").run(doneMs, ok ? 1 : 0, tokens, model, error ?? null, redactPrivate(say ?? "", false).slice(0, 4000), task);
     this.log(`task #${task} ${lane.lane} ${ok ? "ok" : "FAILED"} via ${model} in ${doneMs.toFixed(0)}ms${ok ? "" : `: ${(error ?? say).slice(0, 200)}`}`);
     this.history.push({ role: "assistant", text: say, ts: Date.now() });
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
@@ -612,6 +613,22 @@ export class Wingman {
   addChangelog(e: { kind: string; text: string; url?: string; pass_rate?: number }) {
     const all = [{ ts: Date.now(), ...e }, ...this.changelog()].slice(0, 200);
     kvSet(this.db, "changelog", JSON.stringify(all));
+  }
+  // ---------- what the owner has built: products with live health ----------
+  products(): { name: string; url?: string; what?: string; group?: string }[] { return safeJson(kvGet(this.db, "products") ?? "") ?? []; }
+  setProducts(list: any[]) { kvSet(this.db, "products", JSON.stringify(list.slice(0, 100))); this.health.clear(); }
+  private health = new Map<string, { at: number; ok: boolean; status: number; ms: number }>();
+  async productHealth() {
+    return Promise.all(this.products().map(async p => {
+      if (!p.url) return { ...p, health: null };
+      const c = this.health.get(p.url);
+      if (c && Date.now() - c.at < 120_000) return { ...p, health: c };
+      const t0 = Date.now();
+      const h = await fetch(p.url, { redirect: "follow", signal: AbortSignal.timeout(8000) }).then(r => ({ ok: r.status < 500, status: r.status })).catch(() => ({ ok: false, status: 0 }));
+      const v = { at: Date.now(), ...h, ms: Date.now() - t0 };
+      this.health.set(p.url, v);
+      return { ...p, health: v };
+    }));
   }
   /** Owner's words → a project they created (slug, exact name, then word overlap). */
   findProject(words: string) {

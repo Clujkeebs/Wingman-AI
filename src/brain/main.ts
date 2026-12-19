@@ -25,6 +25,19 @@ export function unseedProjects(w: Wingman): number {
   return Number(n);
 }
 
+/** One-time cleanup of the test data made while building the agent console (Dec 18-19). */
+export function cleanTestData(w: Wingman) {
+  if (w.db.prepare("select 1 from kv where k='migr:clean-test-1219'").get()) return;
+  w.db.prepare("delete from projects where slug='wingman-qa'").run();
+  w.db.prepare("delete from jobs where project='wingman-qa'").run();
+  w.db.prepare("delete from steps").run();
+  w.db.prepare("delete from queue").run();
+  w.db.prepare("update reports set status='closed' where status='open'").run();
+  w.db.prepare("delete from memory where layer='episodic' and tags like '%outcome%'").run();
+  w.db.prepare("insert into kv(k,v) values('migr:clean-test-1219',?)").run(String(Date.now()));
+  w.audit.log("wingman", "migration.clean-test-data", "queue, test project, test outcomes");
+}
+
 /** Loud boot banner: what is on, what is off, and why. */
 export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
@@ -46,6 +59,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const w = new Wingman();
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
+  cleanTestData(w);
   bootBanner(w);
   startServer(w);
   startTelegram(w);
