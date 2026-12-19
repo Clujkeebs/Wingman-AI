@@ -1,20 +1,52 @@
-// Tact built in: every task and every project day calls Tact start/finish over MCP, and runs,
-// outcomes, errors and corrections flow back. Opt-in logging; everything is redacted first.
+// Tact built in: every task and every project day calls Tact start/finish, and runs, outcomes, errors and
+// corrections flow back. Tact runs inside the brain (runs and lessons in its own database), so it works
+// with nothing to set up. When the owner has also signed in to tactmcp.com, runs go there as well.
+// Opt-in logging; everything is redacted first.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { redact } from "./redact.js";
+import type { DB } from "./db.js";
 
 export interface TactRun { run?: string; brief?: string; rules?: string[]; plan?: string[]; skipped?: string }
+
+const clean = (s: string) => redact(s).slice(0, 290);
+const safe = (j: string | null): any[] => { try { return JSON.parse(j ?? "[]") ?? []; } catch { return []; } };
 
 export class Tact {
   private client: Client | null = null;
   private connecting: Promise<Client | null> | null = null;
-  constructor(private url = process.env.TACT_MCP_URL, private tokenFn: () => string | undefined = () => process.env.TACT_MCP_TOKEN, public optIn = process.env.WINGMAN_TACT_LOG !== "0") {}
+  constructor(private url = process.env.TACT_MCP_URL, private tokenFn: () => string | undefined = () => process.env.TACT_MCP_TOKEN, public optIn = process.env.WINGMAN_TACT_LOG !== "0", private db?: DB) {}
+  /** The hosted Tact is used only when the brain holds a key or a sign-in for it. */
+  get remote() { return !!this.url && !!this.token; }
+
+  // ---------- built-in Tact: runs and lessons in the brain's own database ----------
+  private localStart(request: string, project: string, kind: string): TactRun {
+    if (!this.db) return { skipped: "no database" };
+    const id = Number(this.db.prepare("insert into tact_runs(ts,request,project,kind) values(?,?,?,?)").run(Date.now(), redact(request).slice(0, 2000), project, kind).lastInsertRowid);
+    const rules = this.lessons(request, project, 5);
+    return { run: `local:${id}`, rules, brief: rules.length ? `Lessons from earlier runs:\n- ${rules.join("\n- ")}` : undefined };
+  }
+  /** Past problems with their fixes and approaches that worked, ranked by word overlap with the request. */
+  lessons(request: string, project = "", n = 5): string[] {
+    if (!this.db) return [];
+    const words = new Set(request.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []);
+    const rows = this.db.prepare("select project, request, problems, worked from tact_runs where done_ts is not null order by id desc limit 400").all() as any[];
+    const out: { s: string; score: number }[] = [];
+    for (const r of rows) {
+      const overlap = (String(r.request).toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter(w => words.has(w)).length + (r.project === project ? 1 : 0);
+      for (const p of safe(r.problems)) if (p.fix) out.push({ s: `When ${p.what}: ${p.fix}`, score: overlap + 2 });
+      else if (p.what) out.push({ s: `Watch out: ${p.what}`, score: overlap });
+      for (const w of safe(r.worked)) out.push({ s: `Worked before: ${w}`, score: overlap });
+    }
+    const seen = new Set<string>();
+    return out.filter(x => x.score > 0).sort((a, b) => b.score - a.score).map(x => x.s).filter(s => !seen.has(s) && !!seen.add(s)).slice(0, n);
+  }
+  stats() { return this.db ? this.db.prepare("select count(*) runs, sum(done_ts is not null) done, sum(outcome='done') ok from tact_runs").get() as any : { runs: 0, done: 0, ok: 0 }; }
   private get token() { return this.tokenFn(); }
   /** Drop the connection so the next call uses a new token (after sign-in or refresh). */
   reset() { this.client?.close().catch(() => {}); this.client = null; this.connecting = null; }
   get enabled() { return !!this.url; }
-  mcpConfig() { return this.url ? { type: "http" as const, url: this.url, headers: this.token ? { authorization: `Bearer ${this.token}` } : undefined } : null; }
+  mcpConfig() { return this.remote ? { type: "http" as const, url: this.url, headers: this.token ? { authorization: `Bearer ${this.token}` } : undefined } : null; }
 
   private async connect(): Promise<Client | null> {
     if (!this.url) return null;
@@ -32,7 +64,7 @@ export class Tact {
   lastError = "";
   /** Connect and list tools: proves the URL and token work. */
   async ping(): Promise<{ ok: boolean; tools: number; error?: string }> {
-    if (!this.url) return { ok: false, tools: 0, error: "TACT_MCP_URL is not set" };
+    if (!this.remote) return this.db ? { ok: true, tools: 0 } : { ok: false, tools: 0, error: "TACT_MCP_URL is not set" };
     const c = await this.connect();
     if (!c) return { ok: false, tools: 0, error: this.lastError || "could not connect" };
     try { return { ok: true, tools: (await c.listTools()).tools.length }; } catch (e: any) { this.client = null; this.connecting = null; return { ok: false, tools: 0, error: e.message }; }
@@ -41,19 +73,24 @@ export class Tact {
   private parse(res: any): any { const t = res?.content?.find((c: any) => c.type === "text")?.text; try { return JSON.parse(t); } catch { return { text: t }; } }
 
   async start(request: string, project = "wingman", kind = "general"): Promise<TactRun> {
-    const c = await this.connect();
-    if (!c) return { skipped: "tact not configured" };
+    const local = this.localStart(request, project, kind);
+    const c = this.remote ? await this.connect() : null;
+    if (!c) return local;
     try {
       const r = this.parse(await c.callTool({ name: "start", arguments: { request: redact(request).slice(0, 1990), client: "wingman", project: project.toLowerCase().replace(/[^a-z0-9-_.]/g, "-").slice(0, 59) || "wingman", kind, depth: "quick" } }));
-      return { run: r.run, brief: r.brief, rules: r.know?.rules, plan: r.plan?.steps?.map((s: any) => s.do) };
-    } catch (e: any) { return { skipped: e.message }; }
+      return { run: r.run ? `${local.run ?? ""}|${r.run}` : local.run, brief: [r.brief, local.brief].filter(Boolean).join("\n\n") || undefined, rules: [...(r.know?.rules ?? []), ...(local.rules ?? [])], plan: r.plan?.steps?.map((s: any) => s.do) };
+    } catch (e: any) { return local; }
   }
 
   async finish(run: string | undefined, f: { outcome: "done" | "partial" | "failed" | "abandoned"; summary: string; proof?: string; problems?: { what: string; cause?: string; fix?: string }[]; worked?: string[]; user_feedback?: string[]; metrics?: { name: string; before: number; after: number }[] }) {
     if (!run || !this.optIn) return;
-    const c = await this.connect();
+    const [localRun, remoteRun] = run.startsWith("local:") ? run.split("|") : [undefined, run];
+    if (localRun && this.db) this.db.prepare("update tact_runs set outcome=?, summary=?, proof=?, problems=?, worked=?, done_ts=? where id=?").run(f.outcome, clean(f.summary), f.proof ? clean(f.proof) : null,
+      JSON.stringify((f.problems ?? []).slice(0, 5).map(p => ({ what: clean(p.what), cause: p.cause && clean(p.cause), fix: p.fix && clean(p.fix) }))), JSON.stringify((f.worked ?? []).slice(0, 6).map(clean)), Date.now(), Number(localRun.slice(6)));
+    if (!remoteRun) return;
+    run = remoteRun;
+    const c = this.remote ? await this.connect() : null;
     if (!c) return;
-    const clean = (s: string) => redact(s).slice(0, 290);
     await c.callTool({ name: "finish", arguments: {
       run, outcome: f.outcome, summary: clean(f.summary).slice(0, 399),
       evidence: f.proof ? { proof: clean(f.proof), tests: "none" } : undefined,
@@ -64,9 +101,9 @@ export class Tact {
 
   /** "Tact's plan was wrong" → logged as a Tact improvement lesson. */
   async lesson(text: string) {
-    const c = await this.connect();
+    if (this.db) this.db.prepare("insert into tact_runs(ts,request,project,kind,outcome,summary,problems,done_ts) values(?,?,?,?,?,?,?,?)").run(Date.now(), "owner correction", "wingman", "lesson", "done", clean(text), JSON.stringify([{ what: "the owner corrected Wingman", fix: clean(text) }]), Date.now());
+    const c = this.remote ? await this.connect() : null;
     if (!c || !this.optIn) return;
     await c.callTool({ name: "remember", arguments: { text: clean(`Wingman lesson: ${text}`), kind: "lesson", project: "wingman" } }).catch(() => {});
   }
 }
-const clean = (s: string) => redact(s).slice(0, 290);

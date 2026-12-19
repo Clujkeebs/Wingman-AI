@@ -27,3 +27,16 @@ test("signed-in tokens are stored per server and removed on sign-out", () => {
   signOut(db, "tact");
   assert.equal(accessToken(db, "tact"), undefined);
 });
+
+test("Tact works built in, with nothing to sign in to, and carries lessons forward", async () => {
+  const { openDb } = await import("../src/core/db.js");
+  const { Tact } = await import("../src/core/tact.js");
+  const t = new Tact(undefined, () => undefined, true, openDb(":memory:"));
+  assert.equal((await t.ping()).ok, true);
+  assert.equal(t.mcpConfig(), null);
+  const a = await t.start("deploy the brain", "wingman", "quick");
+  assert.match(a.run ?? "", /^local:/);
+  await t.finish(a.run, { outcome: "done", summary: "ok", problems: [{ what: "build broke", fix: "skip cuda" }] });
+  const b = await t.start("deploy the brain again", "wingman", "quick");
+  assert.ok(b.rules?.some(r => r.includes("skip cuda")));
+});

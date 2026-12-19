@@ -43,12 +43,10 @@ export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
   const off: string[] = [];
   if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) off.push("CLAUDE: no CLAUDE_CODE_OAUTH_TOKEN, the agent cannot think");
-  if (!process.env.TACT_MCP_URL) off.push("TACT IS OFF: TACT_MCP_URL is not set (no start/finish, no lessons)");
-  else if (!process.env.TACT_MCP_TOKEN) off.push("TACT: TACT_MCP_URL is set but TACT_MCP_TOKEN is not (tactmcp.com needs a tct_live_ key)");
   for (const c of connectorInfo()) if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
   if (!transcribeProvider()) off.push("DICTATION: turned off (WINGMAN_STT=off)");
   w.log(line);
-  w.log(`WINGMAN BOOT  mcps: ${Object.keys(w.mcpAll()).join(", ") || "none"}  tact: ${process.env.TACT_MCP_URL ? "configured" : "OFF"}`);
+  w.log(`WINGMAN BOOT  mcps: ${Object.keys(w.mcpAll()).join(", ") || "none"}  tact: built in${w.tact.remote ? " + tactmcp.com" : ""}`);
   for (const o of off) w.log(`!! ${o}`);
   w.log(line);
   w.tact.ping().then(p => w.log(p.ok ? `tact: connected, ${p.tools} tools` : `!! TACT NOT CONNECTED: ${p.error}`)).catch(() => {});

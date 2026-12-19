@@ -5,11 +5,11 @@
 
 export const MANIFEST = JSON.stringify({
   name: "Wingman", short_name: "Wingman", start_url: "/app", display: "standalone",
-  background_color: "#06080D", theme_color: "#06080D",
+  background_color: "#0E0F0F", theme_color: "#0E0F0F",
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any maskable" }],
 });
 
-export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><radialGradient id="g" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#FFF4E0"/><stop offset=".35" stop-color="#FFB547"/><stop offset=".7" stop-color="#FF5F6D"/><stop offset="1" stop-color="#6A5CFF"/></radialGradient></defs><rect width="512" height="512" rx="112" fill="#06080D"/><circle cx="256" cy="256" r="150" fill="url(#g)"/></svg>`;
+export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0E0F0F"/><circle cx="256" cy="256" r="118" fill="none" stroke="#FF7A3D" stroke-opacity=".28" stroke-width="22"/><circle cx="256" cy="256" r="64" fill="#FF7A3D"/></svg>`;
 
 export const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' wss: ws:; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -19,109 +19,133 @@ export const APP_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#06080D">
+<meta name="theme-color" content="#0E0F0F">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon.svg">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Atkinson+Hyperlegible+Next:wght@400;500;700&display=swap">
 <title>Wingman</title>
 <meta name="description" content="Tell Wingman what to do and watch it work.">
 <style>
-:root{--bg:#06080D;--s1:#0C1018;--s2:#121826;--line:#1E2638;--line2:#2B3550;--ink:#EEF1F6;--mid:#B4BCCC;--dim:#8D96A8;
---amber:#FFB547;--coral:#FF5F6D;--cyan:#62D0FF;--violet:#8B7CFF;--ok:#4ADE80;--warn:#FBBF24;--bad:#F87171;
---head:"Sora",ui-sans-serif,system-ui,sans-serif;--body:"Inter",ui-sans-serif,system-ui,-apple-system,sans-serif}
+:root{--bg:#0E0F0F;--s1:#151717;--s2:#1C1F1F;--line:#2A2E2E;--line2:#3A3F3F;--ink:#F2F1EC;--mid:#C9CBC6;--dim:#9EA29E;
+--ember:#FF7A3D;--emberInk:#140A04;--teal:#7FD1C1;--ok:#4ADE80;--warn:#FACC15;--bad:#F87171;
+--head:"Instrument Sans",ui-sans-serif,system-ui,sans-serif;--body:"Atkinson Hyperlegible Next",ui-sans-serif,system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
-html{background:var(--bg);color:var(--ink);font:15px/1.55 var(--body);-webkit-text-size-adjust:100%;height:100%}
+html{background:var(--bg);color:var(--ink);font:16px/1.6 var(--body);-webkit-text-size-adjust:100%;height:100%}
 body{margin:0;min-height:100%;overflow-x:hidden}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
-a{color:var(--cyan)}
-:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+a{color:var(--teal)}
+:focus-visible{outline:2px solid var(--ember);outline-offset:3px}
 [hidden]{display:none!important}
 h1,h2,h3{font-family:var(--head);margin:0;font-weight:600;letter-spacing:-.01em}
 
-.app{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);height:100dvh}
-.left{position:relative;display:flex;flex-direction:column;padding:calc(18px + env(safe-area-inset-top)) 32px calc(24px + env(safe-area-inset-bottom))}
-.right{border-left:1px solid var(--line);overflow:auto;padding:calc(18px + env(safe-area-inset-top)) 28px calc(28px + env(safe-area-inset-bottom));background:linear-gradient(180deg,var(--s1),var(--bg) 60%)}
-.bar{display:flex;align-items:center;gap:10px;min-height:44px}
-.word{font:600 19px var(--head);letter-spacing:-.02em}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh}
+.top{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:calc(14px + env(safe-area-inset-top)) 28px 14px;border-bottom:1px solid var(--line)}
+.mark{display:flex;align-items:center;gap:10px;font:600 20px var(--head);letter-spacing:-.02em}
+.pilot{width:10px;height:10px;border-radius:50%;background:var(--line2);flex-shrink:0;transition:background .2s}
+.pilot.on{background:var(--ember);box-shadow:0 0 0 4px rgba(255,122,61,.18);animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 7px rgba(255,122,61,.06)}}
+.state{color:var(--dim);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sp{flex:1}
-.pill{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);background:var(--s1);font-size:14px;color:var(--mid)}
-.pill{white-space:nowrap;min-width:0;flex:0 1 auto;overflow:hidden}.left,.right{min-width:0}.icon{flex-shrink:0}.pill span:last-child{overflow:hidden;text-overflow:ellipsis}
-.pill:hover{color:var(--ink);border-color:var(--dim)}
-.pill.stop{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line2))}
-.icon{width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:var(--s1);display:grid;place-items:center;color:var(--mid)}
-.icon svg{width:19px;height:19px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex-shrink:0}
-.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}.dot.run{background:var(--cyan)}
+.icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--s1);display:grid;place-items:center;color:var(--mid);flex-shrink:0}
+.icon svg{width:20px;height:20px}
+.pill{display:none;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--s1);font-size:14px;color:var(--mid);white-space:nowrap;min-width:0;overflow:hidden}
+.pill span:last-child{overflow:hidden;text-overflow:ellipsis}
+.ghost{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:none;font-weight:500}
+.ghost.stop{color:var(--bad);border-color:rgba(248,113,113,.4)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--dim);flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}.dot.run{background:var(--ember)}
 
-.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:0}
-.orbBtn{position:relative;border:0;background:none;padding:0;width:min(46vh,40vw,420px);aspect-ratio:1;border-radius:50%}
-.orbBtn canvas{width:100%;height:100%;display:block}
-.status{font:600 clamp(26px,3.4vw,38px)/1.15 var(--head);letter-spacing:-.025em;text-align:center;margin-top:8px;max-width:30ch}
-.sub{color:var(--dim);font-size:15px;text-align:center;min-height:24px;max-width:46ch;overflow-wrap:anywhere}
-.sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.sub.err{color:#FFB4AE}
-.ask{display:flex;align-items:center;gap:8px;width:min(560px,100%);margin:18px auto 0;background:var(--s1);border:1px solid var(--line2);border-radius:16px;padding:6px 6px 6px 18px}
-.ask:focus-within{border-color:var(--dim)}
-.ask input{flex:1;min-width:0;border:0;background:none;outline:0;font-size:17px;min-height:42px}
-.ask input::placeholder{color:#677086}
-.send{width:42px;height:42px;border-radius:11px;border:0;background:var(--ink);color:var(--bg);display:grid;place-items:center}
-.send svg{width:18px;height:18px}
-.send[disabled]{opacity:.25;cursor:default}
-
-.grp{margin:22px 0 10px;display:flex;align-items:baseline;gap:8px;font:600 14px var(--head);color:var(--mid)}
-.grp:first-child{margin-top:6px}
-.card{border:1px solid var(--line);background:var(--s1);border-radius:16px;padding:14px 16px;margin-bottom:10px;cursor:pointer}
-.card.need{border-color:color-mix(in srgb,var(--warn) 40%,var(--line));background:color-mix(in srgb,var(--warn) 6%,var(--s1));cursor:default}
-.card.run{border-color:color-mix(in srgb,var(--cyan) 35%,var(--line))}
-.card.fail .out{color:#FFB4AE}
-.ch{display:flex;gap:10px;align-items:flex-start}
+.work{overflow:auto;padding:24px 28px 32px}
+.work .inner{max-width:760px;margin:0 auto}
+.side{border-left:1px solid var(--line);overflow:auto;padding:24px 22px 32px;background:var(--s1)}
+.hello{min-height:52vh;display:flex;flex-direction:column;justify-content:center;gap:10px}
+.hello h1{font-size:clamp(2rem,4vw,3rem);line-height:1.1;letter-spacing:-.025em;max-width:16ch}
+.hello p{margin:0;color:var(--dim);font-size:17px}
+.sec{display:flex;align-items:baseline;gap:10px;margin:28px 0 12px;font:600 13px var(--head);color:var(--dim);letter-spacing:.02em}
+.sec:first-child{margin-top:0}
+.sec b{font-weight:600;color:var(--ink)}
+.card{min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);background:var(--s1);border-radius:14px;padding:16px 18px;margin-bottom:10px}
+.card.tap{cursor:pointer}
+.card.ask{border-color:rgba(250,204,21,.45);background:#1B1A12}
+.card.run{border-color:rgba(255,122,61,.45)}
+.ch{display:flex;gap:12px;align-items:flex-start}
 .ch .t{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
-.ch time{font-size:12.5px;color:var(--dim);white-space:nowrap;padding-top:2px}
-.ch .dot{margin-top:8px}
-.out{margin:6px 0 0 18px;color:var(--mid);white-space:pre-wrap;overflow-wrap:anywhere}
-.out.clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.steps{margin:8px 0 0 18px;padding:0;list-style:none;font-size:13.5px;color:var(--dim)}
-.steps li{overflow-wrap:anywhere;padding-left:14px;position:relative}
-.steps li::before{content:"";position:absolute;left:0;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--line2)}
-.steps li.live{color:var(--cyan)}.steps li.live::before{background:var(--cyan)}
-.acts{display:flex;gap:6px;margin:10px 0 0 18px;flex-wrap:wrap}
-.b{min-height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--line2);background:var(--s2);font-size:13.5px;font-weight:500;white-space:nowrap}
+.ch time{font-size:13px;color:var(--dim);white-space:nowrap;padding-top:2px;font-variant-numeric:tabular-nums}
+.ch .dot{margin-top:9px}
+.step{margin:6px 0 0 21px;color:var(--ember);font-size:15px;overflow-wrap:anywhere}
+.out{margin:6px 0 0 21px;color:var(--mid);white-space:pre-wrap;overflow-wrap:anywhere}
+.out.clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card.fail .out{color:#FFB4AE}
+.steps{margin:10px 0 0 21px;padding:0;list-style:none;font-size:14px;color:var(--dim)}
+.steps li{overflow-wrap:anywhere;padding:2px 0 2px 14px;position:relative}
+.steps li::before{content:"";position:absolute;left:0;top:.75em;width:5px;height:5px;border-radius:50%;background:var(--line2)}
+.proof{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0 21px}
+.proof a{font-size:13.5px;color:var(--teal);text-decoration:none;border:1px solid rgba(127,209,193,.35);border-radius:8px;padding:4px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acts{display:flex;gap:8px;margin:12px 0 0 21px;flex-wrap:wrap}
+.b{min-height:40px;padding:0 15px;border-radius:10px;border:1px solid var(--line2);background:var(--s2);font-size:14.5px;font-weight:500;white-space:nowrap}
 .b:hover{border-color:var(--dim)}
 .b.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.b.warn{background:var(--warn);color:#1C1300;border-color:var(--warn)}
-.b.danger{color:var(--bad);background:none;border-color:color-mix(in srgb,var(--bad) 40%,var(--line2))}
+.b.warn{background:var(--warn);color:#1C1600;border-color:var(--warn)}
+.b.danger{color:var(--bad);background:none;border-color:rgba(248,113,113,.4)}
 a.b{display:inline-grid;place-items:center;text-decoration:none;color:inherit}
-.quiet{color:var(--dim);padding:6px 2px}
+.quiet{color:var(--dim);padding:4px 2px}
 .more{width:100%;margin-top:4px}
 
-.scrim{position:fixed;inset:0;background:rgba(2,4,8,.55);z-index:40;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
-.sheet{position:fixed;top:0;right:0;bottom:0;width:min(660px,100vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;display:flex;flex-direction:column;animation:in .22s ease-out}
-@keyframes in{from{transform:translateX(30px);opacity:0}}
+.side h2{font-size:17px;display:flex;align-items:baseline;gap:8px}
+.side h2 small{font:400 14px var(--body);color:var(--dim)}
+.prods{margin-top:14px;display:flex;flex-direction:column}
+.prod{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 10px;margin:0 -10px;border-radius:10px;background:none;border:0;text-align:left;width:calc(100% + 20px)}
+.prod:hover{background:var(--s2)}
+.prod .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prod .w{font-size:13.5px;color:var(--dim);white-space:nowrap}
+.prod.down .w{color:var(--bad)}
+
+.dock{grid-column:1/-1;border-top:1px solid var(--line);padding:14px 28px calc(14px + env(safe-area-inset-bottom));background:var(--bg)}
+.heard{max-width:1040px;margin:0 auto 10px;color:var(--dim);font-size:15px;min-height:0;overflow-wrap:anywhere}
+.heard:empty{display:none}
+.heard.err{color:#FFB4AE}
+.cmd{display:flex;align-items:center;gap:14px;max-width:1040px;margin:0 auto}
+.mic{--lvl:0;position:relative;width:72px;height:72px;border-radius:50%;border:0;background:var(--ember);color:var(--emberInk);display:grid;place-items:center;flex-shrink:0;box-shadow:0 6px 24px rgba(255,122,61,.25)}
+.mic svg{width:28px;height:28px}
+.mic::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--ember);opacity:0;transform:scale(calc(1 + var(--lvl) * .35));transition:transform .08s}
+.mic.rec{background:#FF9A68}
+.mic.rec::after{opacity:.6}
+.mic.busy{opacity:.7}
+.field{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:var(--s1);border:1px solid var(--line2);border-radius:16px;padding:6px 6px 6px 18px;min-height:60px}
+.field:focus-within{border-color:var(--dim)}
+.field input{flex:1;min-width:0;border:0;background:none;outline:0;font-size:17px}
+.field input::placeholder{color:#7C807C}
+.send{width:46px;height:46px;border-radius:12px;border:0;background:var(--ink);color:var(--bg);display:grid;place-items:center}
+.send svg{width:18px;height:18px}
+.send[disabled]{opacity:.2;cursor:default}
+
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(640px,100vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;display:flex;flex-direction:column;animation:in .2s ease-out}
+@keyframes in{from{transform:translateX(24px);opacity:0}}
 .sh{display:flex;align-items:center;gap:10px;padding:calc(16px + env(safe-area-inset-top)) 22px 12px}
 .sh h2{font-size:22px;flex:1}
 .seg{display:flex;gap:4px;padding:0 22px 12px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line)}
-.seg button{border:0;background:none;padding:8px 12px;border-radius:9px;color:var(--dim);font-weight:500;white-space:nowrap}
+.seg button{border:0;background:none;padding:9px 12px;border-radius:9px;color:var(--dim);font-weight:500;white-space:nowrap;min-height:40px}
 .seg button[aria-current=true]{background:var(--s2);color:var(--ink)}
 .sb{flex:1;overflow:auto;padding:18px 22px calc(30px + env(safe-area-inset-bottom))}
 .list{border:1px solid var(--line);border-radius:14px;background:var(--s1);overflow:hidden}
-.row{display:flex;gap:12px;align-items:center;padding:12px 14px;border-top:1px solid var(--line)}
+.row{display:flex;gap:12px;align-items:center;padding:12px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
 .row:first-child{border-top:0}
-.row .t{flex:1;min-width:0;overflow-wrap:anywhere}
-.row small{display:block;color:var(--dim);font-size:13px}
-.row .ms{font-size:12.5px;color:var(--dim);white-space:nowrap}
-h3.sec{font-size:15px;margin:22px 0 10px;color:var(--mid)}
-h3.sec:first-child{margin-top:0}
-.note{color:var(--dim);font-size:13.5px;margin:10px 2px}
-.field{display:flex;gap:8px;margin:0 0 12px}
-.field input,.stack input,.stack select{flex:1;min-width:0;border:1px solid var(--line2);background:var(--s1);border-radius:10px;padding:0 12px;min-height:42px;outline:0}
-.field input:focus,.stack input:focus{border-color:var(--dim)}
+.row .t{flex:1;min-width:160px;overflow-wrap:anywhere}
+.row small{display:block;color:var(--dim);font-size:13.5px}
+.row .ms{font-size:13px;color:var(--dim);white-space:nowrap}
+h3.sec2{font-size:15px;margin:22px 0 10px;color:var(--mid)}
+h3.sec2:first-child{margin-top:0}
+.note{color:var(--dim);font-size:14px;margin:10px 2px}
+.field2{display:flex;gap:8px;margin:0 0 12px}
+.field2 input,.stack input,.stack select{flex:1;min-width:0;border:1px solid var(--line2);background:var(--s1);border-radius:10px;padding:0 12px;min-height:44px;outline:0}
 .stack{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--s1)}
 .sw{appearance:none;-webkit-appearance:none;width:46px;height:28px;border-radius:999px;background:var(--line2);position:relative;cursor:pointer;flex-shrink:0;margin:0}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--ink);transition:left .15s}
 .sw:checked{background:var(--ok)}.sw:checked::after{left:21px}
-table{width:100%;border-collapse:collapse;font-size:13.5px}
+table{width:100%;border-collapse:collapse;font-size:14px}
 td{padding:9px 10px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 tr:first-child td{border-top:0}
 td.e{color:var(--bad)}
@@ -134,39 +158,45 @@ td.e{color:var(--bad)}
 .login form{display:flex;flex-direction:column;gap:10px;width:100%}
 .login input{border:1px solid var(--line2);background:var(--s1);border-radius:12px;padding:0 14px;min-height:48px;outline:0}
 
-@media (max-width:860px),(orientation:portrait) and (max-width:1100px){
- .app{grid-template-columns:1fr;height:auto;min-height:100dvh}
- .left{padding-bottom:8px}
- .stage{padding:8px 0 4px}
- .orbBtn{width:min(54vw,300px)}
- .right{border-left:0;background:none;overflow:visible}
+@media (max-width:900px),(orientation:portrait) and (max-width:1100px){
+ .app{grid-template-columns:minmax(0,1fr)}
+ .top>*{min-width:0} .pill{flex:0 1 auto} #status{display:none}
+ .side{display:none}
+ .pill{display:inline-flex}
+ .top{padding-left:18px;padding-right:18px}
+ .state{display:none}
+ .work{padding:18px}
+ .dock{padding-left:14px;padding-right:14px}
+ .mic{width:60px;height:60px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head>
 <body>
 <section class="login" id="login" hidden>
-  <svg viewBox="0 0 512 512" width="72" height="72" aria-hidden="true"><defs><radialGradient id="lg" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#FFF4E0"/><stop offset=".35" stop-color="#FFB547"/><stop offset=".7" stop-color="#FF5F6D"/><stop offset="1" stop-color="#6A5CFF"/></radialGradient></defs><circle cx="256" cy="256" r="200" fill="url(#lg)"/></svg>
+  <i class="pilot on" style="width:16px;height:16px"></i>
   <h1>Wingman</h1>
   <p>Enter your owner token once. It stays on this device.</p>
   <form id="loginForm"><label for="tok" hidden>Owner token</label><input id="tok" type="password" autocomplete="current-password" placeholder="Owner token" required><button class="b pri" style="min-height:46px">Connect</button></form>
 </section>
 
 <div class="app" id="appUi" hidden>
-  <section class="left">
-    <div class="bar">
-      <span class="word">Wingman</span><span class="sp"></span>
-      <button class="pill stop" id="stopAll" hidden>Stop</button>
-      <button class="pill" id="prodBtn"><span class="dot" id="prodDot"></span><span id="prodTxt">Products</span></button>
-      <button class="icon" id="setBtn" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
-    </div>
-    <div class="stage">
-      <button class="orbBtn" id="orbBtn" aria-label="Talk to Wingman"><canvas id="orb"></canvas></button>
-      <div class="status" id="status" aria-live="polite">Standing by</div>
-      <div class="sub" id="sub"></div>
-      <form class="ask" id="askForm"><label for="ask" hidden>Tell Wingman what to do</label><input id="ask" autocomplete="off" placeholder="Tell Wingman what to do"><button class="send" id="send" disabled aria-label="Send to Wingman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
-    </div>
-  </section>
-  <section class="right" id="stream" aria-label="Activity"></section>
+  <header class="top">
+    <span class="mark"><i class="pilot" id="pilot"></i>Wingman</span>
+    <span class="state" id="status" aria-live="polite">Ready</span>
+    <span class="sp"></span>
+    <button class="ghost stop" id="stopAll" hidden>Stop all</button>
+    <button class="pill" id="prodBtn"><span class="dot" id="prodDot"></span><span id="prodTxt">Products</span></button>
+    <button class="icon" id="setBtn" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+  </header>
+  <main class="work" id="stream" aria-label="Work"></main>
+  <aside class="side" id="side" aria-label="Products"></aside>
+  <footer class="dock">
+    <div class="heard" id="sub"></div>
+    <form class="cmd" id="askForm">
+      <button type="button" class="mic" id="orbBtn" aria-label="Talk to Wingman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <div class="field"><label for="ask" hidden>Tell Wingman what to do</label><input id="ask" autocomplete="off" placeholder="Or type what you need"><button class="send" id="send" disabled aria-label="Send to Wingman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+    </form>
+  </footer>
 </div>
 <div id="sheetWrap" hidden><div class="scrim" id="scrim"></div><aside class="sheet" id="sheet" role="dialog" aria-modal="true"></aside></div>
 
@@ -195,67 +225,36 @@ async function api(path, opts = {}) {
 let speakOn = localStorage.wingmanVoice !== "0", spoke = false;
 function speak(t) { if (!speakOn || !spoke || !t || !("speechSynthesis" in window)) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(String(t).slice(0, 300)); u.rate = 1.05; speechSynthesis.speak(u); }
 
-// ---------- the presence: tap to talk; it listens to your voice level, swirls while thinking, and one light orbits per running job ----------
-const cv = $("orb"), g = cv.getContext("2d");
-const BLOBS = [[255, 181, 71], [255, 95, 109], [98, 208, 255], [139, 124, 255]];
-let T = 0, last = performance.now(), mode = "idle", lvlS = 0;
-const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-function fit() { const r = cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); cv.width = Math.max(1, r.width * d); cv.height = Math.max(1, r.height * d); }
-function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  const speed = { idle: 0.28, listen: 0.9, think: 1.7, work: 0.75, alert: 0.4, off: 0.12 }[mode] || 0.3;
-  lvlS += ((mode === "listen" ? mic.lvl : 0) - lvlS) * 0.25;
-  T += dt * (speed + lvlS * 2.2);
-  const W = cv.width, C = W / 2, R = W * 0.34;
-  g.clearRect(0, 0, W, cv.height); g.globalCompositeOperation = "lighter";
-  const breathe = 1 + Math.sin(T * 1.6) * (mode === "idle" ? 0.025 : 0.04) + lvlS * 0.28;
-  BLOBS.forEach((c, i) => {
-    const a = T * (0.55 + i * 0.21) + i * 1.9, rr = R * (0.2 + 0.07 * Math.sin(T * 1.1 + i * 2.3));
-    const x = C + Math.cos(a) * rr, y = C + Math.sin(a * 1.13) * rr;
-    const rad = R * (0.78 + 0.1 * Math.sin(T * 0.9 + i * 1.4)) * breathe;
-    let r = c[0], gg = c[1], b = c[2];
-    if (mode === "alert" && i !== 1) { r = (r + 255) / 2; gg = gg * 0.75; b = b * 0.7; }
-    if (mode === "off") { r = gg = b = 110; }
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad), rgb = (r | 0) + "," + (gg | 0) + "," + (b | 0);
-    gr.addColorStop(0, "rgba(" + rgb + ",0.5)"); gr.addColorStop(0.5, "rgba(" + rgb + ",0.2)"); gr.addColorStop(1, "rgba(" + rgb + ",0)");
-    g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
-  });
-  const cr = R * 0.5 * breathe, core = g.createRadialGradient(C, C * 0.96, 0, C, C, cr);
-  core.addColorStop(0, "rgba(255,248,236," + (mode === "off" ? 0.08 : 0.22) + ")"); core.addColorStop(1, "rgba(255,248,236,0)");
-  g.fillStyle = core; g.beginPath(); g.arc(C, C, cr, 0, Math.PI * 2); g.fill();
-  g.globalCompositeOperation = "source-over";
-  const n = Math.min(8, runningCount()), OR = R * 1.25;
-  for (let k = 0; k < n; k++) {
-    const a = T * 1.1 + k * Math.PI * 2 / n;
-    for (let j = 6; j >= 0; j--) { const aa = a - j * 0.06; g.fillStyle = "rgba(98,208,255," + (0.9 - j * 0.13) + ")"; g.beginPath(); g.arc(C + Math.cos(aa) * OR, C + Math.sin(aa) * OR, W * (0.012 - j * 0.0013), 0, Math.PI * 2); g.fill(); }
-  }
-  if (!still) requestAnimationFrame(frame);
+// ---------- the mic: its ring follows your voice while you talk; nothing moves when Wingman is idle ----------
+let mode = "idle", lvlS = 0, raf = 0;
+function frame() {
+  lvlS += (mic.lvl - lvlS) * 0.35;
+  $("orbBtn").style.setProperty("--lvl", lvlS.toFixed(3));
+  raf = mic.state === "rec" ? requestAnimationFrame(frame) : 0;
 }
-addEventListener("resize", () => { fit(); if (still) frame(performance.now()); });
 
 // ---------- state ----------
 const runningCount = () => live.filter(j => j.status === "running").length + S.queue.filter(q => q.status === "running").length;
 function head() {
   const lRun = live.filter(j => j.status === "running"), qRun = S.queue.filter(q => q.status === "running");
   const n = lRun.length + qRun.length, needs = S.needs.length + S.confirms.length + setupNeeds().length;
-  let status = "Standing by", sub = "", m = "idle";
-  if (mic.state === "rec") { status = "Listening"; m = "listen"; sub = "Tap again when you're done"; }
-  else if (mic.state === "stt") { status = "Hearing you"; m = "think"; }
-  else if (!ws || ws.readyState !== 1) { status = "Reconnecting"; m = "off"; }
-  else if (n) {
-    m = lRun.length ? "think" : "work";
-    status = n > 1 ? "Working on " + n + " things" : "Working";
-    sub = lRun[0] ? (lRun[0].steps.slice(-1)[0] || lRun[0].text) : (qRun[0].last_step || qRun[0].title);
-  } else if (needs) { status = needs === 1 ? "One thing needs you" : needs + " things need you"; m = "alert"; }
-  if (mic.err) sub = mic.err;
-  mode = m;
+  let status = "Ready", sub = "";
+  if (mic.state === "rec") { status = "Listening"; sub = "Listening. Tap the mic again when you're done."; }
+  else if (mic.state === "stt") { status = "Writing down what you said"; }
+  else if (!ws || ws.readyState !== 1) status = "Reconnecting";
+  else if (n) status = n > 1 ? "Working on " + n + " things" : "Working";
+  else if (needs) status = needs === 1 ? "Needs your OK on one thing" : "Needs your OK on " + needs + " things";
+  if (mic.err) sub = mic.err; else if (mic.heard && mic.state !== "rec") sub = "";
   $("status").textContent = status;
-  $("sub").textContent = String(sub || "").slice(0, 160); $("sub").className = "sub" + (mic.err ? " err" : "");
+  $("pilot").className = "pilot" + (n || mic.state !== "idle" ? " on" : "");
+  $("orbBtn").className = "mic" + (mic.state === "rec" ? " rec" : mic.state === "stt" ? " busy" : "");
+  $("orbBtn").setAttribute("aria-label", mic.state === "rec" ? "Stop listening" : "Talk to Wingman");
+  if (mic.state === "rec" && !raf) raf = requestAnimationFrame(frame);
+  $("sub").textContent = String(sub || "").slice(0, 200); $("sub").className = "heard" + (mic.err ? " err" : "");
   $("stopAll").hidden = !n;
   const pub = S.products.filter(p => p.url), down = pub.filter(p => p.health && !p.health.ok);
   $("prodDot").className = "dot " + (!pub.length ? "" : down.length ? "bad" : "ok");
-  $("prodTxt").textContent = !pub.length ? "Products" : down.length ? (down.length === 1 ? down[0].name + " is down" : down.length + " products down") : pub.length + " products up";
-  if (still) frame(performance.now());
+  $("prodTxt").textContent = !pub.length ? "Products" : down.length ? (down.length === 1 ? down[0].name + " is down" : down.length + " down") : pub.length + " up";
 }
 
 function connect() {
@@ -298,16 +297,22 @@ function setupNeeds() {
   if (!c) return out;
   if (!c.claude.ok) out.push({ text: "Claude isn't connected, so Wingman can't think. " + (c.claude.error || ""), go: "connections" });
   if (!c.transcription) out.push({ text: "Voice transcription is turned off on the brain.", go: "voice" });
-  if (c.tact && c.tact.url && !c.tact.ok) out.push({ text: "Tact isn't connected, so Wingman can't use its plans and lessons.", signin: "tact" });
   return out;
 }
+function since(ts) { const x = Math.max(0, Math.round((Date.now() - ts) / 1000)); return x < 60 ? x + "s" : x < 3600 ? Math.floor(x / 60) + "m " + (x % 60) + "s" : Math.floor(x / 3600) + "h"; }
+function links(t) { const seen = {}; return (String(t || "").match(new RegExp("https?:[/][/][^\\\\s)<>\\"']+", "g")) || []).map(u => u.replace(new RegExp("[.,;:]$"), "")).filter(u => !seen[u] && (seen[u] = 1)).slice(0, 4); }
 function card(j) {
-  const st = j.status, k = j.k, open = expanded.has(k), steps = j.steps || [];
-  const out = j.result ? "<div class='out" + (open ? "" : " clip") + "'>" + esc(j.result) + "</div>" : st === "running" && !steps.length ? "<div class='out'>Working</div>" : "";
-  return "<article class='card " + (st === "running" ? "run" : st === "failed" ? "fail" : "") + "' data-k='" + esc(k) + "'><div class='ch'><span class='dot " + (st === "running" ? "run" : st === "failed" ? "bad" : st === "queued" ? "warn" : "ok") + "'></span><div class='t'>" + esc(j.text) + "</div><time>" + esc(ago(j.ts)) + "</time></div>" +
-    (steps.length && (st === "running" || open) ? "<ul class='steps'>" + steps.slice(open ? 0 : -3).map((s, i, a) => "<li class='" + (st === "running" && i === a.length - 1 ? "live" : "") + "'>" + esc(s) + "</li>").join("") + "</ul>" : "") + out +
-    (open && st !== "running" ? "<div class='acts'>" + (j.qid ? "<button class='b' data-q='" + j.qid + "'>Full run</button>" : "") + (j.result ? "<button class='b' data-copy='" + esc(j.result) + "'>Copy</button>" : "") + (j.qid ? "" : "<button class='b' data-say='" + esc(j.text) + "'>Do it again</button>") + "</div>" : "") +
-    (st === "queued" && j.qid ? "<div class='acts'><button class='b danger' data-cancel='" + j.qid + "'>Cancel</button></div>" : "") + "</article>";
+  const st = j.status, k = j.k, open = expanded.has(k), steps = j.steps || [], ls = links(j.result);
+  if (st === "running" || st === "queued") {
+    return "<article class='card run'><div class='ch'><span class='dot " + (st === "queued" ? "warn" : "run") + "'></span><div class='t'>" + esc(j.text) + "</div><time>" + (st === "queued" ? "waiting" : since(j.ts)) + "</time></div>" +
+      "<div class='step'>" + esc(steps.slice(-1)[0] || (st === "queued" ? "Starts when a slot is free" : "Starting")) + "</div>" +
+      "<div class='acts'>" + (j.qid ? "<button class='b' data-q='" + j.qid + "'>Watch</button><button class='b danger' data-cancel='" + j.qid + "'>Stop</button>" : "<button class='b danger' data-kill='1'>Stop</button>") + "</div></article>";
+  }
+  return "<article class='card tap " + (st === "failed" ? "fail" : "") + "' data-k='" + esc(k) + "'><div class='ch'><span class='dot " + (st === "failed" ? "bad" : "ok") + "'></span><div class='t'>" + esc(j.text) + "</div><time>" + esc(ago(j.ts)) + "</time></div>" +
+    (j.result ? "<div class='out" + (open ? "" : " clip") + "'>" + esc(j.result) + "</div>" : "") +
+    (ls.length ? "<div class='proof'>" + ls.map(u => "<a href='" + esc(u) + "' target='_blank' rel='noopener'>" + esc(host(u) || u) + "</a>").join("") + "</div>" : "") +
+    (open && steps.length ? "<ul class='steps'>" + steps.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "") +
+    (open ? "<div class='acts'>" + (j.qid ? "<button class='b' data-q='" + j.qid + "'>Full run</button>" : "") + (j.result ? "<button class='b' data-copy='" + esc(j.result) + "'>Copy</button>" : "") + (j.qid ? "" : "<button class='b' data-say='" + esc(j.text) + "'>Do it again</button>") + "</div>" : "") + "</article>";
 }
 function items() {
   const mine = new Set(live.map(j => j.text));
@@ -315,18 +320,27 @@ function items() {
   const q = S.queue.map(x => ({ k: "q" + x.id, qid: x.id, ts: x.ts, text: x.title, steps: x.last_step ? [x.last_step] : [], result: x.result || "", status: x.status === "cancelled" ? "failed" : x.status }));
   return live.map(j => ({ ...j, k: "l" + j.id })).concat(t, q).sort((a, b) => b.ts - a.ts);
 }
+function drawSide() {
+  const pub = S.products.filter(p => p.url), down = pub.filter(p => p.health && !p.health.ok);
+  const order = S.products.slice().sort((a, b) => (a.health && !a.health.ok ? 0 : 1) - (b.health && !b.health.ok ? 0 : 1));
+  $("side").innerHTML = "<h2>Products <small>" + (pub.length ? (pub.length - down.length) + " of " + pub.length + " up" : "") + "</small></h2><div class='prods'>" +
+    (order.map(p => { const h = p.health, bad = h && !h.ok; return "<button class='prod" + (bad ? " down" : "") + "' data-say='" + esc("Check on " + p.name + " and fix what needs work") + "' title='" + esc(p.what || "") + "'><span class='dot " + (!p.url ? "" : !h ? "warn" : bad ? "bad" : "ok") + "'></span><span class='n'>" + esc(p.name) + "</span><span class='w'>" + (!p.url ? "no site" : !h ? "checking" : bad ? "down" : h.ms > 1500 ? "slow" : "up") + "</span></button>"; }).join("") || "<div class='quiet'>Loading</div>") + "</div>";
+  bind($("side"));
+}
 function draw() {
-  const all = items(), run = all.filter(x => x.status === "running" || x.status === "queued"), done = all.filter(x => x.status === "done" || x.status === "failed");
-  const needs = S.confirms.map(c => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(c.text) + "</div></div><div class='acts'><button class='b warn' data-yes='" + c.kind + ":" + c.id + "'>" + (c.kind === "rule" ? "Turn on" : "Approve") + "</button><button class='b' data-no='" + c.kind + ":" + c.id + "'>Not now</button></div></article>")
-    .concat(S.needs.map(r => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(r.text) + "</div><time>" + esc(ago(r.ts)) + "</time></div><div class='acts'><button class='b warn' data-doit='" + r.id + "'>Handle it</button><button class='b' data-handled='" + r.id + "'>Done</button></div></article>"))
-    .concat(setupNeeds().map(n => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(n.text) + "</div></div><div class='acts'>" + (n.signin ? "<button class='b warn' data-signin='" + n.signin + "'>Sign in to " + esc(n.signin[0].toUpperCase() + n.signin.slice(1)) + "</button>" : "<button class='b' data-open='" + n.go + "'>Open settings</button>") + "</div></article>"));
-  let h = "";
-  if (needs.length) h += "<div class='grp'>Needs you</div>" + needs.join("");
-  if (run.length) h += "<div class='grp'>Working</div>" + run.map(card).join("");
-  const shown = done.slice(0, showAll ? 60 : 8);
-  h += "<div class='grp'>Done</div>" + (shown.map(card).join("") || "<div class='quiet'>Nothing yet.</div>");
-  if (!showAll && done.length > 8) h += "<button class='b more' id='moreBtn'>Show " + Math.min(52, done.length - 8) + " more</button>";
-  $("stream").innerHTML = h; bind($("stream"));
+  const all = items(), run = all.filter(x => x.status === "running" || x.status === "queued"), seen = {}, done = all.filter(x => x.status === "done" || x.status === "failed").filter(x => { if (x.status !== "failed") return true; const k = String(x.text || "").trim().toLowerCase(); if (seen[k]) return false; seen[k] = 1; return true; });
+  const asks = S.confirms.map(c => "<article class='card ask'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(c.text) + "</div></div><div class='acts'><button class='b warn' data-yes='" + c.kind + ":" + c.id + "'>" + (c.kind === "rule" ? "Turn on" : "Approve") + "</button><button class='b' data-no='" + c.kind + ":" + c.id + "'>Not now</button></div></article>")
+    .concat(S.needs.map(r => "<article class='card ask'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(r.text) + "</div><time>" + esc(ago(r.ts)) + "</time></div><div class='acts'><button class='b warn' data-doit='" + r.id + "'>Handle it</button><button class='b' data-handled='" + r.id + "'>Done</button></div></article>"))
+    .concat(setupNeeds().map(n => "<article class='card ask'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(n.text) + "</div></div><div class='acts'><button class='b' data-open='" + n.go + "'>Open settings</button></div></article>"));
+  let h = "<div class='inner'>";
+  if (!asks.length && !run.length && !done.length) h += "<div class='hello'><h1>Tap the mic and say what you need.</h1><p>Wingman does it, in the background if it takes a while, and shows you the result here.</p></div>";
+  if (asks.length) h += "<div class='sec'><b>Needs your OK</b></div>" + asks.join("");
+  if (run.length) h += "<div class='sec'><b>Working now</b></div>" + run.map(card).join("");
+  if (done.length) {
+    h += "<div class='sec'><b>Done</b></div>" + done.slice(0, showAll ? 60 : 8).map(card).join("");
+    if (!showAll && done.length > 8) h += "<button class='b more' id='moreBtn'>Show " + Math.min(52, done.length - 8) + " more</button>";
+  }
+  $("stream").innerHTML = h + "</div>"; bind($("stream")); drawSide();
 }
 
 // ---------- sheets: products, settings, one background run ----------
@@ -347,7 +361,7 @@ function drawSheet() {
       (t.status === "queued" ? "<div class='acts' style='margin-left:0'><button class='b danger' data-cancel='" + t.id + "'>Cancel</button></div>" : "") + "</div>";
   } else if (sheet === "products") {
     title = "Products";
-    h += "<div class='sb'><div class='list'>" + (S.products.map(p => { const hh = p.health; return row(!p.url ? "" : !hh ? "warn" : hh.ok ? "ok" : "bad", esc(p.name), esc(p.what || host(p.url)), (hh ? "<span class='ms'>" + (hh.ok ? hh.ms + " ms" : hh.status ? "HTTP " + hh.status : "down") + "</span>" : "") + (p.url ? "<a class='b' href='" + esc(p.url) + "' target='_blank' rel='noopener'>Open</a>" : "") + "<button class='b' data-say='" + esc("Check on " + p.name + " and fix what needs work") + "'>Ask</button>"); }).join("") || row(null, "Loading")) + "</div><p class='note'>Checked every 2 minutes from the brain.</p></div>";
+    h += "<div class='sb'><div class='list'>" + (S.products.slice().sort((a, b) => (a.health && !a.health.ok ? 0 : 1) - (b.health && !b.health.ok ? 0 : 1)).map(p => { const hh = p.health; return row(!p.url ? "" : !hh ? "warn" : hh.ok ? "ok" : "bad", esc(p.name), esc(p.what || host(p.url)), (hh ? "<span class='ms'>" + (hh.ok ? hh.ms + " ms" : hh.status ? "HTTP " + hh.status : "down") + "</span>" : "") + (p.url ? "<a class='b' href='" + esc(p.url) + "' target='_blank' rel='noopener'>Open</a>" : "") + "<button class='b' data-say='" + esc("Check on " + p.name + " and fix what needs work") + "'>Ask</button>"); }).join("") || row(null, "Loading")) + "</div><p class='note'>Checked every 2 minutes from the brain.</p></div>";
   } else {
     title = "Settings";
     h += "<nav class='seg'>" + SETS.map(([k, l]) => "<button data-set='" + k + "' aria-current='" + (setTab === k) + "'>" + l + "</button>").join("") + "</nav><div class='sb'>" + settings() + "</div>";
@@ -367,7 +381,7 @@ function settings() {
     h += "<h3 class='sec'>New project</h3><form class='stack' id='newProj'><input id='pName' placeholder='Name' required><input id='pGoal' placeholder='What it should achieve' required><select id='pSched'><option value='daily 09:00'>Every day at 9:00</option><option value='weekdays 15:30'>Weekdays at 15:30</option><option value='weekly mon 09:00'>Mondays at 9:00</option><option value='manual'>Only when I say</option></select><button class='b pri'>Create project</button></form>";
   } else if (setTab === "connections") {
     if (!c) return "<p class='note'>Loading</p>";
-    h += "<div class='list'>" + row(c.claude.ok ? "ok" : "bad", "Claude", esc(c.claude.ok ? "Signed in with your plan" : c.claude.error || "Off")) + row(c.tact.ok ? "ok" : "bad", "Tact", esc(c.tact.ok ? c.tact.tools + " tools" : c.tact.token ? (c.tact.error || "Not answering") : "Not signed in"), c.tact.ok ? "" : "<button class='b warn' data-signin='tact'>Sign in</button>");
+    h += "<div class='list'>" + row(c.claude.ok ? "ok" : "bad", "Claude", esc(c.claude.ok ? "Signed in with your plan" : c.claude.error || "Off")) + row(c.tact.ok ? "ok" : "bad", "Tact", esc(c.tact.ok ? (c.tact.remote ? "Built in, plus tactmcp.com" : "Built in") + (c.tact.runs ? ", " + c.tact.runs + " runs learned from" : "") : (c.tact.error || "Not answering")), c.tact.ok ? "" : "<button class='b warn' data-signin='tact'>Sign in</button>");
     for (const k of c.connectors.filter(k => k.ready)) { const mm = c.mcps.find(m => m.name === k.name); h += row(!mm || mm.ok !== false ? "ok" : "bad", esc(k.name[0].toUpperCase() + k.name.slice(1)), esc((mm && mm.detail) || "Ready")); }
     h += c.mcps.filter(m => m.source === "app").map(m => row(m.ok === false ? "bad" : "ok", esc(m.name), esc((m.url || "") + (m.detail ? ", " + m.detail : "")), "<button class='b' data-signin='" + esc(m.name) + "'>Sign in</button><button class='b danger' data-rm='" + esc(m.name) + "'>Remove</button>")).join("") + "</div>";
     h += "<div class='acts' style='margin-left:0'><button class='b' id='testAll'>Test all</button></div>";
@@ -424,6 +438,7 @@ function bind(root) {
   on("[data-say]", b => { closeSheet(); send(b.dataset.say); });
   on("[data-copy]", b => { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; });
   on("[data-q]", b => openRun(Number(b.dataset.q)));
+  on("[data-kill]", () => $("stopAll").click());
   on("[data-open]", b => openSheet("settings", b.dataset.open));
   on("[data-signin]", b => signIn(b.dataset.signin, b.dataset.url, b));
   on("[data-cancel]", b => api("/v1/queue/" + b.dataset.cancel + "/cancel", { method: "POST" }).then(() => { closeSheet(); return refreshQueue(); }).then(draw));
@@ -538,7 +553,7 @@ async function upload(blob) {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
 function startWake() {
-  if (!SR) { localStorage.wingmanWake = ""; return micFail("“Hey Wingman” needs the browser speech engine, which this browser lacks. Tap the orb instead."); }
+  if (!SR) { localStorage.wingmanWake = ""; return micFail("“Hey Wingman” needs the browser speech engine, which this browser lacks. Tap the mic instead."); }
   stopWake(); rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = true;
   rec.onresult = ev => { let t = ""; for (let i = ev.resultIndex; i < ev.results.length; i++) t += ev.results[i][0].transcript; if (/(hey|hi|ok|okay)[ ,]*wing ?man/i.test(t)) { stopWake(); startRecording(); } };
   rec.onerror = ev => { if (ev.error === "no-speech" || ev.error === "aborted") return; micFail("“Hey Wingman” stopped: " + ev.error); };
@@ -554,7 +569,8 @@ function boot() {
   if (!token) { $("login").hidden = false; $("appUi").hidden = true; return; }
   localStorage.wingmanToken = token;
   $("login").hidden = true; $("appUi").hidden = false;
-  fit(); requestAnimationFrame(frame); draw(); head(); connect();
+  draw(); head(); connect();
+  setInterval(() => { if (runningCount()) draw(); }, 5000);
   setInterval(refresh, 30000);
   setInterval(() => { if (S.queue.some(q => q.status === "running" || q.status === "queued")) refreshQueue().then(soon); }, 4000);
   if (localStorage.wingmanWake === "1") startWake();
