@@ -85,7 +85,7 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
   const recipe = ctx.recipes?.find(r => r.intent === u);
   if (recipe) return { lane: "replay", recipe: recipe.name, params: {}, say: "On it." };
 
-  if ((m = u.match(/^(put (it|this) on autopilot|autopilot)[: ]*(.*)$/))) return { lane: "autopilot", goal: m[3] || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
+  if ((m = utterance.trim().replace(/^(?:(?:hey |ok |okay )?wingman[, ]*)/i, "").match(/^(?:put (?:it|this) on autopilot|autopilot)\b[: ,]*([\s\S]*)$/i))) return { lane: "autopilot", goal: m[1].trim() || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
   // Big requests are not routed by keyword: the main Claude session decides whether to do it now or hand it off.
   if (DEVICE.test(u)) return { lane: "screen", goal: utterance.trim(), say: "On it." };
   return { lane: "quick", goal: utterance.trim(), say: "" };

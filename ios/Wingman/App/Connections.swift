@@ -32,7 +32,7 @@ struct ChatGPTSection: View {
         } header: {
             Text("ChatGPT via Codex")
         } footer: {
-            Text(connected ? "Select ChatGPT in Wingman to ask for code or advice. Uses your Codex allowance. It can’t tap or type on your device." :
+            Text(connected ? "Command can use your plan for device work, answers and Autopilot. Ask is read-only. Both use your Codex allowance." :
                  "For plans with Codex. Enable device code login in ChatGPT → Settings → Security. Your private Wingman server keeps the Codex sign-in until you disconnect.")
         }
         .disabled(busy)
@@ -62,6 +62,7 @@ struct ChatGPTSection: View {
             plan = result["plan"] as? String ?? ""
             code = result["userCode"] as? String ?? ""
             note = result["message"] as? String ?? ""
+            await AssistantState.shared.refresh()
 
         } catch {
             if !Task.isCancelled { note = error.localizedDescription }

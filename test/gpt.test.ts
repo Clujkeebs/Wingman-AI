@@ -1,0 +1,227 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { Wingman } from "../src/brain/wingman.ts";
+import { ChatGPT } from "../src/core/chatgpt.ts";
+import { FakeRunner } from "../src/ictrl/fake-runner.ts";
+import { HttpTransport } from "../src/ictrl/client.ts";
+import { startServer } from "../src/brain/server.ts";
+import { openDb } from "../src/core/db.ts";
+
+process.env.WINGMAN_TOKEN = "gpt-test";
+process.env.WINGMAN_QUIET = "1";
+for (const key of ["WINGMAN_CODEX", "TACT_MCP_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"]) delete process.env[key];
+
+const waitFor = async (ready: () => boolean) => {
+  for (let i = 0; i < 250; i++) { if (ready()) return; await delay(20); }
+  assert.fail("timed out");
+};
+
+// Real RPC over stdio. A scripted model drives Wingman's actual tools and the
+// existing simulated iPad. No network, API keys or real subscription required.
+async function fixture(t: TestContext, pair = true) {
+  const dataDir = mkdtempSync(join(tmpdir(), "wingman-gpt-"));
+  const bin = join(dataDir, "cli.cjs");
+  writeFileSync(bin, '#!/usr/bin/env node\n' + String.raw`
+const send = x => console.log(JSON.stringify(x));
+let tools = [], pending = [], goal = "", answer = "", n = 10, label, ok = true;
+const base = {threadId:"one",turnId:"t"};
+const finish = () => {
+  const text = ok ? answer : "mock claim despite failed tool";
+  send({method:"item/agentMessage/delta",params:{...base,delta:text}});
+  send({method:"item/completed",params:{...base,item:{type:"agentMessage",text}}});
+  send({method:"turn/completed",params:{...base,turn:{id:"t",status:"completed"}}});
+};
+const next = last => {
+  if (!pending.length) return finish();
+  let [tool,args={}] = pending.shift();
+  if (tool === "tap") {
+    const row = last.split("\n").find(row => row.includes('"'+label+'"'));
+    args = {number:parseInt(row,10)};
+  }
+  send({id:++n,method:"item/tool/call",params:{...base,callId:"call"+n,tool,arguments:args}});
+};
+require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+  const {method,id,params:p,result} = JSON.parse(line);
+  if (id == null) return;
+  const reply = result => send({id,result});
+  if (method === "initialize") return reply({});
+  if (method === "account/read") return reply({account:{type:"chatgpt",planType:"plus"}});
+  if (method === "thread/start") {
+    if (!p.isolatedDynamicTools || !p.ephemeral || p.environments.length || process.env.WINGMAN_TOKEN) process.exit(1);
+    tools = p.dynamicTools.map(t=>t.name);
+    if (tools.includes("shell") || !tools.includes("save_draft")) process.exit(2);
+    return reply({thread:{id:"one"},model:"fixture-gpt",isolatedDynamicTools:true});
+  }
+  if (method === "turn/start") {
+    reply({turn:{id:"t"}});
+    const input = p.input[0].text;
+    goal = input.split("Current owner goal:\n").pop();
+    answer = "Verified";
+    if (goal.includes("WAIT_FOREVER")) return;
+    if (goal.includes("DRAFT_CASE")) {
+      if (tools.includes("handoff") || tools.includes("tap")) process.exit(3);
+      pending = [["save_draft",{title:"Roadmap",body:"A case-sensitive goal\n"+goal}]];
+    } else if (goal.includes("NO_VERIFY")) {
+      pending = [["open_app",{app:"Calculator"}]];
+    } else if (goal.includes("Mail")) {
+      label = "Send";
+      pending = [["read_screen"],["open_app",{app:"Mail"}],["read_screen"],["tap"],["read_screen"]];
+    } else if (goal.includes("Calculator")) {
+      label = "7";
+      pending = [["read_screen"],["open_app",{app:"Calculator"}],["read_screen"],["tap"],["read_screen"]];
+    } else if (goal.includes("BAD_TOOL")) {
+      pending = [["shell",{command:"unsupported"}]];
+    } else {
+      answer = input + " " + tools.join(",");
+    }
+    return next("");
+  }
+  if (result) {
+    if (!result.success) ok = false;
+    return next(result.contentItems[0].text);
+  }
+});
+`, {mode:0o700});
+  const runner = new FakeRunner();
+  const w = new Wingman({dataDir,db:openDb(":memory:"),transport:new HttpTransport(await runner.listen())});
+  w.chatgpt = new ChatGPT(dataDir,bin);
+  t.after(async () => { w.chatgpt.close(); await runner.close(); });
+  if (pair) await w.hands.client.pair("test");
+  assert.equal((await w.gptAccount()).connected,true);
+  return {w,runner};
+}
+
+test("signed-in Command uses numbered screen controls and verifies the change with no API key", async t => {
+  const {w,runner} = await fixture(t);
+  assert.deepEqual(w.meter.choose("fast"),["codex"]);
+  assert.deepEqual(w.meter.choose("reason"),["codex"]);
+  const result = await w.handle("Open Calculator and tap 7");
+  assert.equal(result.say,"Verified");
+  assert.equal(result.ok,true);
+  assert.equal(runner.ipad.calc,"7");
+  assert.equal(runner.ipad.taps,1);
+  assert.equal(w.hands.last?.app,"com.apple.calculator");
+  assert.equal(w.meter.today()[0].provider,"codex");
+});
+
+test("a denied Send tap blocks the model's success claim", async t => {
+  const {w,runner} = await fixture(t);
+  const pending = w.handle("In Mail tap Send");
+  await waitFor(() => !!w.pendingApprovals().length);
+  const decision = w.pendingApprovals()[0];
+  assert.match(decision.text,/Send/);
+  w.answerConfirm(decision.id,false);
+  const r = await pending;
+  assert.equal(r.ok,false);
+  assert.match(r.say,/did not approve/);
+  assert.equal(runner.ipad.taps,0);
+});
+
+test("a changed display invalidates a previously approved control", async t => {
+  const {w,runner} = await fixture(t);
+  const pending = w.handle("In Mail tap Send");
+  await waitFor(() => !!w.pendingApprovals().length);
+  runner.ipad.foreground = "com.apple.springboard";
+  w.answerConfirm(w.pendingApprovals()[0].id,true);
+  const r = await pending;
+  assert.equal(runner.ipad.taps,0);
+  assert.equal(r.ok,false);
+});
+
+test("unknown tool and unverified side effect fail closed", async t => {
+  const {w} = await fixture(t);
+  assert.equal((await w.handle("BAD_TOOL")).ok,false);
+  const r = await w.handle("tap NO_VERIFY");
+  assert.equal(r.ok,false);
+  assert.match(r.say,/not verified/);
+});
+
+test("GPT Autopilot creates a private draft, preserves case and tracks the result while device access is off", async t => {
+  const {w} = await fixture(t,false);
+  await w.handle("pause autopilot");
+  const queued = await w.handle("Autopilot: DRAFT_CASE ProjectAlpha\nLine Two!");
+  assert.match(queued.say,/paused/);
+  assert.equal(w.db.prepare("select status from queue").get()?.status,"queued");
+  await w.handle("resume autopilot");
+  await waitFor(() => w.db.prepare("select status from queue").get()?.status === "done");
+  const draft = w.db.prepare("select * from drafts").get();
+  assert.equal(draft?.scope,"inbox");
+  assert.match(String(draft?.body),/ProjectAlpha\nLine Two!/);
+  assert.ok(w.tact.stats().done >= 2);
+  assert.ok(w.db.prepare("select id from reports where kind='done'").get());
+});
+
+test("Autopilot uses a paired device only when enabled and never approves Send on behalf of the owner", async t => {
+  const {w,runner} = await fixture(t);
+  w.configureGPT({unattended:true});
+  const id = w.enqueueAutopilot("Open Calculator and tap 7");
+  const status = (id:number) => w.db.prepare("select status from queue where id=?").get(id)?.status;
+  await waitFor(() => status(id) === "done");
+  assert.equal(runner.ipad.calc,"7");
+  const other = w.enqueueAutopilot("In Mail tap Send");
+  await waitFor(() => status(other) === "failed");
+  assert.equal(runner.ipad.taps,1);
+  assert.equal(w.pendingApprovals().length,0);
+  assert.ok(w.db.prepare("select id from reports where kind='needs'").get());
+});
+
+test("Tact lessons and saved context reach GPT without a runner, reset excludes previous exchanges", async t => {
+  const {w} = await fixture(t,false);
+  await w.tact.lesson("Always lead with the takeaway");
+  await w.memory.add("semantic","My timezone is Pacific",{scope:"me"});
+  await w.handle("ZebraMarker");
+  const first = await w.handle("What does this text mean?");
+  assert.equal(first.ok,true);
+  assert.match(first.say,/ZebraMarker/);
+  assert.match(first.say,/lead with the takeaway/);
+  assert.match(first.say,/timezone is Pacific/);
+  assert.doesNotMatch(first.say,/view_screen/);
+  w.resetContext();
+  w.configureGPT({vision:true});
+  const second = await w.handle("What is my timezone?");
+  assert.doesNotMatch(second.say,/ZebraMarker/);
+  assert.match(second.say,/view_screen/);
+  assert.equal(w.configureGPT({use:false}).active,false);
+  assert.deepEqual(w.meter.choose("reason"),[]);
+});
+
+test("stop interrupts a running ChatGPT turn", async t => {
+  const {w} = await fixture(t,false);
+  const pending = w.handle("WAIT_FOREVER");
+  await delay(125);
+  await w.handle("stop");
+  assert.equal((await pending).ok,false);
+  assert.equal(w.paused,true);
+});
+
+test("drafts and assistant controls require the owner and never cache private data", async t => {
+  const {w} = await fixture(t,false);
+  const server = startServer(w,0);
+  await once(server,"listening");
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:"+(server.address() as any).port+"/v1/";
+  const headers = {authorization:"Bearer gpt-test","content-type":"application/json"};
+  const post = (path:string,data:object) => fetch(base+path,{method:"POST",headers,body:JSON.stringify(data)});
+  const get = async (path:string) => {
+    assert.equal((await fetch(base+path)).status,401);
+    const response = await fetch(base+path,{headers});
+    assert.equal(response.headers.get("cache-control"),"no-store");
+    assert.equal(response.status,200);
+    return response.json() as Promise<any>;
+  };
+  assert.equal((await get("assistant")).active,true);
+  assert.equal((await post("assistant",{unattended:"false"})).status,400);
+  assert.equal((await post("tact/lesson",{text:"Use metric units"})).status,200);
+  const {lessons} = await get("context");
+  assert.equal(lessons[0].body,"Use metric units");
+  await post("context/forget",{id:lessons[0].id,kind:"lesson"});
+  assert.equal((await get("context")).lessons.length,0);
+  w.db.prepare("insert into drafts values(1,1,'me','Draft','Body')").run();
+  assert.equal((await get("drafts"))[0].body,undefined);
+  assert.equal((await get("drafts/1")).body,"Body");
+});

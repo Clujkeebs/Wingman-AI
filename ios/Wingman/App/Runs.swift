@@ -17,6 +17,8 @@ private struct RunItem: Identifiable {
 
 struct RunsView: View {
     @Environment(\.scenePhase) private var phase
+    @ObservedObject private var assistant = AssistantState.shared
+    @State private var changing = false
     @State private var items: [RunItem] = []
     @State private var errorText = ""
     @State private var loaded = false
@@ -25,6 +27,28 @@ struct RunsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    if !assistant.data.isEmpty {
+                        HStack {
+                            Label(assistant.paused ? "Autopilot paused" : "Autopilot on", systemImage: assistant.paused ? "pause.circle" : "play.circle.fill")
+                            Spacer()
+                            Button(assistant.paused ? "Resume" : "Pause") {
+                                let command = assistant.paused ? "resume autopilot" : "pause autopilot"
+                                changing = true
+                                Task {
+                                    defer { changing = false }
+                                    do {
+                                        _ = try await SharedConfig.post("/v1/say?json=1", ["text": command])
+                                        await load()
+                                    } catch { errorText = error.localizedDescription }
+                                }
+                            }.buttonStyle(.bordered).disabled(changing)
+                        }
+                    }
+                    NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
+                } footer: {
+                    Text("Pause holds new jobs. Stop an active run below.")
+                }
                 if !errorText.isEmpty { Text(errorText).foregroundStyle(.orange) }
                 if !loaded { ProgressView() }
                 else if items.isEmpty && errorText.isEmpty {
@@ -66,6 +90,7 @@ struct RunsView: View {
 
     private func load() async {
         defer { loaded = true }
+        await assistant.refresh()
         do {
             guard let rows = try await SharedConfig.get("/v1/queue?n=40&active=1") as? [[String: Any]] else { throw SharedConfig.APIError.invalid }
             items = rows.compactMap(RunItem.init)

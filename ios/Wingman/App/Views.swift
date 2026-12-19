@@ -22,6 +22,8 @@ struct DotView: View {
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
     @EnvironmentObject var relay: Relay
+    @ObservedObject private var assistant = AssistantState.shared
+    @Environment(\.scenePhase) private var phase
     @EnvironmentObject var bubble: Bubble
     @State private var typed = ""
     @State private var showAccount = false
@@ -50,7 +52,7 @@ struct DotView: View {
                 VStack(spacing: 18) {
                     Picker("Mode", selection: mode) {
                         Text("Command").tag(0)
-                        Text("ChatGPT").tag(1)
+                        Text("Ask").tag(1)
                         Text("Flow").tag(2)
                     }.pickerStyle(.segmented)
                     HStack {
@@ -61,6 +63,15 @@ struct DotView: View {
                             Label(relay.runnerUp && relay.connected ? "Runner online" : "Device setup", systemImage: "ipad.and.iphone")
                         }
                     }.font(.caption.weight(.medium))
+                    if !flowMode && !codex {
+                        HStack {
+                            Button { showAccount = true } label: {
+                                Label(assistant.title, systemImage: assistant.active ? "checkmark.circle.fill" : "person.crop.circle")
+                            }
+                            Spacer()
+                            NavigationLink { ContextView() } label: { Label("Context", systemImage: "brain.head.profile") }
+                        }.font(.subheadline.weight(.medium))
+                    }
                     if !brain.notice.isEmpty {
                         Button { brain.notice = "" } label: { Label(brain.notice, systemImage: "xmark.circle") }
                     }
@@ -84,13 +95,16 @@ struct DotView: View {
                                 Button("New chat") { newChat = true }
                                     .disabled(brain.requests.contains { $0.codex && !$0.finished && !$0.uncertain })
                             }.font(.subheadline)
-                            Text("Ask for advice or code. Device controls stay in Command mode.")
+                            Text("Read-only answers and photo questions. Switch to Command for device actions.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         if brain.requests.isEmpty {
                             Text(brain.statusText).font(.title3).multilineTextAlignment(.center).padding(.vertical, 18)
                             if !codex {
-                                Button("What’s running?") { brain.say("status") }.buttonStyle(.bordered)
+                                StarterActions { suggestion in
+                                    typed = suggestion
+                                    editing = true
+                                }
                             }
                         }
                         ForEach(brain.requests) { request in
@@ -105,7 +119,7 @@ struct DotView: View {
             }
             .sheet(isPresented: $showAccount) {
                 NavigationStack {
-                    Form { ChatGPTSection() }.navigationTitle("ChatGPT")
+                    Form { ChatGPTSection(); AssistantSection() }.navigationTitle("Assistant")
                         .toolbar { Button("Done") { showAccount = false } }
                 }
             }
@@ -118,6 +132,7 @@ struct DotView: View {
             .confirmationDialog("Start a new ChatGPT conversation? Previous answers stay in History.", isPresented: $newChat) {
                 Button("Start new chat") { picture = nil; jpeg = nil; brain.newChat() }
             }
+            .task(id: phase) { if phase == .active { await assistant.refresh() } }
             .task(id: picture) { await prepareImage() }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await brain.recover() }
@@ -283,6 +298,7 @@ struct SetupView: View {
                 }
                 if SharedConfig.configured {
                     ChatGPTSection()
+                    AssistantSection()
                     DeviceSection()
                     Section("Personalization") {
                         NavigationLink("Memory") { MemoryView() }

@@ -8,6 +8,8 @@
 //   POST /hooks/:id?k=…                       standing-job webhooks (per-hook key)
 //   /mcp/hands                                wingman-hands over Streamable HTTP (bearer) for any Claude Code session
 //   /mcp/wingman/<secret>                     remote MCP connector so any Claude chat can dispatch to Wingman
+import { TACT_ENDPOINT } from "../core/tact.js";
+import { redactPrivate } from "../core/redact.js";
 import { transcribe, SttError } from "./transcribe.js";
 import { startSignIn, finishSignIn, signOut } from "../core/oauth.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
@@ -110,18 +112,59 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         try {
           const name = await finishSignIn(w.db, url.searchParams.get("state") ?? "", url.searchParams.get("code") ?? "", w.oauthRedirect);
           w.audit.log("owner", "mcp.signin", name); w.oauthChanged([name]);
+          if (name === "tact") return page("Tact is connected. Return to the Wingman app.");
           res.writeHead(302, { location: `/app#signedin=${encodeURIComponent(name)}` }); return res.end();
         } catch (e: any) { w.log(`oauth callback: ${e.message}`); return page(e.message); }
       }
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
+      if (/^\/v1\/(assistant|context|tact|drafts)(\/|$)/.test(p)) {
+        res.setHeader("Cache-Control", "no-store");
+        if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
+        if (p === "/v1/assistant" && req.method === "GET") return json(res, 200, w.settings());
+        if (p === "/v1/assistant" && req.method === "POST") {
+          const opts = z.object({ use: z.boolean().optional(), vision: z.boolean().optional(), unattended: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
+          if (!opts.success) return json(res, 400, { error: "Expected assistant preferences." });
+          return json(res, 200, w.configureGPT(opts.data));
+        }
+        if (p === "/v1/context/reset" && req.method === "POST") {
+          w.resetContext();
+          return json(res, 200, { ok: true });
+        }
+        if (p === "/v1/context" && req.method === "GET") return json(res, 200, {
+          facts: w.memory.list("me", "semantic").slice(0,40).map(({id,body}) => ({ id, body })),
+          lessons: w.db.prepare("select id,summary as body from tact_runs where kind='lesson' order by id desc limit 40").all(),
+          recent: w.db.prepare("select count(*) as n from (select id from tasks where ok=1 and lane in ('quick','screen','direct') and ts>=? limit 5)").get(w.contextSince)?.n
+        });
+        if (p === "/v1/tact/lesson" && req.method === "POST") {
+          const text = String(JSON.parse(await body(req)).text ?? "").trim();
+          if (!text || text.length > 290) return json(res, 400, { error: "Use 1 to 290 characters." });
+          void w.tact.lesson(redactPrivate(text, false)).catch(() => {});
+          return json(res, 200, { ok: true });
+        }
+        if (p === "/v1/context/forget" && req.method === "POST") {
+          const data = JSON.parse(await body(req));
+          if (!Number.isSafeInteger(data.id)) return json(res, 400, { error: "Missing ID" });
+          if (data.kind === "lesson") w.db.prepare("delete from tact_runs where kind='lesson' and id=?").run(data.id);
+          else if (data.kind === "fact" && w.db.prepare("select id from memory where scope='me' and layer='semantic' and id=?").get(data.id)) w.memory.forget(data.id);
+          else return json(res, 404, { error: "Unknown memory" });
+          return json(res, 200, { ok: true });
+        }
+        if (p === "/v1/drafts" && req.method === "GET") return json(res, 200, w.db.prepare("select id,ts,scope,title from drafts order by id desc limit 150").all());
+        const draft = p.match(/^\/v1\/drafts\/(\d+)$/);
+        if (draft && req.method === "GET") {
+          const row = w.db.prepare("select * from drafts where id=?").get(Number(draft[1]));
+          return json(res, row ? 200 : 404, row ?? { error: "Draft unavailable" });
+        }
+        return json(res, 404, { error: "Unknown action" });
+      }
       if (p.startsWith("/v1/codex/")) {
         res.setHeader("Cache-Control", "no-store");
         if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
         const action = p.slice("/v1/codex/".length);
-        if (action === "status" && req.method === "GET") return json(res, 200, await w.chatgpt.account());
+        if (action === "status" && req.method === "GET") return json(res, 200, await w.gptAccount());
         if (req.method !== "POST") return json(res, 405, { error: "POST required" });
         if (action === "login" || action === "cancel" || action === "logout") {
-          return json(res, 200, await w.chatgpt.account(action));
+          return json(res, 200, await w.gptAccount(action));
         }
         if (action === "ask") {
           const b = JSON.parse(await body(req, 3_000_000));
@@ -145,7 +188,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         const name = om[1];
         if (om[2] === "signout") { signOut(w.db, name); w.oauthChanged([name]); w.audit.log("owner", "mcp.signout", name); return json(res, 200, { ok: true }); }
         const b = JSON.parse((await body(req)) || "{}");
-        const target = name === "tact" ? process.env.TACT_MCP_URL : String(b.url ?? (w.mcpAdded()[name]?.url ?? ""));
+        const target = name === "tact" ? TACT_ENDPOINT : String(b.url ?? (w.mcpAdded()[name]?.url ?? ""));
         if (!target || !/^https:\/\//.test(target)) return json(res, 400, { error: name === "tact" ? "TACT_MCP_URL is not set on the brain" : "an https URL is required" });
         if (name !== "tact") w.mcpSet(name, { type: "http", url: target, oauth: true });
         try {

@@ -71,7 +71,7 @@ enum SharedConfig {
 
     static func post(_ path: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 190)
+        var req = URLRequest(url: url, timeoutInterval: 330)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

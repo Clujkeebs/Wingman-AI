@@ -14,6 +14,7 @@ export type Need = "reason" | "fast";
 const today = () => new Date().toISOString().slice(0, 10);
 
 export class UsageMeter {
+  subscription = false;
   // No cap by default: the plan reports its own limits (rate_limit_event) and those switch providers. A cap is opt-in.
   constructor(private db: DB, public caps: { claudeDailyTokens: number } = { claudeDailyTokens: Number(process.env.WINGMAN_CLAUDE_DAILY_TOKENS ?? Infinity) }) {}
   record(provider: Provider, model: string, input: number, output: number) {
@@ -27,7 +28,7 @@ export class UsageMeter {
     return {
       "claude-plan": !!(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.WINGMAN_CLAUDE_LOGIN) && !this.limited("claude-plan") && this.tokensToday("claude-plan") < this.caps.claudeDailyTokens,
       "anthropic-api": !!process.env.ANTHROPIC_API_KEY && !this.limited("anthropic-api"),
-      codex: process.env.WINGMAN_CODEX === "1" && !this.limited("codex"),
+      codex: this.subscription || (process.env.WINGMAN_CODEX === "1" && !this.limited("codex")),
       openrouter: !!process.env.OPENROUTER_API_KEY && !this.limited("openrouter"),
     };
   }
@@ -42,6 +43,7 @@ export class UsageMeter {
   }
   /** Ordered providers for a need; the first available wins. */
   choose(need: Need): Provider[] {
+    if (this.subscription) return ["codex"]; // never replay an attempted action on another provider
     const a = this.available();
     const order: Provider[] = need === "reason" ? ["claude-plan", "codex", "anthropic-api", "openrouter"] : ["openrouter", "anthropic-api", "claude-plan"];
     return order.filter(p => a[p]);

@@ -1,6 +1,7 @@
 // Private, owner-initiated ChatGPT sign-in via the official Codex app-server.
 // Only a verification code and plan status cross the native app boundary.
 // The SDK manages its own credentials on the persistent Wingman volume.
+import { isolatedTurn, type CodexTurn } from "./codex-turn.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { writeFile, unlink } from "node:fs/promises";
@@ -15,6 +16,7 @@ const unavailable = () => new Error("Codex is unavailable. Check the Wingman ser
 const loginError = "Couldn’t sign in. Enable device code login in ChatGPT Settings → Security and try again.";
 
 export class ChatGPT {
+  onLogin?: () => void;
   private server?: ChildProcessWithoutNullStreams;
   private requests = new Map<number, Call>();
   private nextID = 0;
@@ -87,6 +89,7 @@ export class ChatGPT {
       if (msg.method === "account/login/completed" && this.pending && msg.params?.loginId === this.pending.id) {
         this.pending = undefined;
         this.message = msg.params.success ? undefined : loginError;
+        if (msg.params.success) this.onLogin?.();
         this.timeout();
       } else if (!msg.method) {
         const call = this.requests.get(msg.id);
@@ -95,7 +98,7 @@ export class ChatGPT {
       }
     });
     this.timeout();
-    await this.rpc("initialize", { clientInfo: { name: "wingman_native", title: "Wingman", version: "0.2.0" } });
+    await this.rpc("initialize", { clientInfo: { name: "wingman_native", title: "Wingman", version: "0.3.0" } });
     server.stdin.write('{"method":"initialized"}\n');
   }
 
@@ -137,6 +140,13 @@ export class ChatGPT {
       }
     }
     return { connected: false, message: this.message };
+  }
+
+  async agent(job: CodexTurn, signal: AbortSignal) {
+    const combined = AbortSignal.any([signal, this.active.signal, AbortSignal.timeout(job.timeout ?? 180_000)]);
+    if (!(await this.account()).connected) throw new Error("Connect ChatGPT in Wingman → Setup first.");
+    combined.throwIfAborted();
+    return isolatedTurn(this.launch(["app-server"]), job, combined);
   }
 
   async ask(prompt: string, signal: AbortSignal, onText: (text: string) => void, image?: Buffer): Promise<string> {

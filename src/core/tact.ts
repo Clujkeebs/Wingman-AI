@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { redact } from "./redact.js";
 import type { DB } from "./db.js";
 
+export const TACT_ENDPOINT = process.env.TACT_MCP_URL || "https://www.tactmcp.com/mcp";
 export interface TactRun { run?: string; brief?: string; rules?: string[]; plan?: string[]; skipped?: string }
 
 const clean = (s: string) => redact(s).slice(0, 290);
@@ -15,7 +16,7 @@ const safe = (j: string | null): any[] => { try { return JSON.parse(j ?? "[]") ?
 export class Tact {
   private client: Client | null = null;
   private connecting: Promise<Client | null> | null = null;
-  constructor(private url = process.env.TACT_MCP_URL, private tokenFn: () => string | undefined = () => process.env.TACT_MCP_TOKEN, public optIn = process.env.WINGMAN_TACT_LOG !== "0", private db?: DB) {}
+  constructor(private url = TACT_ENDPOINT, private tokenFn: () => string | undefined = () => process.env.TACT_MCP_TOKEN, public optIn = process.env.WINGMAN_TACT_LOG !== "0", private db?: DB) {}
   /** The hosted Tact is used only when the brain holds a key or a sign-in for it. */
   get remote() { return !!this.url && !!this.token; }
 
@@ -30,7 +31,7 @@ export class Tact {
   lessons(request: string, project = "", n = 5): string[] {
     if (!this.db) return [];
     const words = new Set(request.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []);
-    const rows = this.db.prepare("select project, request, problems, worked from tact_runs where done_ts is not null order by id desc limit 400").all() as any[];
+    const rows = this.db.prepare("select project, request, problems, worked from tact_runs where done_ts is not null and kind!='lesson' and (project=? or project='wingman') order by id desc limit 400").all(project) as any[];
     const out: { s: string; score: number }[] = [];
     for (const r of rows) {
       const overlap = (String(r.request).toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter(w => words.has(w)).length + (r.project === project ? 1 : 0);
@@ -38,18 +39,20 @@ export class Tact {
       else if (p.what) out.push({ s: `Watch out: ${p.what}`, score: overlap });
       for (const w of safe(r.worked)) out.push({ s: `Worked before: ${w}`, score: overlap });
     }
+    const recent = this.db.prepare("select summary from tact_runs where kind='lesson' and summary is not null order by id desc limit 3").all();
+    for (const r of recent) out.push({ s: "Owner correction: " + String(r.summary), score: 100 });
     const seen = new Set<string>();
     return out.filter(x => x.score > 0).sort((a, b) => b.score - a.score).map(x => x.s).filter(s => !seen.has(s) && !!seen.add(s)).slice(0, n);
   }
-  stats() { return this.db ? this.db.prepare("select count(*) runs, sum(done_ts is not null) done, sum(outcome='done') succeeded from tact_runs").get() as any : { runs: 0, done: 0, succeeded: 0 }; }
+  stats() { return this.db ? this.db.prepare("select count(*) runs, sum(done_ts is not null) done, sum(outcome='done') succeeded from tact_runs where kind!='lesson'").get() as any : { runs: 0, done: 0, succeeded: 0 }; }
   private get token() { return this.tokenFn(); }
   /** Drop the connection so the next call uses a new token (after sign-in or refresh). */
   reset() { this.client?.close().catch(() => {}); this.client = null; this.connecting = null; }
-  get enabled() { return !!this.url; }
+  get enabled() { return this.remote; }
   mcpConfig() { return this.remote ? { type: "http" as const, url: this.url, headers: this.token ? { authorization: `Bearer ${this.token}` } : undefined } : null; }
 
   private async connect(): Promise<Client | null> {
-    if (!this.url) return null;
+    if (!this.remote || !this.url) return null;
     if (this.client) return this.client;
     this.connecting ??= (async () => {
       try {
@@ -74,11 +77,19 @@ export class Tact {
 
   async start(request: string, project = "wingman", kind = "general"): Promise<TactRun> {
     const local = this.localStart(request, project, kind);
+    if (!this.remote || !this.optIn) return local;
+    // Never hold a voice command hostage to a slow remote MCP handshake.
+    const remote = this.begin(request, project, kind, local);
+    const timeout = new Promise<TactRun>(resolve => setTimeout(() => resolve(local), 3500).unref());
+    return Promise.race([remote, timeout]);
+  }
+
+  private async begin(request: string, project = "wingman", kind = "general", local: TactRun): Promise<TactRun> {
     const c = this.remote ? await this.connect() : null;
     if (!c) return local;
     try {
-      const r = this.parse(await c.callTool({ name: "start", arguments: { request: redact(request).slice(0, 1990), client: "wingman", project: project.toLowerCase().replace(/[^a-z0-9-_.]/g, "-").slice(0, 59) || "wingman", kind, depth: "quick" } }));
-      return { run: r.run ? `${local.run ?? ""}|${r.run}` : local.run, brief: [r.brief, local.brief].filter(Boolean).join("\n\n") || undefined, rules: [...(r.know?.rules ?? []), ...(local.rules ?? [])], plan: r.plan?.steps?.map((s: any) => s.do) };
+      const r = this.parse(await c.callTool({ name: "start", arguments: { request: redact(request).slice(0, 1990), client: "wingman", project: project.toLowerCase().replace(/[^a-z0-9-_.]/g, "-").slice(0, 59) || "wingman", kind: kind === "grow" ? "improve" : kind, depth: "quick" } }));
+      return { run: r.run ? `${local.run ?? ""}|${r.run}` : local.run, brief: [r.brief, local.brief].filter(Boolean).join("\n\n") || undefined, rules: [...(local.rules ?? []), ...(r.know?.rules ?? []), ...(r.know?.preferences ?? []), ...(r.know?.lessons ?? [])], plan: r.plan?.steps?.map((s: any) => s.do) };
     } catch (e: any) { return local; }
   }
 
@@ -104,6 +115,6 @@ export class Tact {
     if (this.db) this.db.prepare("insert into tact_runs(ts,request,project,kind,outcome,summary,problems,done_ts) values(?,?,?,?,?,?,?,?)").run(Date.now(), "owner correction", "wingman", "lesson", "done", clean(text), JSON.stringify([{ what: "the owner corrected Wingman", fix: clean(text) }]), Date.now());
     const c = this.remote ? await this.connect() : null;
     if (!c || !this.optIn) return;
-    await c.callTool({ name: "remember", arguments: { text: clean(`Wingman lesson: ${text}`), kind: "lesson", project: "wingman" } }).catch(() => {});
+    await c.callTool({ name: "remember", arguments: { text: clean(`Wingman lesson: ${text}`), kind: "lesson", scope: "wingman", source: "user" } }).catch(() => {});
   }
 }

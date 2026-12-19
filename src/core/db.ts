@@ -24,6 +24,7 @@ create table if not exists queue (id integer primary key, ts integer not null, l
 create table if not exists tasks (id integer primary key, ts integer not null, lane text not null, text text not null, route text, ack_ms real, done_ms real, ok integer, tokens_in integer default 0, tokens_out integer default 0, model text, error text);
 create table if not exists evals (id integer primary key, ts integer not null, variant text not null, cases integer, passed integer, p50_ms real, p95_ms real, tokens_per_task real, promoted integer default 0, notes text);
 create table if not exists kv (k text primary key, v text not null);
+create table if not exists drafts (id integer primary key, ts integer not null, scope text not null, title text not null, body text not null);
 create table if not exists tact_runs (id integer primary key, ts integer not null, request text not null, project text not null, kind text not null, outcome text, summary text, proof text, problems text, worked text, done_ts integer);
 `;
 

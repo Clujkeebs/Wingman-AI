@@ -42,7 +42,7 @@ export function cleanTestData(w: Wingman) {
 export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
   const off: string[] = [];
-  if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) off.push("CLAUDE: no CLAUDE_CODE_OAUTH_TOKEN, the agent cannot think");
+  if (!w.meter.choose("reason").length) off.push("No model connected. Connect ChatGPT in Setup.");
   for (const c of connectorInfo()) if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
   if (!transcribeProvider()) off.push("DICTATION: turned off (WINGMAN_STT=off)");
   w.log(line);
@@ -58,6 +58,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
   cleanTestData(w);
+  await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Setup."));
   bootBanner(w);
   startServer(w);
   startTelegram(w);

@@ -5,10 +5,16 @@
 1. Download the **Wingman-ddi-unsigned** build from the latest successful **ipad** workflow in GitHub Actions. Unzip the download in Files. Open SideStore, tap **+** and select the Wingman IPA.
 2. Open Wingman, enter your Railway owner key and tap **Save and connect**. Check that the connection says **Live**. This key is for your Wingman server.
 3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Setup → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
-4. Select **ChatGPT** and ask a coding question. The photo button attaches a picture to a typed question. **New chat** starts over and leaves completed answers in History. **Setup → Disconnect ChatGPT** signs the server out.
+4. Select **Command** for ChatGPT with tools. **Ask** is read-only. The photo button attaches a picture to a typed question. **New chat** starts over and leaves completed answers in History. **Setup → Disconnect ChatGPT** signs the server out.
 5. For control of other apps, install the iCTRL runner, start it, then select **Setup → Pair this device** and approve the pairing prompt. Say “Open Notes” and check the app that opens. **Runs** shows queued work and individual stop controls.
 
-ChatGPT mode uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume. Requests in this mode send your question, up to five preceding exchanges in this conversation and any attached photo to Codex for a read-only answer. Wingman deletes its temporary JPEG after the request. Question and response text stay in Wingman History. The ChatGPT connection does not provide API credits or replace the separate screen-control model or Autopilot providers.
+The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
+
+**Command** uses ChatGPT for reasoning, multi-step screen control, Autopilot and optional dictation polish when connected. Simple commands such as opening Notes take a direct path. Voice recognition and the runner stay separate. Ask uses up to five earlier exchanges and can accept a photo. Temporary photos are removed after processing. The server keeps History. ChatGPT usage is subject to Codex plan limits. **Setup → Assistant** controls model choice, screenshots and unattended device access. Both device options default off. The normal numbered display text is sent to Codex for device tasks.
+
+**Context and Tact** shows personal facts and lessons. Swipe a row to forget it locally. Start fresh clears the recent conversation across devices. Tact learns locally without a login. Connecting Tact MCP also sends redacted requests, corrections and summaries to Tact. Return to Wingman after browser authorization.
+
+Try “Autopilot: prepare a three-part checklist for tomorrow and save a draft.” Open **Runs**, resume if paused, and open **Drafts**. For a device test, pair the runner and use “Open Calculator and tap 7.” Verify the screen changed. On an iPad keep the relay active while the runner is in use. Requests involving sensitive buttons require your confirmation. Autopilot cannot grant that confirmation itself.
 
 ## Optional browser access
 
