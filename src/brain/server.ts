@@ -21,6 +21,7 @@ import { buildHandsMcp } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
 import { APP_HTML, MANIFEST, ICON, CSP } from "./web.js";
+import { ICON_180, ICON_512 } from "./icons.js";
 
 export function ownerToken(w: Wingman): string {
   if (process.env.WINGMAN_TOKEN) return process.env.WINGMAN_TOKEN;
@@ -91,6 +92,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       }
       if ((p === "/" || p === "/app") && req.method === "GET") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-cache" }); return res.end(APP_HTML); }
       if (p === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json" }); return res.end(MANIFEST); }
+      if (p === "/icon-180.png" || p === "/icon-512.png" || p === "/apple-touch-icon.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" }); return res.end(p === "/icon-512.png" ? ICON_512 : ICON_180); }
       if (p === "/icon.svg") { res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=86400" }); return res.end(ICON); }
       if (p === connector) return serveMcp(() => wingmanConnector(w), req, res);
       if (p === "/slack/events" && req.method === "POST") return slackEvent(w, req, res);
