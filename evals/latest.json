@@ -1,12 +1,12 @@
 {
-  "at": "2026-12-19T00:30:00.907Z",
-  "variant": "f87ccf7",
+  "at": "2026-12-19T00:45:30.645Z",
+  "variant": "1ddb1f9",
   "cases": 257,
   "passed": 257,
   "pass_rate": 1,
-  "ack_p50_ms": 0.17,
-  "ack_p95_ms": 0.24,
-  "done_p95_ms": 3.7,
+  "ack_p50_ms": 0.2,
+  "ack_p95_ms": 0.26,
+  "done_p95_ms": 4.66,
   "tokens_per_task": 376,
   "quick_context_tokens": 814,
   "live": false,
@@ -54,10 +54,10 @@
       "passed": 120,
       "failures": [],
       "extra": {
-        "ack_p50_ms": 0.17,
-        "ack_p95_ms": 0.24,
-        "done_p50_ms": 2.26,
-        "done_p95_ms": 3.7
+        "ack_p50_ms": 0.2,
+        "ack_p95_ms": 0.26,
+        "done_p50_ms": 2.5,
+        "done_p95_ms": 4.66
       }
     },
     {
@@ -66,7 +66,7 @@
       "passed": 9,
       "failures": [],
       "extra": {
-        "done_p50_ms": 14.17,
+        "done_p50_ms": 14.29,
         "tokens_per_task": 376,
         "prompt_tokens_per_turn": 256,
         "replay_model_turns": 0

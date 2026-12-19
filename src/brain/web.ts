@@ -1,15 +1,15 @@
-// The Wingman console: a command center for the owner's agent in any browser (iPad Safari, Add to
-// Home Screen). Not a chat: one command bar (voice first), live job cards, Needs you, the owner's
-// products with live status, and Settings. Static page with no secrets in it; the owner token is
-// entered once and kept in localStorage. Talks to /v1/dot over WebSocket and the /v1 API.
+// The Wingman console in any browser (iPad Safari, Add to Home Screen). One living presence you tap
+// to talk to, one stream of what Wingman is doing, what needs you and what it finished. Products and
+// Settings open as sheets. Static page with no secrets in it; the owner token is entered once and kept
+// in localStorage. Talks to /v1/dot over WebSocket and the /v1 API.
 
 export const MANIFEST = JSON.stringify({
   name: "Wingman", short_name: "Wingman", start_url: "/app", display: "standalone",
-  background_color: "#0E1726", theme_color: "#0E1726",
+  background_color: "#06080D", theme_color: "#06080D",
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any maskable" }],
 });
 
-export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0E1726"/><path d="M96 300 256 164l160 136-48 0-112-92-112 92z" fill="#FFB547"/><circle cx="256" cy="336" r="22" fill="#FFB547"/></svg>`;
+export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><radialGradient id="g" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#FFF4E0"/><stop offset=".35" stop-color="#FFB547"/><stop offset=".7" stop-color="#FF5F6D"/><stop offset="1" stop-color="#6A5CFF"/></radialGradient></defs><rect width="512" height="512" rx="112" fill="#06080D"/><circle cx="256" cy="256" r="150" fill="url(#g)"/></svg>`;
 
 export const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' wss: ws:; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -19,194 +19,169 @@ export const APP_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#0E1726">
+<meta name="theme-color" content="#06080D">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon.svg">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Inter:wght@400;500;600&display=swap">
 <title>Wingman</title>
-<meta name="description" content="Your agent's command center: tell it what to do, watch it work, see everything it runs.">
+<meta name="description" content="Tell Wingman what to do and watch it work.">
 <style>
-:root{--bg:#0E1726;--panel:#141F33;--raise:#1B2840;--line:#26354F;--line2:#33466A;--ink:#E8EEF7;--dim:#A3B1C7;--faint:#71819B;
---amber:#FFB547;--on-amber:#1A1205;--cyan:#62D0FF;--ok:#4CD69A;--bad:#FF6B5E;
---head:"Chakra Petch",ui-sans-serif,system-ui,sans-serif;--body:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root{--bg:#06080D;--s1:#0C1018;--s2:#121826;--line:#1E2638;--line2:#2B3550;--ink:#EEF1F6;--mid:#B4BCCC;--dim:#8D96A8;
+--amber:#FFB547;--coral:#FF5F6D;--cyan:#62D0FF;--violet:#8B7CFF;--ok:#4ADE80;--warn:#FBBF24;--bad:#F87171;
+--head:"Sora",ui-sans-serif,system-ui,sans-serif;--body:"Inter",ui-sans-serif,system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
-html{background:var(--bg);color:var(--ink);font:15.5px/1.5 var(--body);-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100dvh}
+html{background:var(--bg);color:var(--ink);font:15px/1.55 var(--body);-webkit-text-size-adjust:100%;height:100%}
+body{margin:0;min-height:100%;overflow-x:hidden}
 button,input,textarea,select{font:inherit;color:inherit}
-button{cursor:pointer}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 a{color:var(--cyan)}
-:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
 [hidden]{display:none!important}
-h1,h2,h3{font-family:var(--head);font-weight:600;letter-spacing:.01em;margin:0}
+h1,h2,h3{font-family:var(--head);margin:0;font-weight:600;letter-spacing:-.01em}
 
-.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 20px 0}
-.toprow{display:flex;align-items:center;gap:14px;max-width:1280px;margin:0 auto}
-.brand{display:flex;align-items:center;gap:10px;font-family:var(--head);font-weight:700;font-size:20px}
-.brand svg{width:30px;height:30px}
-.readout{display:flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;font-family:var(--head);font-size:14px;color:var(--dim);min-width:0}
-.readout b{color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
-.lamp{width:9px;height:9px;border-radius:50%;background:var(--faint);flex-shrink:0}
-.lamp.ok{background:var(--ok)}.lamp.run{background:var(--cyan);box-shadow:0 0 0 4px color-mix(in srgb,var(--cyan) 22%,transparent);animation:pulse 1.4s ease-in-out infinite}.lamp.bad{background:var(--bad)}.lamp.amber{background:var(--amber)}
-@keyframes pulse{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--cyan) 6%,transparent)}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.app{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);height:100dvh}
+.left{position:relative;display:flex;flex-direction:column;padding:calc(18px + env(safe-area-inset-top)) 32px calc(24px + env(safe-area-inset-bottom))}
+.right{border-left:1px solid var(--line);overflow:auto;padding:calc(18px + env(safe-area-inset-top)) 28px calc(28px + env(safe-area-inset-bottom));background:linear-gradient(180deg,var(--s1),var(--bg) 60%)}
+.bar{display:flex;align-items:center;gap:10px;min-height:44px}
+.word{font:600 19px var(--head);letter-spacing:-.02em}
 .sp{flex:1}
-.tabs{display:flex;gap:2px;max-width:1280px;margin:10px auto 0;overflow-x:auto;scrollbar-width:none}
-.tabs button{border:0;background:none;padding:10px 14px 12px;color:var(--dim);font-family:var(--head);font-weight:600;font-size:15px;border-bottom:2px solid transparent;white-space:nowrap}
-.tabs button[aria-current=page]{color:var(--ink);border-bottom-color:var(--amber)}
-.tabs .n{font-family:var(--mono);font-size:12px;margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--bad);color:#fff}
+.pill{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);background:var(--s1);font-size:14px;color:var(--mid)}
+.pill{white-space:nowrap;min-width:0;flex:0 1 auto;overflow:hidden}.left,.right{min-width:0}.icon{flex-shrink:0}.pill span:last-child{overflow:hidden;text-overflow:ellipsis}
+.pill:hover{color:var(--ink);border-color:var(--dim)}
+.pill.stop{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line2))}
+.icon{width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:var(--s1);display:grid;place-items:center;color:var(--mid)}
+.icon svg{width:19px;height:19px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}.dot.run{background:var(--cyan)}
 
-.btn{border:1px solid var(--line2);background:var(--raise);border-radius:10px;padding:8px 14px;font-weight:500;min-height:40px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap;text-decoration:none;color:var(--ink)}
-.btn:hover{border-color:var(--faint)}
-.btn.pri{background:var(--amber);border-color:var(--amber);color:var(--on-amber);font-weight:600}
-.btn.ghost{background:none}
-.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line2));background:none}
-.btn.sm{min-height:34px;padding:5px 11px;font-size:14px}
-.btn[disabled]{opacity:.5;cursor:default}
+.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:0}
+.orbBtn{position:relative;border:0;background:none;padding:0;width:min(46vh,40vw,420px);aspect-ratio:1;border-radius:50%}
+.orbBtn canvas{width:100%;height:100%;display:block}
+.status{font:600 clamp(26px,3.4vw,38px)/1.15 var(--head);letter-spacing:-.025em;text-align:center;margin-top:8px;max-width:30ch}
+.sub{color:var(--dim);font-size:15px;text-align:center;min-height:24px;max-width:46ch;overflow-wrap:anywhere}
+.sub.err{color:#FFB4AE}
+.ask{display:flex;align-items:center;gap:8px;width:min(560px,100%);margin:18px auto 0;background:var(--s1);border:1px solid var(--line2);border-radius:16px;padding:6px 6px 6px 18px}
+.ask:focus-within{border-color:var(--dim)}
+.ask input{flex:1;min-width:0;border:0;background:none;outline:0;font-size:17px;min-height:42px}
+.ask input::placeholder{color:#677086}
+.send{width:42px;height:42px;border-radius:11px;border:0;background:var(--ink);color:var(--bg);display:grid;place-items:center}
+.send svg{width:18px;height:18px}
+.send[disabled]{opacity:.25;cursor:default}
 
-main{max-width:1280px;margin:0 auto;padding:22px 20px calc(40px + env(safe-area-inset-bottom))}
+.grp{margin:22px 0 10px;display:flex;align-items:baseline;gap:8px;font:600 14px var(--head);color:var(--mid)}
+.grp:first-child{margin-top:6px}
+.card{border:1px solid var(--line);background:var(--s1);border-radius:16px;padding:14px 16px;margin-bottom:10px;cursor:pointer}
+.card.need{border-color:color-mix(in srgb,var(--warn) 40%,var(--line));background:color-mix(in srgb,var(--warn) 6%,var(--s1));cursor:default}
+.card.run{border-color:color-mix(in srgb,var(--cyan) 35%,var(--line))}
+.card.fail .out{color:#FFB4AE}
+.ch{display:flex;gap:10px;align-items:flex-start}
+.ch .t{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
+.ch time{font-size:12.5px;color:var(--dim);white-space:nowrap;padding-top:2px}
+.ch .dot{margin-top:8px}
+.out{margin:6px 0 0 18px;color:var(--mid);white-space:pre-wrap;overflow-wrap:anywhere}
+.out.clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.steps{margin:8px 0 0 18px;padding:0;list-style:none;font-size:13.5px;color:var(--dim)}
+.steps li{overflow-wrap:anywhere;padding-left:14px;position:relative}
+.steps li::before{content:"";position:absolute;left:0;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--line2)}
+.steps li.live{color:var(--cyan)}.steps li.live::before{background:var(--cyan)}
+.acts{display:flex;gap:6px;margin:10px 0 0 18px;flex-wrap:wrap}
+.b{min-height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--line2);background:var(--s2);font-size:13.5px;font-weight:500;white-space:nowrap}
+.b:hover{border-color:var(--dim)}
+.b.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.b.warn{background:var(--warn);color:#1C1300;border-color:var(--warn)}
+.b.danger{color:var(--bad);background:none;border-color:color-mix(in srgb,var(--bad) 40%,var(--line2))}
+a.b{display:inline-grid;place-items:center;text-decoration:none;color:inherit}
+.quiet{color:var(--dim);padding:6px 2px}
+.more{width:100%;margin-top:4px}
 
-.deck{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:20px}
-.mic{width:92px;height:92px;border-radius:50%;border:0;background:var(--amber);color:var(--on-amber);display:grid;place-items:center;box-shadow:0 0 0 6px color-mix(in srgb,var(--amber) 16%,transparent);transition:box-shadow .1s}
-.mic svg{width:36px;height:36px}
-.mic.on{background:var(--bad);color:#fff;box-shadow:0 0 0 calc(6px + var(--lvl,0) * 22px) color-mix(in srgb,var(--bad) 22%,transparent)}
-.mic.busy{background:var(--cyan)}
-.cmd{display:flex;flex-direction:column;gap:10px;min-width:0}
-.cmdrow{display:flex;gap:10px;align-items:flex-end}
-.cmd textarea{flex:1;min-width:0;resize:none;border:1px solid var(--line2);background:var(--bg);border-radius:14px;padding:13px 16px;font-size:18px;line-height:1.4;min-height:54px;max-height:180px;outline:0}
-.cmd textarea:focus{border-color:var(--amber)}
-.cmd .go{min-height:54px;padding:0 22px;font-size:16px}
-.hintline{font-size:14px;color:var(--dim);min-height:20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.chips{display:flex;gap:8px;flex-wrap:wrap}
-.chip{border:1px solid var(--line2);background:none;border-radius:999px;padding:6px 13px;font-size:14px;color:var(--dim)}
-.chip:hover{color:var(--ink);border-color:var(--faint)}
-.alert{border:1px solid color-mix(in srgb,var(--bad) 55%,var(--line));background:color-mix(in srgb,var(--bad) 10%,var(--panel));color:#FFD3CE;border-radius:12px;padding:10px 14px;display:flex;gap:12px;align-items:center;font-size:14.5px}
-.alert span{flex:1}
-.level{display:inline-block;width:80px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;vertical-align:middle}.level i{display:block;height:100%;background:var(--bad)}
-
-.cols{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:22px;margin-top:22px}
-@media (max-width:1000px){.cols{grid-template-columns:1fr}}
-.sec{display:flex;align-items:baseline;gap:10px;margin:0 0 10px;flex-wrap:wrap}
-.sec h2{font-size:17px}.sec small{color:var(--faint);font-size:13px}.sec .sp{flex:1}
-.stack{display:flex;flex-direction:column;gap:12px}
-.gap{margin-top:22px}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px}
-.pad{padding:16px}
-.empty{color:var(--faint);padding:18px;font-size:14.5px}
-
-.job{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
-.job.run{border-color:color-mix(in srgb,var(--cyan) 45%,var(--line))}
-.job.fail{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
-.jhead{display:flex;gap:10px;align-items:flex-start}
-.jhead .t{flex:1;min-width:0;font-weight:600;font-size:16px;overflow-wrap:anywhere}
-.tag{font-family:var(--head);font-size:12.5px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
-.tag.run{color:var(--cyan);border-color:color-mix(in srgb,var(--cyan) 50%,transparent)}
-.tag.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
-.tag.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 50%,transparent)}
-.tag.amber{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 50%,transparent)}
-.steps{margin:10px 0 0;padding:0 0 0 12px;list-style:none;border-left:2px solid var(--line2);font:13px/1.6 var(--mono);color:var(--dim)}
-.steps li{overflow-wrap:anywhere}.steps li.live{color:var(--cyan)}
-.result{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;max-height:420px;overflow:auto}
-.result.bad{color:#FFC2BB}
-.result.wait{color:var(--faint)}
-.meta{margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--faint);font-size:13px}
-.meta .sp{flex:1}
-
-.row{display:flex;gap:10px;align-items:center;padding:11px 14px;border-top:1px solid var(--line)}
+.scrim{position:fixed;inset:0;background:rgba(2,4,8,.55);z-index:40;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(660px,100vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;display:flex;flex-direction:column;animation:in .22s ease-out}
+@keyframes in{from{transform:translateX(30px);opacity:0}}
+.sh{display:flex;align-items:center;gap:10px;padding:calc(16px + env(safe-area-inset-top)) 22px 12px}
+.sh h2{font-size:22px;flex:1}
+.seg{display:flex;gap:4px;padding:0 22px 12px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line)}
+.seg button{border:0;background:none;padding:8px 12px;border-radius:9px;color:var(--dim);font-weight:500;white-space:nowrap}
+.seg button[aria-current=true]{background:var(--s2);color:var(--ink)}
+.sb{flex:1;overflow:auto;padding:18px 22px calc(30px + env(safe-area-inset-bottom))}
+.list{border:1px solid var(--line);border-radius:14px;background:var(--s1);overflow:hidden}
+.row{display:flex;gap:12px;align-items:center;padding:12px 14px;border-top:1px solid var(--line)}
 .row:first-child{border-top:0}
 .row .t{flex:1;min-width:0;overflow-wrap:anywhere}
-.row small{display:block;color:var(--faint);font-size:13px}
-.needs .row{align-items:flex-start;flex-wrap:wrap}
-.needs .acts{display:flex;gap:6px;width:100%}
-
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
-.prod{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
-.prod .h{display:flex;gap:9px;align-items:center}
-.prod .h b{font-family:var(--head);font-size:16.5px;flex:1}
-.prod p{margin:0;color:var(--dim);font-size:14px;flex:1}
-.prod .u{font:12.5px var(--mono);color:var(--faint);overflow-wrap:anywhere}
-.prod .acts{display:flex;gap:6px;margin-top:4px}
-
-table{width:100%;border-collapse:collapse;font-size:14px}
-th{text-align:left;color:var(--faint);font-weight:500;padding:8px 10px;border-bottom:1px solid var(--line)}
+.row small{display:block;color:var(--dim);font-size:13px}
+.row .ms{font-size:12.5px;color:var(--dim);white-space:nowrap}
+h3.sec{font-size:15px;margin:22px 0 10px;color:var(--mid)}
+h3.sec:first-child{margin-top:0}
+.note{color:var(--dim);font-size:13.5px;margin:10px 2px}
+.field{display:flex;gap:8px;margin:0 0 12px}
+.field input,.stack input,.stack select{flex:1;min-width:0;border:1px solid var(--line2);background:var(--s1);border-radius:10px;padding:0 12px;min-height:42px;outline:0}
+.field input:focus,.stack input:focus{border-color:var(--dim)}
+.stack{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--s1)}
+.sw{appearance:none;-webkit-appearance:none;width:46px;height:28px;border-radius:999px;background:var(--line2);position:relative;cursor:pointer;flex-shrink:0;margin:0}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--ink);transition:left .15s}
+.sw:checked{background:var(--ok)}.sw:checked::after{left:21px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
 td{padding:9px 10px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+tr:first-child td{border-top:0}
 td.e{color:var(--bad)}
-.tablewrap{overflow-x:auto}
-.minigrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.minigrid .row{border-top:0;border-bottom:1px solid var(--line)}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.nums div{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--s1)}
+.nums b{display:block;font:600 22px var(--head)}.nums small{color:var(--dim)}
 
-.set{display:grid;grid-template-columns:220px minmax(0,1fr);gap:22px}
-@media (max-width:800px){.set{grid-template-columns:1fr}}
-.subnav{display:flex;flex-direction:column;gap:2px}
-@media (max-width:800px){.subnav{flex-direction:row;overflow-x:auto}}
-.subnav button{text-align:left;border:0;background:none;padding:10px 12px;border-radius:10px;color:var(--dim);font-weight:500;white-space:nowrap}
-.subnav button[aria-current=true]{background:var(--raise);color:var(--ink)}
-.field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
-.field label{font-size:13.5px;color:var(--dim)}
-input[type=text],input[type=password],input[type=url],select{border:1px solid var(--line2);background:var(--bg);border-radius:10px;padding:10px 12px;min-height:42px;outline:0;width:100%}
-input:focus,select:focus{border-color:var(--amber)}
-.toggle{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line)}
-.toggle:first-child{border-top:0}
-.toggle .t{flex:1}
-.toggle .t small{display:block;color:var(--faint);font-size:13px}
-.switch{appearance:none;-webkit-appearance:none;width:46px;height:28px;border-radius:999px;background:var(--line2);position:relative;cursor:pointer;flex-shrink:0;margin:0}
-.switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--ink);transition:left .15s}
-.switch:checked{background:var(--amber)}.switch:checked::after{left:21px;background:var(--on-amber)}
-.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:16px}
-.kv div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
-.kv b{display:block;font-family:var(--head);font-size:24px}.kv small{color:var(--faint)}
-.note{color:var(--faint);font-size:13.5px;margin:8px 0 14px}
-
-.scrim{position:fixed;inset:0;background:rgba(5,10,20,.6);z-index:40}
-.drawer{position:fixed;top:0;right:0;bottom:0;width:min(620px,100vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;overflow:auto;padding:calc(18px + env(safe-area-inset-top)) 20px 30px}
-.drawer .jhead .t{font-size:19px}
-
-.login{max-width:420px;margin:12vh auto;padding:0 20px;display:flex;flex-direction:column;gap:14px}
+.login{max-width:400px;margin:16vh auto;padding:0 22px;display:flex;flex-direction:column;gap:14px;align-items:center;text-align:center}
 .login h1{font-size:30px}.login p{color:var(--dim);margin:0}
+.login form{display:flex;flex-direction:column;gap:10px;width:100%}
+.login input{border:1px solid var(--line2);background:var(--s1);border-radius:12px;padding:0 14px;min-height:48px;outline:0}
 
-@media (max-width:640px){.deck{grid-template-columns:1fr;justify-items:center}.cmd{width:100%}.mic{width:80px;height:80px}.readout b{max-width:38vw}main{padding:16px 14px 40px}.brand span{display:none}}
+@media (max-width:860px),(orientation:portrait) and (max-width:1100px){
+ .app{grid-template-columns:1fr;height:auto;min-height:100dvh}
+ .left{padding-bottom:8px}
+ .stage{padding:8px 0 4px}
+ .orbBtn{width:min(54vw,300px)}
+ .right{border-left:0;background:none;overflow:visible}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head>
 <body>
 <section class="login" id="login" hidden>
-  <svg viewBox="0 0 512 512" width="56" height="56" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#141F33"/><path d="M96 300 256 164l160 136-48 0-112-92-112 92z" fill="#FFB547"/><circle cx="256" cy="336" r="22" fill="#FFB547"/></svg>
+  <svg viewBox="0 0 512 512" width="72" height="72" aria-hidden="true"><defs><radialGradient id="lg" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#FFF4E0"/><stop offset=".35" stop-color="#FFB547"/><stop offset=".7" stop-color="#FF5F6D"/><stop offset="1" stop-color="#6A5CFF"/></radialGradient></defs><circle cx="256" cy="256" r="200" fill="url(#lg)"/></svg>
   <h1>Wingman</h1>
   <p>Enter your owner token once. It stays on this device.</p>
-  <form id="loginForm" class="stack"><label for="tok" hidden>Owner token</label><input id="tok" type="password" autocomplete="current-password" placeholder="Owner token" required><button class="btn pri">Connect</button></form>
+  <form id="loginForm"><label for="tok" hidden>Owner token</label><input id="tok" type="password" autocomplete="current-password" placeholder="Owner token" required><button class="b pri" style="min-height:46px">Connect</button></form>
 </section>
 
-<div id="appUi" hidden>
-<header class="top">
-  <div class="toprow">
-    <div class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><path d="M96 300 256 164l160 136-48 0-112-92-112 92z" fill="#FFB547"/><circle cx="256" cy="336" r="22" fill="#FFB547"/></svg><span>Wingman</span></div>
-    <div class="readout" aria-live="polite"><span class="lamp" id="lamp"></span><b id="readout">Connecting</b></div>
-    <div class="sp"></div>
-    <button class="btn danger sm" id="stopAll" title="Stop everything Wingman is doing">Stop all</button>
-  </div>
-  <nav class="tabs" aria-label="Sections">
-    <button data-tab="home" aria-current="page">Home</button>
-    <button data-tab="needs">Needs you<span class="n" id="nNeeds" hidden></span></button>
-    <button data-tab="products">Products</button>
-    <button data-tab="projects">Projects</button>
-    <button data-tab="memory">About you</button>
-    <button data-tab="history">History<span class="n" id="nErr" hidden></span></button>
-    <button data-tab="settings">Settings</button>
-  </nav>
-</header>
-<main id="main"></main>
+<div class="app" id="appUi" hidden>
+  <section class="left">
+    <div class="bar">
+      <span class="word">Wingman</span><span class="sp"></span>
+      <button class="pill stop" id="stopAll" hidden>Stop</button>
+      <button class="pill" id="prodBtn"><span class="dot" id="prodDot"></span><span id="prodTxt">Products</span></button>
+      <button class="icon" id="setBtn" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+    </div>
+    <div class="stage">
+      <button class="orbBtn" id="orbBtn" aria-label="Talk to Wingman"><canvas id="orb"></canvas></button>
+      <div class="status" id="status" aria-live="polite">Standing by</div>
+      <div class="sub" id="sub"></div>
+      <form class="ask" id="askForm"><label for="ask" hidden>Tell Wingman what to do</label><input id="ask" autocomplete="off" placeholder="Tell Wingman what to do"><button class="send" id="send" disabled aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
+    </div>
+  </section>
+  <section class="right" id="stream" aria-label="Activity"></section>
 </div>
-<div id="drawerWrap" hidden><div class="scrim" id="scrim"></div><aside class="drawer" id="drawer" aria-modal="true" role="dialog"></aside></div>
+<div id="sheetWrap" hidden><div class="scrim" id="scrim"></div><aside class="sheet" id="sheet" role="dialog" aria-modal="true"></aside></div>
 
 <script>
 (() => {
 const $ = id => document.getElementById(id);
 let token = (location.hash.match(/token=([^&]+)/) || [])[1] || localStorage.wingmanToken || "";
 if (location.hash) history.replaceState(null, "", location.pathname);
-let ws, retry = 0, tab = "home", setTab = "connections";
+let ws, retry = 0;
 const S = { needs: [], done: [], confirms: [], projects: [], queue: [], tasks: [], products: [], conn: null, memory: [], numbers: null, audit: [], changelog: [], rules: [], devices: [] };
 let live = []; try { live = JSON.parse(localStorage.wingmanLive || "[]"); } catch {}
-let micErr = "", heard = "";
+let sheet = null, setTab = "you", openQ = null, expanded = new Set(), showAll = false;
+const mic = { state: "idle", err: "", heard: "", lvl: 0 };
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const ago = ts => { const s = (Date.now() - ts) / 1000; return s < 45 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" }); };
-const host = u => String(u || "").replace(/^https:\\/\\//, "").replace(/\\/$/, "");
+const ago = ts => { const s = (Date.now() - ts) / 1000; return s < 45 ? "now" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" }); };
+const host = u => String(u || "").replace(/^https:\\/\\//, "").replace(/\\/.*$/, "");
 const saveLive = () => { live = live.slice(0, 30); localStorage.wingmanLive = JSON.stringify(live); };
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { authorization: "Bearer " + token, "content-type": "application/json", ...(opts.headers || {}) } });
@@ -218,23 +193,73 @@ async function api(path, opts = {}) {
 let speakOn = localStorage.wingmanVoice !== "0", spoke = false;
 function speak(t) { if (!speakOn || !spoke || !t || !("speechSynthesis" in window)) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(String(t).slice(0, 300)); u.rate = 1.05; speechSynthesis.speak(u); }
 
-function readout() {
-  const qRun = S.queue.filter(q => q.status === "running"), lRun = live.filter(j => j.status === "running");
-  const running = qRun.length + lRun.length, queued = S.queue.filter(q => q.status === "queued").length;
-  let lamp = "ok", text = "Standing by";
-  if (!ws || ws.readyState !== 1) { lamp = "amber"; text = "Reconnecting"; }
-  else if (running) { lamp = "run"; const cur = lRun[0] || qRun[0]; text = running > 1 ? "Working on " + running + " things" : "Working: " + String(cur.text || cur.title || "").slice(0, 60); }
-  else if (S.needs.length || S.confirms.length) { lamp = "bad"; text = (S.needs.length + S.confirms.length) + " need you"; }
-  if (queued) text += ", " + queued + " queued";
-  $("lamp").className = "lamp " + lamp; $("readout").textContent = text;
-  const n = S.needs.length + S.confirms.length; $("nNeeds").hidden = !n; $("nNeeds").textContent = n;
-  const e = S.tasks.filter(t => t.ok === 0 && Date.now() - t.ts < 86400000).length; $("nErr").hidden = !e; $("nErr").textContent = e;
+// ---------- the presence: tap to talk; it listens to your voice level, swirls while thinking, and one light orbits per running job ----------
+const cv = $("orb"), g = cv.getContext("2d");
+const BLOBS = [[255, 181, 71], [255, 95, 109], [98, 208, 255], [139, 124, 255]];
+let T = 0, last = performance.now(), mode = "idle", lvlS = 0;
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function fit() { const r = cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); cv.width = Math.max(1, r.width * d); cv.height = Math.max(1, r.height * d); }
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const speed = { idle: 0.28, listen: 0.9, think: 1.7, work: 0.75, alert: 0.4, off: 0.12 }[mode] || 0.3;
+  lvlS += ((mode === "listen" ? mic.lvl : 0) - lvlS) * 0.25;
+  T += dt * (speed + lvlS * 2.2);
+  const W = cv.width, C = W / 2, R = W * 0.34;
+  g.clearRect(0, 0, W, cv.height); g.globalCompositeOperation = "lighter";
+  const breathe = 1 + Math.sin(T * 1.6) * (mode === "idle" ? 0.025 : 0.04) + lvlS * 0.28;
+  BLOBS.forEach((c, i) => {
+    const a = T * (0.55 + i * 0.21) + i * 1.9, rr = R * (0.2 + 0.07 * Math.sin(T * 1.1 + i * 2.3));
+    const x = C + Math.cos(a) * rr, y = C + Math.sin(a * 1.13) * rr;
+    const rad = R * (0.78 + 0.1 * Math.sin(T * 0.9 + i * 1.4)) * breathe;
+    let r = c[0], gg = c[1], b = c[2];
+    if (mode === "alert" && i !== 1) { r = (r + 255) / 2; gg = gg * 0.75; b = b * 0.7; }
+    if (mode === "off") { r = gg = b = 110; }
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad), rgb = (r | 0) + "," + (gg | 0) + "," + (b | 0);
+    gr.addColorStop(0, "rgba(" + rgb + ",0.5)"); gr.addColorStop(0.5, "rgba(" + rgb + ",0.2)"); gr.addColorStop(1, "rgba(" + rgb + ",0)");
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  });
+  const cr = R * 0.5 * breathe, core = g.createRadialGradient(C, C * 0.96, 0, C, C, cr);
+  core.addColorStop(0, "rgba(255,248,236," + (mode === "off" ? 0.08 : 0.22) + ")"); core.addColorStop(1, "rgba(255,248,236,0)");
+  g.fillStyle = core; g.beginPath(); g.arc(C, C, cr, 0, Math.PI * 2); g.fill();
+  g.globalCompositeOperation = "source-over";
+  const n = Math.min(8, runningCount()), OR = R * 1.25;
+  for (let k = 0; k < n; k++) {
+    const a = T * 1.1 + k * Math.PI * 2 / n;
+    for (let j = 6; j >= 0; j--) { const aa = a - j * 0.06; g.fillStyle = "rgba(98,208,255," + (0.9 - j * 0.13) + ")"; g.beginPath(); g.arc(C + Math.cos(aa) * OR, C + Math.sin(aa) * OR, W * (0.012 - j * 0.0013), 0, Math.PI * 2); g.fill(); }
+  }
+  if (!still) requestAnimationFrame(frame);
+}
+addEventListener("resize", () => { fit(); if (still) frame(performance.now()); });
+
+// ---------- state ----------
+const runningCount = () => live.filter(j => j.status === "running").length + S.queue.filter(q => q.status === "running").length;
+function head() {
+  const lRun = live.filter(j => j.status === "running"), qRun = S.queue.filter(q => q.status === "running");
+  const n = lRun.length + qRun.length, needs = S.needs.length + S.confirms.length + setupNeeds().length;
+  let status = "Standing by", sub = "", m = "idle";
+  if (mic.state === "rec") { status = "Listening"; m = "listen"; sub = "Tap again when you're done"; }
+  else if (mic.state === "stt") { status = "Hearing you"; m = "think"; }
+  else if (!ws || ws.readyState !== 1) { status = "Reconnecting"; m = "off"; }
+  else if (n) {
+    m = lRun.length ? "think" : "work";
+    status = n > 1 ? "Working on " + n + " things" : "Working";
+    sub = lRun[0] ? (lRun[0].steps.slice(-1)[0] || lRun[0].text) : (qRun[0].last_step || qRun[0].title);
+  } else if (needs) { status = needs === 1 ? "One thing needs you" : needs + " things need you"; m = "alert"; }
+  if (mic.err) sub = mic.err;
+  mode = m;
+  $("status").textContent = status;
+  $("sub").textContent = String(sub || "").slice(0, 160); $("sub").className = "sub" + (mic.err ? " err" : "");
+  $("stopAll").hidden = !n;
+  const pub = S.products.filter(p => p.url), down = pub.filter(p => p.health && !p.health.ok);
+  $("prodDot").className = "dot " + (!pub.length ? "" : down.length ? "bad" : "ok");
+  $("prodTxt").textContent = !pub.length ? "Products" : down.length ? (down.length === 1 ? down[0].name + " is down" : down.length + " products down") : pub.length + " products up";
+  if (still) frame(performance.now());
 }
 
 function connect() {
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/v1/dot?token=" + encodeURIComponent(token));
-  ws.onopen = () => { retry = 0; refresh(); readout(); };
-  ws.onclose = () => { readout(); setTimeout(connect, Math.min(15000, 500 * 2 ** retry++)); };
+  ws.onopen = () => { retry = 0; refresh(); head(); };
+  ws.onclose = () => { head(); setTimeout(connect, Math.min(15000, 500 * 2 ** retry++)); };
   ws.onmessage = m => { let e; try { e = JSON.parse(m.data); } catch { return; } onEvent(e); };
 }
 const curJob = () => live.find(j => j.status === "running");
@@ -242,331 +267,280 @@ function onEvent(e) {
   const j = curJob();
   if (e.type === "delta") { if (j) { j.result = (j.result || "") + e.text; soon(); } }
   else if (e.type === "step") {
-    if (e.qid) { const q = S.queue.find(x => x.id === e.qid); if (q) { q.last_step = e.text; q.steps++; q.status = "running"; } if (openQ && openQ.id === e.qid) { openQ.log.push({ ts: Date.now(), text: e.text }); drawDrawer(); } soon(); }
-    else if (j) { j.steps.push(e.text); soon(); }
+    if (e.qid) { const q = S.queue.find(x => x.id === e.qid); if (q) { q.last_step = e.text; q.steps++; q.status = "running"; } if (openQ && openQ.id === e.qid) { openQ.log.push({ ts: Date.now(), text: e.text }); drawSheet(); } }
+    else if (j) j.steps.push(e.text);
+    soon();
   }
-  else if (e.type === "done") {
-    if (j) { j.result = e.say; j.status = e.ok ? "done" : "failed"; j.ms = e.ms; j.lane = e.lane; saveLive(); }
-    speak(e.say); refresh();
-  }
+  else if (e.type === "done") { if (j) { j.result = e.say; j.status = e.ok ? "done" : "failed"; j.ms = e.ms; j.lane = e.lane; saveLive(); } speak(e.say); refresh(); }
   else if (e.type === "status") { if (e.text && /^Autopilot/.test(e.text)) refreshQueue().then(soon); }
   else if (e.type === "speak") speak(e.text);
   else if (e.type === "confirm") { S.confirms.push({ kind: "confirm", id: e.id, text: e.text }); speak("I need your OK: " + e.text); draw(); }
-  else if (e.type === "rule-proposed") { S.confirms.push({ kind: "rule", id: e.id, text: e.text + " (" + e.effect + ")" }); draw(); }
+  else if (e.type === "rule-proposed") { S.confirms.push({ kind: "rule", id: e.id, text: "New rule: " + e.text }); draw(); }
   else if (e.type === "report" || e.type === "brief") refresh();
-  readout();
+  head();
 }
-let soonT; function soon() { clearTimeout(soonT); soonT = setTimeout(() => { if (tab === "home") redraw(); readout(); }, 80); }
+let soonT; function soon() { clearTimeout(soonT); soonT = setTimeout(() => { draw(); head(); }, 80); }
 
-// One command bar. Wingman decides what it answers now and what it moves to the background.
 function send(text) {
   text = String(text || "").trim(); if (!text) return;
-  spoke = true; micErr = "";
+  spoke = true; mic.err = "";
   live.unshift({ id: Date.now(), ts: Date.now(), text, steps: [], result: "", status: "running" }); saveLive();
-  if (tab !== "home") go("home"); else draw();
+  draw(); head(); $("stream").scrollTop = 0;
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "say", text }));
   else api("/v1/say?json=1", { method: "POST", body: JSON.stringify({ text }) }).then(r => onEvent({ type: "done", ...r, ms: r.doneMs })).catch(err => onEvent({ type: "done", say: "Couldn't reach Wingman: " + err.message, ok: false }));
 }
 
-const tagFor = s => "<span class='tag " + (s === "running" ? "run" : s === "done" ? "ok" : s === "failed" ? "bad" : s === "queued" ? "amber" : "") + "'>" + esc(s === "running" ? "working" : s) + "</span>";
-const MIC = "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'><rect x='9' y='3' width='6' height='11' rx='3'/><path d='M5 11a7 7 0 0 0 14 0M12 18v3'/></svg>";
-function deck() {
-  const sugg = ["What needs my attention today?", "Check that all my products are up", "What failed recently and why?", "What should I work on next?"];
-  return "<section class='deck' aria-label='Command'>" +
-    "<button class='mic' id='mic' aria-label='Talk to Wingman'>" + MIC + "</button>" +
-    "<div class='cmd'><div class='cmdrow'><label for='ask' hidden>Command</label><textarea id='ask' rows='1' placeholder='Tell Wingman what to do'></textarea><button class='btn pri go' id='go'>Do it</button></div>" +
-    (micErr ? "<div class='alert' role='alert'><span>" + esc(micErr) + "</span><button class='btn sm' id='micX'>Dismiss</button></div>" : "") +
-    "<div class='hintline' id='heard' aria-live='polite'>" + (heard || "Tap the mic and talk, or type. Wingman answers quick things now and runs big jobs in the background on its own.") + "</div>" +
-    "<div class='chips'>" + sugg.map(s => "<button class='chip' data-say='" + esc(s) + "'>" + esc(s) + "</button>").join("") + "</div></div></section>";
+// ---------- the stream: needs you, working, done ----------
+function setupNeeds() {
+  const c = S.conn, out = [];
+  if (!c) return out;
+  if (!c.claude.ok) out.push({ text: "Claude isn't connected, so Wingman can't think. " + (c.claude.error || ""), go: "connections" });
+  if (!c.transcription) out.push({ text: "Voice can't be transcribed yet. Add a speech-to-text key in Railway.", go: "voice" });
+  return out;
 }
-function jobCard(j) {
-  const st = j.status, steps = j.steps || [];
-  return "<article class='job " + (st === "running" ? "run" : st === "failed" ? "fail" : "") + "'><div class='jhead'><div class='t'>" + esc(j.text) + "</div>" + tagFor(st) + "</div>" +
-    (steps.length ? "<ul class='steps'>" + steps.slice(-5).map((s, i, a) => "<li class='" + (st === "running" && i === a.length - 1 ? "live" : "") + "'>" + esc(s) + "</li>").join("") + "</ul>" : "") +
-    (j.result ? "<div class='result " + (st === "failed" ? "bad" : "") + "'>" + esc(j.result) + "</div>" : st === "running" ? "<div class='result wait'>Working</div>" : "") +
-    "<div class='meta'><span>" + esc(ago(j.ts)) + (j.ms ? ", " + (j.ms / 1000).toFixed(1) + " s" : "") + (j.lane === "autopilot" ? ", moved to the background" : "") + "</span><span class='sp'></span>" +
-    (st !== "running" ? "<button class='btn sm ghost' data-copy='" + esc(j.result || "") + "'>Copy</button><button class='btn sm ghost' data-say='" + esc(j.text) + "'>Run again</button>" : "") + "</div></article>";
+function card(j) {
+  const st = j.status, k = j.k, open = expanded.has(k), steps = j.steps || [];
+  const out = j.result ? "<div class='out" + (open ? "" : " clip") + "'>" + esc(j.result) + "</div>" : st === "running" && !steps.length ? "<div class='out'>Working</div>" : "";
+  return "<article class='card " + (st === "running" ? "run" : st === "failed" ? "fail" : "") + "' data-k='" + esc(k) + "'><div class='ch'><span class='dot " + (st === "running" ? "run" : st === "failed" ? "bad" : st === "queued" ? "warn" : "ok") + "'></span><div class='t'>" + esc(j.text) + "</div><time>" + esc(ago(j.ts)) + "</time></div>" +
+    (steps.length && (st === "running" || open) ? "<ul class='steps'>" + steps.slice(open ? 0 : -3).map((s, i, a) => "<li class='" + (st === "running" && i === a.length - 1 ? "live" : "") + "'>" + esc(s) + "</li>").join("") + "</ul>" : "") + out +
+    (open && st !== "running" ? "<div class='acts'>" + (j.qid ? "<button class='b' data-q='" + j.qid + "'>Full run</button>" : "") + (j.result ? "<button class='b' data-copy='" + esc(j.result) + "'>Copy</button>" : "") + (j.qid ? "" : "<button class='b' data-say='" + esc(j.text) + "'>Do it again</button>") + "</div>" : "") +
+    (st === "queued" && j.qid ? "<div class='acts'><button class='b danger' data-cancel='" + j.qid + "'>Cancel</button></div>" : "") + "</article>";
 }
-function qCard(q) {
-  return "<article class='job " + (q.status === "running" ? "run" : q.status === "failed" ? "fail" : "") + "'><div class='jhead'><div class='t'>" + esc(q.title) + "</div>" + tagFor(q.status) + "</div>" +
-    (q.last_step && q.status === "running" ? "<ul class='steps'><li class='live'>" + esc(q.last_step) + "</li></ul>" : "") +
-    (q.result && q.status !== "running" ? "<div class='result " + (q.status === "failed" ? "bad" : "") + "'>" + esc(q.result.slice(0, 420)) + (q.result.length > 420 ? "…" : "") + "</div>" : "") +
-    "<div class='meta'><span>Background" + (q.project ? ", " + esc(q.project) : "") + ", " + esc(ago(q.ts)) + ", " + q.steps + " steps</span><span class='sp'></span><button class='btn sm' data-q='" + q.id + "'>Open</button>" + (q.status === "queued" ? "<button class='btn sm danger' data-cancel='" + q.id + "'>Cancel</button>" : "") + "</div></article>";
-}
-function needsList(limit) {
-  const items = S.confirms.map(c => "<div class='row'><div class='t'><b>" + (c.kind === "rule" ? "New rule" : "Approve") + "</b><small>" + esc(c.text) + "</small></div><div class='acts'><button class='btn sm pri' data-yes='" + c.kind + ":" + c.id + "'>" + (c.kind === "rule" ? "Turn on" : "Yes, do it") + "</button><button class='btn sm' data-no='" + c.kind + ":" + c.id + "'>No</button></div></div>")
-    .concat(S.needs.slice(0, limit || 99).map(r => "<div class='row'><div class='t'>" + esc(r.text) + "<small>" + esc((r.project ? r.project + ", " : "") + ago(r.ts)) + "</small></div><div class='acts'><button class='btn sm pri' data-doit='" + r.id + "'>Do it for me</button><button class='btn sm' data-handled='" + r.id + "'>Done</button></div></div>"));
-  return "<div class='panel needs'>" + (items.join("") || "<div class='empty'>Nothing is waiting on you.</div>") + "</div>";
-}
-const lampFor = p => !p.url ? "" : !p.health ? "amber" : p.health.ok ? "ok" : "bad";
-function systems() {
-  const c = S.conn; if (!c) return "<div class='panel'><div class='empty'>Checking</div></div>";
-  const row = (n, ok, d) => "<div class='row'><span class='lamp " + (ok ? "ok" : "bad") + "'></span><div class='t'>" + esc(n) + "<small>" + esc(d) + "</small></div></div>";
-  const tools = c.connectors.filter(x => x.ready).map(x => x.name);
-  const ipad = c.devices.find(d => d.name === "ipad");
-  return "<div class='panel'>" + row("Claude", c.claude.ok, c.claude.ok ? "Thinking with your plan" : (c.claude.error || "Off")) + row("Tact", c.tact.ok, c.tact.ok ? c.tact.tools + " tools" : "Needs its API key") +
-    row("Your tools", tools.length > 0, tools.length ? tools.join(", ") : "GitHub, Railway, Slack, Gmail: none connected yet") + row("Voice", !!c.transcription, c.transcription ? "Transcribing with " + c.transcription : "Needs a speech-to-text key") +
-    row("iPad", !!(ipad && ipad.connected), ipad && ipad.connected ? "Connected" : "Open the Wingman app on it") + "</div>";
-}
-function productTiles(list) {
-  if (!list.length) return "<div class='panel'><div class='empty'>No products listed yet.</div></div>";
-  return "<div class='grid'>" + list.map(p => { const h = p.health; return "<div class='prod'><div class='h'><span class='lamp " + lampFor(p) + "'></span><b>" + esc(p.name) + "</b>" + (h ? "<span class='tag " + (h.ok ? "ok" : "bad") + "'>" + (h.ok ? h.ms + " ms" : h.status ? "HTTP " + h.status : "down") + "</span>" : p.url ? "" : "<span class='tag'>not public</span>") + "</div>" + (p.what ? "<p>" + esc(p.what) + "</p>" : "<p></p>") + (p.url ? "<div class='u'>" + esc(host(p.url)) + "</div>" : "") + "<div class='acts'>" + (p.url ? "<a class='btn sm' href='" + esc(p.url) + "' target='_blank' rel='noopener'>Open</a>" : "") + "<button class='btn sm' data-say='" + esc("Check on " + p.name + " and tell me what needs work") + "'>Ask Wingman</button></div></div>"; }).join("") + "</div>";
-}
-function recentItems() {
+function items() {
   const mine = new Set(live.map(j => j.text));
-  const fromTasks = S.tasks.filter(t => t.route !== "autopilot" && t.lane !== "control" && !mine.has(t.text)).map(t => ({ ts: t.ts, text: t.text, steps: [], result: t.ok === 0 ? (t.error || t.reply || "Failed") : (t.reply || ""), status: t.ok === 1 ? "done" : t.ok === 0 ? "failed" : "running", ms: t.done_ms, lane: t.lane }));
-  return live.filter(j => j.status !== "running").concat(fromTasks).sort((a, b) => b.ts - a.ts);
+  const t = S.tasks.filter(x => x.route !== "autopilot" && x.lane !== "control" && !mine.has(x.text)).map(x => ({ k: "t" + x.id, ts: x.ts, text: x.text, steps: [], result: x.ok === 0 ? (x.error || x.reply || "Failed") : (x.reply || ""), status: x.ok === 1 ? "done" : x.ok === 0 ? "failed" : "running" }));
+  const q = S.queue.map(x => ({ k: "q" + x.id, qid: x.id, ts: x.ts, text: x.title, steps: x.last_step ? [x.last_step] : [], result: x.result || "", status: x.status === "cancelled" ? "failed" : x.status }));
+  return live.map(j => ({ ...j, k: "l" + j.id })).concat(t, q).sort((a, b) => b.ts - a.ts);
 }
-
 function draw() {
-  const m = $("main"); let h = "";
-  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-current", b.dataset.tab === tab ? "page" : "false"));
-  if (tab === "home") {
-    const running = live.filter(j => j.status === "running").map(jobCard).concat(S.queue.filter(q => q.status === "running" || q.status === "queued").map(qCard));
-    const recent = recentItems().slice(0, 6).map(jobCard).concat(S.queue.filter(q => q.status === "done" || q.status === "failed").slice(0, 3).map(qCard));
-    const up = S.products.filter(p => p.health && p.health.ok).length, pub = S.products.filter(p => p.url).length;
-    h += deck() + "<div class='cols'><div class='stack'>";
-    h += "<div><div class='sec'><h2>Working on</h2><small>" + running.length + "</small></div><div class='stack'>" + (running.join("") || "<div class='panel'><div class='empty'>Nothing running. Say what you need.</div></div>") + "</div></div>";
-    h += "<div><div class='sec'><h2>Products</h2><small>" + (pub ? up + " of " + pub + " up" : "") + "</small><span class='sp'></span><button class='btn sm ghost' data-tab2='products'>All</button></div><div class='panel minigrid'>" + (S.products.filter(p => p.url).slice(0, 12).map(p => "<div class='row'><span class='lamp " + lampFor(p) + "'></span><div class='t'>" + esc(p.name) + "<small>" + esc(host(p.url)) + "</small></div>" + (p.health && !p.health.ok ? "<span class='tag bad'>down</span>" : "") + "</div>").join("") || "<div class='empty'>Loading</div>") + "</div></div>";
-    h += "<div><div class='sec'><h2>Recent</h2><span class='sp'></span><button class='btn sm ghost' data-tab2='history'>All history</button></div><div class='stack'>" + (recent.join("") || "<div class='panel'><div class='empty'>Results show up here.</div></div>") + "</div></div>";
-    h += "</div><div class='stack'>";
-    h += "<div><div class='sec'><h2>Needs you</h2></div>" + needsList(4) + "</div>";
-    h += "<div><div class='sec'><h2>Systems</h2><span class='sp'></span><button class='btn sm ghost' data-tab2='settings'>Settings</button></div>" + systems() + "</div>";
-    h += "</div></div>";
-  } else if (tab === "needs") {
-    h += "<div class='sec'><h2>Needs you</h2><small>Do it for me hands it to Wingman. Done clears it.</small></div>" + needsList();
-    h += "<div class='sec gap'><h2>Done for you today</h2></div><div class='panel'>" + (S.done.map(r => "<div class='row'><div class='t'>" + esc(r.text) + (r.proof ? "<small>" + esc(r.proof) + "</small>" : "") + "</div></div>").join("") || "<div class='empty'>Nothing yet today.</div>") + "</div>";
-  } else if (tab === "products") {
-    const pub = S.products.filter(p => p.url), down = pub.filter(p => p.health && !p.health.ok);
-    h += "<div class='sec'><h2>What you've built</h2><small>" + pub.length + " live, " + down.length + " down. Checked every 2 minutes.</small><span class='sp'></span><button class='btn sm' id='reProd'>Check now</button></div>" + productTiles(S.products);
-  } else if (tab === "projects") {
-    h += "<div class='sec'><h2>Projects</h2><small>Wingman works on these by itself, on their schedule. Only projects you create show up here.</small></div>";
-    h += "<div class='panel'>" + (S.projects.map(p => "<div class='row'><div class='t'><b>" + esc(p.name) + "</b><small>" + esc(p.goal) + "</small><small>Runs " + esc(p.schedule || "manually") + "</small></div><button class='btn sm pri' data-run='" + esc(p.slug) + "'>Work on it now</button><button class='btn sm danger' data-delp='" + esc(p.slug) + "'>Delete</button></div>").join("") || "<div class='empty'>No projects yet. Create one below, or say: new project NAME: what it should achieve.</div>") + "</div>";
-    h += "<div class='sec gap'><h2>New project</h2></div><form class='panel pad' id='newProj'><div class='field'><label for='pName'>Name</label><input type='text' id='pName' required></div><div class='field'><label for='pGoal'>What should it achieve?</label><input type='text' id='pGoal' required placeholder='Get TCG Speed Shipper to 50 paying sellers'></div><div class='field'><label for='pSched'>When should Wingman work on it?</label><select id='pSched'><option value='daily 09:00'>Every day at 9:00</option><option value='weekdays 15:30'>Weekdays at 15:30</option><option value='weekly mon 09:00'>Mondays at 9:00</option><option value='manual'>Only when I say</option></select></div><button class='btn pri'>Create project</button></form>";
-  } else if (tab === "memory") {
-    const sem = S.memory.filter(x => x.layer === "semantic"), pro = S.memory.filter(x => x.layer === "procedural");
-    h += "<div class='sec'><h2>About you</h2><small>Wingman reads this before every request. You can also say “remember …” or “forget …”.</small></div>";
-    h += "<form class='cmdrow' id='memForm' style='margin-bottom:12px'><input type='text' id='memT' placeholder='Something Wingman should know about you' required><button class='btn pri'>Remember</button></form>";
-    h += "<div class='panel'>" + (sem.map(x => "<div class='row'><div class='t'>" + esc(x.body) + "</div><button class='btn sm ghost' data-forget='" + x.id + "'>Forget</button></div>").join("") || "<div class='empty'>Nothing yet.</div>") + "</div>";
-    if (pro.length) h += "<div class='sec gap'><h2>How you like things done</h2></div><div class='panel'>" + pro.map(x => "<div class='row'><div class='t'>" + esc(x.body) + "</div><button class='btn sm ghost' data-forget='" + x.id + "'>Forget</button></div>").join("") + "</div>";
-  } else if (tab === "history") {
-    const fails = S.tasks.filter(t => t.ok === 0).length;
-    h += "<div class='sec'><h2>History</h2><small>" + S.tasks.length + " requests, " + fails + " failed</small><span class='sp'></span><button class='btn sm' id='clearQ'>Clear finished background runs</button></div>";
-    h += "<div class='panel tablewrap'><table><thead><tr><th>When</th><th>Request</th><th>Result</th><th>Took</th></tr></thead><tbody>" + (S.tasks.map(t => "<tr><td>" + esc(ago(t.ts)) + "</td><td>" + esc(t.text) + "</td><td class='" + (t.ok === 0 ? "e" : "") + "'>" + esc(String(t.ok === 0 ? (t.error || "Failed, no error saved") : (t.reply || (t.ok === 1 ? "Done" : "Working"))).slice(0, 400)) + "</td><td>" + (t.done_ms != null ? (t.done_ms / 1000).toFixed(1) + " s" : "") + "</td></tr>").join("") || "<tr><td colspan=4>Nothing yet.</td></tr>") + "</tbody></table></div>";
-    if (S.queue.length) h += "<div class='sec gap'><h2>Background runs</h2></div><div class='stack'>" + S.queue.map(qCard).join("") + "</div>";
-  } else if (tab === "settings") h += settings();
-  m.innerHTML = h; bind(m); readout();
+  const all = items(), run = all.filter(x => x.status === "running" || x.status === "queued"), done = all.filter(x => x.status === "done" || x.status === "failed");
+  const needs = S.confirms.map(c => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(c.text) + "</div></div><div class='acts'><button class='b warn' data-yes='" + c.kind + ":" + c.id + "'>" + (c.kind === "rule" ? "Turn on" : "Approve") + "</button><button class='b' data-no='" + c.kind + ":" + c.id + "'>Not now</button></div></article>")
+    .concat(S.needs.map(r => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(r.text) + "</div><time>" + esc(ago(r.ts)) + "</time></div><div class='acts'><button class='b warn' data-doit='" + r.id + "'>Handle it</button><button class='b' data-handled='" + r.id + "'>Done</button></div></article>"))
+    .concat(setupNeeds().map(n => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(n.text) + "</div></div><div class='acts'><button class='b' data-open='" + n.go + "'>Open settings</button></div></article>"));
+  let h = "";
+  if (needs.length) h += "<div class='grp'>Needs you</div>" + needs.join("");
+  if (run.length) h += "<div class='grp'>Working</div>" + run.map(card).join("");
+  const shown = done.slice(0, showAll ? 60 : 8);
+  h += "<div class='grp'>Done</div>" + (shown.map(card).join("") || "<div class='quiet'>Nothing yet.</div>");
+  if (!showAll && done.length > 8) h += "<button class='b more' id='moreBtn'>Show " + Math.min(52, done.length - 8) + " more</button>";
+  $("stream").innerHTML = h; bind($("stream"));
 }
 
-const SET = [["connections", "Connections"], ["voice", "Voice"], ["devices", "Devices"], ["autopilot", "Autopilot"], ["rules", "Rules"], ["usage", "Model and usage"], ["audit", "Audit log"], ["changelog", "Changelog"], ["account", "Account"]];
-function settings() {
-  let h = "<div class='set'><nav class='subnav' aria-label='Settings'>" + SET.map(([k, l]) => "<button data-set='" + k + "' aria-current='" + (setTab === k) + "'>" + l + "</button>").join("") + "</nav><div>";
-  const c = S.conn;
-  const row = (n, ok, d, extra) => "<div class='row'><span class='lamp " + (ok ? "ok" : "bad") + "'></span><div class='t'><b>" + esc(n) + "</b><small>" + esc(d) + "</small></div>" + (extra || "") + "</div>";
-  if (setTab === "connections") {
-    h += "<div class='sec'><h2>Connections</h2><span class='sp'></span><button class='btn sm' id='testAll'>Test all</button></div>";
-    if (c) {
-      h += "<div class='panel'>" + row("Claude", c.claude.ok, c.claude.ok ? "Signed in with your plan" : (c.claude.error || "Off")) + row("Tact", c.tact.ok, c.tact.ok ? c.tact.tools + " tools at " + c.tact.url : (c.tact.token ? (c.tact.error || "Not answering") : "Add TACT_MCP_TOKEN (a tct_live_ key from tactmcp.com) in Railway"));
-      for (const k of c.connectors) { const mm = c.mcps.find(x => x.name === k.name); h += row(k.name[0].toUpperCase() + k.name.slice(1), k.ready && (!mm || mm.ok !== false), !k.ready ? "Add " + k.needs.join(", ") + " in Railway" : (mm && mm.detail) || "Ready"); }
-      h += row("Speech to text", !!c.transcription, c.transcription ? "Using " + c.transcription : "Add OPENAI_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY in Railway") + "</div>";
-      const extra = c.mcps.filter(x => x.source !== "token");
-      h += "<div class='sec gap'><h2>Other MCP servers</h2></div><div class='panel'>" + (extra.map(x => row(x.name, x.ok !== false, (x.url || "") + (x.detail ? ", " + x.detail : ""), x.source === "app" ? "<button class='btn sm danger' data-rm='" + esc(x.name) + "'>Remove</button>" : "")).join("") || "<div class='empty'>None added.</div>") + "</div>";
-      h += "<form class='panel pad' id='mcpForm' style='margin-top:12px'><div class='field'><label for='mName'>Name</label><input type='text' id='mName' required placeholder='stripe'></div><div class='field'><label for='mUrl'>Server URL</label><input type='url' id='mUrl' required placeholder='https://mcp.example.com'></div><div class='field'><label for='mTok'>Token or API key</label><input type='password' id='mTok'></div><button class='btn pri'>Connect and test</button><p class='note' id='mMsg'></p></form>";
-    } else h += "<div class='empty'>Loading</div>";
-  } else if (setTab === "voice") {
-    h += "<div class='sec'><h2>Voice</h2></div><div class='panel'>" +
-      "<label class='toggle'><div class='t'>Speak replies out loud<small>A short spoken answer after each command you speak.</small></div><input type='checkbox' class='switch' id='swSpeak'" + (speakOn ? " checked" : "") + "></label>" +
-      "<label class='toggle'><div class='t'>Listen for “Hey Wingman” while this page is open<small>Uses the browser's speech engine, which iPad Safari often stops. Tapping the mic always works.</small></div><input type='checkbox' class='switch' id='swWake'" + (localStorage.wingmanWake === "1" ? " checked" : "") + "></label>" +
-      "<div class='toggle'><div class='t'>Speech to text<small>" + (c && c.transcription ? "Your voice is transcribed by " + esc(c.transcription) + " on the brain." : "Not set up: add a speech-to-text key in Railway.") + "</small></div><button class='btn sm' id='micTest'>Test the mic</button></div></div>";
-  } else if (setTab === "devices") {
-    h += "<div class='sec'><h2>Devices</h2></div><div class='panel'>" + (S.devices.map(d => "<div class='row'><span class='lamp " + (d.connected ? "ok" : "") + "'></span><div class='t'><b>" + esc(d.name === "ipad" ? "iPad" : d.name === "iphone" ? "iPhone" : d.name) + "</b><small>" + (d.connected ? "Connected" : "Away") + (d.paired ? ", paired" : ", not paired") + (d.default ? ", default" : "") + "</small></div>" + (d.paired ? "" : "<button class='btn sm' data-pair='" + esc(d.name) + "'>Pair</button>") + (d.default ? "" : "<button class='btn sm' data-def='" + esc(d.name) + "'>Make default</button>") + "</div>").join("") || "<div class='empty'>No devices yet.</div>") + "</div><p class='note'>Open the Wingman app on the device so it connects, then tap Pair and Allow on the device.</p>";
-  } else if (setTab === "autopilot") {
-    h += "<div class='sec'><h2>Autopilot</h2></div><div class='panel'><div class='toggle'><div class='t'>Background work<small>Pause stops new background runs. Running ones finish their current step.</small></div><button class='btn sm' data-say='pause autopilot'>Pause</button><button class='btn sm pri' data-say='resume autopilot'>Resume</button></div></div><p class='note'>Wingman moves big requests to the background by itself. Each project has its own schedule under Projects.</p>";
-  } else if (setTab === "rules") {
-    h += "<div class='sec'><h2>Rules</h2><small>Say “always ask me before …” or “never …” to add one.</small></div><div class='panel'>" + (S.rules.map(r => "<label class='toggle'><div class='t'>" + esc(r.text) + "<small>" + esc(r.effect) + "</small></div><input type='checkbox' class='switch' data-rule='" + r.id + "'" + (r.active ? " checked" : "") + "></label>").join("") || "<div class='empty'>No rules yet.</div>") + "</div>";
-  } else if (setTab === "usage") {
-    const n = S.numbers;
-    if (!n) h += "<div class='empty'>Loading</div>"; else {
-      const u = n.usage_today || []; const tot = u.reduce((a, x) => ({ i: a.i + (x.input || 0), o: a.o + (x.output || 0), r: a.r + (x.requests || 0) }), { i: 0, o: 0, r: 0 });
-      h += "<div class='sec'><h2>Model and usage</h2></div><div class='kv'><div><b>" + tot.r + "</b><small>model requests today</small></div><div><b>" + (tot.i + tot.o).toLocaleString() + "</b><small>tokens today</small></div><div><b>" + (n.ack_ms && n.ack_ms.p50 != null ? Math.round(n.ack_ms.p50) + " ms" : "n/a") + "</b><small>typical first reply</small></div><div><b>" + (n.last_eval ? Math.round(n.last_eval.passed / Math.max(1, n.last_eval.cases) * 100) + "%" : "n/a") + "</b><small>evals passing</small></div></div>";
-      h += "<div class='panel tablewrap'><table><thead><tr><th>Model</th><th>Requests</th><th>Tokens in</th><th>Tokens out</th></tr></thead><tbody>" + (u.map(x => "<tr><td>" + esc(x.provider + " " + x.model) + "</td><td>" + x.requests + "</td><td>" + (x.input || 0).toLocaleString() + "</td><td>" + (x.output || 0).toLocaleString() + "</td></tr>").join("") || "<tr><td colspan=4>No model calls today.</td></tr>") + "</tbody></table></div>";
-    }
-  } else if (setTab === "audit") {
-    h += "<div class='sec'><h2>Audit log</h2><small>Every action Wingman took, tamper-evident</small></div><div class='panel tablewrap'><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody>" + S.audit.map(a => "<tr><td>" + esc(ago(a.ts)) + "</td><td>" + esc(a.actor) + "</td><td>" + esc(a.action) + "</td><td class='" + (/denied|fail/i.test(a.result || "") ? "e" : "") + "'>" + esc([a.why, a.result].filter(Boolean).join(": ")) + "</td></tr>").join("") + "</tbody></table></div>";
-  } else if (setTab === "changelog") {
-    h += "<div class='sec'><h2>Changelog</h2><small>What Wingman changed about itself. A change lands only when evals and tests pass.</small></div><div class='panel'>" + (S.changelog.map(x => "<div class='row'><div class='t'><b>" + esc(x.kind) + "</b><small>" + esc(ago(x.ts)) + ". " + esc(x.text) + "</small></div>" + (x.url ? "<a class='btn sm' href='" + esc(x.url) + "' target='_blank' rel='noopener'>Open</a>" : "") + "</div>").join("") || "<div class='empty'>No self-changes yet. The first weekly review runs Sunday at 04:00.</div>") + "</div>";
-  } else if (setTab === "account") {
-    h += "<div class='sec'><h2>Account</h2></div><div class='panel'><div class='toggle'><div class='t'>Signed in on this device with your owner token</div><button class='btn sm danger' id='logout'>Sign out here</button></div></div>";
+// ---------- sheets: products, settings, one background run ----------
+const SETS = [["you", "About you"], ["projects", "Projects"], ["connections", "Connections"], ["voice", "Voice"], ["devices", "Devices"], ["rules", "Rules"], ["usage", "Usage"], ["history", "History"], ["audit", "Audit log"], ["changelog", "Changelog"], ["account", "Account"]];
+function openSheet(kind, tab) { sheet = kind; if (tab) setTab = tab; $("sheetWrap").hidden = false; drawSheet(); loadSheet(); }
+function closeSheet() { sheet = null; openQ = null; $("sheetWrap").hidden = true; }
+const row = (dotc, title, sub, right) => "<div class='row'>" + (dotc != null ? "<span class='dot " + dotc + "'></span>" : "") + "<div class='t'>" + title + (sub ? "<small>" + sub + "</small>" : "") + "</div>" + (right || "") + "</div>";
+function drawSheet() {
+  if (!sheet) return;
+  let h = "", title = "";
+  const x = "<button class='icon' id='closeS' aria-label='Close'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'><path d='M6 6l12 12M18 6L6 18'/></svg></button>";
+  if (sheet === "run" && openQ) {
+    const t = openQ; title = "Background run";
+    h += "<div class='sb'><h3 class='sec'>" + esc(t.title) + "</h3><p class='note'>" + esc((t.project ? t.project + ", " : "") + t.status + ", started " + ago(t.ts) + " ago, " + t.log.length + " steps") + "</p>" +
+      (t.log.length ? "<ul class='steps' style='margin-left:0'>" + t.log.map((s, i) => "<li class='" + (t.status === "running" && i === t.log.length - 1 ? "live" : "") + "'>" + esc(s.text) + "</li>").join("") + "</ul>" : "") +
+      (t.result ? "<h3 class='sec'>Result</h3><div class='out' style='margin-left:0'>" + esc(t.result) + "</div>" : "") +
+      (t.status === "queued" ? "<div class='acts' style='margin-left:0'><button class='b danger' data-cancel='" + t.id + "'>Cancel</button></div>" : "") + "</div>";
+  } else if (sheet === "products") {
+    title = "Products";
+    h += "<div class='sb'><div class='list'>" + (S.products.map(p => { const hh = p.health; return row(!p.url ? "" : !hh ? "warn" : hh.ok ? "ok" : "bad", esc(p.name), esc(p.what || host(p.url)), (hh ? "<span class='ms'>" + (hh.ok ? hh.ms + " ms" : hh.status ? "HTTP " + hh.status : "down") + "</span>" : "") + (p.url ? "<a class='b' href='" + esc(p.url) + "' target='_blank' rel='noopener'>Open</a>" : "") + "<button class='b' data-say='" + esc("Check on " + p.name + " and fix what needs work") + "'>Ask</button>"); }).join("") || row(null, "Loading")) + "</div><p class='note'>Checked every 2 minutes from the brain.</p></div>";
+  } else {
+    title = "Settings";
+    h += "<nav class='seg'>" + SETS.map(([k, l]) => "<button data-set='" + k + "' aria-current='" + (setTab === k) + "'>" + l + "</button>").join("") + "</nav><div class='sb'>" + settings() + "</div>";
   }
-  return h + "</div></div>";
+  $("sheet").innerHTML = "<div class='sh'><h2>" + title + "</h2>" + x + "</div>" + h;
+  $("closeS").onclick = closeSheet; bind($("sheet"));
 }
-
-let openQ = null;
-async function openRun(id) { try { openQ = await api("/v1/queue/" + id); $("drawerWrap").hidden = false; drawDrawer(); } catch (e) { micErr = "Couldn't open run #" + id + ": " + e.message; draw(); } }
-function drawDrawer() {
-  if (!openQ) return; const t = openQ;
-  $("drawer").innerHTML = "<div class='jhead'><div class='t'>" + esc(t.title) + "</div>" + tagFor(t.status) + "<button class='btn sm' id='closeD'>Close</button></div>" +
-    "<p class='note'>" + esc((t.project ? t.project + ", " : "") + "started " + ago(t.ts) + (t.attempts > 1 ? ", attempt " + t.attempts : "")) + "</p>" +
-    (t.status === "queued" ? "<button class='btn sm danger' data-cancel='" + t.id + "'>Cancel</button>" : "") +
-    "<div class='sec gap'><h2>Steps</h2><small>" + t.log.length + "</small></div>" + (t.log.length ? "<ul class='steps'>" + t.log.map((s, i) => "<li class='" + (t.status === "running" && i === t.log.length - 1 ? "live" : "") + "'>" + esc(s.text) + "</li>").join("") + "</ul>" : "<p class='note'>" + (t.status === "queued" ? "Waiting for a free slot." : "No tool steps recorded.") + "</p>") +
-    (t.result ? "<div class='sec gap'><h2>Result</h2></div><div class='result " + (t.status === "failed" ? "bad" : "") + "'>" + esc(t.result) + "</div>" : "");
-  $("closeD").onclick = closeRun; bind($("drawer"));
+function settings() {
+  const c = S.conn; let h = "";
+  if (setTab === "you") {
+    const sem = S.memory.filter(m => m.layer === "semantic"), pro = S.memory.filter(m => m.layer === "procedural");
+    h += "<form class='field' id='memForm'><input id='memT' placeholder='Something Wingman should know' required><button class='b pri'>Remember</button></form>";
+    h += "<div class='list'>" + (sem.map(m => row(null, esc(m.body), "", "<button class='b' data-forget='" + m.id + "'>Forget</button>")).join("") || row(null, "Nothing yet.")) + "</div>";
+    if (pro.length) h += "<h3 class='sec'>How you like things done</h3><div class='list'>" + pro.map(m => row(null, esc(m.body), "", "<button class='b' data-forget='" + m.id + "'>Forget</button>")).join("") + "</div>";
+  } else if (setTab === "projects") {
+    h += "<div class='list'>" + (S.projects.map(p => row(null, "<b>" + esc(p.name) + "</b>", esc(p.goal) + " Runs " + esc(p.schedule || "when you say") + ".", "<button class='b pri' data-run='" + esc(p.slug) + "'>Work on it</button><button class='b danger' data-delp='" + esc(p.slug) + "'>Delete</button>")).join("") || row(null, "No projects.", "Wingman works on these by itself, on their schedule.")) + "</div>";
+    h += "<h3 class='sec'>New project</h3><form class='stack' id='newProj'><input id='pName' placeholder='Name' required><input id='pGoal' placeholder='What it should achieve' required><select id='pSched'><option value='daily 09:00'>Every day at 9:00</option><option value='weekdays 15:30'>Weekdays at 15:30</option><option value='weekly mon 09:00'>Mondays at 9:00</option><option value='manual'>Only when I say</option></select><button class='b pri'>Create project</button></form>";
+  } else if (setTab === "connections") {
+    if (!c) return "<p class='note'>Loading</p>";
+    h += "<div class='list'>" + row(c.claude.ok ? "ok" : "bad", "Claude", esc(c.claude.ok ? "Signed in with your plan" : c.claude.error || "Off")) + row(c.tact.ok ? "ok" : "bad", "Tact", esc(c.tact.ok ? c.tact.tools + " tools" : c.tact.token ? (c.tact.error || "Not answering") : "Add TACT_MCP_TOKEN in Railway"));
+    for (const k of c.connectors) { const mm = c.mcps.find(m => m.name === k.name); h += row(k.ready && (!mm || mm.ok !== false) ? "ok" : "bad", esc(k.name[0].toUpperCase() + k.name.slice(1)), esc(!k.ready ? "Add " + k.needs.join(", ") + " in Railway" : (mm && mm.detail) || "Ready")); }
+    h += c.mcps.filter(m => m.source === "app").map(m => row(m.ok === false ? "bad" : "ok", esc(m.name), esc((m.url || "") + (m.detail ? ", " + m.detail : "")), "<button class='b danger' data-rm='" + esc(m.name) + "'>Remove</button>")).join("") + "</div>";
+    h += "<div class='acts' style='margin-left:0'><button class='b' id='testAll'>Test all</button></div>";
+    h += "<h3 class='sec'>Add an MCP server</h3><form class='stack' id='mcpForm'><input id='mName' placeholder='Name' required><input id='mUrl' type='url' placeholder='https://' required><input id='mTok' type='password' placeholder='Token or API key'><button class='b pri'>Connect and test</button><span class='note' id='mMsg'></span></form>";
+  } else if (setTab === "voice") {
+    h += "<div class='list'>" + row(c && c.transcription ? "ok" : "bad", "Speech to text", esc(c && c.transcription ? "Transcribed on the brain by " + c.transcription : "Add OPENAI_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY in Railway"), "<button class='b' id='micTest'>Test mic</button>") +
+      row(null, "Speak replies", "A short spoken answer after you talk", "<input type='checkbox' class='sw' id='swSpeak'" + (speakOn ? " checked" : "") + ">") +
+      row(null, "Listen for “Hey Wingman”", "While this page is open. iPad Safari often stops it; tapping always works.", "<input type='checkbox' class='sw' id='swWake'" + (localStorage.wingmanWake === "1" ? " checked" : "") + ">") + "</div>";
+  } else if (setTab === "devices") {
+    h += "<div class='list'>" + (S.devices.map(d => row(d.connected ? "ok" : "", esc(d.name === "ipad" ? "iPad" : d.name === "iphone" ? "iPhone" : d.name), (d.connected ? "Connected" : "Away") + (d.paired ? ", paired" : ", not paired") + (d.default ? ", default" : ""), (d.paired ? "" : "<button class='b' data-pair='" + esc(d.name) + "'>Pair</button>") + (d.default ? "" : "<button class='b' data-def='" + esc(d.name) + "'>Make default</button>"))).join("") || row(null, "No devices yet.")) + "</div>";
+    h += "<h3 class='sec'>Autopilot</h3><div class='list'>" + row(null, "Background work", "Pause stops new background runs", "<button class='b' data-say='pause autopilot'>Pause</button><button class='b' data-say='resume autopilot'>Resume</button>") + "</div>";
+  } else if (setTab === "rules") {
+    h += "<div class='list'>" + (S.rules.map(r => row(null, esc(r.text), esc(r.effect), "<input type='checkbox' class='sw' data-rule='" + r.id + "'" + (r.active ? " checked" : "") + ">")).join("") || row(null, "No rules.", "Say “always ask me before …” or “never …”.")) + "</div>";
+  } else if (setTab === "usage") {
+    const n = S.numbers; if (!n) return "<p class='note'>Loading</p>";
+    const u = n.usage_today || [], tot = u.reduce((a, x) => ({ t: a.t + (x.input || 0) + (x.output || 0), r: a.r + (x.requests || 0) }), { t: 0, r: 0 });
+    h += "<div class='nums'><div><b>" + tot.r + "</b><small>model calls today</small></div><div><b>" + tot.t.toLocaleString() + "</b><small>tokens today</small></div><div><b>" + (n.last_eval ? Math.round(n.last_eval.passed / Math.max(1, n.last_eval.cases) * 100) + "%" : "n/a") + "</b><small>evals passing</small></div></div>";
+    h += "<div class='list'><table>" + (u.map(x => "<tr><td>" + esc(x.provider + " " + x.model) + "</td><td>" + x.requests + " calls</td><td>" + ((x.input || 0) + (x.output || 0)).toLocaleString() + " tokens</td></tr>").join("") || "<tr><td>No model calls today.</td></tr>") + "</table></div>";
+  } else if (setTab === "history") {
+    h += "<div class='acts' style='margin:0 0 10px'><button class='b' id='clearQ'>Clear finished background runs</button></div><div class='list'><table>" + (S.tasks.map(t => "<tr><td style='white-space:nowrap;color:var(--dim)'>" + esc(ago(t.ts)) + "</td><td>" + esc(t.text) + "</td><td class='" + (t.ok === 0 ? "e" : "") + "'>" + esc(String(t.ok === 0 ? (t.error || "Failed") : (t.reply || (t.ok === 1 ? "Done" : "Working"))).slice(0, 240)) + "</td></tr>").join("") || "<tr><td>Nothing yet.</td></tr>") + "</table></div>";
+  } else if (setTab === "audit") {
+    h += "<div class='list'><table>" + S.audit.map(a => "<tr><td style='white-space:nowrap;color:var(--dim)'>" + esc(ago(a.ts)) + "</td><td>" + esc(a.actor) + "</td><td>" + esc(a.action) + "</td><td class='" + (/denied|fail/i.test(a.result || "") ? "e" : "") + "'>" + esc([a.why, a.result].filter(Boolean).join(": ")) + "</td></tr>").join("") + "</table></div>";
+  } else if (setTab === "changelog") {
+    h += "<div class='list'>" + (S.changelog.map(e => row(null, esc(e.text), esc(e.kind + ", " + ago(e.ts)), e.url ? "<a class='b' href='" + esc(e.url) + "' target='_blank' rel='noopener'>Open</a>" : "")).join("") || row(null, "No self-changes yet.", "The weekly review runs Sunday 04:00. Changes land only when evals and tests pass.")) + "</div>";
+  } else if (setTab === "account") {
+    h += "<div class='list'>" + row(null, "Signed in on this device", "With your owner token", "<button class='b danger' id='logout'>Sign out</button>") + "</div>";
+  }
+  return h;
 }
-function closeRun() { openQ = null; $("drawerWrap").hidden = true; }
-$("scrim").onclick = closeRun;
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeRun(); });
+async function loadSheet() {
+  try {
+    if (sheet === "products") S.products = await api("/v1/products");
+    else if (sheet === "settings") {
+      if (setTab === "you") S.memory = await api("/v1/memory");
+      else if (setTab === "connections" || setTab === "voice") S.conn = await api("/v1/connections");
+      else if (setTab === "rules") S.rules = await api("/v1/rules");
+      else if (setTab === "usage") S.numbers = await api("/v1/numbers");
+      else if (setTab === "history") S.tasks = await api("/v1/tasks?n=150");
+      else if (setTab === "audit") S.audit = await api("/v1/audit?n=200");
+      else if (setTab === "changelog") S.changelog = await api("/v1/changelog");
+    }
+    drawSheet();
+  } catch (e) { mic.err = "Couldn't load: " + e.message; head(); }
+}
+async function openRun(id) { try { openQ = await api("/v1/queue/" + id); sheet = "run"; $("sheetWrap").hidden = false; drawSheet(); } catch (e) { mic.err = "Couldn't open run: " + e.message; head(); } }
+$("scrim").onclick = closeSheet;
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
 
 function bind(root) {
-  const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.onclick = ev => { ev.preventDefault(); fn(b, ev); });
-  on("[data-say]", b => send(b.dataset.say));
-  on("[data-copy]", b => { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; });
-  on("[data-tab2]", b => go(b.dataset.tab2));
+  const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); fn(b, ev); });
+  root.querySelectorAll(".card[data-k]").forEach(c => c.onclick = () => { const k = c.dataset.k; if (expanded.has(k)) expanded.delete(k); else expanded.add(k); draw(); });
+  on("[data-say]", b => { closeSheet(); send(b.dataset.say); });
+  on("[data-copy]", b => { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; });
   on("[data-q]", b => openRun(Number(b.dataset.q)));
-  on("[data-cancel]", b => api("/v1/queue/" + b.dataset.cancel + "/cancel", { method: "POST" }).then(() => { closeRun(); return refreshQueue(); }).then(draw));
+  on("[data-open]", b => openSheet("settings", b.dataset.open));
+  on("[data-cancel]", b => api("/v1/queue/" + b.dataset.cancel + "/cancel", { method: "POST" }).then(() => { closeSheet(); return refreshQueue(); }).then(draw));
   on("[data-handled]", b => api("/v1/reports/" + b.dataset.handled, { method: "POST" }).then(refresh));
   on("[data-doit]", b => { const r = S.needs.find(x => String(x.id) === b.dataset.doit); api("/v1/reports/" + b.dataset.doit, { method: "POST" }).catch(() => {}); S.needs = S.needs.filter(x => x !== r); send("Handle this for me: " + (r ? r.text : "")); });
   on("[data-yes]", b => answer(b.dataset.yes, true)); on("[data-no]", b => answer(b.dataset.no, false));
   on("[data-run]", b => { b.disabled = true; b.textContent = "Starting"; api("/v1/projects/" + b.dataset.run + "/run", { method: "POST" }).then(r => { refreshQueue(); openRun(r.id); }).catch(e => { b.textContent = e.message; }); });
   on("[data-delp]", b => { if (confirm("Delete this project? Its schedule stops.")) api("/v1/projects/" + b.dataset.delp, { method: "DELETE" }).then(refresh); });
-  on("[data-forget]", b => api("/v1/memory/" + b.dataset.forget, { method: "DELETE" }).then(loadMemory));
-  on("[data-rm]", b => api("/v1/mcp/" + b.dataset.rm + "/remove", { method: "POST" }).then(() => loadConn(true)));
-  on("[data-set]", b => { setTab = b.dataset.set; draw(); loadSettings(); });
+  on("[data-forget]", b => api("/v1/memory/" + b.dataset.forget, { method: "DELETE" }).then(loadSheet));
+  on("[data-rm]", b => api("/v1/mcp/" + b.dataset.rm + "/remove", { method: "POST" }).then(loadSheet));
+  on("[data-set]", b => { setTab = b.dataset.set; drawSheet(); loadSheet(); });
   on("[data-pair]", b => { b.textContent = "Tap Allow on the device"; api("/v1/devices/" + b.dataset.pair + "/pair", { method: "POST" }).then(refresh, refresh); });
   on("[data-def]", b => api("/v1/devices/default", { method: "POST", body: JSON.stringify({ name: b.dataset.def }) }).then(refresh));
   root.querySelectorAll("[data-rule]").forEach(x => x.onchange = () => api("/v1/rules/" + x.dataset.rule, { method: "POST", body: JSON.stringify({ active: x.checked }) }));
-  const ask = root.querySelector("#ask");
-  if (ask) {
-    const go_ = () => { const v = ask.value; ask.value = ""; send(v); };
-    ask.addEventListener("input", () => { ask.style.height = "auto"; ask.style.height = Math.min(180, ask.scrollHeight) + "px"; });
-    ask.addEventListener("keydown", ev => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); go_(); } });
-    $("go").onclick = go_;
-    $("mic").onclick = () => { spoke = true; if (mr && mr.state === "recording") stopRecording(); else startRecording(); };
-    if (mr && mr.state === "recording") $("mic").classList.add("on");
-  }
-  if ($("micX")) $("micX").onclick = () => { micErr = ""; draw(); };
-  if ($("reProd")) $("reProd").onclick = () => { $("reProd").textContent = "Checking"; loadProducts(); };
-  if ($("clearQ")) $("clearQ").onclick = () => api("/v1/queue/clear", { method: "POST" }).then(refreshQueue).then(draw);
-  if ($("testAll")) $("testAll").onclick = () => { $("testAll").textContent = "Testing"; loadConn(true); };
-  if ($("swSpeak")) $("swSpeak").onchange = e => { speakOn = e.target.checked; localStorage.wingmanVoice = speakOn ? "1" : "0"; };
-  if ($("swWake")) $("swWake").onchange = e => { localStorage.wingmanWake = e.target.checked ? "1" : ""; e.target.checked ? startWake() : stopWake(); };
-  if ($("micTest")) $("micTest").onclick = () => { go("home"); startRecording(); };
-  if ($("logout")) $("logout").onclick = logout;
-  if ($("memForm")) $("memForm").onsubmit = ev => { ev.preventDefault(); api("/v1/memory", { method: "POST", body: JSON.stringify({ text: $("memT").value, layer: "semantic" }) }).then(loadMemory); };
-  if ($("newProj")) $("newProj").onsubmit = ev => { ev.preventDefault(); const name = $("pName").value.trim(); api("/v1/projects", { method: "POST", body: JSON.stringify({ slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), name, goal: $("pGoal").value.trim(), metric: "progress", schedule: $("pSched").value }) }).then(refresh); };
-  if ($("mcpForm")) $("mcpForm").onsubmit = ev => { ev.preventDefault(); $("mMsg").textContent = "Connecting"; api("/v1/mcp", { method: "POST", body: JSON.stringify({ name: $("mName").value, url: $("mUrl").value, token: $("mTok").value || undefined }) }).then(r => { $("mMsg").textContent = r.test.ok ? "Connected: " + (r.test.tools || []).length + " tools." : "Saved, but the test failed: " + r.test.error; loadConn(true); }).catch(e => $("mMsg").textContent = e.message); };
+  const q = id => root.querySelector("#" + id);
+  if (q("moreBtn")) q("moreBtn").onclick = () => { showAll = true; draw(); };
+  if (q("clearQ")) q("clearQ").onclick = () => api("/v1/queue/clear", { method: "POST" }).then(refreshQueue).then(draw);
+  if (q("testAll")) q("testAll").onclick = () => { q("testAll").textContent = "Testing"; api("/v1/connections?test=1").then(c => { S.conn = c; drawSheet(); }); };
+  if (q("swSpeak")) q("swSpeak").onchange = e => { speakOn = e.target.checked; localStorage.wingmanVoice = speakOn ? "1" : "0"; };
+  if (q("swWake")) q("swWake").onchange = e => { localStorage.wingmanWake = e.target.checked ? "1" : ""; if (e.target.checked) startWake(); else stopWake(); };
+  if (q("micTest")) q("micTest").onclick = () => { closeSheet(); startRecording(); };
+  if (q("logout")) q("logout").onclick = logout;
+  if (q("memForm")) q("memForm").onsubmit = ev => { ev.preventDefault(); api("/v1/memory", { method: "POST", body: JSON.stringify({ text: q("memT").value, layer: "semantic" }) }).then(loadSheet); };
+  if (q("newProj")) q("newProj").onsubmit = ev => { ev.preventDefault(); const name = q("pName").value.trim(); api("/v1/projects", { method: "POST", body: JSON.stringify({ slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), name, goal: q("pGoal").value.trim(), metric: "progress", schedule: q("pSched").value }) }).then(refresh); };
+  if (q("mcpForm")) q("mcpForm").onsubmit = ev => { ev.preventDefault(); q("mMsg").textContent = "Connecting"; api("/v1/mcp", { method: "POST", body: JSON.stringify({ name: q("mName").value, url: q("mUrl").value, token: q("mTok").value || undefined }) }).then(r => { q("mMsg").textContent = r.test.ok ? "Connected: " + (r.test.tools || []).length + " tools." : "Saved, but the test failed: " + r.test.error; }).catch(e => { q("mMsg").textContent = e.message; }); };
 }
-function answer(k, ok) { const [kind, id] = k.split(":"); if (ws) ws.send(JSON.stringify({ type: kind === "rule" ? "rule" : "confirm", id: kind === "rule" ? Number(id) : id, ok })); S.confirms = S.confirms.filter(c => !(c.kind === kind && String(c.id) === id)); draw(); }
+function answer(k, ok) { const [kind, id] = k.split(":"); if (ws) ws.send(JSON.stringify({ type: kind === "rule" ? "rule" : "confirm", id: kind === "rule" ? Number(id) : id, ok })); S.confirms = S.confirms.filter(c => !(c.kind === kind && String(c.id) === id)); draw(); head(); }
 
-function go(t) { tab = t; closeRun(); draw(); window.scrollTo(0, 0); if (t === "memory") loadMemory(); if (t === "settings") loadSettings(); if (t === "history") loadTasks(); if (t === "products") loadProducts(); }
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => go(b.dataset.tab));
+$("prodBtn").onclick = () => openSheet("products");
+$("setBtn").onclick = () => openSheet("settings");
 $("stopAll").onclick = () => { if ("speechSynthesis" in window) speechSynthesis.cancel(); stopRecording(); api("/v1/kill", { method: "POST" }).then(() => { live.forEach(j => { if (j.status === "running") { j.status = "failed"; j.result = "Stopped"; } }); saveLive(); refresh(); }); };
-const redraw = () => { const a = document.activeElement; if (a && (a.tagName === "INPUT" || (a.id === "ask" && a.value))) readout(); else draw(); };
-async function refreshQueue() { try { S.queue = await api("/v1/queue?n=40"); if (openQ) { openQ = await api("/v1/queue/" + openQ.id); drawDrawer(); } } catch {} }
-async function loadTasks() { try { S.tasks = await api("/v1/tasks?n=150"); if (tab === "history") draw(); } catch {} }
-async function loadProducts() { try { S.products = await api("/v1/products"); if (tab === "products" || tab === "home") redraw(); } catch {} }
-async function loadConn(test) { try { S.conn = await api("/v1/connections" + (test ? "?test=1" : "")); if (tab === "settings" || tab === "home") redraw(); } catch {} }
-async function loadMemory() { try { S.memory = await api("/v1/memory"); if (tab === "memory") draw(); } catch {} }
-async function loadSettings() {
-  try {
-    if (setTab === "connections" || setTab === "voice") return loadConn(false);
-    if (setTab === "rules") S.rules = await api("/v1/rules");
-    else if (setTab === "usage") S.numbers = await api("/v1/numbers");
-    else if (setTab === "audit") S.audit = await api("/v1/audit?n=200");
-    else if (setTab === "changelog") S.changelog = await api("/v1/changelog");
-    if (tab === "settings") draw();
-  } catch (e) { micErr = "Couldn't load settings: " + e.message; }
-}
+$("ask").addEventListener("input", () => { $("send").disabled = !$("ask").value.trim(); });
+$("askForm").onsubmit = ev => { ev.preventDefault(); const v = $("ask").value; $("ask").value = ""; $("send").disabled = true; send(v); };
+$("orbBtn").onclick = () => { spoke = true; if (mr && mr.state === "recording") stopRecording(); else startRecording(); };
+
+async function refreshQueue() { try { S.queue = await api("/v1/queue?n=40"); if (openQ) { openQ = await api("/v1/queue/" + openQ.id); drawSheet(); } } catch {} }
 async function refresh() {
   try {
     const [rep, projects, devices, tasks] = await Promise.all([api("/v1/reports"), api("/v1/projects"), api("/v1/devices"), api("/v1/tasks?n=60")]);
     S.needs = rep.needs || []; S.done = rep.done || []; S.projects = projects; S.devices = devices; S.tasks = tasks;
-    for (const j of live) if (j.status === "running" && Date.now() - j.ts > 300000) { j.status = "failed"; j.result = j.result || "No answer arrived. See History."; }
+    for (const j of live) if (j.status === "running" && Date.now() - j.ts > 300000) { j.status = "failed"; j.result = j.result || "No answer arrived."; }
     saveLive();
-    await refreshQueue(); redraw();
-    loadConn(false); loadProducts();
+    await refreshQueue();
+    const [conn, prods] = await Promise.all([api("/v1/connections").catch(() => S.conn), api("/v1/products").catch(() => S.products)]);
+    S.conn = conn; S.products = prods;
+    draw(); head(); if (sheet && sheet !== "run") drawSheet();
   } catch {}
 }
 
-// Voice: record, send audio to the brain, which transcribes it. Every failure is shown.
+// ---------- voice: record, the brain transcribes, every failure is shown ----------
 let mr = null, mrStream = null, mrChunks = [], mrTimer = null, mrStart = 0, mrCtx = null, mrSpoke = false, mrQuiet = 0;
-function showMicError(msg) { micErr = msg; heard = ""; stopTracks(); if (tab !== "home") go("home"); else draw(); }
-function setHeard(html) { heard = html; const el = $("heard"); if (el) el.innerHTML = html; }
+function micFail(msg) { mic.err = msg; mic.state = "idle"; mic.lvl = 0; stopTracks(); head(); }
 const pickMime = () => ["audio/webm;codecs=opus", "audio/webm", "audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/aac", "audio/ogg;codecs=opus"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
 function micErrText(e) {
   const n = e && e.name;
-  if (n === "NotAllowedError" || n === "SecurityError") return "Microphone blocked. On iPad: Settings > Safari > Microphone > Allow (or Settings > Wingman if it's on your Home Screen), then reload.";
+  if (n === "NotAllowedError" || n === "SecurityError") return "Microphone blocked. On iPad: Settings > Safari > Microphone > Allow (or Settings > Wingman), then reload.";
   if (n === "NotFoundError" || n === "OverconstrainedError") return "No microphone found on this device.";
-  if (n === "NotReadableError" || n === "AbortError") return "The microphone is busy in another app (a call, dictation or another tab). Close it and try again.";
+  if (n === "NotReadableError" || n === "AbortError") return "The microphone is busy in another app. Close it and try again.";
   return "Couldn't start the microphone: " + ((e && (e.message || e.name)) || "unknown error");
 }
 async function startRecording() {
-  micErr = ""; stopWake();
-  if (!window.isSecureContext) return showMicError("The mic needs HTTPS. Open Wingman at its https:// address.");
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return showMicError("This browser has no microphone access. Update iPadOS or Safari.");
-  if (!window.MediaRecorder) return showMicError("This browser can't record audio. Update iPadOS or Safari.");
+  mic.err = ""; stopWake();
+  if (!window.isSecureContext) return micFail("The mic needs HTTPS. Open Wingman at its https:// address.");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return micFail("This browser has no microphone access. Update iPadOS or Safari.");
+  if (!window.MediaRecorder) return micFail("This browser can't record audio. Update iPadOS or Safari.");
   try { mrStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch (e) { return showMicError(micErrText(e)); }
+  catch (e) { return micFail(micErrText(e)); }
   const mime = pickMime(); mrChunks = [];
   try { mr = mime ? new MediaRecorder(mrStream, { mimeType: mime }) : new MediaRecorder(mrStream); }
-  catch (e) { return showMicError("Couldn't start recording: " + e.message); }
+  catch (e) { return micFail("Couldn't start recording: " + e.message); }
   mr.ondataavailable = ev => { if (ev.data && ev.data.size) mrChunks.push(ev.data); };
-  mr.onerror = ev => { showMicError("Recording failed: " + ((ev.error && ev.error.message) || "unknown")); cleanupRec(); };
+  mr.onerror = ev => { micFail("Recording failed: " + ((ev.error && ev.error.message) || "unknown")); cleanupRec(); };
   mr.onstop = () => upload(new Blob(mrChunks, { type: (mr && mr.mimeType) || mime || "audio/webm" }));
-  mr.start(250); mrStart = Date.now(); mrSpoke = false; mrQuiet = 0;
+  mr.start(250); mrStart = Date.now(); mrSpoke = false; mrQuiet = 0; mic.state = "rec";
   if ("speechSynthesis" in window) speechSynthesis.cancel();
-  if (tab !== "home") go("home"); else draw();
-  if ($("mic")) $("mic").classList.add("on");
+  closeSheet(); head();
   try {
     mrCtx = new (window.AudioContext || window.webkitAudioContext)(); const an = mrCtx.createAnalyser(); an.fftSize = 512;
     mrCtx.createMediaStreamSource(mrStream).connect(an); const buf = new Uint8Array(an.fftSize);
     mrTimer = setInterval(() => {
       an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
-      const lvl = Math.min(1, peak / 60);
-      if ($("mic")) $("mic").style.setProperty("--lvl", lvl.toFixed(2));
-      setHeard("Listening " + Math.round((Date.now() - mrStart) / 1000) + " s <span class='level'><i style='width:" + Math.round(lvl * 100) + "%'></i></span> Tap the mic when you're done.");
-      if (lvl > 0.12) { mrSpoke = true; mrQuiet = 0; } else if (mrSpoke) mrQuiet += 100;
+      mic.lvl = Math.min(1, peak / 60);
+      if (mic.lvl > 0.12) { mrSpoke = true; mrQuiet = 0; } else if (mrSpoke) mrQuiet += 100;
       if ((mrSpoke && mrQuiet > 1600) || Date.now() - mrStart > 120000) stopRecording();
     }, 100);
-  } catch { setHeard("Listening. Tap the mic when you're done."); }
+  } catch {}
 }
 function stopTracks() { if (mrStream) mrStream.getTracks().forEach(t => t.stop()); mrStream = null; }
-function cleanupRec() { clearInterval(mrTimer); mrTimer = null; if (mrCtx) { mrCtx.close().catch(() => {}); mrCtx = null; } stopTracks(); if ($("mic")) { $("mic").classList.remove("on"); $("mic").style.removeProperty("--lvl"); } }
-function stopRecording() { if (mr && mr.state !== "inactive") { try { mr.stop(); } catch (e) { showMicError("Couldn't stop recording: " + e.message); } } cleanupRec(); }
+function cleanupRec() { clearInterval(mrTimer); mrTimer = null; mic.lvl = 0; if (mrCtx) { mrCtx.close().catch(() => {}); mrCtx = null; } stopTracks(); }
+function stopRecording() { if (mr && mr.state !== "inactive") { try { mr.stop(); } catch (e) { micFail("Couldn't stop recording: " + e.message); } } cleanupRec(); }
 async function upload(blob) {
   mr = null;
-  if (!mrSpoke && blob.size < 2000) return showMicError("I didn't hear anything. Check the mic isn't muted and speak a little closer.");
-  setHeard("Transcribing"); if ($("mic")) $("mic").classList.add("busy");
+  if (!mrSpoke && blob.size < 2000) return micFail("I didn't hear anything. Check the mic isn't muted.");
+  mic.state = "stt"; head();
   try {
     const r = await fetch("/v1/transcribe", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": blob.type || "audio/webm" }, body: blob });
     const j = await r.json().catch(() => ({ error: "Bad reply from the brain (" + r.status + ")" }));
-    if ($("mic")) $("mic").classList.remove("busy");
-    if (!r.ok) return showMicError(j.error || ("Transcription failed (" + r.status + ")"));
-    if (!j.text) return showMicError("Nothing recognisable in that recording. Try again.");
-    heard = ""; send(j.text);
+    if (!r.ok) return micFail(j.error || ("Transcription failed (" + r.status + ")"));
+    if (!j.text) return micFail("Nothing recognisable in that recording.");
+    mic.state = "idle"; send(j.text);
     if (localStorage.wingmanWake === "1") setTimeout(startWake, 800);
-  } catch (e) { showMicError("Couldn't reach Wingman to transcribe: " + e.message); }
+  } catch (e) { micFail("Couldn't reach Wingman to transcribe: " + e.message); }
 }
-// Optional wake word via the browser speech engine. It only starts a recording; it never transcribes.
+// Optional wake word through the browser speech engine. It only starts a recording; it never transcribes.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
 function startWake() {
-  if (!SR) { localStorage.wingmanWake = ""; return showMicError("“Hey Wingman” needs the browser speech engine, which this browser lacks. Tap the mic instead."); }
+  if (!SR) { localStorage.wingmanWake = ""; return micFail("“Hey Wingman” needs the browser speech engine, which this browser lacks. Tap the orb instead."); }
   stopWake(); rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = true;
   rec.onresult = ev => { let t = ""; for (let i = ev.resultIndex; i < ev.results.length; i++) t += ev.results[i][0].transcript; if (/(hey|hi|ok|okay)[ ,]*wing ?man/i.test(t)) { stopWake(); startRecording(); } };
-  rec.onerror = ev => { if (ev.error === "no-speech" || ev.error === "aborted") return; showMicError("“Hey Wingman” stopped: " + ev.error + (ev.error === "not-allowed" ? ". Allow the microphone for this site." : "")); };
-  rec.onend = () => { if (rec && localStorage.wingmanWake === "1" && !(mr && mr.state === "recording")) setTimeout(() => { try { rec && rec.start(); } catch {} }, 400); };
-  try { rec.start(); } catch (e) { showMicError("“Hey Wingman” couldn't start: " + e.message); }
+  rec.onerror = ev => { if (ev.error === "no-speech" || ev.error === "aborted") return; micFail("“Hey Wingman” stopped: " + ev.error); };
+  rec.onend = () => { if (rec && localStorage.wingmanWake === "1" && !(mr && mr.state === "recording")) setTimeout(() => { try { if (rec) rec.start(); } catch {} }, 400); };
+  try { rec.start(); } catch (e) { micFail("“Hey Wingman” couldn't start: " + e.message); }
 }
 function stopWake() { const r = rec; rec = null; if (r) { r.onend = null; try { r.stop(); } catch {} } }
 document.addEventListener("keydown", ev => { if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === "Space") { ev.preventDefault(); if (mr && mr.state === "recording") stopRecording(); else startRecording(); } });
 
-function logout() { localStorage.removeItem("wingmanToken"); token = ""; try { ws && ws.close(); } catch {} location.reload(); }
+function logout() { localStorage.removeItem("wingmanToken"); token = ""; try { if (ws) ws.close(); } catch {} location.reload(); }
 $("loginForm").onsubmit = ev => { ev.preventDefault(); token = $("tok").value.trim(); boot(); };
 function boot() {
   if (!token) { $("login").hidden = false; $("appUi").hidden = true; return; }
   localStorage.wingmanToken = token;
   $("login").hidden = true; $("appUi").hidden = false;
-  draw(); connect();
+  fit(); requestAnimationFrame(frame); draw(); head(); connect();
   setInterval(refresh, 30000);
   setInterval(() => { if (S.queue.some(q => q.status === "running" || q.status === "queued")) refreshQueue().then(soon); }, 4000);
   if (localStorage.wingmanWake === "1") startWake();
