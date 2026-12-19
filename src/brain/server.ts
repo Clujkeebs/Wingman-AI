@@ -132,12 +132,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
       if (p === "/v1/say" && req.method === "POST") {
         const b = JSON.parse(await body(req));
-        if (url.searchParams.get("json")) return json(res, 200, await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) }));
+        if (url.searchParams.get("json")) return json(res, 200, await w.handle(String(b.text ?? ""), { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) }));
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         let task = -1;
         const off = w.on(e => { if (("task" in e && (e as any).task === task) || e.type === "confirm" || e.type === "speak") res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); });
         const origAck = w.on(e => { if (e.type === "ack" && task < 0) { task = e.task; res.write(`event: ack\ndata: ${JSON.stringify(e)}\n\n`); } });
-        const r = await w.handle(String(b.text ?? ""), { source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) });
+        const r = await w.handle(String(b.text ?? ""), { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) });
         off(); origAck();
         res.write(`event: result\ndata: ${JSON.stringify(r)}\n\n`);
         return res.end();
@@ -159,7 +159,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/projects" && req.method === "GET") return json(res, 200, w.autopilot.list());
       if (p === "/v1/projects" && req.method === "POST") return json(res, 200, w.autopilot.upsert(JSON.parse(await body(req))));
       // Background tasks (Autopilot queue) with a live step log
-      if (p === "/v1/queue" && req.method === "GET") return json(res, 200, w.queueList(Number(url.searchParams.get("n") ?? 30)));
+      if (p === "/v1/queue" && req.method === "GET") return json(res, 200, w.queueList(Number(url.searchParams.get("n") ?? 30), url.searchParams.has("active")));
       if (p === "/v1/queue" && req.method === "POST") { const b = JSON.parse(await body(req)); const goal = String(b.goal ?? "").trim(); if (!goal) return json(res, 400, { error: "goal required" }); return json(res, 200, { id: w.enqueueAutopilot(goal, b.project || undefined) }); }
       { const m = p.match(/^\/v1\/queue\/(\d+)(\/cancel)?$/); if (m) { if (m[2] && req.method === "POST") return json(res, 200, { ok: w.cancelQueued(Number(m[1])) }); const it = w.queueItem(Number(m[1])); return it ? json(res, 200, it) : json(res, 404, { error: "not found" }); } }
       { const m = p.match(/^\/v1\/projects\/([a-z0-9-]+)\/run$/); if (m && req.method === "POST") { const id = w.runProjectNow(m[1]); return id ? json(res, 200, { id }) : json(res, 404, { error: "no such project" }); } }
@@ -240,7 +240,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string) {
       return ws.send(JSON.stringify({ type: "flow", ...r, ref: m.ref }));
     }
     if (m.type === "say") {
-      const r = await w.handle(String(m.text ?? ""), { source: "voice", device: devName(m.device) }).catch(e => ({ error: e.message }));
+      const r = await w.handle(String(m.text ?? ""), { source: "voice", ref: typeof m.ref === "string" ? m.ref.slice(0, 80) : undefined, device: devName(m.device) }).catch(e => ({ error: e.message }));
       ws.send(JSON.stringify({ type: "result", ...r, ref: m.ref }));
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));

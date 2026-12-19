@@ -1,3 +1,4 @@
+import { HORIZON } from "./horizon.js";
 // The Wingman console in any browser (iPad Safari, Add to Home Screen). One living presence you tap
 // to talk to, one stream of what Wingman is doing, what needs you and what it finished. Products and
 // Settings open as sheets. Static page with no secrets in it; the owner token is entered once and kept
@@ -140,31 +141,88 @@ background:radial-gradient(circle at 36% 30%,#FFE6BC 0%,var(--sun) 38%,var(--sun
 table{width:100%;border-collapse:collapse;font-size:14px}td{padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
 .nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:18px}.nums div{background:var(--s2);border-radius:14px;padding:12px}.nums b{display:block;font:600 22px var(--disp)}.nums small{color:var(--dim);font-size:13px}
 @media (min-width:900px){.thread{padding-top:28px}.sheet{bottom:auto;top:50%;transform:translate(-50%,-50%);border-radius:22px;max-height:84dvh}}
+.top,.thread,.dock{width:100%;max-width:1000px;margin:auto}
+.top{padding-inline:24px;min-height:70px}
+.name{display:flex;align-items:center;gap:10px}
+.name svg{width:30px;color:var(--sun)}
+.lamp{background:var(--ok);width:7px;height:7px;margin-left:10px}
+.top .state,.hint{font-size:13px}
+.thread.empty{display:block;text-align:left;padding-top:6px}
+.hero{isolation:isolate;position:relative;overflow:hidden;border-radius:22px;padding:0 5%;display:flex;flex-direction:column;justify-content:center;height:clamp(206px,26vw,268px)}
+.horizon{position:absolute;z-index:-1;right:0;top:0;height:100%;width:auto;aspect-ratio:3.75}
+.hero h1,.login h1{font:normal clamp(36px,5vw,62px)/1.1 Georgia,serif;letter-spacing:-.04em}
+.eyebrow,.runhead{font:600 12px/1.4 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--sun)}
+.hero h1{margin:10px 0 18px}
+.systems{display:flex;gap:18px;font-size:14px;color:#e3e5ed}
+.systems button,.runhead button{min-height:34px}
+.systems button:hover,.runhead button:hover,.icon:hover{color:var(--sun)}
+.runhead{display:flex;align-items:center;justify-content:space-between;color:var(--dim);margin:22px 4px 4px}
+.runhead button{font:500 14px var(--ui);letter-spacing:0;color:var(--mid)}
+.runline{display:flex;gap:15px;align-items:center;padding:15px 6px;border-bottom:1px solid var(--line)}
+.runline:hover{background:var(--s1)}
+.runline>button:first-child{flex:1;min-width:0;display:flex;align-items:center;gap:16px;text-align:left}
+.runtext{min-width:0;flex:1}
+.runtext span,.runtext strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.runtext strong{font-weight:550;font-size:16px}
+.runtext span,.runline time,.quiet{font-size:14px;color:var(--dim)}
+.mark{border:1px solid var(--line);border-radius:50%;width:36px;height:36px;display:grid;place-items:center;flex:none;color:var(--sun)}
+.mark.done{color:var(--ok)}.mark.failed{color:var(--bad)}
+.mark.running{border-top-color:var(--sun);animation:spin 2s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.dock{padding-top:10px}
+.typing{max-width:820px;background:var(--s1);border:1px solid #343e52;padding:8px;border-radius:32px;align-items:center}
+.typing:focus-within{border-color:var(--sun)}
+.typing input{border:0;background:none;padding-inline:12px}
+.typing .go:disabled,.side.ghost{display:none}
+.typing .orb,.empty-dock .typing .orb{width:50px;height:50px}
+.typing .orb svg,.empty-dock .typing .orb svg{width:23px;height:23px}
+.side{color:var(--bad);width:40px;flex:none}
+.hint{min-height:18px}
+.thread:not(.empty){max-width:800px}
+.homeOnly{display:none}
+.login{position:relative;isolation:isolate;overflow:hidden}
+.login .horizon{height:auto;width:max(100%,880px);top:0;right:-8%}
+@media(max-width:720px){
+.top{padding-inline:12px;gap:5px;min-height:60px}
+.top .name{font-size:17px;gap:6px}
+.top .state{font-size:12px}
+.thread.empty{padding-inline:12px}
+.hero{height:212px;padding:18px;background:#11192b}
+.hero .horizon{right:-86px;opacity:.86}
+.hero:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0d1423ee,transparent 99%);z-index:-1}
+.hero h1{font-size:34px;max-width:7em}
+.systems{font-size:13px;gap:12px}
+.runline>button:first-child{gap:10px}
+.runline time{display:none}
+.dock{padding-inline:10px}
+.typing{gap:3px}
+}
+@media(max-height:520px){.hero{height:160px}.hint:empty{display:none}.top{min-height:48px;padding-block:2px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 
-<section class="login" id="login" hidden>
+<section class="login" id="login" hidden>${HORIZON.replaceAll('id="', 'id="login-').replaceAll('url(#', 'url(#login-')}
   <div class="orb" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
   <h1>Wingman</h1>
   <p>Open Wingman from your sign-in link once. Or paste your owner key here. It stays on this device.</p>
   <form id="loginForm"><label for="tok" hidden>Owner key</label><input id="tok" type="password" autocomplete="current-password" placeholder="Owner key" required><button class="btn pri">Sign in</button></form>
 </section>
 
-<div class="shell" id="appUi" hidden>
+<div class="shell" id="appUi" hidden><template id="art">${HORIZON}</template>
   <header class="top">
-    <i class="lamp" id="lamp"></i><span class="name">Wingman</span><span class="state" id="status" aria-live="polite"></span>
+    <button class="name" id="home" aria-label="Home"><svg viewBox="0 0 36 26" fill="currentColor"><path d="M0 2h9l8 13L24 2h12L18 25zm22 20L34 7l-4 13z"/></svg>Wingman</button><i class="lamp" id="lamp"></i><span class="state" id="status" aria-live="polite"></span>
     <span class="sp"></span>
+    <button class="icon" id="back" aria-label="Return to conversation" hidden><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round"><path d="M4 18V6q0-2 2-2h12q2 0 2 2v10q0 2-2 2H9l-5 3z"/></svg></button>
+    <button class="icon" id="runs" aria-label="Background runs"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg></button>
     <button class="icon" id="newBtn" aria-label="New conversation" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
     <button class="icon" id="setBtn" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
   </header>
   <main class="chat" id="chat" aria-live="polite"><div class="thread" id="thread"></div></main>
   <footer class="dock" id="dock">
-    <form class="typing" id="typeForm" hidden><label for="ask" hidden>Message Wingman</label><input id="ask" autocomplete="off" enterkeyhint="send" placeholder="Message Wingman"><button class="go" id="send" disabled aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
-    <div class="row">
-      <button class="side" id="kbBtn" aria-label="Type instead"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></button>
-      <button class="orb" id="orbBtn" aria-label="Talk to Wingman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-      <button class="side" id="stopAll" aria-label="Stop everything Wingman is doing"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
-    </div>
+    <form class="typing" id="typeForm"><label for="ask" hidden>Message Wingman</label><input id="ask" autocomplete="off" enterkeyhint="send" placeholder="Give Wingman a task…"><button class="go" id="send" disabled aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      <button type="button" class="orb" id="orbBtn" aria-label="Talk to Wingman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button type="button" class="side" id="stopAll" aria-label="Stop everything Wingman is doing"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+    </form>
     <div class="hint" id="hint">Tap and talk</div>
   </footer>
 </div>
@@ -202,21 +260,23 @@ function speak(t) { if (!speakOn || !spoke || !t || !("speechSynthesis" in windo
 // ---------- header, mic and hint ----------
 let lvlS = 0, raf = 0;
 function frame() { lvlS += (mic.lvl - lvlS) * 0.35; $("orbBtn").style.setProperty("--lvl", lvlS.toFixed(3)); raf = mic.state === "rec" ? requestAnimationFrame(frame) : 0; }
-const working = () => chat.filter(m => m.status === "running").length + S.queue.filter(q => q.status === "running" && mine(q)).length;
+let home = true;
+const working = () => chat.filter(m => m.status === "running" && !m.qid).length + S.queue.filter(q => q.status === "running").length;
 function head() {
   const n = working(), asks = S.confirms.length;
   const online = ws && ws.readyState === 1;
-  let st = !online ? "Reconnecting" : n ? (n > 1 ? "Working on " + n + " things" : "Working") : asks ? "Needs your OK" : "";
+  let st = !online ? "Reconnecting" : n ? (n > 1 ? "Working on " + n + " things" : "Working") : asks ? "Needs your OK" : S.queue.some(active) ? "Waiting" : "Online";
+  $("back").hidden = !home || !chat.length;
   $("status").textContent = st;
   $("lamp").className = "lamp" + (!online ? " off" : n || mic.state !== "idle" ? " on" : "");
   const o = $("orbBtn");
   o.className = "orb" + (mic.state === "rec" ? " rec" : mic.state === "stt" ? " busy" : "");
   o.setAttribute("aria-label", mic.state === "rec" ? "Stop and send" : "Talk to Wingman");
   if (mic.state === "rec" && !raf) raf = requestAnimationFrame(frame);
-  const h = mic.err ? mic.err : mic.state === "rec" ? "Listening. Tap when you're done" : mic.state === "stt" ? "Writing down what you said" : n ? "" : chat.length ? "" : "Tap and talk";
+  const h = mic.err ? mic.err : mic.state === "rec" ? "Listening. Tap when you're done" : mic.state === "stt" ? "Writing down what you said" : n ? "" : home ? "Tap the mic to talk" : "";
   $("hint").textContent = h; $("hint").className = "hint" + (mic.err ? " err" : "");
   $("stopAll").classList.toggle("ghost", !n && mic.state !== "rec");
-  $("newBtn").hidden = !chat.length || n > 0;
+  $("newBtn").hidden = home || !chat.length || n > 0;
   $("dock").classList.toggle("empty-dock", !chat.length && !asks && !needsSetup().length);
 }
 
@@ -227,19 +287,21 @@ function connect() {
   ws.onclose = () => { head(); setTimeout(connect, Math.min(15000, 500 * 2 ** retry++)); };
   ws.onmessage = m => { let e; try { e = JSON.parse(m.data); } catch { return; } onEvent(e); };
 }
-const cur = () => { for (let i = chat.length - 1; i >= 0; i--) if (chat[i].status === "running" && !chat[i].qid) return chat[i]; return null; };
 function onEvent(e) {
-  const j = cur();
+  const j = chat.find(m => !m.qid && m.status === "running" && ((e.ref && m.id === e.ref) || (e.task && m.task === e.task)));
+  if (e.type === "ack" && j) { j.task = e.task; save(); return; }
+  if (e.type === "result" && j) return onEvent({ ...e, type:"done", ok: !e.error && e.ok, say: e.error || e.say, ms:e.doneMs });
+  if (e.type === "status" && e.state === "working" && j) { j.steps.push(e.text); patch(j); return; }
   if (e.type === "delta") { if (j) { j.result = (j.result || "") + e.text; patch(j); } return; }
   else if (e.type === "step") {
     if (e.qid) { const q = S.queue.find(x => x.id === e.qid); if (q) { q.last_step = e.text; q.status = "running"; } if (openQ && openQ.id === e.qid) { openQ.log.push({ ts: Date.now(), text: e.text }); drawSheet(); } }
     else if (j) { j.steps = (j.steps || []).concat(e.text).slice(-30); patch(j); return; }
     soon();
   }
-  else if (e.type === "done") { if (j) { j.result = e.say || j.result || "Done."; j.status = e.ok === false ? "failed" : "done"; j.ms = e.ms; save(); } speak(e.say); refreshQueue().then(soon); }
+  else if (e.type === "done") { if (j) { j.result = e.say || j.result || "Done."; j.status = e.ok === false ? "failed" : "done"; j.ms = e.ms; save(); speak(e.say); soon(); } if (e.lane === "control") refresh(); else refreshQueue().then(soon); }
   else if (e.type === "speak") speak(e.text);
-  else if (e.type === "confirm") { S.confirms.push({ kind: "confirm", id: e.id, text: e.text }); speak("I need your OK: " + e.text); soon(); }
-  else if (e.type === "rule-proposed") { S.confirms.push({ kind: "rule", id: e.id, text: "Make this a rule: " + e.text }); soon(); }
+  else if (e.type === "confirm") { home = false; S.confirms.push({ kind: "confirm", id: e.id, text: e.text }); speak("I need your OK: " + e.text); soon(); }
+  else if (e.type === "rule-proposed") { home = false; S.confirms.push({ kind: "rule", id: e.id, text: "Make this a rule: " + e.text }); soon(); }
   head();
 }
 // A running reply changes many times a second: update its text in place so its buttons stay put under your finger.
@@ -255,15 +317,17 @@ let soonT; function soon() { clearTimeout(soonT); soonT = setTimeout(() => { dra
 function send(text) {
   text = String(text || "").trim(); if (!text) return;
   mic.err = "";
-  chat.push({ id: Date.now(), ts: Date.now(), text, steps: [], result: "", status: "running" }); save();
+  home = false;
+  const ref = crypto.randomUUID?.() || Date.now() + "-" + Math.random();
+  chat.push({ id: ref, ts: Date.now(), text, steps: [], result: "", status: "running" }); save();
   draw(true); head();
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "say", text }));
-  else api("/v1/say?json=1", { method: "POST", body: JSON.stringify({ text }) }).then(r => onEvent({ type: "done", ...r, ms: r.doneMs })).catch(err => onEvent({ type: "done", say: "I couldn't reach the brain: " + err.message, ok: false }));
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "say", text, ref }));
+  else api("/v1/say?json=1", { method: "POST", body: JSON.stringify({ text, ref }) }).then(r => onEvent({ type: "done", ref, ...r, ms: r.doneMs })).catch(err => onEvent({ type: "done", ref, say: "I couldn't reach the brain: " + err.message, ok: false }));
 }
 
 // ---------- the conversation ----------
 // Background runs show up only when one of your own messages started them.
-const mine = q => chat.some(m => !m.qid && q.ts >= m.ts - 5000 && q.ts <= m.ts + 180000);
+const mine = q => chat.some(m => m.qid === q.id || (q.parentTask && m.task === q.parentTask));
 function syncBackground() {
   for (const q of S.queue) {
     if (!mine(q)) continue;
@@ -271,13 +335,13 @@ function syncBackground() {
     if (!m) { m = { id: Date.now() + q.id, qid: q.id, ts: q.ts, bg: true, text: q.title, steps: [], result: "", status: "running" }; chat.push(m); chat.sort((a, b) => a.ts - b.ts); }
     m.status = q.status === "done" ? "done" : q.status === "running" || q.status === "queued" ? "running" : "failed";
     m.step = q.last_step || (q.status === "queued" ? "Waiting for a free slot" : "");
-    if (q.result) m.result = q.result;
+    m.result = q.status === "cancelled" ? "Stopped." : q.result || "";
   }
   save();
 }
 function needsSetup() {
   const c = S.conn, out = [];
-  if (c && !c.claude.ok) out.push({ text: "I can't think yet: Claude isn't connected on the brain.", go: "connections" });
+  if (c && !c.hasModel && !c.claude.ok) out.push({ text: "Connect a model to run AI tasks.", go: "connections" });
   return out;
 }
 function links(t) { const seen = {}; return (String(t || "").match(new RegExp("https?:[/][/][^\\\\s)<>\\"']+", "g")) || []).map(u => u.replace(new RegExp("[.,;:]$"), "")).filter(u => !seen[u] && (seen[u] = 1)).slice(0, 4); }
@@ -289,7 +353,7 @@ function bubble(m) {
     h += wm((m.bg ? "<div class='tag'>In the background: " + esc(m.text) + "</div>" : "") +
       "<div class='say live'" + (m.result && !m.bg ? "" : " hidden") + ">" + esc(m.bg ? "" : m.result) + "</div>" +
       "<div class='meta'><span class='step'>" + esc(step || "Working on it") + "</span><span data-since='" + m.ts + "'>" + since(m.ts) + "</span></div>" +
-      "<div class='acts'>" + (m.qid ? "<button class='btn small' data-q='" + m.qid + "'>Watch</button><button class='btn small stop' data-cancel='" + m.qid + "'>Stop</button>" : "<button class='btn small stop' data-kill='1'>Stop</button>") + "</div>", "", "m" + m.id);
+      "<div class='acts'>" + (m.qid ? "<button class='btn small' data-q='" + m.qid + "'>Watch</button><button class='btn small stop' data-cancel='" + m.qid + "'>Stop</button>" : "<button class='btn small stop' data-kill='1'>Stop everything</button>") + "</div>", "", "m" + m.id);
   } else {
     const ls = links(m.result), fail = m.status === "failed";
     h += wm((m.bg ? "<div class='tag'>Finished in the background: " + esc(m.text) + "</div>" : "") +
@@ -300,18 +364,46 @@ function bubble(m) {
   }
   return h;
 }
+const active = q => q.status === "running" || q.status === "queued";
+function runRow(q) {
+  const detail = q.status === "queued" ? (q.device ? "Waiting for " + (q.device === "ipad" ? "iPad" : q.device === "iphone" ? "iPhone" : q.device) : S.conn?.paused ? "Autopilot paused" : S.conn?.hasModel === false ? "Waiting for a model" : "Queued") :
+    q.status === "running" ? q.last_step || "Working" : q.result || q.status;
+  const icon = { done: "✓", failed: "!", cancelled: "–", queued: "…", running: "" };
+  return "<div class='runline'><button data-q='" + q.id + "'><span class='mark " + esc(q.status) + "'>" + (icon[q.status] || "") +
+    "</span><span class='runtext'><strong>" + esc(q.title) + "</strong><span>" + esc(detail) + "</span></span><time>" + ago(q.ts) + "</time></button>" +
+    (active(q) ? "<button class='btn small stop' data-cancel='" + q.id + "'>Stop</button>" : "") + "</div>";
+}
+function homeView() {
+  const now = new Date(), hour = now.getHours(), c = S.conn;
+  const date = now.toLocaleDateString(undefined, {weekday:"long", month:"long", day:"numeric"});
+  const devices = c?.devices || [], d = devices.find(d => d.default) || devices[0];
+  const live = S.queue.filter(active), recent = S.queue.filter(q => !active(q)).slice(0,3);
+  const rows = live.length ? live : recent;
+  const last = chat.slice().reverse().find(m => !m.qid);
+  const resume = last ? "<div class='runline'><button data-back><span class='mark'>↩</span><span class='runtext'><strong>" + esc(last.text) + "</strong><span>" + esc(last.result || "Return to conversation") + "</span></span><time>" + ago(last.ts) + "</time></button></div>" : "";
+  return "<div class='hero'><div class='eyebrow'>" + esc(date) + "</div><h1>Good " +
+    (hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening") + ".</h1><div class='systems'>" +
+    (c ? "<button data-open='devices'>" + (d ? esc(d.name === "ipad" ? "iPad" : d.name === "iphone" ? "iPhone" : d.name) + (d.connected ? " online" : " offline") : "Pair device") +
+    "</button><button data-say='" + (c.paused ? "resume autopilot" : "pause autopilot") + "'>" + (c.paused ? "Resume Autopilot" : "Pause Autopilot") + "</button>" : "") +
+    "</div></div><div class='runhead'>" + (live.length ? "In progress · " + live.length : "Recent work") +
+    "<button data-runs>View runs →</button></div>" + (rows.length || resume ? (live.length ? "" : resume) + rows.map(runRow).join("") :
+    "<p class='quiet'>No background runs yet. Try “Work on my project” or check your <button data-open='connections'>connections →</button></p>");
+}
 let lastHtml = "";
 function draw(scroll) {
   const el = $("chat"), atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   let h = "";
   const setup = needsSetup();
-  if (!chat.length && !S.confirms.length && !setup.length) h = "<div class='hello'><h1>What do you need?</h1><p>Say it like you'd tell a person. Wingman does the work and tells you when it's done.</p></div>";
-  for (const m of chat) h += bubble(m);
+  if (home) h = homeView();
+  else for (const m of chat) h += bubble(m);
   for (const n of setup) h += wm("<div class='ask'><div class='say'>" + esc(n.text) + "</div><div class='acts'><button class='btn pri small' data-open='" + n.go + "'>Fix it</button></div></div>");
   for (const c of S.confirms) h += wm("<div class='ask'><div class='say'>" + esc(c.text) + "</div><div class='acts'><button class='btn pri small' data-yes='" + c.kind + ":" + esc(c.id) + "'>Yes, do it</button><button class='btn small' data-no='" + c.kind + ":" + esc(c.id) + "'>No</button></div></div>");
   const t = $("thread"); if (h === lastHtml && !scroll) return; lastHtml = h;
-  t.className = "thread" + (h.indexOf("class='hello'") >= 0 ? " empty" : ""); t.innerHTML = h; bind(t);
-  if (scroll || atEnd) el.scrollTop = el.scrollHeight;
+  t.className = "thread" + (home ? " empty" : ""); t.innerHTML = h;
+  if (home) t.querySelector(".hero").prepend($("art").content.cloneNode(true));
+  bind(t);
+  if (home && scroll) el.scrollTop = 0;
+  if (!home && (scroll || atEnd)) el.scrollTop = el.scrollHeight;
 }
 
 // ---------- settings ----------
@@ -324,8 +416,12 @@ const group = rows => "<div class='group'>" + rows + "</div>";
 function drawSheet() {
   if (!sheet) return;
   let h = "", title = "Settings";
-  if (sheet === "run" && openQ) {
+  if (sheet === "runs") {
+    title = "Background runs";
+    h = "<div class='sb'>" + (S.queue.slice().sort((a,b) => Number(active(b)) - Number(active(a))).map(runRow).join("") || "No runs yet.") + "</div>";
+  } else if (sheet === "run" && openQ) {
     const t = openQ; title = "Background run";
+    h += "<button class='btn small' data-runs>← All runs</button>";
     h += "<div class='sb'><p class='lbl'>" + esc(t.title) + ". " + esc(t.status) + ", started " + ago(t.ts) + ", " + t.log.length + " steps</p>" +
       (t.log.length ? group(t.log.map(s => item(null, esc(s.text))).join("")) : "") +
       (t.result ? "<p class='lbl'>Result</p>" + group(item(null, esc(t.result))) : "") + "</div>";
@@ -392,11 +488,20 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet()
 function bind(root) {
   const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); fn(b, ev); });
   on("[data-say]", b => { closeSheet(); send(b.dataset.say); });
+  on("[data-back]", () => $("back").click());
+  on("[data-runs]", showRuns);
   on("[data-q]", b => openRun(Number(b.dataset.q)));
   on("[data-kill]", () => stopAll());
   on("[data-open]", b => openSheet("settings", b.dataset.open));
   on("[data-signin]", b => signIn(b.dataset.signin, b.dataset.url, b));
-  on("[data-cancel]", b => { b.textContent = "Stopping"; api("/v1/queue/" + b.dataset.cancel + "/cancel", { method: "POST" }).then(refreshQueue).then(soon); });
+  on("[data-cancel]", async b => {
+    b.disabled = true; b.textContent = "Stopping";
+    try {
+      const r = await api("/v1/queue/" + b.dataset.cancel + "/cancel", { method: "POST" });
+      if (!r.ok) throw new Error("Already finished or unable to stop");
+      await refreshQueue(); draw(); head();
+    } catch (e) { b.disabled = false; b.textContent = "Retry"; b.title = e.message; }
+  });
   on("[data-yes]", b => answer(b.dataset.yes, true)); on("[data-no]", b => answer(b.dataset.no, false));
   on("[data-forget]", b => api("/v1/memory/" + b.dataset.forget, { method: "DELETE" }).then(loadSheet));
   on("[data-rm]", b => api("/v1/mcp/" + b.dataset.rm + "/remove", { method: "POST" }).then(loadSheet));
@@ -409,7 +514,7 @@ function bind(root) {
   if (q("swWake")) q("swWake").onchange = e => { localStorage.wingmanWake = e.target.checked ? "1" : ""; if (e.target.checked) startWake(); else stopWake(); };
   if (q("micTest")) q("micTest").onclick = () => { closeSheet(); micTap(); };
   if (q("logout")) q("logout").onclick = logout;
-  if (q("clearChat")) q("clearChat").onclick = () => { chat = []; save(); closeSheet(); draw(); head(); };
+  if (q("clearChat")) q("clearChat").onclick = () => { chat = []; home = true; save(); closeSheet(); draw(); head(); };
   if (q("memForm")) q("memForm").onsubmit = ev => { ev.preventDefault(); api("/v1/memory", { method: "POST", body: JSON.stringify({ text: q("memT").value, layer: "semantic" }) }).then(loadSheet); };
   if (q("mcpForm")) q("mcpForm").onsubmit = ev => { ev.preventDefault(); const nm = q("mName").value.toLowerCase().replace(/[^a-z0-9_-]/g, ""); signIn(nm, q("mUrl").value, q("mMsg")); };
 }
@@ -419,32 +524,52 @@ function signIn(name, url, el) {
     .then(r => { if (r.url) location.href = r.url; else { if (el) el.textContent = "Connected"; loadSheet(); } })
     .catch(e => { if (el) el.textContent = e.message; });
 }
-function answer(k, ok) { const i = k.indexOf(":"), kind = k.slice(0, i), id = k.slice(i + 1); if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: kind === "rule" ? "rule" : "confirm", id: kind === "rule" ? Number(id) : id, ok })); S.confirms = S.confirms.filter(c => !(c.kind === kind && String(c.id) === id)); draw(); head(); }
-function stopAll() {
+function answer(k, ok) {
+  if (ws?.readyState !== 1) { mic.err = "Connection lost. Try again when online."; head(); return; }
+  const i = k.indexOf(":"), kind = k.slice(0, i), id = k.slice(i + 1); if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: kind === "rule" ? "rule" : "confirm", id: kind === "rule" ? Number(id) : id, ok })); S.confirms = S.confirms.filter(c => !(c.kind === kind && String(c.id) === id)); draw(); head(); }
+async function stopAll() {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (mic.state === "rec") cancelRec();
-  api("/v1/kill", { method: "POST" }).catch(() => {});
+  try { await api("/v1/kill", { method: "POST" }); }
+  catch { mic.err = "Stop could not be confirmed. Check your connection and try again."; head(); return; }
+  S.confirms = [];
   for (const m of chat) if (m.status === "running" && !m.qid) { m.status = "failed"; m.result = (m.result ? m.result + "\\n\\n" : "") + "Stopped."; }
   for (const q of S.queue) if ((q.status === "running" || q.status === "queued") && mine(q)) api("/v1/queue/" + q.id + "/cancel", { method: "POST" }).catch(() => {});
-  save(); draw(); head(); setTimeout(() => refreshQueue().then(soon), 1500);
+  save(); draw(); head(); refresh();
 }
 
 $("setBtn").onclick = () => openSheet("settings");
-$("newBtn").onclick = () => { chat = []; save(); draw(); head(); };
+$("newBtn").onclick = () => { chat = []; home = true; save(); draw(); head(); };
 $("stopAll").onclick = stopAll;
-$("kbBtn").onclick = () => { const f = $("typeForm"); f.hidden = !f.hidden; if (!f.hidden) $("ask").focus(); };
+function showRuns() { openQ = null; openSheet("runs"); refreshQueue().then(soon); }
+$("runs").onclick = showRuns;
+$("back").onclick = () => { home = false; draw(true); head(); };
+$("home").onclick = () => { home = !S.confirms.length; draw(true); head(); };
 $("ask").addEventListener("input", () => { $("send").disabled = !$("ask").value.trim(); });
 $("typeForm").onsubmit = ev => { ev.preventDefault(); const v = $("ask").value; $("ask").value = ""; $("send").disabled = true; spoke = false; send(v); };
 $("orbBtn").onclick = () => micTap();
 
-async function refreshQueue() { try { S.queue = await api("/v1/queue?n=40"); syncBackground(); if (openQ) { openQ = await api("/v1/queue/" + openQ.id); drawSheet(); } } catch {} }
+async function refreshQueue() { try { S.queue = await api("/v1/queue?n=40&active=1"); syncBackground(); if (sheet === "runs") drawSheet(); if (openQ && sheet === "run") { openQ = await api("/v1/queue/" + openQ.id); drawSheet(); } } catch {} }
 async function refresh() {
   try {
-    for (const m of chat) if (m.status === "running" && !m.qid && Date.now() - m.ts > 600000) { m.status = "failed"; m.result = m.result || "No answer came back. Try again."; }
+    const pending = chat.filter(m => m.status === "running" && !m.qid);
+    if (pending.length) {
+      const tasks = await api("/v1/tasks?n=100").catch(() => []);
+      for (const m of pending) {
+        if (m.status !== "running") continue;
+        const task = tasks.find(t => t.id === m.task);
+        if (task && task.ok != null) {
+          m.status = task.ok ? "done" : "failed";
+          m.result = task.reply || task.error || m.result;
+        } else if (Date.now() - m.ts > 600000) {
+          m.status = "failed"; m.result = m.result || "No answer came back. Check history before trying again.";
+        }
+      }
+    }
     save();
     await refreshQueue();
     S.conn = await api("/v1/connections").catch(() => S.conn);
-    draw(); head(); if (sheet && sheet !== "run") drawSheet();
+    draw(); head();
   } catch {}
 }
 
@@ -542,7 +667,7 @@ function startWake() {
 function stopWake() { const r = wake; wake = null; if (r) { r.onend = null; try { r.stop(); } catch {} } }
 document.addEventListener("keydown", ev => { if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === "Space") { ev.preventDefault(); micTap(); } });
 
-function logout() { localStorage.removeItem("wingmanToken"); token = ""; try { if (ws) ws.close(); } catch {} location.reload(); }
+function logout() { localStorage.removeItem("wingmanChat"); localStorage.removeItem("wingmanToken"); token = ""; try { if (ws) ws.close(); } catch {} location.reload(); }
 $("loginForm").onsubmit = ev => { ev.preventDefault(); token = $("tok").value.trim(); boot(); };
 function boot() {
   if (!token) { $("login").hidden = false; $("appUi").hidden = true; return; }
@@ -551,7 +676,8 @@ function boot() {
   draw(true); head(); connect();
   setInterval(() => { document.querySelectorAll("[data-since]").forEach(e => { e.textContent = since(Number(e.dataset.since)); }); }, 1000);
   setInterval(refresh, 30000);
-  setInterval(() => { if (S.queue.some(q => (q.status === "running" || q.status === "queued") && mine(q))) refreshQueue().then(soon); }, 4000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  setInterval(() => { if (S.queue.some(active)) refreshQueue().then(soon); }, 4000);
   if (localStorage.wingmanWake === "1") startWake();
   if (signedInTo) { mic.err = ""; $("hint").textContent = "Connected " + signedInTo + "."; }
 }

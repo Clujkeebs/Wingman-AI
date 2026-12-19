@@ -105,3 +105,29 @@ test("background tasks, run-now, step log and MCP connections over the API", asy
   assert.ok(!("demo" in w.mcpAll()));
   srv.close();
 });
+
+test("cancelling a running job interrupts its provider and leaves other jobs alone", async () => {
+  const w = fresh();
+  const realFetch = globalThis.fetch;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  let signal: AbortSignal | undefined;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).includes("openrouter.ai")) return realFetch(url, init);
+    signal = init!.signal!;
+    return new Promise<Response>((_, reject) => {
+      signal!.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+    });
+  };
+  try {
+    const id = w.enqueueAutopilot("draft the newsletter");
+    w.queueDevice({ goal: "Open Notes" });
+    for (let i = 0; i < 100 && !signal; i++) await wait(10);
+    assert.ok(signal);
+    assert.equal(w.cancelQueued(id), true);
+    assert.ok(signal.aborted);
+    await wait(40);
+    assert.equal(w.queueItem(id)?.status, "cancelled");
+    assert.equal(w.cancelQueued(id), false);
+    assert.equal(w.queueList()[0].status, "queued");
+  } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
+});

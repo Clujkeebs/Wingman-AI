@@ -139,9 +139,9 @@ test("brain server: auth, iPad relay tunnel, SSE say, remote MCP connector, hook
   const got: any[] = [];
   dot.on("message", m => got.push(JSON.parse(String(m))));
   await new Promise(r => dot.once("open", r));
-  dot.send(JSON.stringify({ type: "say", text: "open safari", ref: 1 }));
+  dot.send(JSON.stringify({ type: "say", text: "open safari", ref: "browser-request" }));
   for (let i = 0; i < 100 && !got.find(g => g.type === "result"); i++) await wait(20);
-  assert.ok(got.find(g => g.type === "ack")); assert.ok(got.find(g => g.type === "result" && g.ok));
+  assert.equal(got.find(g => g.type === "ack" && g.ref === "browser-request").task, got.find(g => g.type === "result").task); assert.ok(got.find(g => g.type === "result" && g.ok));
   dot.close();
 
   // MCP hands over HTTP (bearer) — what any Claude Code session can add
@@ -174,6 +174,7 @@ test("brain server: auth, iPad relay tunnel, SSE say, remote MCP connector, hook
   for (let i = 0; i < 50 && w.relay.connected; i++) await wait(20);
   const away = await w.handle("open notes");
   assert.equal(away.ok, false); assert.match(away.say, /queued/);
+  assert.equal(w.queueList()[0].parentTask, away.task);
   const relay2 = runRelayClient(`ws://127.0.0.1:${port}`, "test-owner-token", host, () => {});
   for (let i = 0; i < 100 && (w.db.prepare("select count(*) n from queue where needs_device=1 and status='done'").get() as any).n < 1; i++) await wait(20);
   assert.equal((w.db.prepare("select count(*) n from queue where needs_device=1 and status='done'").get() as any).n, 1);

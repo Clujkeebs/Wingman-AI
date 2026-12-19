@@ -54,7 +54,7 @@ export function buildServers(w: Wingman, scope: string) {
       tool("say", "Speak a short line to the owner now (status or result). One sentence.", { text: z.string() }, async a => { w.emit({ type: "speak", text: a.text }); return txt("said"); }),
       tool("needs_you", "Add a one-line item to the owner's Needs-you list (finishable with one tap or word).", { text: z.string(), project: z.string().optional() }, async a => txt(`needs-you #${w.autopilot.report("needs", a.text, { project: a.project ?? (scope === "me" ? undefined : scope) })}`)),
       tool("screen_task", "Do a multi-step task on the iPad screen with the fast cheap screen model (not Claude). Give a concrete goal.", { goal: z.string() }, async a => { const r = await w.screenTask(a.goal, scope); return txt(`${r.ok ? "done" : "not done"}: ${r.summary} (${r.steps.length} steps)`); }),
-      tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project); return txt("queued on autopilot"); }),
+      tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project, scope === "me" ? w.warmTask : null); return txt("queued on autopilot"); }),
       tool("project_list", "List Autopilot projects with goal, number and budget.", {}, async () => txt(w.autopilot.list().map(p => `${p.slug}: ${p.goal} | ${p.metric}=${p.metric_value ?? "?"} | budget $${p.budget_usd - p.spent_usd}`).join("\n") || "none")),
       tool("project_upsert", "Create or update a project.", { slug: z.string(), name: z.string(), goal: z.string(), metric: z.string(), budget_usd: z.number().optional(), resources: z.array(z.string()).optional(), schedule: z.string().optional(), priority: z.number().optional() }, async a => txt(`saved ${w.autopilot.upsert(a).slug}`)),
       tool("publish_site", "Put a website online right now, with no keys: the brain hosts it at a public URL. Give html for a one-page site, or dir for a built folder with index.html (e.g. a dist/ folder you just built). Returns the live URL. Open the URL with WebFetch to check it before you report it.", { name: z.string(), html: z.string().optional(), dir: z.string().optional() }, async a => {
@@ -64,7 +64,7 @@ export function buildServers(w: Wingman, scope: string) {
         return txt(`live at ${url} (${n} files)`);
       }),
       tool("site_list", "List the sites the brain hosts, with their URLs.", {}, async () => txt(listSites(w.dataDir).map(s => `${s}: ${w.publicUrl}/s/${s}/`).join("\n") || "none")),
-      tool("project_run", "Start a project's run now, in the background. Use right after creating a project the owner asked for.", { slug: z.string() }, async a => { const id = w.runProjectNow(a.slug); return txt(id ? `run started (background task #${id})` : `no project ${a.slug}`); }),
+      tool("project_run", "Start a project's run now, in the background. Use right after creating a project the owner asked for.", { slug: z.string() }, async a => { const id = w.runProjectNow(a.slug, scope === "me" ? w.warmTask : null); return txt(id ? `run started (background task #${id})` : `no project ${a.slug}`); }),
       tool("metric_record", "Record the current value of a project's number.", { project: z.string(), value: z.number(), note: z.string().optional() }, async a => { w.autopilot.recordMetric(a.project, a.value, a.note); return txt("recorded"); }),
       tool("report", "Report to the owner. kind=done needs proof (URL/PR/path). kind=experiment records the one change shipped for the growth loop.", { kind: z.enum(["done", "experiment"]), text: z.string(), proof: z.string().optional(), project: z.string().optional() }, async a => {
         const project = a.project ?? (scope === "me" ? undefined : scope);
@@ -116,7 +116,7 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
 export class WarmSession {
   private queue: SDKUserMessage[] = [];
   private wake: (() => void) | null = null;
-  private waiting: { resolve: (r: AgentResult) => void; t0: number; onText?: (t: string) => void }[] = [];
+  private waiting: { task?: number; resolve: (r: AgentResult) => void; t0: number; onText?: (t: string) => void }[] = [];
   private q: ReturnType<typeof query> | null = null;
   sessionId = "";
   lastError = "";
@@ -151,7 +151,7 @@ export class WarmSession {
       const ev: any = (m as any).event;
       if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta") this.waiting[0]?.onText?.(ev.delta.text);
     }
-    toolSteps(m, t => this.w.emit({ type: "step", text: t }));
+    toolSteps(m, t => this.w.emit({ type: "step", task: this.currentTask, text: t }));
     if (m.type === "system" && (m as any).subtype === "init") this.w.sessionMcp = ((m as any).mcp_servers ?? []).map((x: any) => ({ name: x.name, status: x.status }));
     if (m.type === "result") {
       const p = this.waiting.shift();
@@ -162,10 +162,12 @@ export class WarmSession {
     }
   }
 
-  ask(text: string, onText?: (t: string) => void): Promise<AgentResult> {
+  get currentTask() { return this.waiting[0]?.task; }
+
+  ask(text: string, onText?: (t: string) => void, task?: number): Promise<AgentResult> {
     this.start();
     return new Promise(resolve => {
-      this.waiting.push({ resolve, t0: Date.now(), onText });
+      this.waiting.push({ task, resolve, t0: Date.now(), onText });
       this.queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null } as SDKUserMessage);
       this.wake?.();
     });

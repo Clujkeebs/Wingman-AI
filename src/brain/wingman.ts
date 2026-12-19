@@ -50,14 +50,14 @@ export const NO_MODEL_NEEDS = "Autopilot is waiting for a model: set CLAUDE_CODE
 
 export type Source = "voice" | "chat" | "telegram" | "slack" | "mcp" | "shortcut" | "autopilot" | "standing-job";
 export type Event =
-  | { type: "ack"; task: number; say: string; ms: number; lane: string }
+  | { type: "ack"; ref?: string; task: number; say: string; ms: number; lane: string }
   | { type: "status"; task?: number; state: "listening" | "working" | "done" | "needs-you" | "idle"; text: string }
   | { type: "delta"; task: number; text: string }
   | { type: "done"; task: number; say: string; ok: boolean; ms: number; ackMs: number; lane: string; tokens: number }
   | { type: "speak"; text: string }
   | { type: "confirm"; id: string; text: string; because: string[] }
   | { type: "rule-proposed"; id: number; text: string; effect: Effect }
-  | { type: "step"; text: string; qid?: number }
+  | { type: "step"; task?: number; text: string; qid?: number }
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
@@ -94,6 +94,8 @@ export class Wingman {
   private history: Turn[] = [];
   private lastGoal: string | undefined;
   private kill = new AbortController();
+  private parentTask = new AsyncLocalStorage<number>();
+  private workers = new Map<number, AbortController>();
   private fg = new AbortController();
   private confirms = new Map<string, { resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>();
   private running = new Map<number, { lane: string; text: string; started: number }>();
@@ -230,6 +232,8 @@ export class Wingman {
     }
   }
 
+  get warmTask() { return this.warm?.currentTask ?? null; }
+
   ensureWarm() {
     if (this.warm?.alive) return this.warm;
     if (!this.meter.available()["claude-plan"] && !this.meter.available()["anthropic-api"]) return null;
@@ -239,12 +243,12 @@ export class Wingman {
   }
 
   /** Handle one owner utterance. Acks in well under a second, then does the work. */
-  async handle(text: string, opts: { source?: Source; onText?: (t: string) => void; device?: string } = {}): Promise<HandleResult> {
+  async handle(text: string, opts: { ref?: string; source?: Source; onText?: (t: string) => void; device?: string } = {}): Promise<HandleResult> {
     const device = opts.device ?? deviceFromText(text);
     return this.onDevice(device, () => this.handleOn(text, opts));
   }
 
-  private async handleOn(text: string, opts: { source?: Source; onText?: (t: string) => void } = {}): Promise<HandleResult> {
+  private async handleOn(text: string, opts: { ref?: string; source?: Source; onText?: (t: string) => void } = {}): Promise<HandleResult> {
     const source = opts.source ?? "chat";
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
     const t0 = performance.now();
@@ -253,7 +257,7 @@ export class Wingman {
     const ack = lane.say || (lane.lane === "quick" ? "" : "On it.");
     const ackMs = performance.now() - t0;
     this.db.prepare("update tasks set ack_ms=? where id=?").run(ackMs, task);
-    this.emit({ type: "ack", task, say: ack, ms: ackMs, lane: lane.lane });
+    this.emit({ type: "ack", ref: opts.ref, task, say: ack, ms: ackMs, lane: lane.lane });
     this.audit.log("owner", `say.${source}`, lane.lane, redactPrivate(text, false).slice(0, 200));
     this.history.push({ role: "user", text, ts: Date.now() });
     this.running.set(task, { lane: lane.lane, text, started: Date.now() });
@@ -263,7 +267,7 @@ export class Wingman {
     let say = ack, ok = true, tokens = 0, model = "none", error: string | undefined;
     const tact = ["screen", "quick", "autopilot"].includes(lane.lane) ? this.tact.start(text, "wingman", lane.lane === "autopilot" ? "build" : "general") : null;
     try {
-      const r = await this.runLane(lane, task, opts.onText);
+      const r = await this.parentTask.run(task, () => this.runLane(lane, task, opts.onText));
       say = r.say; ok = r.ok; tokens = r.tokens; model = r.model;
     } catch (e: any) {
       ok = false; error = e.message;
@@ -391,6 +395,7 @@ export class Wingman {
 
   /** Short answers and small tool use. Claude (warm session) first; on limits, fail over. */
   private async quick(goal: string, task: number, onText?: (t: string) => void): Promise<{ say: string; ok: boolean; tokens: number; model: string }> {
+    const signal = AbortSignal.any([this.fg.signal, this.kill.signal]);
     const pre = this.prefetched && this.prefetched.key === intentKey(goal) && Date.now() - this.prefetched.at < 20_000 ? this.prefetched : null;
     if (pre) await pre.mem.catch(() => {});
     const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: ["me"], about: this.aboutMe(), lane: "quick" });
@@ -398,13 +403,14 @@ export class Wingman {
     let lastErr = "";
     const tried: string[] = [];
     for (const p of this.meter.choose("reason")) {
+      signal.throwIfAborted();
       tried.push(p);
       try {
         if (p === "claude-plan" || p === "anthropic-api") {
           const warm = this.ensureWarm();
           if (!warm) continue;
           const about = this.aboutMe(); // profile changed since the session started: send the current one
-          const r: AgentResult = await raceAbort(warm.ask(about && about !== warm.about ? `${about}\n\n${ctx.prompt}` : ctx.prompt, emit), this.fg.signal);
+          const r: AgentResult = await raceAbort(warm.ask(about && about !== warm.about ? `${about}\n\n${ctx.prompt}` : ctx.prompt, emit, task), signal);
           if (r.ok) return { say: r.text.trim(), ok: true, tokens: r.tokensIn + r.tokensOut, model: p };
           lastErr = `${p}: ${r.error ?? "error result"}`;
           this.log(`quick via ${p} failed: ${r.error ?? "error result"}${r.rateLimited ? " (rate limited)" : ""}`);
@@ -416,12 +422,12 @@ export class Wingman {
           this.meter.record("codex", "codex", estTokens(ctx.system + ctx.prompt), estTokens(text));
           return { say: text.trim(), ok: true, tokens: estTokens(ctx.system + ctx.prompt + text), model: "codex" };
         } else if (p === "openrouter") {
-          const out = await openrouterChat([{ role: "system", content: ctx.system }, { role: "user", content: ctx.prompt }], { model: process.env.WINGMAN_QUICK_MODEL ?? FAST_MODEL(), maxTokens: 400, onDelta: emit, signal: this.fg.signal });
+          const out = await openrouterChat([{ role: "system", content: ctx.system }, { role: "user", content: ctx.prompt }], { model: process.env.WINGMAN_QUICK_MODEL ?? FAST_MODEL(), maxTokens: 400, onDelta: emit, signal });
           this.meter.record("openrouter", out.model, out.input, out.output);
           return { say: out.text.trim(), ok: true, tokens: out.input + out.output, model: out.model };
         }
       } catch (e: any) {
-        if (this.fg.signal.aborted) return { say: "Cancelled.", ok: false, tokens: 0, model: p };
+        if (signal.aborted) return { say: "Cancelled.", ok: false, tokens: 0, model: p };
         if (/429|rate|limit|quota/i.test(e.message)) this.meter.markLimited(p, Date.now() + 15 * 60_000);
         lastErr = `${p}: ${e.message}`;
         this.log(`quick via ${p} failed: ${e.message}`);
@@ -562,24 +568,36 @@ export class Wingman {
   // ---------- device queue ----------
   queueDevice(task: { steps?: Step[]; goal?: string; scope?: string; device?: string }) {
     task.device ??= this.device.name;
-    this.db.prepare("insert into queue(ts,lane,task,needs_device) values(?,?,?,1)").run(Date.now(), task.steps ? "direct" : "screen", JSON.stringify(task));
+    this.db.prepare("insert into queue(ts,lane,task,needs_device) values(?,?,?,1)").run(Date.now(), task.steps ? "direct" : "screen", JSON.stringify({ ...task, parentTask: this.parentTask.getStore() }));
     this.audit.log("wingman", "queue.device", task.goal ?? task.steps?.map(s => s.tool).join(","));
   }
   async drainDeviceQueue(device = "ipad") {
+    const signal = this.kill.signal;
     const items = this.db.prepare("select * from queue where needs_device=1 and status='queued' order by id").all() as any[];
     for (const it of items) {
       const t = JSON.parse(it.task);
       if ((t.device ?? "ipad") !== device) continue;
-      this.db.prepare("update queue set status='running', attempts=attempts+1 where id=?").run(it.id);
+      if (signal.aborted) return;
+      if (!this.db.prepare("update queue set status='running', attempts=attempts+1 where id=? and status='queued'").run(it.id).changes) continue;
+      const worker = new AbortController();
+      this.workers.set(it.id, worker);
+      const ac = AbortSignal.any([worker.signal, signal]);
       try {
-        if (t.steps) for (const s of t.steps) await this.runStep(s, t.scope ?? "me");
-        else await this.screenTask(t.goal, t.scope ?? "me");
+        if (t.steps) for (const s of t.steps) {
+          ac.throwIfAborted();
+          await this.runStep(s, t.scope ?? "me");
+        } else {
+          const result = await this.screenTask(t.goal, t.scope ?? "me", ac);
+          if (!result.ok) throw new Error(result.summary);
+        }
+        ac.throwIfAborted();
         this.db.prepare("update queue set status='done' where id=?").run(it.id);
         this.autopilot.report("done", `Ran queued iPad step: ${t.goal ?? t.steps.map((s: Step) => s.tool).join(", ")}`, { proof: `queue #${it.id}` });
       } catch (e: any) {
+        if (ac.aborted) continue;
         this.db.prepare("update queue set status=? where id=?").run(e instanceof DeviceOffline ? "queued" : "failed", it.id);
         if (e instanceof DeviceOffline) return;
-      }
+      } finally { this.workers.delete(it.id); }
     }
   }
 
@@ -590,22 +608,31 @@ export class Wingman {
     this.emit({ type: "step", qid, text });
   }
   /** Background tasks, newest first, with a title and their latest step. */
-  queueList(n = 30) {
-    return (this.db.prepare("select id,ts,lane,task,status,attempts,result from queue order by id desc limit ?").all(n) as any[]).map(q => {
-      const t = JSON.parse(q.task); const p = t.project ? this.autopilot.get(t.project) : null;
-      const last = this.db.prepare("select text,ts from steps where qid=? order by id desc limit 1").get(q.id) as any;
-      const count = (this.db.prepare("select count(*) n from steps where qid=?").get(q.id) as any).n;
-      return { id: q.id, ts: q.ts, lane: q.lane, status: q.status, attempts: q.attempts, project: p?.name ?? t.project ?? null,
-        title: q.lane === "project-day" ? `${p?.name ?? t.project}: today's work` : String(t.goal ?? t.steps?.[0] ?? q.lane).slice(0, 160),
-        result: q.result ? String(q.result).slice(0, 600) : null, last_step: last?.text ?? null, steps: count };
-    });
+  queueList(n = 30, includeActive = false) {
+    const rows = includeActive
+      ? this.db.prepare("select * from queue where status in ('queued','running') or id in (select id from queue order by id desc limit ?) order by id desc").all(n)
+      : this.db.prepare("select * from queue order by id desc limit ?").all(n);
+    return rows.map(q => this.queueSummary(q));
+  }
+  private queueSummary(q: any) {
+    const t = JSON.parse(q.task); const p = t.project ? this.autopilot.get(t.project) : null;
+    const last = this.db.prepare("select text,ts from steps where qid=? order by id desc limit 1").get(q.id) as any;
+    const count = (this.db.prepare("select count(*) n from steps where qid=?").get(q.id) as any).n;
+    return { id: q.id, parentTask: t.parentTask, device: t.device, ts: q.ts, lane: q.lane, status: q.status, attempts: q.attempts, project: p?.name ?? t.project ?? null,
+      title: q.lane === "project-day" ? `${p?.name ?? t.project}: today's work` : String(t.goal ?? t.steps?.[0]?.tool ?? q.lane).slice(0, 160),
+      result: q.result ? String(q.result).slice(0, 600) : null, last_step: last?.text ?? null, steps: count };
   }
   queueItem(id: number) {
-    const q = this.queueList(500).find(x => x.id === id); if (!q) return null;
-    const full = this.db.prepare("select result from queue where id=?").get(id) as any;
-    return { ...q, result: full?.result ?? null, log: this.db.prepare("select ts,text from steps where qid=? order by id").all(id) };
+    const q = this.db.prepare("select * from queue where id=?").get(id);
+    if (!q) return null;
+    return { ...this.queueSummary(q), result: q.result ?? null, log: this.db.prepare("select ts,text from steps where qid=? order by id").all(id) };
   }
-  cancelQueued(id: number) { return this.db.prepare("update queue set status='cancelled' where id=? and status='queued'").run(id).changes > 0; }
+  cancelQueued(id: number) {
+    const worker = this.workers.get(id);
+    const changed = this.db.prepare("update queue set status='cancelled' where id=? and (status='queued' or (status='running' and ?))").run(id, worker ? 1 : 0).changes;
+    if (changed) worker?.abort();
+    return !!changed;
+  }
   /** After every task: what worked or failed goes to memory (episodic, capped) so the next run sees it. */
   async learn(request: string, ok: boolean, detail: string, scope: string) {
     const r = redactPrivate(request, false).replace(/\s+/g, " ").slice(0, 140);
@@ -641,9 +668,9 @@ export class Wingman {
     const slug = w.replace(/[^a-z0-9]+/g, "-");
     return all.find(p => p.slug === slug || p.name.toLowerCase() === w) ?? all.find(p => p.name.toLowerCase().includes(w) || w.includes(p.name.toLowerCase()) || p.slug.includes(slug)) ?? null;
   }
-  runProjectNow(slug: string) {
+  runProjectNow(slug: string, parentTask: number | null | undefined = this.parentTask.getStore()) {
     const p = this.autopilot.get(slug); if (!p) return null;
-    const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "project-day", JSON.stringify({ project: p.slug })).lastInsertRowid);
+    const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "project-day", JSON.stringify({ project: p.slug, parentTask })).lastInsertRowid);
     setImmediate(() => this.runQueue().catch(e => this.log("runQueue: " + e.message)));
     return id;
   }
@@ -689,8 +716,8 @@ export class Wingman {
     finally { client.close().catch(() => {}); }
   }
 
-  enqueueAutopilot(goal: string, project?: string) {
-    const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "autopilot", JSON.stringify({ goal, project: project ?? null, source: this.currentSource })).lastInsertRowid);
+  enqueueAutopilot(goal: string, project?: string, parentTask: number | null | undefined = this.parentTask.getStore()) {
+    const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "autopilot", JSON.stringify({ goal, parentTask, project: project ?? null, source: this.currentSource })).lastInsertRowid);
     this.audit.log("wingman", "autopilot.queued", goal.slice(0, 200), `#${id}`);
     setImmediate(() => this.tick().catch(e => this.log("tick: " + e.message)));
     return id;
@@ -764,11 +791,20 @@ export class Wingman {
       if (!it) return;
       this.db.prepare("update queue set status='running', attempts=attempts+1 where id=?").run(it.id);
       this.autopilotActive++;
-      this.runQueued(it).catch(e => this.log(`autopilot #${it.id}: ${e.message}`)).finally(() => { this.autopilotActive--; this.runQueue().catch(() => {}); });
+      const worker = new AbortController();
+      this.workers.set(it.id, worker);
+      this.runQueued(it, AbortSignal.any([worker.signal, this.kill.signal])).catch(e => {
+        this.db.prepare("update queue set status='failed' where id=? and status='running'").run(it.id);
+        this.log(`autopilot #${it.id}: ${e.message}`);
+      }).finally(() => {
+        this.workers.delete(it.id);
+        this.autopilotActive--;
+        this.runQueue().catch(() => {});
+      });
     }
   }
 
-  private async runQueued(it: any) {
+  private async runQueued(it: any, ac: AbortSignal) {
     const t = JSON.parse(it.task);
     const p: Project | null = t.project ? this.autopilot.get(t.project) : null;
     const scope = p?.slug ?? "inbox";
@@ -776,10 +812,11 @@ export class Wingman {
     const tact = await this.tact.start(it.lane === "project-day" ? `Autopilot day: ${p?.name}` : t.goal, scope, it.lane === "project-day" ? "grow" : "build");
     const resume = it.checkpoint ?? (it.lane === "project-day" ? p?.session_id ?? null : null);
     this.emit({ type: "status", state: "working", text: `Autopilot: ${p?.name ?? t.goal.slice(0, 60)}` });
-    const ac = this.kill.signal;
+
     let r: AgentResult | null = null, error: string | undefined;
     const providers = this.meter.choose("reason");
     for (const prov of providers) {
+      if (ac.aborted) break;
       try {
         if (prov === "claude-plan" || prov === "anthropic-api") {
           r = await runProject(this, scope, (tact.brief ? `Tact brief: ${tact.brief}\n\n` : "") + prompt, resume, ac, 40, s => this.step(it.id, s));
@@ -802,7 +839,7 @@ export class Wingman {
     const ok = !!r?.ok;
     if (!ok && r?.error) error = error ?? r.error;
     this.log(`autopilot #${it.id} ${it.lane} ${p?.slug ?? "inbox"} ${ok ? "ok" : "FAILED"} via ${r?.model ?? "none"}${ok ? "" : `: ${(error ?? "no provider available").slice(0, 200)}`}`);
-    this.db.prepare("update queue set status=?, result=? where id=?").run(ac.aborted ? "queued" : ok ? "done" : "failed", (r?.text ?? error ?? "no provider available").slice(0, 2000), it.id);
+    this.db.prepare("update queue set status=?, result=? where id=? and status='running'").run(ac.aborted ? "queued" : ok ? "done" : "failed", (r?.text ?? error ?? "no provider available").slice(0, 2000), it.id);
     if (!ok && !ac.aborted) this.autopilot.report("needs", `Autopilot couldn't finish "${(p?.name ?? t.goal).slice(0, 80)}": ${(error ?? (r ? "model error" : "no model available")).slice(0, 120)}`, { project: p?.slug });
     if (p && r) this.db.prepare("update projects set spent_usd=spent_usd+? where slug=?").run(r.costUsd && process.env.WINGMAN_COUNT_PLAN_COST === "1" ? r.costUsd : 0, p.slug);
     this.db.prepare("insert into tasks(ts,lane,text,route,done_ms,ok,tokens_in,tokens_out,model,error) values(?,?,?,?,?,?,?,?,?,?)").run(Date.now(), it.lane, (p?.name ?? t.goal).slice(0, 200), "autopilot", r?.ms ?? 0, ok ? 1 : 0, r?.tokensIn ?? 0, r?.tokensOut ?? 0, r?.model ?? "none", error ?? null);
@@ -828,7 +865,7 @@ export class Wingman {
     const p = await this.tact.ping(); tact.ok = p.ok; tact.tools = p.tools; tact.error = p.error ?? null;
     Object.assign(tact, this.tact.stats(), { builtIn: true, remote: this.tact.remote, ok: p.ok });
     const mcps = await Promise.all(this.mcpList().map(async m => ({ ...m, ...(test ? await this.mcpTest(m.name).then((r: any) => ({ ok: !!r.ok, detail: r.note ?? (r.tools ? `${r.tools.length} tools` : r.error) })).catch((e: any) => ({ ok: false, detail: e.message })) : {}) })));
-    return { claude, tact, mcps, connectors: connectorInfo(), session_mcp: this.sessionMcp, devices: this.listDevices(), transcription: ((p) => p === "local" ? "Whisper running on the brain" : p ?? null)(transcribeProvider()) };
+    return { paused: this.paused, hasModel: !!this.meter.choose("reason").length, claude, tact, mcps, connectors: connectorInfo(), session_mcp: this.sessionMcp, devices: this.listDevices(), transcription: ((p) => p === "local" ? "Whisper running on the brain" : p ?? null)(transcribeProvider()) };
   }
 
   numbers() {
