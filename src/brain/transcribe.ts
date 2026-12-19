@@ -1,14 +1,62 @@
-// Server-side speech to text for dictation. The browser records with MediaRecorder (webm on desktop,
-// mp4/aac on iPad Safari) and posts the bytes here. The first provider with a key wins:
-// OPENAI_API_KEY (gpt-4o-transcribe / whisper-1), DEEPGRAM_API_KEY (nova-3), ELEVENLABS_API_KEY (scribe_v1).
+// Server-side speech to text for dictation. No key is needed: by default the brain runs Whisper itself
+// (transformers.js + ONNX Runtime on the CPU; the model downloads once into WINGMAN_DATA/models).
+// The browser sends 16 kHz mono float32 PCM ("audio/pcm"); any other audio is decoded with ffmpeg.
+// If OPENAI_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY is set, that cloud provider is used instead.
 // Audio is never stored or logged.
+import { spawn } from "node:child_process";
+import { join } from "node:path";
 
-export function transcribeProvider(): "openai" | "deepgram" | "elevenlabs" | undefined {
+export type SttProvider = "local" | "openai" | "deepgram" | "elevenlabs";
+export function transcribeProvider(): SttProvider | undefined {
   if (process.env.WINGMAN_STT === "off") return undefined;
   const pref = process.env.WINGMAN_STT as any;
-  const have = { openai: !!process.env.OPENAI_API_KEY, deepgram: !!process.env.DEEPGRAM_API_KEY, elevenlabs: !!process.env.ELEVENLABS_API_KEY };
+  const have = { local: true, openai: !!process.env.OPENAI_API_KEY, deepgram: !!process.env.DEEPGRAM_API_KEY, elevenlabs: !!process.env.ELEVENLABS_API_KEY };
   if (pref && (have as any)[pref]) return pref;
-  return have.openai ? "openai" : have.deepgram ? "deepgram" : have.elevenlabs ? "elevenlabs" : undefined;
+  return have.openai ? "openai" : have.deepgram ? "deepgram" : have.elevenlabs ? "elevenlabs" : "local";
+}
+
+const LOCAL_MODEL = () => process.env.WINGMAN_STT_LOCAL_MODEL ?? "onnx-community/whisper-base.en";
+let asr: Promise<any> | undefined;
+/** Load the local Whisper pipeline once. Safe to call at boot to warm it up. */
+export function localAsr(): Promise<any> {
+  asr ??= (async () => {
+    const t = await import("@huggingface/transformers");
+    t.env.cacheDir = join(process.env.WINGMAN_DATA ?? "./data", "models");
+    return t.pipeline("automatic-speech-recognition", LOCAL_MODEL(), { dtype: "q8" } as any);
+  })().catch(e => { asr = undefined; throw e; });
+  return asr;
+}
+
+/** Decode any audio container to 16 kHz mono float32 with ffmpeg. A temp file, not a pipe: MP4 needs seeking. */
+async function decodeToPcm(audio: Buffer): Promise<Float32Array> {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(join(tmpdir(), "wm-stt-")), file = join(dir, "in");
+  await writeFile(file, audio);
+  try {
+    return await new Promise((resolve, reject) => {
+      const ff = spawn(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"]);
+      const out: Buffer[] = []; let err = "";
+      ff.stdout.on("data", d => out.push(d)); ff.stderr.on("data", d => { err += d; });
+      ff.on("error", e => reject(new SttError(`Couldn't decode the audio (ffmpeg missing: ${e.message})`, 500)));
+      ff.on("close", code => {
+        if (code !== 0) return reject(new SttError(`Couldn't decode the audio: ${err.trim().slice(0, 200) || "ffmpeg failed"}`, 400));
+        const b = Buffer.concat(out), a = new Float32Array(Math.floor(b.length / 4));
+        for (let i = 0; i < a.length; i++) a[i] = b.readFloatLE(i * 4);
+        resolve(a);
+      });
+    });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+async function transcribeLocal(audio: Buffer, mime: string): Promise<string> {
+  let pcm: Float32Array;
+  if (/^audio\/pcm/.test(mime)) { pcm = new Float32Array(Math.floor(audio.length / 4)); for (let i = 0; i < pcm.length; i++) pcm[i] = audio.readFloatLE(i * 4); }
+  else pcm = await decodeToPcm(audio);
+  if (pcm.length < 16000 * 0.3) throw new SttError("The recording was too short. Hold on a moment longer and try again.", 400);
+  const run = await localAsr();
+  const r = await run(pcm, { chunk_length_s: 30, stride_length_s: 5 });
+  return String(Array.isArray(r) ? r.map((x: any) => x.text).join(" ") : r?.text ?? "").replace(/\s+/g, " ");
 }
 
 export class SttError extends Error { constructor(msg: string, public status = 502) { super(msg); } }
@@ -17,13 +65,15 @@ const ext = (mime: string) => /mp4|m4a|aac/.test(mime) ? "m4a" : /ogg/.test(mime
 
 export async function transcribe(audio: Buffer, mime: string, prompt = ""): Promise<{ text: string; provider: string; ms: number }> {
   const p = transcribeProvider();
-  if (!p) throw new SttError("No transcription key on the brain. Add OPENAI_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY in Railway.", 503);
+  if (!p) throw new SttError("Transcription is turned off on the brain (WINGMAN_STT=off).", 503);
   if (audio.length < 800) throw new SttError("The recording was empty. Check that the mic is allowed and try again.", 400);
   if (audio.length > 24 * 1024 * 1024) throw new SttError("Recording too long (over 24 MB).", 413);
   const t0 = Date.now(), type = (mime || "audio/webm").split(";")[0];
   const signal = AbortSignal.timeout(60_000);
   let text = "";
-  if (p === "openai") {
+  if (p === "local") {
+    text = await transcribeLocal(audio, type);
+  } else if (p === "openai") {
     const f = new FormData();
     f.append("file", new Blob([new Uint8Array(audio)], { type }), `audio.${ext(type)}`);
     f.append("model", process.env.WINGMAN_STT_MODEL ?? "gpt-4o-transcribe");
@@ -47,5 +97,6 @@ export async function transcribe(audio: Buffer, mime: string, prompt = ""): Prom
     if (!r.ok) throw new SttError(`ElevenLabs ${r.status}: ${j.detail?.message ?? j.detail ?? "failed"}`);
     text = j.text ?? "";
   }
-  return { text: text.trim(), provider: p, ms: Date.now() - t0 };
+  if (p !== "local") text = text.trim();
+  return { text: text.trim().replace(/^\[BLANK_AUDIO\]$/i, ""), provider: p === "local" ? "Whisper on the brain" : p, ms: Date.now() - t0 };
 }

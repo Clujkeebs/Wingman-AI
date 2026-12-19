@@ -9,6 +9,7 @@
 //   /mcp/hands                                wingman-hands over Streamable HTTP (bearer) for any Claude Code session
 //   /mcp/wingman/<secret>                     remote MCP connector so any Claude chat can dispatch to Wingman
 import { transcribe, SttError } from "./transcribe.js";
+import { startSignIn, finishSignIn, signOut } from "../core/oauth.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
@@ -93,7 +94,30 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/icon.svg") { res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=86400" }); return res.end(ICON); }
       if (p === connector) return serveMcp(() => wingmanConnector(w), req, res);
       if (p === "/slack/events" && req.method === "POST") return slackEvent(w, req, res);
+      if (p === "/oauth/callback" && req.method === "GET") {
+        const page = (msg: string) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", "referrer-policy": "no-referrer" }); res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="background:#06080D;color:#EEF1F6;font:17px system-ui;display:grid;place-items:center;height:90vh;text-align:center"><div><p>${msg.replace(/[<&>]/g, "")}</p><p><a style="color:#62D0FF" href="/app">Back to Wingman</a></p></div>`); };
+        if (url.searchParams.get("error")) return page(`Sign-in was cancelled: ${url.searchParams.get("error_description") ?? url.searchParams.get("error")}`);
+        try {
+          const name = await finishSignIn(w.db, url.searchParams.get("state") ?? "", url.searchParams.get("code") ?? "", w.oauthRedirect);
+          w.audit.log("owner", "mcp.signin", name); w.oauthChanged([name]);
+          res.writeHead(302, { location: `/app#signedin=${encodeURIComponent(name)}` }); return res.end();
+        } catch (e: any) { w.log(`oauth callback: ${e.message}`); return page(e.message); }
+      }
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
+      const om = p.match(/^\/v1\/oauth\/([a-z0-9_-]+)\/(start|signout)$/);
+      if (om && req.method === "POST") {
+        const name = om[1];
+        if (om[2] === "signout") { signOut(w.db, name); w.oauthChanged([name]); w.audit.log("owner", "mcp.signout", name); return json(res, 200, { ok: true }); }
+        const b = JSON.parse((await body(req)) || "{}");
+        const target = name === "tact" ? process.env.TACT_MCP_URL : String(b.url ?? (w.mcpAdded()[name]?.url ?? ""));
+        if (!target || !/^https:\/\//.test(target)) return json(res, 400, { error: name === "tact" ? "TACT_MCP_URL is not set on the brain" : "an https URL is required" });
+        if (name !== "tact") w.mcpSet(name, { type: "http", url: target, oauth: true });
+        try {
+          const go = await startSignIn(w.db, name, target, w.oauthRedirect);
+          if (!go) w.oauthChanged([name]);
+          return json(res, 200, go ? { url: go } : { connected: true });
+        } catch (e: any) { return json(res, 502, { error: `This server doesn't offer sign-in: ${String(e.message ?? e).slice(0, 200)}` }); }
+      }
 
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
       if (p === "/v1/say" && req.method === "POST") {

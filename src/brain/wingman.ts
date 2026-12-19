@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DB, openDb, kvGet, kvSet } from "../core/db.js";
+import { accessToken, refreshDue, signedIn } from "../core/oauth.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
@@ -113,7 +114,7 @@ export class Wingman {
     this.recipes = new Recipes(this.db);
     this.autopilot = new Autopilot(this.db);
     this.jobs = new Jobs(this.db);
-    this.tact = new Tact();
+    this.tact = new Tact(undefined, () => process.env.TACT_MCP_TOKEN || accessToken(this.db, "tact"));
     this.meter = new UsageMeter(this.db);
     this.defaultTransport = opts.transport;
     this.addDevice("ipad");
@@ -644,7 +645,21 @@ export class Wingman {
   }
   // ---------- MCP connections: env WINGMAN_EXTRA_MCP plus servers the owner adds in the app ----------
   mcpAdded(): Record<string, any> { return safeJson(kvGet(this.db, "mcp:servers") ?? "") ?? {}; }
-  mcpAll(): Record<string, any> { return { ...this.connectors, ...this.extraMcp, ...this.mcpAdded() }; }
+  mcpAll(): Record<string, any> {
+    const added = Object.fromEntries(Object.entries(this.mcpAdded()).map(([n, c]: any) => {
+      if (!c.oauth) return [n, c];
+      const t = accessToken(this.db, n); const { oauth, ...rest } = c;
+      return [n, { ...rest, headers: { ...(rest.headers ?? {}), ...(t ? { Authorization: `Bearer ${t}` } : {}) } }];
+    }));
+    return { ...this.connectors, ...this.extraMcp, ...added };
+  }
+  get oauthRedirect() { return `${this.publicUrl}/oauth/callback`; }
+  /** Called after a sign-in or token refresh: reconnect Tact and restart the warm session with fresh headers. */
+  oauthChanged(names: string[]) {
+    if (!names.length) return;
+    if (names.includes("tact")) this.tact.reset();
+    this.warm?.close(); this.warm = null;
+  }
   mcpList() {
     const all = this.mcpAll(), added = this.mcpAdded();
     return Object.entries(all).map(([name, c]: any) => ({ name, type: c.type ?? "stdio", url: c.url ?? c.command ?? null, auth: Object.keys(c.headers ?? {}), source: name in added ? "app" : name in this.connectors ? "token" : "env" }));
@@ -679,6 +694,7 @@ export class Wingman {
 
   /** Scheduler heartbeat: briefs, project days, standing jobs, experiment verdicts, queued Autopilot work. */
   async tick(now = Date.now()) {
+    if (signedIn(this.db).length) this.oauthChanged(await refreshDue(this.db, this.oauthRedirect).catch(() => []));
     // briefs
     for (const [kind, at] of [["morning", process.env.WINGMAN_MORNING ?? "daily 07:00"], ["evening", process.env.WINGMAN_EVENING ?? "daily 21:00"]] as const) {
       const next = Number(kvGet(this.db, `brief:${kind}`) ?? 0);
@@ -804,11 +820,11 @@ export class Wingman {
   async connections(test = false) {
     const lastClaude = this.db.prepare("select id, ts, ok, error, model from tasks where model like 'claude%' order by id desc limit 1").get() as any;
     const claude = { ok: !!process.env.CLAUDE_CODE_OAUTH_TOKEN && (!lastClaude || !!lastClaude.ok), token: !!process.env.CLAUDE_CODE_OAUTH_TOKEN, warm: !!this.warm?.alive, last: lastClaude ?? null, error: this.warm?.lastError || (lastClaude && !lastClaude.ok ? lastClaude.error : null) || (process.env.CLAUDE_CODE_OAUTH_TOKEN ? null : "CLAUDE_CODE_OAUTH_TOKEN is not set") };
-    const tact = { ok: false, url: process.env.TACT_MCP_URL ?? null, token: !!process.env.TACT_MCP_TOKEN, error: null as string | null, tools: 0 };
+    const tact = { ok: false, url: process.env.TACT_MCP_URL ?? null, token: !!(process.env.TACT_MCP_TOKEN || accessToken(this.db, "tact")), error: null as string | null, tools: 0 };
     if (!tact.url) tact.error = "TACT_MCP_URL is not set: Tact is off";
     else { const p = await this.tact.ping(); tact.ok = p.ok; tact.tools = p.tools; tact.error = p.error ?? null; }
     const mcps = await Promise.all(this.mcpList().map(async m => ({ ...m, ...(test ? await this.mcpTest(m.name).then((r: any) => ({ ok: !!r.ok, detail: r.note ?? (r.tools ? `${r.tools.length} tools` : r.error) })).catch((e: any) => ({ ok: false, detail: e.message })) : {}) })));
-    return { claude, tact, mcps, connectors: connectorInfo(), session_mcp: this.sessionMcp, devices: this.listDevices(), transcription: transcribeProvider() ?? null };
+    return { claude, tact, mcps, connectors: connectorInfo(), session_mcp: this.sessionMcp, devices: this.listDevices(), transcription: ((p) => p === "local" ? "Whisper running on the brain" : p ?? null)(transcribeProvider()) };
   }
 
   numbers() {

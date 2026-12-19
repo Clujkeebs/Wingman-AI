@@ -174,6 +174,7 @@ td.e{color:var(--bad)}
 (() => {
 const $ = id => document.getElementById(id);
 let token = (location.hash.match(/token=([^&]+)/) || [])[1] || localStorage.wingmanToken || "";
+const signedInTo = decodeURIComponent((location.hash.match(/signedin=([^&]+)/) || [])[1] || "");
 if (location.hash) history.replaceState(null, "", location.pathname);
 let ws, retry = 0;
 const S = { needs: [], done: [], confirms: [], projects: [], queue: [], tasks: [], products: [], conn: null, memory: [], numbers: null, audit: [], changelog: [], rules: [], devices: [] };
@@ -296,7 +297,8 @@ function setupNeeds() {
   const c = S.conn, out = [];
   if (!c) return out;
   if (!c.claude.ok) out.push({ text: "Claude isn't connected, so Wingman can't think. " + (c.claude.error || ""), go: "connections" });
-  if (!c.transcription) out.push({ text: "Voice can't be transcribed yet. Add a speech-to-text key in Railway.", go: "voice" });
+  if (!c.transcription) out.push({ text: "Voice transcription is turned off on the brain.", go: "voice" });
+  if (c.tact && c.tact.url && !c.tact.ok) out.push({ text: "Tact isn't connected, so Wingman can't use its plans and lessons.", signin: "tact" });
   return out;
 }
 function card(j) {
@@ -317,7 +319,7 @@ function draw() {
   const all = items(), run = all.filter(x => x.status === "running" || x.status === "queued"), done = all.filter(x => x.status === "done" || x.status === "failed");
   const needs = S.confirms.map(c => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(c.text) + "</div></div><div class='acts'><button class='b warn' data-yes='" + c.kind + ":" + c.id + "'>" + (c.kind === "rule" ? "Turn on" : "Approve") + "</button><button class='b' data-no='" + c.kind + ":" + c.id + "'>Not now</button></div></article>")
     .concat(S.needs.map(r => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(r.text) + "</div><time>" + esc(ago(r.ts)) + "</time></div><div class='acts'><button class='b warn' data-doit='" + r.id + "'>Handle it</button><button class='b' data-handled='" + r.id + "'>Done</button></div></article>"))
-    .concat(setupNeeds().map(n => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(n.text) + "</div></div><div class='acts'><button class='b' data-open='" + n.go + "'>Open settings</button></div></article>"));
+    .concat(setupNeeds().map(n => "<article class='card need'><div class='ch'><span class='dot warn'></span><div class='t'>" + esc(n.text) + "</div></div><div class='acts'>" + (n.signin ? "<button class='b warn' data-signin='" + n.signin + "'>Sign in to " + esc(n.signin[0].toUpperCase() + n.signin.slice(1)) + "</button>" : "<button class='b' data-open='" + n.go + "'>Open settings</button>") + "</div></article>"));
   let h = "";
   if (needs.length) h += "<div class='grp'>Needs you</div>" + needs.join("");
   if (run.length) h += "<div class='grp'>Working</div>" + run.map(card).join("");
@@ -328,6 +330,7 @@ function draw() {
 }
 
 // ---------- sheets: products, settings, one background run ----------
+const KNOWN = [["railway", "https://mcp.railway.com", "Deploys, logs and variables for your apps"], ["vercel", "https://mcp.vercel.com", "Deployments, domains and logs"], ["supabase", "https://mcp.supabase.com/mcp", "Databases and edge functions"], ["stripe", "https://mcp.stripe.com", "Payments, customers and revenue"], ["linear", "https://mcp.linear.app/mcp", "Issues and projects"], ["notion", "https://mcp.notion.com/mcp", "Pages and databases"]];
 const SETS = [["you", "About you"], ["projects", "Projects"], ["connections", "Connections"], ["voice", "Voice"], ["devices", "Devices"], ["rules", "Rules"], ["usage", "Usage"], ["history", "History"], ["audit", "Audit log"], ["changelog", "Changelog"], ["account", "Account"]];
 function openSheet(kind, tab) { sheet = kind; if (tab) setTab = tab; $("sheetWrap").hidden = false; drawSheet(); loadSheet(); }
 function closeSheet() { sheet = null; openQ = null; $("sheetWrap").hidden = true; }
@@ -364,13 +367,15 @@ function settings() {
     h += "<h3 class='sec'>New project</h3><form class='stack' id='newProj'><input id='pName' placeholder='Name' required><input id='pGoal' placeholder='What it should achieve' required><select id='pSched'><option value='daily 09:00'>Every day at 9:00</option><option value='weekdays 15:30'>Weekdays at 15:30</option><option value='weekly mon 09:00'>Mondays at 9:00</option><option value='manual'>Only when I say</option></select><button class='b pri'>Create project</button></form>";
   } else if (setTab === "connections") {
     if (!c) return "<p class='note'>Loading</p>";
-    h += "<div class='list'>" + row(c.claude.ok ? "ok" : "bad", "Claude", esc(c.claude.ok ? "Signed in with your plan" : c.claude.error || "Off")) + row(c.tact.ok ? "ok" : "bad", "Tact", esc(c.tact.ok ? c.tact.tools + " tools" : c.tact.token ? (c.tact.error || "Not answering") : "Add TACT_MCP_TOKEN in Railway"));
-    for (const k of c.connectors) { const mm = c.mcps.find(m => m.name === k.name); h += row(k.ready && (!mm || mm.ok !== false) ? "ok" : "bad", esc(k.name[0].toUpperCase() + k.name.slice(1)), esc(!k.ready ? "Add " + k.needs.join(", ") + " in Railway" : (mm && mm.detail) || "Ready")); }
-    h += c.mcps.filter(m => m.source === "app").map(m => row(m.ok === false ? "bad" : "ok", esc(m.name), esc((m.url || "") + (m.detail ? ", " + m.detail : "")), "<button class='b danger' data-rm='" + esc(m.name) + "'>Remove</button>")).join("") + "</div>";
+    h += "<div class='list'>" + row(c.claude.ok ? "ok" : "bad", "Claude", esc(c.claude.ok ? "Signed in with your plan" : c.claude.error || "Off")) + row(c.tact.ok ? "ok" : "bad", "Tact", esc(c.tact.ok ? c.tact.tools + " tools" : c.tact.token ? (c.tact.error || "Not answering") : "Not signed in"), c.tact.ok ? "" : "<button class='b warn' data-signin='tact'>Sign in</button>");
+    for (const k of c.connectors.filter(k => k.ready)) { const mm = c.mcps.find(m => m.name === k.name); h += row(!mm || mm.ok !== false ? "ok" : "bad", esc(k.name[0].toUpperCase() + k.name.slice(1)), esc((mm && mm.detail) || "Ready")); }
+    h += c.mcps.filter(m => m.source === "app").map(m => row(m.ok === false ? "bad" : "ok", esc(m.name), esc((m.url || "") + (m.detail ? ", " + m.detail : "")), "<button class='b' data-signin='" + esc(m.name) + "'>Sign in</button><button class='b danger' data-rm='" + esc(m.name) + "'>Remove</button>")).join("") + "</div>";
     h += "<div class='acts' style='margin-left:0'><button class='b' id='testAll'>Test all</button></div>";
-    h += "<h3 class='sec'>Add an MCP server</h3><form class='stack' id='mcpForm'><input id='mName' placeholder='Name' required><input id='mUrl' type='url' placeholder='https://' required><input id='mTok' type='password' placeholder='Token or API key'><button class='b pri'>Connect and test</button><span class='note' id='mMsg'></span></form>";
+    const have = new Set(c.mcps.map(m => m.name)), more = KNOWN.filter(k => !have.has(k[0]));
+    if (more.length) h += "<h3 class='sec'>Connect with one sign-in</h3><div class='list'>" + more.map(k => row(null, esc(k[0][0].toUpperCase() + k[0].slice(1)), esc(k[2]), "<button class='b pri' data-signin='" + k[0] + "' data-url='" + esc(k[1]) + "'>Connect</button>")).join("") + "</div>";
+    h += "<h3 class='sec'>Add an MCP server</h3><form class='stack' id='mcpForm'><input id='mName' placeholder='Name' required><input id='mUrl' type='url' placeholder='https://' required><input id='mTok' type='password' placeholder='Token (leave empty to sign in instead)'><button class='b pri'>Connect</button><span class='note' id='mMsg'></span></form>";
   } else if (setTab === "voice") {
-    h += "<div class='list'>" + row(c && c.transcription ? "ok" : "bad", "Speech to text", esc(c && c.transcription ? "Transcribed on the brain by " + c.transcription : "Add OPENAI_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY in Railway"), "<button class='b' id='micTest'>Test mic</button>") +
+    h += "<div class='list'>" + row(c && c.transcription ? "ok" : "bad", "Speech to text", esc(c && c.transcription ? String(c.transcription) : "Off"), "<button class='b' id='micTest'>Test mic</button>") +
       row(null, "Speak replies", "A short spoken answer after you talk", "<input type='checkbox' class='sw' id='swSpeak'" + (speakOn ? " checked" : "") + ">") +
       row(null, "Listen for “Hey Wingman”", "While this page is open. iPad Safari often stops it; tapping always works.", "<input type='checkbox' class='sw' id='swWake'" + (localStorage.wingmanWake === "1" ? " checked" : "") + ">") + "</div>";
   } else if (setTab === "devices") {
@@ -420,6 +425,7 @@ function bind(root) {
   on("[data-copy]", b => { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; });
   on("[data-q]", b => openRun(Number(b.dataset.q)));
   on("[data-open]", b => openSheet("settings", b.dataset.open));
+  on("[data-signin]", b => signIn(b.dataset.signin, b.dataset.url, b));
   on("[data-cancel]", b => api("/v1/queue/" + b.dataset.cancel + "/cancel", { method: "POST" }).then(() => { closeSheet(); return refreshQueue(); }).then(draw));
   on("[data-handled]", b => api("/v1/reports/" + b.dataset.handled, { method: "POST" }).then(refresh));
   on("[data-doit]", b => { const r = S.needs.find(x => String(x.id) === b.dataset.doit); api("/v1/reports/" + b.dataset.doit, { method: "POST" }).catch(() => {}); S.needs = S.needs.filter(x => x !== r); send("Handle this for me: " + (r ? r.text : "")); });
@@ -442,7 +448,14 @@ function bind(root) {
   if (q("logout")) q("logout").onclick = logout;
   if (q("memForm")) q("memForm").onsubmit = ev => { ev.preventDefault(); api("/v1/memory", { method: "POST", body: JSON.stringify({ text: q("memT").value, layer: "semantic" }) }).then(loadSheet); };
   if (q("newProj")) q("newProj").onsubmit = ev => { ev.preventDefault(); const name = q("pName").value.trim(); api("/v1/projects", { method: "POST", body: JSON.stringify({ slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), name, goal: q("pGoal").value.trim(), metric: "progress", schedule: q("pSched").value }) }).then(refresh); };
-  if (q("mcpForm")) q("mcpForm").onsubmit = ev => { ev.preventDefault(); q("mMsg").textContent = "Connecting"; api("/v1/mcp", { method: "POST", body: JSON.stringify({ name: q("mName").value, url: q("mUrl").value, token: q("mTok").value || undefined }) }).then(r => { q("mMsg").textContent = r.test.ok ? "Connected: " + (r.test.tools || []).length + " tools." : "Saved, but the test failed: " + r.test.error; }).catch(e => { q("mMsg").textContent = e.message; }); };
+  if (q("mcpForm")) q("mcpForm").onsubmit = ev => { ev.preventDefault(); q("mMsg").textContent = "Connecting";
+    if (!q("mTok").value) { const nm = q("mName").value.toLowerCase().replace(/[^a-z0-9_-]/g, ""); return signIn(nm, q("mUrl").value, q("mMsg")); } api("/v1/mcp", { method: "POST", body: JSON.stringify({ name: q("mName").value, url: q("mUrl").value, token: q("mTok").value || undefined }) }).then(r => { q("mMsg").textContent = r.test.ok ? "Connected: " + (r.test.tools || []).length + " tools." : "Saved, but the test failed: " + r.test.error; }).catch(e => { q("mMsg").textContent = e.message; }); };
+}
+function signIn(name, url, el) {
+  if (el) el.textContent = "Opening sign-in";
+  api("/v1/oauth/" + name + "/start", { method: "POST", body: JSON.stringify(url ? { url } : {}) })
+    .then(r => { if (r.url) location.href = r.url; else { if (el) el.textContent = "Connected"; refresh(); } })
+    .catch(e => { if (el) el.textContent = e.message; else { mic.err = e.message; head(); } });
 }
 function answer(k, ok) { const [kind, id] = k.split(":"); if (ws) ws.send(JSON.stringify({ type: kind === "rule" ? "rule" : "confirm", id: kind === "rule" ? Number(id) : id, ok })); S.confirms = S.confirms.filter(c => !(c.kind === kind && String(c.id) === id)); draw(); head(); }
 
@@ -545,6 +558,7 @@ function boot() {
   setInterval(refresh, 30000);
   setInterval(() => { if (S.queue.some(q => q.status === "running" || q.status === "queued")) refreshQueue().then(soon); }, 4000);
   if (localStorage.wingmanWake === "1") startWake();
+  if (signedInTo) { $("sub").textContent = "Signed in to " + signedInTo + "."; }
 }
 boot();
 })();

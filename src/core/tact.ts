@@ -9,7 +9,10 @@ export interface TactRun { run?: string; brief?: string; rules?: string[]; plan?
 export class Tact {
   private client: Client | null = null;
   private connecting: Promise<Client | null> | null = null;
-  constructor(private url = process.env.TACT_MCP_URL, private token = process.env.TACT_MCP_TOKEN, public optIn = process.env.WINGMAN_TACT_LOG !== "0") {}
+  constructor(private url = process.env.TACT_MCP_URL, private tokenFn: () => string | undefined = () => process.env.TACT_MCP_TOKEN, public optIn = process.env.WINGMAN_TACT_LOG !== "0") {}
+  private get token() { return this.tokenFn(); }
+  /** Drop the connection so the next call uses a new token (after sign-in or refresh). */
+  reset() { this.client?.close().catch(() => {}); this.client = null; this.connecting = null; }
   get enabled() { return !!this.url; }
   mcpConfig() { return this.url ? { type: "http" as const, url: this.url, headers: this.token ? { authorization: `Bearer ${this.token}` } : undefined } : null; }
 

@@ -44,3 +44,11 @@ This product includes or is derived from the following work. Every licence and a
 5. Used at runtime, not included: Claude Agent SDK / Claude Code (Anthropic, commercial terms),
    @modelcontextprotocol/sdk (MIT), ws (MIT), zod (MIT), pymobiledevice3 (GPL-3.0, optional, dock mode only,
    installed separately), SideStore, LocalDevVPN, StikDebug (installed by the owner from their sources).
+
+Speech to text on the brain
+- Transformers.js (@huggingface/transformers), Copyright Hugging Face, Apache License 2.0.
+- ONNX Runtime (onnxruntime-node), Copyright Microsoft Corporation, MIT License.
+- Whisper model weights (onnx-community/whisper-base.en, converted from openai/whisper-base.en),
+  Copyright OpenAI, MIT License. Downloaded at runtime, not redistributed in this repository.
+- FFmpeg, installed from Debian packages in the container image, LGPL 2.1+ / GPL 2+; called as a
+  separate program to decode audio.

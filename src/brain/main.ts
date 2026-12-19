@@ -2,7 +2,7 @@
 // the scheduler heartbeat and a warm Claude session so the first request has no cold start.
 import { mkdirSync } from "node:fs";
 import { connectorInfo } from "./connectors.js";
-import { transcribeProvider } from "./transcribe.js";
+import { transcribeProvider, localAsr } from "./transcribe.js";
 import { Wingman } from "./wingman.js";
 import { startServer } from "./server.js";
 import { startTelegram } from "./telegram.js";
@@ -46,7 +46,7 @@ export function bootBanner(w: Wingman) {
   if (!process.env.TACT_MCP_URL) off.push("TACT IS OFF: TACT_MCP_URL is not set (no start/finish, no lessons)");
   else if (!process.env.TACT_MCP_TOKEN) off.push("TACT: TACT_MCP_URL is set but TACT_MCP_TOKEN is not (tactmcp.com needs a tct_live_ key)");
   for (const c of connectorInfo()) if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
-  if (!transcribeProvider()) off.push("DICTATION: no OPENAI_API_KEY / DEEPGRAM_API_KEY / ELEVENLABS_API_KEY, the mic cannot transcribe");
+  if (!transcribeProvider()) off.push("DICTATION: turned off (WINGMAN_STT=off)");
   w.log(line);
   w.log(`WINGMAN BOOT  mcps: ${Object.keys(w.mcpAll()).join(", ") || "none"}  tact: ${process.env.TACT_MCP_URL ? "configured" : "OFF"}`);
   for (const o of off) w.log(`!! ${o}`);
@@ -63,7 +63,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   bootBanner(w);
   startServer(w);
   startTelegram(w);
-  if (process.env.WINGMAN_WARM !== "0") w.ensureWarm();
+  if (process.env.WINGMAN_WARM !== "0") {
+    w.ensureWarm();
+    if (transcribeProvider() === "local") { const t0 = Date.now(); localAsr().then(() => w.log(`speech model ready in ${Date.now() - t0}ms`), e => w.log(`speech model failed to load: ${e.message}`)); }
+  }
   const beat = () => w.tick().catch(e => w.log("tick: " + e.message));
   setInterval(beat, Number(process.env.WINGMAN_TICK_MS ?? 30_000));
   setTimeout(beat, 2_000);
