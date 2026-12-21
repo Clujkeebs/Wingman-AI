@@ -4,6 +4,7 @@ import Foundation
 import UIKit
 
 enum SharedConfig {
+    static let defaultBrainURL = "https://wingman-brain-production.up.railway.app"
     static var group: String { (Bundle.main.object(forInfoDictionaryKey: "WingmanAppGroup") as? String) ?? "group.wingman" }
     static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
     static var brainURL: String {
@@ -85,7 +86,7 @@ enum SharedConfig {
 
 extension SharedConfig {
     static var useChatGPT: Bool {
-        get { defaults.bool(forKey: "useChatGPT") }
+        get { defaults.object(forKey: "useChatGPT") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "useChatGPT") }
     }
 }

@@ -60,7 +60,7 @@ enum Wiring {
         }
         bubble.onTalk = { voice.talk() }
         bubble.onStop = { brain.kill() }
-        await voice.requestAuth()
+        voice.refreshAuth()
         guard SharedConfig.configured else { return }
         start()
     }
@@ -68,10 +68,11 @@ enum Wiring {
         Brain.shared.connect()
         Relay.shared.start()
         Bubble.shared.setup()
-        if UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true { Voice.shared.startListening(mixWithOthers: !(UserDefaults.standard.bool(forKey: "airpodsControl"))) }
-        LiveStatus.update(state: "idle", text: "Say \"Hey Wingman\"", ackMs: nil)
+        if UserDefaults.standard.bool(forKey: "alwaysListen"), Voice.shared.authorized { Voice.shared.startListening(mixWithOthers: !UserDefaults.standard.bool(forKey: "airpodsControl")) }
+        LiveStatus.update(state: "idle", text: UserDefaults.standard.bool(forKey: "alwaysListen") ? "Say \"Hey Wingman\"" : "Tap to talk", ackMs: nil)
     }
     static func onActive() {
+        Voice.shared.refreshAuth()
         let at = SharedConfig.defaults.double(forKey: "talkRequestedAt")
         if at > 0, Date().timeIntervalSince1970 - at < 10 { SharedConfig.defaults.set(0, forKey: "talkRequestedAt"); Voice.shared.talk() }
         Brain.shared.connect(); Relay.shared.start()

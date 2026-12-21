@@ -2,11 +2,23 @@
 
 ## Native Wingman on iPhone and iPad
 
-1. Download the **Wingman-ddi-unsigned** build from the latest successful **ipad** workflow in GitHub Actions. Unzip the download in Files. Open SideStore, tap **+** and select the Wingman IPA.
-2. Open Wingman, enter your Railway owner key and tap **Save and connect**. Check that the connection says **Live**. This key is for your Wingman server.
-3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Setup → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
-4. Select **Command** for ChatGPT with tools. **Ask** is read-only. The photo button attaches a picture to a typed question. **New chat** starts over and leaves completed answers in History. **Setup → Disconnect ChatGPT** signs the server out.
-5. For control of other apps, install the iCTRL runner, start it, then select **Setup → Pair this device** and approve the pairing prompt. Say “Open Notes” and check the app that opens. **Runs** shows queued work and individual stop controls.
+For a private native install without keeping a Mac, use
+[internal TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)
+with a signed build uploaded by the Apple Developer team. An unsigned CI artifact is a build for
+testing and packaging, not an install link. No public App Store listing is needed for internal beta
+testing. If you do not have Apple signing set up, use the browser option below while that is arranged.
+
+1. Open the installed Wingman app. Keep the prefilled Railway server, enter your Wingman owner key
+   from Railway and tap **Save and connect**. Do not send the key to anyone. Check for **Live**.
+2. In **Ask**, tap **Connect ChatGPT**. If required, turn on device-code login in ChatGPT's Security
+   settings. Enter the short code only on OpenAI’s sign-in page. Return to Wingman and check that
+   it says **ChatGPT connected**.
+3. Tap **Try a planning question**, edit the prompt if you like and send it. Check for an answer
+   in Wingman and an entry in **History**. Then tap the microphone and allow Speech Recognition
+   and Microphone if you want to test a spoken question. Neither step needs a device runner.
+4. **New chat** leaves previous answers in History. **Setup → Disconnect ChatGPT** signs your
+   server out. **Setup → Listening** lets you explicitly opt in to the wake phrase. iPadOS can
+   interrupt or suspend audio; do not rely on the microphone for unattended tasks.
 
 The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
 

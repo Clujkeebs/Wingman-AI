@@ -34,7 +34,7 @@ struct DotView: View {
     @State private var preparing = false
     @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
-    @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
+    @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = true
     @FocusState private var editing: Bool
     private var mode: Binding<Int> {
         Binding(get: { flowMode ? 2 : codex ? 1 : 0 }, set: { value in
@@ -92,7 +92,7 @@ struct DotView: View {
                     } else {
                         if codex {
                             HStack {
-                                Button { showAccount = true } label: { Label("ChatGPT via Codex", systemImage: "person.crop.circle") }
+                                Button { showAccount = true } label: { Label(assistant.connected ? "ChatGPT connected" : "Connect ChatGPT", systemImage: assistant.connected ? "checkmark.circle.fill" : "person.crop.circle") }
                                 Spacer()
                                 Button("New chat") { newChat = true }
                                     .disabled(brain.requests.contains { $0.codex && !$0.finished && !$0.uncertain })
@@ -101,8 +101,24 @@ struct DotView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         if brain.requests.isEmpty {
-                            Text(brain.statusText).font(.title3).multilineTextAlignment(.center).padding(.vertical, 18)
-                            if !codex {
+                            if codex {
+                                VStack(spacing: 12) {
+                                    Text("Ask Wingman").font(.title2.weight(.semibold))
+                                    if assistant.connected {
+                                        Text("Start with one question. Type it or tap the microphone.")
+                                            .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                        Button("Try a planning question") {
+                                            typed = "Give me a three-step plan to review tomorrow’s priorities in 15 minutes."
+                                            editing = true
+                                        }.buttonStyle(.bordered)
+                                    } else {
+                                        Text("Connect ChatGPT to ask questions. No device runner is needed.")
+                                            .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                        Button("Connect ChatGPT") { showAccount = true }.buttonStyle(.borderedProminent)
+                                    }
+                                }.padding(.vertical, 18)
+                            } else {
+                                Text(brain.statusText).font(.title3).multilineTextAlignment(.center).padding(.vertical, 18)
                                 StarterActions { suggestion in
                                     typed = suggestion
                                     editing = true
@@ -265,28 +281,50 @@ struct RunnerHelp: View {
 struct SetupView: View {
     var onDone: () -> Void
     @State private var saving = false
-    @State private var url = SharedConfig.brainURL.isEmpty ? "https://wingman-brain-production.up.railway.app" : SharedConfig.brainURL
+    @State private var url = SharedConfig.brainURL.isEmpty ? SharedConfig.defaultBrainURL : SharedConfig.brainURL
     @State private var token = SharedConfig.token
-    @AppStorage("alwaysListen") private var alwaysListen = true
+    @AppStorage("alwaysListen") private var alwaysListen = false
     @AppStorage("speakReplies") private var speakReplies = true
     @AppStorage("airpodsControl") private var airpods = false
     @State private var check = ""
+    @State private var customServer = SharedConfig.configured && SharedConfig.brainURL != SharedConfig.defaultBrainURL
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiWindow
     var body: some View {
         NavigationStack {
             Form {
-                Section("Brain") {
-                    TextField("https://wingman-brain-production.up.railway.app", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    SecureField("Owner token (WINGMAN_TOKEN on Railway)", text: $token)
+                if !SharedConfig.configured {
+                    Section {
+                        Label("1. Connect your private server", systemImage: "lock.shield")
+                        Label("2. Connect ChatGPT in Wingman", systemImage: "sparkles")
+                        Label("3. Tap Talk or type a question", systemImage: "mic")
+                    } header: {
+                        Text("Get Wingman running")
+                    } footer: {
+                        Text("A device runner is not needed for voice questions. Wingman only asks for microphone access when you use voice.")
+                    }
+                }
+                Section("Private server") {
+                    if !customServer {
+                        LabeledContent("Server", value: "Wingman on Railway")
+                    }
+                    Toggle("Use a custom server", isOn: $customServer)
+                    if customServer {
+                        TextField("Server URL", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        Text("Only change this if you operate a different Wingman server. The owner key is sent to that server.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    SecureField("Owner key", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("Find WINGMAN_TOKEN in the wingman-brain service’s Railway Variables. Don’t send it in chat.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Button(saving ? "Checking…" : "Save and connect") {
                         saving = true
-                        let address = url, key = token.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let address = customServer ? url : SharedConfig.defaultBrainURL, key = token.trimmingCharacters(in: .whitespacesAndNewlines)
                         Task {
                             defer { saving = false }
                             do {
                                 let base = try await SharedConfig.verify(address, key: key)
-                                guard address == url, key == token.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                                guard address == (customServer ? url : SharedConfig.defaultBrainURL), key == token.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
                                 Brain.shared.disconnect()
                                 Relay.shared.stop()
                                 SharedConfig.brainURL = base
@@ -307,25 +345,27 @@ struct SetupView: View {
                         NavigationLink("Rules") { RulesView() }
                     }
                 }
-                Section("Listening") {
-                    Toggle("Always listen for \"Hey Wingman\"", isOn: $alwaysListen)
-                        .onChange(of: alwaysListen) { _, _ in Voice.shared.applySettings() }
-                    Toggle("AirPods press talks to Wingman (pauses your music)", isOn: $airpods)
-                        .onChange(of: airpods) { _, _ in Voice.shared.applySettings() }
-                    Toggle("Speak replies", isOn: $speakReplies)
-                }
+                if SharedConfig.configured {
+                    Section("Listening") {
+                        Toggle("Always listen for \"Hey Wingman\"", isOn: $alwaysListen)
+                            .onChange(of: alwaysListen) { _, _ in Voice.shared.applySettings() }
+                        Toggle("AirPods press talks to Wingman (pauses your music)", isOn: $airpods)
+                            .onChange(of: airpods) { _, _ in Voice.shared.applySettings() }
+                        Toggle("Speak replies", isOn: $speakReplies)
+                    }
                 #if WINGMAN_DDI
-                Section("Developer image (after every restart)") { NavigationLink("Mount without a Mac") { DDIMountView() } }
+                    Section("Developer image (after every restart)") { NavigationLink("Mount without a Mac") { DDIMountView() } }
                 #endif
-                Section("Second screen") {
-                    if multiWindow { Button("Open the HUD window") { openWindow(id: "hud") } }
-                    Text("On iPad, drag the HUD window to your external monitor. On iPhone, plug into a display and Wingman shows the HUD there instead of mirroring.").font(.callout)
-                }
-                Section("Flow keyboard") {
-                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Wingman, then turn on Allow Full Access (it only talks to your brain). In any text field, switch to it: whatever you dictate to Wingman in Flow mode appears there and is inserted for you.").font(.callout)
-                }
-                Section("Use from anywhere") {
-                    Text("Claude chats: add a custom connector with the URL from GET /v1/connector. Claude Code: claude mcp add --transport http wingman-hands <brain>/mcp/hands --header \"Authorization: Bearer <token>\".").font(.callout)
+                    Section("Second screen") {
+                        if multiWindow { Button("Open the HUD window") { openWindow(id: "hud") } }
+                        Text("On iPad, drag the HUD window to your external monitor. On iPhone, plug into a display and Wingman shows the HUD there instead of mirroring.").font(.callout)
+                    }
+                    Section("Flow keyboard") {
+                        Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Wingman, then turn on Allow Full Access (it only talks to your brain). In any text field, switch to it: whatever you dictate to Wingman in Flow mode appears there and is inserted for you.").font(.callout)
+                    }
+                    Section("Use from anywhere") {
+                        Text("Claude chats: add a custom connector with the URL from GET /v1/connector. Claude Code: claude mcp add --transport http wingman-hands <brain>/mcp/hands --header \"Authorization: Bearer <token>\".").font(.callout)
+                    }
                 }
             }.navigationTitle("Setup")
         }

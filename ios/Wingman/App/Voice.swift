@@ -27,7 +27,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var mode: Mode = .off
     @Published var problem = ""
     private var recognitionID = 0
-    private var alwaysOn: Bool { UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true }
+    private var alwaysOn: Bool { UserDefaults.standard.bool(forKey: "alwaysListen") }
+    private var requestingPermission = false
     private var useAirPods: Bool { UserDefaults.standard.bool(forKey: "airpodsControl") }
     @Published var transcript = ""
     @Published var speaking = false
@@ -56,10 +57,18 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
     }
 
-    func requestAuth() async {
+    func refreshAuth() {
+        authorized = SFSpeechRecognizer.authorizationStatus() == .authorized && AVAudioApplication.shared.recordPermission == .granted
+    }
+
+    private func requestAuth() async {
+        guard !requestingPermission else { return }
+        requestingPermission = true
+        defer { requestingPermission = false }
         let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) } }
         let mic = await AVAudioApplication.requestRecordPermission()
         authorized = speech && mic
+        if !authorized { problem = "Voice needs Speech Recognition and Microphone access in Settings. You can still type." }
     }
 
     func configureSession(mix: Bool) throws {
@@ -118,7 +127,13 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             center.nextTrackCommand.removeTarget(nil)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         }
-        if alwaysOn && SharedConfig.configured { startListening(mixWithOthers: !useAirPods) }
+        if alwaysOn && SharedConfig.configured {
+            Task {
+                if !authorized { await requestAuth() }
+                guard alwaysOn, SharedConfig.configured, authorized, mode == .off else { return }
+                startListening(mixWithOthers: !useAirPods)
+            }
+        }
     }
 
     func cancelCommand() {
@@ -128,6 +143,14 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func talk() {
+        guard SharedConfig.configured, !requestingPermission else { return }
+        if !authorized {
+            Task {
+                await requestAuth()
+                if authorized { talk() }
+            }
+            return
+        }
         if mode == .command { finishCommand(); return }
         stopSpeaking()
         if mode == .off { startListening(mixWithOthers: !useAirPods, manual: true) }
