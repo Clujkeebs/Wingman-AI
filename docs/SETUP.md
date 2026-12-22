@@ -3,10 +3,10 @@
 ## Native Wingman on iPhone and iPad
 
 1. Download the **Wingman-ddi-unsigned** build from the latest successful **ipad** workflow in GitHub Actions. Unzip the download in Files. Open SideStore, tap **+** and select the Wingman IPA.
-2. Open Wingman, enter your Railway owner key and tap **Save and connect**. Check that the connection says **Live**. This key is for your Wingman server.
+2. Open your Wingman key page and tap **Open in the Wingman app**, then confirm. Or tap **Paste my Wingman link** on the welcome screen. The green dot under the greeting means it is connected.
 3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Setup → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
-4. Select **Command** for ChatGPT with tools. **Ask** is read-only. The photo button attaches a picture to a typed question. **New chat** starts over and leaves completed answers in History. **Setup → Disconnect ChatGPT** signs the server out.
-5. For control of other apps, install the iCTRL runner, start it, then select **Setup → Pair this device** and approve the pairing prompt. Say “Open Notes” and check the app that opens. **Runs** shows queued work and individual stop controls.
+4. Just talk or type on the home screen. **Settings → Answer with ChatGPT** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → Disconnect ChatGPT** signs the server out.
+5. For control of other apps, install the iCTRL runner, start it, then select **Settings → Pair this device** and approve the pairing prompt. Say “Open Notes” and check the app that opens. **Activity** (top left) shows queued work and individual stop controls.
 
 The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
 
@@ -14,7 +14,7 @@ The native app uses [Codex device login](https://developers.openai.com/codex/aut
 
 **Context and Tact** shows personal facts and lessons. Swipe a row to forget it locally. Start fresh clears the recent conversation across devices. Tact learns locally without a login. Connecting Tact MCP also sends redacted requests, corrections and summaries to Tact. Return to Wingman after browser authorization.
 
-Try “Autopilot: prepare a three-part checklist for tomorrow and save a draft.” Open **Runs**, resume if paused, and open **Drafts**. Use **Runs → +** to send a task to a specific device or repeat it daily, on weekdays, or on Mondays in your current time zone. Swipe a schedule to end it. Jobs already queued have their own stop buttons. For a device test, pair the runner and use “Open Calculator and tap 7.” Verify the screen changed. On an iPad keep the relay active while the runner is in use. Requests involving sensitive buttons require your confirmation. Autopilot cannot grant that confirmation itself.
+Try “Autopilot: prepare a three-part checklist for tomorrow and save a draft.” Open **Activity**, resume if paused, and open **Drafts**. Use **Activity → +** to send a task to a specific device or repeat it daily, on weekdays, or on Mondays in your current time zone. Swipe a schedule to end it. Jobs already queued have their own stop buttons. For a device test, pair the runner and use “Open Calculator and tap 7.” Verify the screen changed. On an iPad keep the relay active while the runner is in use. Requests involving sensitive buttons require your confirmation. Autopilot cannot grant that confirmation itself.
 
 ## Optional browser access
 
