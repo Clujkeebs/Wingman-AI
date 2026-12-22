@@ -33,6 +33,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var speaking = false
     @Published var authorized = false
     @Published var lastWakeMs: Double?
+    /// Microphone loudness 0...1 while you are giving a command (drives the orb).
+    @Published var level: Float = 0
 
     var onCommand: ((String) -> Void)?
     var onPartial: ((String) -> Void)?
@@ -83,6 +85,11 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 guard fmt.channelCount > 0, fmt.sampleRate > 0 else { throw URLError(.cannotDecodeRawData) }
                 engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in
                     self?.request?.append(buf)
+                    let loud = Voice.loudness(buf)
+                    Task { @MainActor in
+                        guard let self, self.mode == .command else { return }
+                        self.level = self.level * 0.5 + loud * 0.5
+                    }
                 }
                 tapInstalled = true
             }
@@ -220,8 +227,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
     }
 
+    nonisolated static func loudness(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        let count = Int(buffer.frameLength)
+        var sum: Float = 0
+        for i in 0..<count { sum += samples[i] * samples[i] }
+        return min(1, (sum / Float(count)).squareRoot() * 14)
+    }
+
     private func finishCommand() {
         guard mode == .command else { return }
+        level = 0
         endpoint?.cancel()
         let t = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         mode = .wake; commandText = ""

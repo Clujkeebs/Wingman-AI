@@ -238,28 +238,3 @@ private struct DraftView: View {
             }
     }
 }
-
-struct StarterActions: View {
-    let fill: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Start a task").font(.headline)
-            starter("Use this device", "rectangle.and.hand.point.up.left", "Read my screen and tell me what I can do next.")
-            starter("Work in the background", "timer", "Autopilot: prepare a draft of ")
-            starter("Remember a preference", "brain.head.profile", "Remember that I prefer ")
-        }
-        .padding(18).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    private func starter(_ title: String, _ icon: String, _ prompt: String) -> some View {
-        Button { fill(prompt) } label: {
-            HStack {
-                Image(systemName: icon).frame(width: 26)
-                Text(title).foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
-            }.padding(.vertical, 6).contentShape(Rectangle())
-        }
-    }
-}

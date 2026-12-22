@@ -17,7 +17,10 @@ struct WingmanApp: App {
             RootView()
                 .environmentObject(brain).environmentObject(voice).environmentObject(relay).environmentObject(bubble)
                 .task { await Wiring.boot() }
-                .onOpenURL { url in if url.host == "talk" { voice.talk() } else if url.host == "stop" { brain.kill() } }
+                .onOpenURL { url in
+                    if LinkRouter.shared.open(url) { return }
+                    if url.host == "talk" { voice.talk() } else if url.host == "stop" { brain.kill() }
+                }
                 .onChange(of: phase) { _, p in if p == .active { Wiring.onActive() } }
         }
         .commands {
@@ -41,6 +44,7 @@ enum Wiring {
     static func boot() async {
         guard !booted else { return }
         booted = true
+        if Fixture.on { Fixture.seed(); return }
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
         brain.onSpeak = { if UserDefaults.standard.object(forKey: "speakReplies") as? Bool ?? true { voice.say($0) } }
         brain.onState = { s, t in
@@ -72,6 +76,7 @@ enum Wiring {
         LiveStatus.update(state: "idle", text: "Say \"Hey Wingman\"", ackMs: nil)
     }
     static func onActive() {
+        if Fixture.on { return }
         let at = SharedConfig.defaults.double(forKey: "talkRequestedAt")
         if at > 0, Date().timeIntervalSince1970 - at < 10 { SharedConfig.defaults.set(0, forKey: "talkRequestedAt"); Voice.shared.talk() }
         Brain.shared.connect(); Relay.shared.start()

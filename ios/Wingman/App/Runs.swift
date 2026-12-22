@@ -16,6 +16,7 @@ private struct RunItem: Identifiable {
 }
 
 struct RunsView: View {
+    var close: (() -> Void)? = nil
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var assistant = AssistantState.shared
     @State private var changing = false
@@ -27,7 +28,7 @@ struct RunsView: View {
     @State private var stopping: Set<Int> = []
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 Section {
                     if !assistant.data.isEmpty {
@@ -48,8 +49,10 @@ struct RunsView: View {
                         }
                     }
                     NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
+                    NavigationLink { HistoryView() } label: { Label("Everything you asked", systemImage: "clock") }
+                    NavigationLink { ReportsView() } label: { Label("Reports", systemImage: "checklist") }
                 } footer: {
-                    Text("Pause holds new jobs. Stop an active run below.")
+                    Text("Pause holds new background jobs. Stop an active one below.")
                 }
                 if !routines.isEmpty {
                     Section("Scheduled") {
@@ -76,7 +79,7 @@ struct RunsView: View {
                 if !errorText.isEmpty { Text(errorText).foregroundStyle(.orange) }
                 if !loaded { ProgressView() }
                 else if items.isEmpty && routines.isEmpty && errorText.isEmpty {
-                    ContentUnavailableView("No background work yet", systemImage: "checklist", description: Text("Tap + to queue a task or schedule a routine."))
+                    ContentUnavailableView("Nothing in the background", systemImage: "square.stack.3d.up", description: Text("Ask Wingman for something big and it runs here. Tap + to schedule a routine."))
                 }
                 ForEach([true, false], id: \.self) { active in
                     let runs = items.filter { $0.active == active }
@@ -102,9 +105,10 @@ struct RunsView: View {
                     }
                 }
             }
-            .navigationTitle("Runs").refreshable { await load() }
+            .navigationTitle("Activity").navigationBarTitleDisplayMode(.inline).refreshable { await load() }
             .toolbar {
-                Button { adding = true } label: { Label("New run", systemImage: "plus") }
+                ToolbarItem(placement: .topBarLeading) { Button { adding = true } label: { Label("Schedule", systemImage: "plus") } }
+                if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
             }
             .sheet(isPresented: $adding, onDismiss: { Task { await load() } }) { NewRunView() }
             .task(id: phase) {

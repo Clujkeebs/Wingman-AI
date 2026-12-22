@@ -39,6 +39,51 @@ jobs:
           name: Wingman-${{ matrix.variant }}-unsigned
           path: ios/Wingman-${{ matrix.variant }}-unsigned.ipa
 
+  screens:
+    # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network), light and dark.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Build for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild -project Wingman.xcodeproj -scheme Wingman -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -80
+      - name: Screenshots
+        working-directory: ios
+        run: |
+          APP=build/Build/Products/Debug-iphonesimulator/Wingman.app
+          BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          mkdir -p shots
+          for want in "iPhone 16 Pro" "iPad Pro 13-inch (M4)"; do
+            UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import sys, json
+          want = sys.argv[1]; kind = want.split()[0]
+          devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
+          pick = [x for x in devs if x['name'] == want] or [x for x in devs if x['name'].startswith(kind)]
+          print(pick[-1]['udid'])" "$want")
+            TAG=$(echo "$want" | cut -d' ' -f1 | tr A-Z a-z)
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
+            xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
+            xcrun simctl install "$UDID" "$APP"
+            for look in light dark; do
+              xcrun simctl ui "$UDID" appearance $look
+              for scene in full empty setup; do
+                xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+                xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene
+                sleep 7
+                xcrun simctl io "$UDID" screenshot "shots/$TAG-$scene-$look.png"
+              done
+            done
+            xcrun simctl shutdown "$UDID"
+          done
+          ls -la shots
+      - uses: actions/upload-artifact@v4
+        with: { name: Wingman-screens, path: ios/shots }
+
   ictrl-runner:
     runs-on: macos-15
     steps:
