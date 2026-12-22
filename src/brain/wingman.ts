@@ -4,7 +4,7 @@
 // screens, the web or tools is fenced as data by the firewall before any model sees it.
 import { createHmac, randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DB, openDb, kvGet, kvSet } from "../core/db.js";
 import { accessToken, refreshDue, signedIn } from "../core/oauth.js";
@@ -820,6 +820,21 @@ export class Wingman {
     const slug = w.replace(/[^a-z0-9]+/g, "-");
     return all.find(p => p.slug === slug || p.name.toLowerCase() === w) ?? all.find(p => p.name.toLowerCase().includes(w) || w.includes(p.name.toLowerCase()) || p.slug.includes(slug)) ?? null;
   }
+  /** One consistent copy of the database a day, seven kept, on the volume. */
+  backup(day = new Date().toISOString().slice(0, 10)): string {
+    const dir = join(this.dataDir, "backups"); mkdirSync(dir, { recursive: true });
+    const file = join(dir, `wingman-${day}.db`);
+    rmSync(file, { force: true });
+    this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    for (const old of readdirSync(dir).filter(f => /^wingman-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().slice(0, -7)) rmSync(join(dir, old), { force: true });
+    return file;
+  }
+  /** Real health: the database answers and we know whether the brain can think. */
+  brainHealth() {
+    let db = false; try { db = (this.db.prepare("select 1 ok").get() as any)?.ok === 1; } catch {}
+    const models = this.meter.available();
+    return { db, thinking: Object.values(models).some(Boolean), why: models["claude-plan"] ? undefined : this.meter.why("claude-plan"), version: (process.env.RAILWAY_GIT_COMMIT_SHA ?? "").slice(0, 7) || undefined, last_backup: kvGet(this.db, "backup_day") ?? undefined };
+  }
   runProjectNow(slug: string, parentTask: number | null | undefined = this.parentTask.getStore()) {
     const p = this.autopilot.get(slug); if (!p) return null;
     const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "project-day", JSON.stringify({ project: p.slug, parentTask })).lastInsertRowid);
@@ -884,6 +899,8 @@ export class Wingman {
       if (!next) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now))); continue; }
       if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000))); this.sendBrief(kind); }
     }
+    const day = new Date(now).toISOString().slice(0, 10);
+    if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
     const nextNight = Number(kvGet(this.db, "nightly") ?? 0);
     if (!nextNight) kvSet(this.db, "nightly", String(nextRun(process.env.WINGMAN_NIGHTLY ?? "daily 03:00", now)));
     else if (nextNight <= now && process.env.WINGMAN_NIGHTLY !== "off") {
@@ -1060,7 +1077,19 @@ function buildSystem(w: Wingman) {
     "You have a real computer: Bash, git, node, python, the web, and the MCP tools listed for you. Never claim something is done without proof. If a tool or key is missing, say exactly which one, and call needs_you with the one thing the owner must do.",
     "Projects are created only when the owner explicitly asks for one; never call project_upsert on your own. When they do ask, create it with project_upsert, then call project_run so a first run starts right away.",
     "When the owner states a durable fact about themself, call remember.",
+    connectedLine(w),
     w.aboutMe()].filter(Boolean).join("\n");
+}
+
+/** What is linked right now, and the one real way to link the rest. Stops the model inventing key names. */
+export function connectedLine(w: Wingman): string {
+  const linked = Object.keys(w.mcpAll());
+  if (w.tact.remote) linked.push("tact");
+  const oneTap = ["tact", "railway", "vercel", "supabase", "stripe", "linear", "notion"].filter(n => !linked.includes(n));
+  return [`Linked accounts: ${linked.length ? linked.join(", ") : "none yet"}.`,
+    oneTap.length ? `Not linked: ${oneTap.join(", ")}. The owner links each with one tap in Settings, Connections (no key). Say that, and add it to needs_you.` : "",
+    process.env.GITHUB_TOKEN ? "" : "GitHub is not linked: the owner adds a fine-grained token as GITHUB_TOKEN on the brain.",
+    "Never invent environment variable names or setup steps; only name the steps above."].filter(Boolean).join(" ");
 }
 
 /** Owner's words → a deterministic rule card (proposed, not active until tapped). */

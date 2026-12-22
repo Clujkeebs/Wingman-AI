@@ -25,3 +25,16 @@ test("the brain hosts a site from one call, sandboxed and inside its folder", ()
   assert.equal(siteFile(d, "/s/built/assets/a.css")?.type, "text/css");
   assert.match(SITE_CSP, /^sandbox /);
 });
+
+test("the brain backs up its database and reports real health", async () => {
+  const { Wingman } = await import("../src/brain/wingman.js");
+  const { openDb } = await import("../src/core/db.js");
+  const { existsSync } = await import("node:fs");
+  const d = mkdtempSync(join(tmpdir(), "wm-bk-"));
+  const w = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) });
+  for (const day of ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"]) w.backup(day);
+  assert.ok(existsSync(join(d, "backups", "wingman-2026-01-08.db")));
+  assert.ok(!existsSync(join(d, "backups", "wingman-2026-01-01.db")), "keeps seven");
+  const h = w.brainHealth();
+  assert.equal(h.db, true);
+});

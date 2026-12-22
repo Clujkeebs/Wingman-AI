@@ -88,7 +88,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
     const url = new URL(req.url ?? "/", "http://x");
     const p = url.pathname;
     try {
-      if (p === "/health") return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - started) / 1000), ipad: w.relay.connected ? "relay" : "away", paused: w.paused });
+      if (p === "/health") { const h = w.brainHealth(); return json(res, h.db ? 200 : 503, { ok: h.db, ...h, uptime_s: Math.round((Date.now() - started) / 1000), ipad: w.relay.connected ? "relay" : "away", paused: w.paused }); }
       if (p.startsWith("/s/") && req.method === "GET") {
         if (/^\/s\/[a-z0-9-]+$/.test(p)) { res.writeHead(301, { location: p + "/" }); return res.end(); }
         const f = siteFile(w.dataDir, p);

@@ -436,7 +436,7 @@ function settings() {
   if (setTab === "connections") {
     if (!c) return "<p class='note'>Loading</p>";
     h += group(item(c.claude.ok ? "ok" : "bad", "Claude", esc(c.claude.ok ? "Signed in with your plan" : c.claude.error || "Off")) +
-      item(c.tact.ok ? "ok" : "bad", "Tact", esc(c.tact.ok ? (c.tact.remote ? "Built in, and linked to tactmcp.com" : "Built in") : (c.tact.error || "Not answering"))) +
+      item(c.tact.ok ? (c.tact.remote ? "ok" : "warn") : "bad", "Tact", esc(c.tact.ok ? (c.tact.remote ? "Built in, and linked to tactmcp.com" : "Built in. Link your tactmcp.com account so Wingman uses your memories, skills and lessons.") : (c.tact.error || "Not answering")), c.tact.remote ? "" : "<button class='btn small pri' data-signin='tact'>Link</button>") +
       item(c.transcription ? "ok" : "bad", "Speech to text", esc(c.transcription ? String(c.transcription) : "Off")) +
       c.mcps.filter(m => m.source === "app").map(m => item(m.ok === false ? "bad" : "ok", esc(m.name), esc(m.detail || host(m.url)), "<button class='btn small' data-signin='" + esc(m.name) + "'>Sign in again</button><button class='btn small stop' data-rm='" + esc(m.name) + "'>Remove</button>")).join(""));
     const have = new Set(c.mcps.map(m => m.name)), more = KNOWN.filter(k => !have.has(k[0]));
