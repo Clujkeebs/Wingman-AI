@@ -1,7 +1,7 @@
 name: ipad
 on:
   push:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", ".github/workflows/ios.yml", "tools/ios_source.py"]
   workflow_dispatch:
 env:
   ICTRL_REPO: https://github.com/OpenMinis/iCTRL
@@ -27,8 +27,10 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
+          # Every build gets a higher version so SideStore offers it as an update.
           xcodebuild -project Wingman.xcodeproj -scheme Wingman -configuration Release -sdk iphoneos \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -200
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION=0.4.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tail -200
       - name: Package unsigned IPA (SideStore re-signs it with your Apple ID)
         working-directory: ios
         run: |
@@ -104,6 +106,37 @@ jobs:
           make ipa UNSIGNED=1
       - uses: actions/upload-artifact@v4
         with: { name: iCTRL-runner-unsigned, path: "ictrl/release/*.ipa" }
+
+  publish:
+    # Publishes the newest app to a SideStore source, so updates show up in SideStore and in the app.
+    needs: [wingman-app, ictrl-runner]
+    if: github.ref == 'refs/heads/claude/determined-maxwell-bofife' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ios-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dl }
+      - name: Build the source
+        run: |
+          mkdir -p out
+          cp dl/Wingman-ddi-unsigned/*.ipa out/Wingman-${{ github.run_number }}.ipa
+          cp dl/iCTRL-runner-unsigned/*.ipa out/iCTRL-Runner.ipa
+          cp ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon.png out/icon.png
+          python3 tools/ios_source.py out "https://github.com/${{ github.repository }}/releases/download/$TAG" > out/source.json
+          cat out/source.json
+      - name: Upload to the ios-latest release
+        run: |
+          gh release view $TAG >/dev/null 2>&1 || gh release create $TAG --prerelease --title "Wingman for iPad and iPhone" \
+            --notes "Add this source in SideStore: https://github.com/${{ github.repository }}/releases/download/$TAG/source.json" --target "$GITHUB_SHA"
+          gh release upload $TAG out/* --clobber
+          # Keep the three newest app builds.
+          gh release view $TAG --json assets -q '.assets[].name' | grep -E '^Wingman-[0-9]+\.ipa$' | sort -t- -k2 -n | head -n -3 | \
+            while read old; do gh release delete-asset $TAG "$old" -y; done
 
   signed:
     # Runs only when signing secrets exist (paid Apple Developer account). See docs/MAC_CHECKLIST.md.

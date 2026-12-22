@@ -2,7 +2,7 @@
 
 ## Native Wingman on iPhone and iPad
 
-1. Download the **Wingman-ddi-unsigned** build from the latest successful **ipad** workflow in GitHub Actions. Unzip the download in Files. Open SideStore, tap **+** and select the Wingman IPA.
+1. In SideStore, open **Sources**, tap **+** and add `https://github.com/Clujkeebs/Wingman-AI/releases/download/ios-latest/source.json`. Install **Wingman** (and **iCTRL Runner** if you want Wingman to use your other apps). Every push that changes the app publishes a new build there. SideStore lists it under updates, and Wingman shows a banner with an **Open** button. One tap on Update installs it and keeps your setup.
 2. Open your Wingman key page and tap **Open in the Wingman app**, then confirm. Or tap **Paste my Wingman link** on the welcome screen. The green dot under the greeting means it is connected.
 3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Setup → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
 4. Just talk or type on the home screen. **Settings → Answer with ChatGPT** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → Disconnect ChatGPT** signs the server out.
