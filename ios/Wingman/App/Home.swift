@@ -104,6 +104,7 @@ struct Orb: View {
                     Circle().stroke(colors[0].opacity(0.35), lineWidth: 2).scaleEffect(1.12 + voice * 0.45)
                 }
                 Circle().fill(AngularGradient(colors: colors + [colors[0]], center: .center, angle: .degrees(turn)))
+                    .blur(radius: size * 0.14).clipShape(Circle())
                 Circle().fill(RadialGradient(colors: [.white.opacity(0.6), .white.opacity(0)], center: UnitPoint(x: 0.34, y: 0.28),
                                              startRadius: 0, endRadius: size * 0.6))
                     .blendMode(.screen)
@@ -333,6 +334,7 @@ struct HomeView: View {
 
     private var conversation: some View {
         VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("Recent", count: nil)
             ForEach(brain.requests) { request in
                 Exchange(request: request) {
                     codex = request.codex
@@ -351,7 +353,7 @@ struct HomeView: View {
                 let ideas: [(String, String)] = [
                     ("sparkle.magnifyingglass", "What needs my attention today?"),
                     ("globe", "Put up a one-page site for "),
-                    ("doc.text.magnifyingglass", "Research this and give me the short version: "),
+                    ("doc.text.magnifyingglass", "Research this and give me the short version on "),
                     ("brain.head.profile", "Remember that I prefer "),
                 ]
                 ForEach(Array(ideas.enumerated()), id: \.offset) { index, idea in
