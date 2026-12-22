@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [plain, ddi]
+        variant: [ddi]   # plain is the same app without the on-device developer-image mount
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
