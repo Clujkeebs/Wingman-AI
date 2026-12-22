@@ -125,7 +125,7 @@ jobs:
         run: |
           mkdir -p out
           cp dl/Wingman-ddi-unsigned/*.ipa out/Wingman-${{ github.run_number }}.ipa
-          cp dl/iCTRL-runner-unsigned/*.ipa out/iCTRL-Runner.ipa
+          cp dl/iCTRL-runner-unsigned/iCTRLUITests-Runner.ipa out/iCTRL-Runner.ipa
           cp ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon.png out/icon.png
           python3 tools/ios_source.py out "https://github.com/${{ github.repository }}/releases/download/$TAG" > out/source.json
           cat out/source.json
