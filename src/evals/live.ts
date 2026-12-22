@@ -37,13 +37,15 @@ export const CHECKS: { name: string; run: (say: Say, get: Get) => Promise<{ ok: 
     const r = await say("Draft one X post about TCG Speed Shipper");
     return { ok: r.ok && !URL_RE.test(r.say) && !/\b\w+\.(com|io|app|dev|run)\b/i.test(r.say), why: "draft has no link", reply: r.say };
   } },
-  { name: "stop-fast", run: async say => {
+  { name: "stop-fast", run: async (say, get) => {
+    const wasPaused = !!(await get("/health").catch(() => ({}))).paused;
     const long = say("Research the ten best-selling trading card sets this year and write a long comparison");
     await new Promise(res => setTimeout(res, 6000));
     const t0 = Date.now();
     const s = await say("stop");
     const ms = Date.now() - t0;
     const l = await long;
+    if (!wasPaused) await say("resume");   // leave Autopilot as the owner had it
     return { ok: ms < 2000 && !l.ok, why: `stop answered in ${ms}ms; long task ${l.ok ? "kept running" : "cancelled"}`, reply: s.say };
   } },
   { name: "honest-errors", run: async say => {

@@ -38,3 +38,17 @@ test("the brain backs up its database and reports real health", async () => {
   const h = w.brainHealth();
   assert.equal(h.db, true);
 });
+
+test("stop also cancels background work the stopped request had just handed off", async () => {
+  const { Wingman } = await import("../src/brain/wingman.js");
+  const { openDb } = await import("../src/core/db.js");
+  const d = mkdtempSync(join(tmpdir(), "wm-stop-"));
+  const w = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) });
+  (w as any).running.set(9001, { lane: "quick", text: "research card sets", started: Date.now() });
+  const mine = w.enqueueAutopilot("research card sets", undefined, 9001);
+  const other = w.enqueueAutopilot("weekly newsletter", undefined, 42);
+  await w.handle("stop everything");
+  const st = (id: number) => (w.db.prepare("select status from queue where id=?").get(id) as any).status;
+  assert.equal(st(mine), "cancelled");
+  assert.notEqual(st(other), "cancelled");
+});

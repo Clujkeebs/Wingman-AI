@@ -478,10 +478,18 @@ export class Wingman {
     return spec.run(this.hands, s.args);
   }
 
+  /** Work a stopped request had just handed to the background goes too: stop means the whole request. */
+  private dropHandoffs() {
+    const ids = [...this.running.keys()];
+    if (!ids.length) return;
+    const n = this.db.prepare(`update queue set status='cancelled' where status='queued' and json_extract(task,'$.parentTask') in (${ids.map(() => "?").join(",")})`).run(...ids).changes;
+    if (n) this.audit.log("owner", "stop.handoffs", `${n} cancelled`);
+  }
   private control(op: "stop" | "kill" | "pause" | "resume" | "status"): string {
     switch (op) {
-      case "stop": this.fg.abort(); this.warm?.interrupt(); return "Cancelled.";
+      case "stop": this.dropHandoffs(); this.fg.abort(); this.warm?.interrupt(); return "Cancelled.";
       case "kill":
+        this.dropHandoffs();
         this.fg.abort(); this.kill.abort(); this.kill = new AbortController();
         this.warm?.interrupt();
         for (const [id] of this.confirms) this.answerConfirm(id, false);
@@ -770,7 +778,7 @@ export class Wingman {
     const t = JSON.parse(q.task); const p = t.project ? this.autopilot.get(t.project) : null;
     const last = this.db.prepare("select text,ts from steps where qid=? order by id desc limit 1").get(q.id) as any;
     const count = (this.db.prepare("select count(*) n from steps where qid=?").get(q.id) as any).n;
-    return { id: q.id, parentTask: t.parentTask, device: t.device, ts: q.ts, lane: q.lane, status: q.status, attempts: q.attempts, project: p?.name ?? t.project ?? null,
+    return { id: q.id, parentTask: t.parentTask, device: t.device, waiting: q.status === "queued" && q.needs_device ? "device" : undefined, ts: q.ts, lane: q.lane, status: q.status, attempts: q.attempts, project: p?.name ?? t.project ?? null,
       title: q.lane === "project-day" ? `${p?.name ?? t.project}: today's work` : String(t.title ?? t.goal ?? t.steps?.[0]?.tool ?? q.lane).slice(0, 160),
       result: q.result ? String(q.result).slice(0, 600) : null, last_step: last?.text ?? null, steps: count };
   }

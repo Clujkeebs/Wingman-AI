@@ -366,7 +366,7 @@ function bubble(m) {
 }
 const active = q => q.status === "running" || q.status === "queued";
 function runRow(q) {
-  const detail = q.status === "queued" ? (q.device ? "Waiting for " + (q.device === "ipad" ? "iPad" : q.device === "iphone" ? "iPhone" : q.device) : S.conn?.paused ? "Autopilot paused" : S.conn?.hasModel === false ? "Waiting for a model" : "Queued") :
+  const detail = q.status === "queued" ? (S.conn?.paused ? "Autopilot paused" : S.conn?.hasModel === false ? "Waiting for a model" : q.waiting === "device" && q.device ? "Waiting for " + (q.device === "ipad" ? "iPad" : q.device === "iphone" ? "iPhone" : q.device) : "Queued") :
     q.status === "running" ? q.last_step || "Working" : q.result || q.status;
   const icon = { done: "✓", failed: "!", cancelled: "–", queued: "…", running: "" };
   return "<div class='runline'><button data-q='" + q.id + "'><span class='mark " + esc(q.status) + "'>" + (icon[q.status] || "") +
