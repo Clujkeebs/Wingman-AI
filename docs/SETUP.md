@@ -12,6 +12,10 @@
 5. Sign in with your Apple Account in siboot. Then trust it in Settings, General, VPN & Device Management.
 6. In SideStore's settings turn on **EMProxy (WireGuard) Server**, then continue below.
 
+With a Windows, Mac or Linux computer, skip steps 1 and 3 to 5 (WireGuard and Loopback are still needed): install [iloader](https://iloader.app)
+(on Windows also [iTunes](https://www.apple.com/itunes/download/win64)), plug in the iPad, sign in, choose **Install SideStore (Stable)**, and export
+the pairing file under **Manage Pairing File** for Wingman's Use my apps. Then trust the account and turn on Developer Mode.
+
 siboot is a separate open-source project. Never use a copy from another site: it asks for your Apple Account.
 Install the runner with SideStore, not siboot: the runner's nested test bundle needs SideStore's signing.
 
