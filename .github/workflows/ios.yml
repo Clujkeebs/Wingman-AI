@@ -73,10 +73,10 @@ jobs:
             xcrun simctl install "$UDID" "$APP"
             for look in light dark; do
               xcrun simctl ui "$UDID" appearance $look
-              for scene in full empty setup; do
+              for scene in full empty setup talk device settings; do
                 xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
                 xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene
-                sleep 7
+                sleep 6
                 xcrun simctl io "$UDID" screenshot "shots/$TAG-$scene-$look.png"
               done
             done

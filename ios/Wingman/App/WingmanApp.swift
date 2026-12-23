@@ -12,6 +12,8 @@ struct WingmanApp: App {
     @StateObject private var relay = Relay.shared
     @StateObject private var bubble = Bubble.shared
 
+    init() { Notify.shared.setup() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -64,7 +66,6 @@ enum Wiring {
         }
         bubble.onTalk = { voice.talk() }
         bubble.onStop = { brain.kill() }
-        await voice.requestAuth()
         guard SharedConfig.configured else { return }
         start()
     }
@@ -72,7 +73,14 @@ enum Wiring {
         Brain.shared.connect()
         Relay.shared.start()
         Bubble.shared.setup()
-        if UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true { Voice.shared.startListening(mixWithOthers: !(UserDefaults.standard.bool(forKey: "airpodsControl"))) }
+        // Asked only once Wingman is connected, so the first thing you see is the welcome screen.
+        Task {
+            await Voice.shared.requestAuth()
+            Notify.shared.ask()
+            if UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true, Voice.shared.mode == .off {
+                Voice.shared.startListening(mixWithOthers: !(UserDefaults.standard.bool(forKey: "airpodsControl")))
+            }
+        }
         LiveStatus.update(state: "idle", text: "Say \"Hey Wingman\"", ackMs: nil)
     }
     static func onActive() {

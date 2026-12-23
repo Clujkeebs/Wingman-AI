@@ -1,5 +1,7 @@
 # Mom's Mac checklist
 
+On iPadOS 27 none of this needs a Mac: follow SETUP.md. This page is the fallback.
+
 Most of this needs no Mac. CI builds unsigned IPAs and SideStore signs them on the iPad. Use the Mac for
 these short sessions only.
 
@@ -8,7 +10,7 @@ these short sessions only.
 1. Plug in the iPad and tap Trust.
 2. Install SideStore with iLoader (or AltServer), signed in with your Apple ID.
 3. In the same tool, export the pairing file (`*.mobiledevicepairing`). AirDrop it to the iPad, then
-   import it in SideStore and in Wingman (Setup, then Mount DDI).
+   import it in SideStore and in Wingman (Settings, then Use my apps).
 4. Unplug. You are done with the Mac.
 
 ## On the iPad, not the Mac
@@ -17,7 +19,7 @@ these short sessions only.
    `iCTRL-Runner.ipa`. Open each with SideStore.
 2. In Wingman Setup, enter the brain URL `https://wingman-brain-production.up.railway.app` and the token
    from Railway (service wingman-brain, then Variables, then `WINGMAN_TOKEN`).
-3. Turn on LocalDevVPN, choose Mount DDI, then tap the runner's icon. The dot turns green.
+3. Turn on Loopback in WireGuard, tap Settings, Use my apps, Turn on control, then the runner's icon. The dot turns green.
 
 ## Only with a paid Apple Developer account (optional)
 

@@ -15,9 +15,9 @@ tested.
 ## Options, best first
 
 1. **On the iPad, no computer (recommended).** Wingman's DDI build (`ios/Scripts/add-ddi.sh`, the `ddi` CI
-   artifact) has iCTRL's mount screen. After a reboot: turn on LocalDevVPN, open Wingman, go to Setup and
-   choose Mount DDI, then tap the iCTRL runner's icon. That takes about 20 seconds. The first time needs a
-   pairing file made on any computer (see the Mac checklist).
+   artifact) has iCTRL's mount screen. After a reboot: turn on Loopback in WireGuard, open Wingman,
+   go to Settings, Use my apps, tap Turn on control, then tap the iCTRL runner's icon. The first time needs a
+   pairing file, which siboot exports on iPadOS 27 without a computer (see SETUP.md).
 2. **Dock mode, any computer over USB or Wi-Fi.** On a Linux, Windows or Mac machine that stays on, run
    `tools/dock/dock.sh` (or the systemd unit beside it). It runs `pymobiledevice3 mounter auto-mount`, then
    `developer dvt xcuitest <runner> --userspace`, and restarts the runner whenever it exits. On iOS 17 and
@@ -27,10 +27,10 @@ tested.
 
 ## Limits that do not go away
 
-- A free Apple ID signs apps for 7 days. SideStore refreshes them on the iPad, over LocalDevVPN, before
+- A free Apple ID signs apps for 7 days. SideStore refreshes them on the iPad, over the same tunnel, before
   they expire.
 - A free Apple ID allows 3 apps. The plan is SideStore, the iCTRL runner and Wingman (DDI build).
-- LocalDevVPN takes iOS's only VPN slot, so Tailscale cannot run at the same time. Instead, the app opens
+- The Loopback tunnel takes iOS's only VPN slot, so Tailscale cannot run at the same time. Instead, the app opens
   an outbound WebSocket to the brain (`/v1/relay`) and passes the encrypted iCTRL traffic through it.
 - While the runner is down, screen steps wait in the device queue and run when the iPad comes back. API, web
   and Shortcut steps still run.

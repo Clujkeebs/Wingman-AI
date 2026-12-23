@@ -1,6 +1,6 @@
 // The secure tunnel. The iPad connects OUT to the brain (wss) and forwards each request to the iCTRL
 // runner on 127.0.0.1:8200, so the runner never listens on the network and no VPN slot is used
-// (LocalDevVPN needs the only one). Requests are iCTRL v1 envelopes sealed end to end by the brain;
+// (the WireGuard loopback tunnel needs the only one). Requests are iCTRL v1 envelopes sealed end to end by the brain;
 // this relay only ever sees ciphertext. It stays alive in the background because the always-listening
 // dot holds an active audio session.
 import Foundation

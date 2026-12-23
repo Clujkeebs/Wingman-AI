@@ -102,7 +102,7 @@ final class Brain: ObservableObject {
                     try? await Task.sleep(for: .seconds(delay))
                     self.connect()
                 case .success(let msg):
-                    if !self.connected { Task { await self.recover() } }
+                    if !self.connected { Task { await self.recover(); await self.restore() } }
                     self.connected = true; self.backoff = 0.5
                     if case .string(let s) = msg, let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(obj) }
                     self.receive(task)
@@ -146,9 +146,10 @@ final class Brain: ObservableObject {
                 return PendingConfirm(id: id, text: text, because: item["because"] as? [String] ?? [])
             }
         case "confirm-closed":
-            if let id = e["id"] as? String { confirms.removeAll { $0.id == id } }
+            if let id = e["id"] as? String { confirms.removeAll { $0.id == id }; Notify.shared.closed(id) }
         case "confirm":
             confirms.append(PendingConfirm(id: e["id"] as? String ?? "", text: e["text"] as? String ?? "", because: e["because"] as? [String] ?? []))
+            Notify.shared.approval(e["id"] as? String ?? "", e["text"] as? String ?? "")
             onSpeak?("Needs your OK.")
             setState("needs-you", e["text"] as? String ?? "")
         case "rule-proposed":
@@ -217,8 +218,9 @@ final class Brain: ObservableObject {
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
         lastSay = requests[i].reply
         if speak && !say.isEmpty && say != "On it." && (e["lane"] as? String) != "direct" {
-            onSpeak?(say.count > 420 ? "Your answer is ready in Wingman." : say)
+            onSpeak?(Speech.short(say))
         }
+        if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
         else { setState(ok ? "done" : "needs-you", lastSay) }
     }
@@ -229,6 +231,44 @@ final class Brain: ObservableObject {
             guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
                   let ok = row["ok"] as? Int else { continue }
             complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "See History."], speak: false)
+        }
+    }
+
+    private var clearedAt: Double {
+        get { SharedConfig.defaults.double(forKey: "conversationClearedAt") }
+        set { SharedConfig.defaults.set(newValue, forKey: "conversationClearedAt") }
+    }
+
+    /// Brings back what you asked before the app closed, from any of your devices.
+    func restore() async {
+        let current = session
+        guard !Fixture.on, let rows = await get("/v1/tasks?n=60") as? [[String: Any]], session == current else { return }
+        var known = Set(requests.map(\.id))
+        let tasks = Set(requests.compactMap(\.task))
+        var older: [Request] = []
+        for row in rows {
+            guard older.count < 20, let ref = row["client_ref"] as? String, !ref.isEmpty, !known.contains(ref),
+                  let text = row["text"] as? String, let reply = row["reply"] as? String, !reply.isEmpty,
+                  let ok = row["ok"] as? Int, let lane = row["lane"] as? String, lane != "control",
+                  (row["ts"] as? Double ?? 0) > clearedAt else { continue }
+            if let id = row["id"] as? Int, tasks.contains(id) { continue }
+            known.insert(ref)
+            older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: "Done",
+                                 reply: reply, finished: true, failed: ok != 1))
+        }
+        requests += older
+    }
+
+    /// Clears the conversation here and the brain's recent context. Memory, rules and History stay.
+    func startOver() {
+        Task {
+            do {
+                _ = try await SharedConfig.post("/v1/context/reset")
+                clearedAt = Date().timeIntervalSince1970 * 1000
+                requests.removeAll(where: \.finished)
+                lastSay = ""
+                setState("idle", "New conversation")
+            } catch { notice = "Couldn’t start a new conversation. " + error.localizedDescription }
         }
     }
 

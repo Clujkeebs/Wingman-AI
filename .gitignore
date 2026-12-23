@@ -13,3 +13,4 @@ ios/Config/Local.xcconfig
 .evaldata/
 ios/Vendor/
 ios/Payload/
+tools/loopback-test/.build/

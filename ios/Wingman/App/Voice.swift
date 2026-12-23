@@ -31,6 +31,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var useAirPods: Bool { UserDefaults.standard.bool(forKey: "airpodsControl") }
     @Published var transcript = ""
     @Published var speaking = false
+    /// True while the hands-free screen is open: it decides when to listen again.
+    var talkMode = false
+    private var lastUtterance: ObjectIdentifier?
     @Published var authorized = false
     @Published var lastWakeMs: Double?
     /// Microphone loudness 0...1 while you are giving a command (drives the orb).
@@ -250,13 +253,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     func say(_ text: String) {
         guard !text.isEmpty else { return }
         let u = AVSpeechUtterance(string: text)
-        u.rate = 0.53
-        u.voice = AVSpeechSynthesisVoice(identifier: UserDefaults.standard.string(forKey: "voiceId") ?? "") ?? AVSpeechSynthesisVoice(language: "en-US")
+        u.rate = 0.52
+        u.voice = Speech.voice()
+        lastUtterance = ObjectIdentifier(u)
         speaking = true
         synth.speak(u)
     }
     func stopSpeaking() { if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }; speaking = false }
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { Task { @MainActor in self.speaking = false } }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
+        let finished = ObjectIdentifier(u)
+        Task { @MainActor in if self.lastUtterance == finished { self.speaking = false } }
+    }
 
     /// AirPods / headphone press → talk; double press → stop.
     private func setupRemoteCommands() {

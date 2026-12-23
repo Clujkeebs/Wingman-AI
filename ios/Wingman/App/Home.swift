@@ -167,6 +167,7 @@ struct HomeView: View {
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
     @EnvironmentObject var bubble: Bubble
+    @EnvironmentObject var relay: Relay
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var links = LinkRouter.shared
@@ -177,6 +178,10 @@ struct HomeView: View {
     @State private var showSettings = false
     @State private var showActivity = false
     @State private var showAllNeeds = false
+    @State private var showTalk = false
+    @State private var showDevice = false
+    @State private var earlier = false
+    @State private var width: CGFloat = 0
     @State private var picture: PhotosPickerItem?
     @State private var jpeg: Data?
     @State private var preparing = false
@@ -199,27 +204,24 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    header
-                    if let version = updates.available { updateBanner(version) }
-                    if !brain.notice.isEmpty || !voice.problem.isEmpty { notices }
-                    if asks > 0 { needsSection }
-                    if !feed.work.isEmpty { workSection }
-                    if brain.requests.isEmpty { startSection } else { conversation }
-                    if !feed.done.isEmpty && brain.requests.isEmpty { doneSection }
-                }
-                .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24)
-                .frame(maxWidth: 720).frame(maxWidth: .infinity)
-            }
+            layout
             .background(Palette.page)
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await brain.recover(); await feed.load() }
-            .safeAreaInset(edge: .bottom) { composer }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .background { BubbleLayerView().frame(width: 240, height: 68).opacity(0.01) }
             .toolbar { toolbar }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showSettings) { SetupView(close: { showSettings = false }, onDone: { Wiring.start() }) }
+            .fullScreenCover(isPresented: $showTalk) { TalkView() }
+            .sheet(isPresented: $showDevice) {
+                NavigationStack {
+                    DeviceControlView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showDevice = false } } }
+                }
+            }
+            .onAppear {
+                if Fixture.scene == "talk" { showTalk = true }
+                if Fixture.scene == "device" { showDevice = true }
+                if Fixture.scene == "settings" { showSettings = true }
+            }
             .sheet(isPresented: $showActivity) { NavigationStack { RunsView(close: { showActivity = false }) } }
             .task(id: picture) { await prepareImage() }
             .task(id: phase) {
@@ -235,6 +237,85 @@ struct HomeView: View {
             .tint(Palette.ember)
         }
         .connectPrompt(links) { Wiring.start() }
+    }
+
+    // MARK: Layout
+
+    /// Wide iPads get two panes: what is going on, and the conversation. Everything else gets one column.
+    @ViewBuilder private var layout: some View {
+        if width >= 1000 {
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 26) {
+                        header
+                        status
+                        if !feed.done.isEmpty { doneSection }
+                        if !relay.runnerUp { deviceCard }
+                    }
+                    .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24)
+                }
+                .frame(width: 390)
+                .refreshable { await brain.recover(); await feed.load() }
+                Divider().ignoresSafeArea(edges: .bottom)
+                stream { if brain.requests.isEmpty { startSection } else { conversation } }
+            }
+        } else {
+            stream {
+                header
+                status
+                if brain.requests.isEmpty {
+                    startSection
+                    if !feed.done.isEmpty { doneSection }
+                    if !relay.runnerUp { deviceCard }
+                } else { conversation }
+            }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if let version = updates.available { updateBanner(version) }
+        if !brain.notice.isEmpty || !voice.problem.isEmpty { notices }
+        if asks > 0 { needsSection }
+        if !feed.work.isEmpty { workSection }
+    }
+
+    /// A scrolling column that follows the newest answer, with the composer pinned under it.
+    private func stream<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let inner = content()
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    inner
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 16)
+                .frame(maxWidth: 720).frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await brain.recover(); await feed.load() }
+            .safeAreaInset(edge: .bottom) { composer }
+            .onChange(of: running.first?.id) { _, id in
+                if id != nil { withAnimation(.smooth) { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .onChange(of: running.first?.reply.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+        }
+    }
+
+    private var deviceCard: some View {
+        Button { showDevice = true } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "hand.tap.fill").font(.title3).foregroundStyle(Palette.ember).frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Let Wingman use your apps").font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Text("Set it up once, right here. No computer.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(16).contentShape(Rectangle())
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: Header
@@ -278,6 +359,10 @@ struct HomeView: View {
                 .accessibilityLabel("Activity")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if !brain.requests.isEmpty {
+                Button { withAnimation(.snappy) { brain.startOver() } } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("New conversation")
+            }
             if busy || listening {
                 Button(role: .destructive) { brain.kill() } label: {
                     Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))
@@ -375,9 +460,14 @@ struct HomeView: View {
     // MARK: Conversation
 
     private var conversation: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionTitle("Recent", count: nil)
-            ForEach(brain.requests) { request in
+        // Newest at the bottom, like any conversation. The last few show first; the rest are one tap away.
+        let shown = earlier ? brain.requests : Array(brain.requests.prefix(4))
+        return VStack(alignment: .leading, spacing: 30) {
+            if brain.requests.count > shown.count {
+                Button("Show \(brain.requests.count - shown.count) earlier") { earlier = true }
+                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
+            }
+            ForEach(shown.reversed()) { request in
                 Exchange(request: request) {
                     codex = request.codex
                     flowMode = false
@@ -390,7 +480,13 @@ struct HomeView: View {
 
     private var startSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Try saying", count: nil)
+            VStack(spacing: 14) {
+                Button { startTalking() } label: { Orb(mood: mood, level: voice.level, size: 128).padding(20).contentShape(Circle()) }
+                    .buttonStyle(.plain).accessibilityLabel("Talk to Wingman")
+                Text("Tap to talk").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 18)
+            SectionTitle("Or start with", count: nil)
             VStack(spacing: 0) {
                 let ideas: [(String, String)] = [
                     ("sparkle.magnifyingglass", "What needs my attention today?"),
@@ -509,9 +605,14 @@ struct HomeView: View {
         .background(.bar)
     }
 
+    private func startTalking() {
+        editing = false
+        if flowMode { voice.talk() } else { showTalk = true }
+    }
+
     private func primary() {
         if listening { voice.talk(); return }
-        guard !clean.isEmpty else { editing = false; voice.talk(); return }
+        guard !clean.isEmpty else { startTalking(); return }
         if flowMode { brain.dictate(clean) } else { brain.say(clean, codex: codex, jpeg: codex ? jpeg : nil) }
         Haptics.tick()
         typed = ""; editing = false; picture = nil; jpeg = nil
@@ -597,46 +698,6 @@ struct ModeChip: View {
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(Palette.amber.opacity(0.2), in: Capsule())
             .foregroundStyle(.primary)
-    }
-}
-
-/// One thing you asked and Wingman's answer. Long-press to edit, copy or share.
-struct Exchange: View {
-    let request: Brain.Request
-    let edit: () -> Void
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(request.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
-                Spacer(minLength: 8)
-                if request.codex { Text("ChatGPT").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
-            }
-            if request.reply.isEmpty {
-                HStack(spacing: 10) {
-                    if request.uncertain { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                    else { Orb(mood: .working, size: 16) }
-                    Text(request.progress).font(.callout).foregroundStyle(request.uncertain ? Color.orange : Color.secondary)
-                }
-            } else {
-                Text(Rich.text(request.reply)).font(.body).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !request.finished {
-                    Text(request.progress).font(.caption).foregroundStyle(.secondary)
-                } else if request.failed {
-                    Label("Didn’t finish. Long-press to edit and try again.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-            }
-        }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .contextMenu {
-            Button("Edit and ask again", systemImage: "pencil", action: edit)
-            if !request.reply.isEmpty {
-                Button("Copy answer", systemImage: "doc.on.doc") { UIPasteboard.general.string = request.reply }
-                ShareLink(item: request.reply)
-            }
-        }
     }
 }
 
@@ -736,7 +797,7 @@ struct WelcomeView: View {
                         Label("Paste my Wingman link", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    Text("Open the Wingman page you were sent and tap Open in app, or copy its link and paste it here.")
+                    Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -792,7 +853,7 @@ extension ConnectLink {
     }
 }
 
-// MARK: - Screenshot fixtures (Debug builds only, launched with -WingmanScreens full|empty|setup)
+// MARK: - Screenshot fixtures (Debug builds only, launched with -WingmanScreens full|empty|setup|talk|device|settings)
 
 enum Fixture {
     static var scene: String? {
@@ -811,10 +872,13 @@ enum Fixture {
         feed.frozen = true
         let brain = Brain.shared
         brain.connected = true
-        guard scene == "full" else { return }
+        guard scene == "full" || scene == "talk" else { return }
         brain.requests = [
             Brain.Request(id: "a", text: "Put up a one-page site for Good Boy Walks, my dog walking business", codex: false, task: 1,
                           progress: "Publishing", reply: "Building the page and putting it online…", finished: false),
+            Brain.Request(id: "z", text: "Which plan should I ship first, and why?", codex: false, task: 3, progress: "Done",
+                          reply: "## Ship the label preview first\nIt fixes the step where most people stop.\n\n1. **Label preview**: one day, touches one screen\n2. **Bulk import**: four days, needs new storage\n3. **Dark mode**: nice, but nobody asked\n\n> Bulk import can follow next week.\n\n```\nnpm run deploy -- --project speed-shipper\n```",
+                          finished: true),
             Brain.Request(id: "b", text: "What did Autopilot get done on TCG Speed Shipper today?", codex: false, task: 2, progress: "Done",
                           reply: "Two things: the onboarding email now leads with the label preview, and the pricing page loads in 0.9s instead of 2.4s. Proof is in [Reports](https://example.com/reports).",
                           finished: true),

@@ -12,19 +12,6 @@ struct RootView: View {
     }
 }
 
-struct RunnerHelp: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("The iPad runner isn't up").font(.headline)
-            Text("After a restart: 1) connect LocalDevVPN, 2) mount the developer image (Setup → Developer image), 3) tap the iCTRL Runner icon. Wingman reconnects by itself.").font(.callout)
-            HStack {
-                Button("Open LocalDevVPN") { UIApplication.shared.open(URL(string: "localdevvpn://")!) }
-                Button("Open StikDebug") { UIApplication.shared.open(URL(string: "stikdebug://")!) }
-            }.buttonStyle(.bordered)
-        }.padding().background(.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
 struct SetupView: View {
     var close: (() -> Void)? = nil
     var onDone: () -> Void
@@ -39,6 +26,7 @@ struct SetupView: View {
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @ObservedObject private var bubble = Bubble.shared
     @State private var check = ""
+    @State private var copied = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiWindow
     var body: some View {
@@ -54,6 +42,9 @@ struct SetupView: View {
                     } header: { Text("How you talk to Wingman") } footer: {
                         Text("ChatGPT answers are read-only and can include a photo. Dictation types what you say into the current text field instead of running it as a request.")
                     }
+                    Section { NavigationLink { DeviceControlView() } label: { Label("Use my apps", systemImage: "hand.tap") } } footer: {
+                        Text("Setup and the one tap needed after a restart.")
+                    }
                     ChatGPTSection()
                     AssistantSection()
                     DeviceSection()
@@ -68,19 +59,27 @@ struct SetupView: View {
                     Toggle("AirPods press talks to Wingman (pauses your music)", isOn: $airpods)
                         .onChange(of: airpods) { _, _ in Voice.shared.applySettings() }
                     Toggle("Speak replies", isOn: $speakReplies)
+                    if speakReplies { NavigationLink("Voice") { VoicePicker() } }
                 }
-                #if WINGMAN_DDI
-                Section("Developer image (after every restart)") { NavigationLink("Mount without a Mac") { DDIMountView() } }
-                #endif
                 Section("Second screen") {
-                    if multiWindow { Button("Open the HUD window") { openWindow(id: "hud") } }
-                    Text("On iPad, drag the HUD window to your external monitor. On iPhone, plug into a display and Wingman shows the HUD there instead of mirroring.").font(.callout)
+                    if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
+                    Text("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.").font(.callout)
                 }
-                Section("Flow keyboard") {
-                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Wingman, then turn on Allow Full Access (it only talks to your brain). In any text field, switch to it: whatever you dictate to Wingman in Flow mode appears there and is inserted for you.").font(.callout)
+                Section("Wingman keyboard") {
+                    Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
                 }
-                Section("Use from anywhere") {
-                    Text("Claude chats: add a custom connector with the URL from GET /v1/connector. Claude Code: claude mcp add --transport http wingman-hands <brain>/mcp/hands --header \"Authorization: Bearer <token>\".").font(.callout)
+                if SharedConfig.configured {
+                    Section {
+                        Button(copied ? "Copied" : "Copy Claude connector link") {
+                            Task {
+                                guard let link = (await Brain.shared.get("/v1/connector") as? [String: Any])?["url"] as? String else { check = "Couldn’t get the link."; return }
+                                UIPasteboard.general.string = link
+                                copied = true
+                            }
+                        }
+                    } header: { Text("Use Wingman in Claude") } footer: {
+                        Text("Add it as a custom connector. The link works like a password, so don’t share it.")
+                    }
                 }
                 if SharedConfig.configured { connection }
             }
@@ -92,7 +91,7 @@ struct SetupView: View {
     private var connection: some View {
                 Section("Connection") {
                     TextField("https://wingman-brain-production.up.railway.app", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    SecureField("Owner token (WINGMAN_TOKEN on Railway)", text: $token)
+                    SecureField("Owner key", text: $token)
                     Button(saving ? "Checking…" : "Save and connect") {
                         saving = true
                         let address = url, key = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -132,44 +131,147 @@ struct ReportsView: View {
 struct MemoryView: View {
     @State private var items: [[String: Any]] = []
     @State private var q = ""
+    @State private var fact = ""
+    @State private var problem = ""
+    @State private var loaded = false
     var body: some View {
-        Group {
-            List(items.indices, id: \.self) { i in VStack(alignment: .leading) { Text(items[i]["body"] as? String ?? ""); Text(items[i]["layer"] as? String ?? "").font(.caption).foregroundStyle(.secondary) } }
-                .searchable(text: $q).onSubmit(of: .search) { Task { await load() } }
-                .navigationTitle("Memory").task { await load() }.refreshable { await load() }
+        List {
+            Section {
+                HStack {
+                    TextField("Remember that I…", text: $fact, axis: .vertical).lineLimit(1...4)
+                    Button("Save") { save() }.buttonStyle(.borderedProminent).controlSize(.small)
+                        .disabled(fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+            if loaded && items.isEmpty && problem.isEmpty {
+                ContentUnavailableView(q.isEmpty ? "Nothing remembered yet" : "No match", systemImage: "brain.head.profile",
+                                       description: Text(q.isEmpty ? "Tell Wingman what you like and how you work." : "Try another word."))
+            }
+            ForEach(items.indices, id: \.self) { i in
+                Text(items[i]["body"] as? String ?? "").textSelection(.enabled)
+            }
+        }
+        .searchable(text: $q, prompt: "Search memory").onSubmit(of: .search) { Task { await load() } }
+        .onChange(of: q) { _, now in if now.isEmpty { Task { await load() } } }
+        .navigationTitle("Memory").task { await load() }.refreshable { await load() }
+    }
+    private func save() {
+        let text = fact.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do { _ = try await SharedConfig.post("/v1/memory", ["text": text]); fact = ""; await load() }
+            catch { problem = error.localizedDescription }
         }
     }
-    func load() async { items = await Brain.shared.get("/v1/memory" + (q.isEmpty ? "" : "?q=" + (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""))) as? [[String: Any]] ?? [] }
+    private func load() async {
+        do {
+            items = try await SharedConfig.get("/v1/memory" + (q.isEmpty ? "" : "?q=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))) as? [[String: Any]] ?? []
+            problem = ""
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        loaded = true
+    }
 }
 
 struct RulesView: View {
     @State private var rules: [[String: Any]] = []
+    @State private var problem = ""
+    @State private var loaded = false
     var body: some View {
-        Group {
-            List(rules.indices, id: \.self) { i in
-                HStack { VStack(alignment: .leading) { Text(rules[i]["text"] as? String ?? ""); Text(rules[i]["effect"] as? String ?? "").font(.caption) }; Spacer(); Text((rules[i]["active"] as? Int) == 1 ? "on" : "off").foregroundStyle(.secondary) }
-            }.navigationTitle("Rule cards").task { await load() }.refreshable { await load() }
+        List {
+            if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+            if loaded && rules.isEmpty && problem.isEmpty {
+                ContentUnavailableView("No rules yet", systemImage: "hand.raised", description: Text("Say “never post without asking me” and Wingman offers to keep it as a rule."))
+            }
+            Section {
+                ForEach(rules.indices, id: \.self) { i in
+                    Toggle(isOn: Binding(get: { rules[i]["active"] as? Int == 1 }, set: { set(i, $0) })) {
+                        Text(rules[i]["text"] as? String ?? "")
+                        Text(rules[i]["effect"] as? String == "block" ? "Wingman refuses" : "Wingman asks first")
+                    }
+                }
+            } footer: { if !rules.isEmpty { Text("Rules apply to everything Wingman does, including background work.") } }
+        }
+        .navigationTitle("Rules").task { await load() }.refreshable { await load() }
+    }
+    private func set(_ i: Int, _ on: Bool) {
+        guard let id = rules[i]["id"] as? Int else { return }
+        Task {
+            do { _ = try await SharedConfig.post("/v1/rules/\(id)", ["active": on]) } catch { problem = error.localizedDescription }
+            await load()
         }
     }
-    func load() async { rules = await Brain.shared.get("/v1/rules") as? [[String: Any]] ?? [] }
+    private func load() async {
+        do { rules = try await SharedConfig.get("/v1/rules") as? [[String: Any]] ?? [] }
+        catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        loaded = true
+    }
+}
+
+struct PastTask: Identifiable {
+    let id: Int, date: Date, text: String, reply: String, ok: Bool
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? Int, let text = row["text"] as? String else { return nil }
+        self.id = id
+        self.text = text
+        date = Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)
+        reply = row["reply"] as? String ?? row["error"] as? String ?? ""
+        ok = row["ok"] as? Int == 1
+    }
 }
 
 struct HistoryView: View {
-    @State private var tasks: [[String: Any]] = []
-    var body: some View {
-        Group {
-            List(tasks.indices, id: \.self) { i in
-                let t = tasks[i]
-                VStack(alignment: .leading) {
-                    Text(t["text"] as? String ?? "")
-                    if let answer = t["reply"] as? String ?? t["error"] as? String, !answer.isEmpty {
-                        Text(answer).textSelection(.enabled).foregroundStyle(.secondary)
-                        ShareLink(item: answer)
-                    }
-                    Text("\(t["lane"] as? String ?? "") · ack \(Int((t["ack_ms"] as? Double) ?? 0)) ms · done \(Int((t["done_ms"] as? Double) ?? 0)) ms · \((t["ok"] as? Int) == 1 ? "ok" : "not done")").font(.caption).foregroundStyle(.secondary)
-                }
-            }.navigationTitle("History").task { await load() }.refreshable { await load() }
-        }
+    @State private var tasks: [PastTask] = []
+    @State private var q = ""
+    @State private var problem = ""
+    @State private var loaded = false
+    private var days: [(day: Date, items: [PastTask])] {
+        let hits = q.isEmpty ? tasks : tasks.filter { $0.text.localizedCaseInsensitiveContains(q) || $0.reply.localizedCaseInsensitiveContains(q) }
+        return Dictionary(grouping: hits) { Calendar.current.startOfDay(for: $0.date) }.map { (day: $0.key, items: $0.value) }.sorted { $0.day > $1.day }
     }
-    func load() async { tasks = await Brain.shared.get("/v1/tasks?n=100") as? [[String: Any]] ?? [] }
+    var body: some View {
+        List {
+            if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+            if loaded && days.isEmpty && problem.isEmpty {
+                ContentUnavailableView(q.isEmpty ? "Nothing yet" : "No match", systemImage: "clock")
+            }
+            ForEach(days, id: \.day) { group in
+                Section(group.day.formatted(date: .complete, time: .omitted)) {
+                    ForEach(group.items) { item in
+                        NavigationLink { detail(item) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.text).lineLimit(2)
+                                if !item.reply.isEmpty { Text(Speech.plain(item.reply)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                                HStack(spacing: 6) {
+                                    Text(item.date.formatted(date: .omitted, time: .shortened))
+                                    if !item.ok { Text("Didn’t finish").foregroundStyle(.orange) }
+                                }
+                                .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .searchable(text: $q, prompt: "Search what you asked")
+        .navigationTitle("History").task { await load() }.refreshable { await load() }
+    }
+    private func detail(_ item: PastTask) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(item.text).font(.title3.weight(.semibold)).textSelection(.enabled)
+                if item.reply.isEmpty { Text("No answer was saved.").foregroundStyle(.secondary) } else { Formatted(source: item.reply) }
+            }
+            .padding(20).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
+        }
+        .background(Palette.page)
+        .navigationTitle(item.date.formatted(date: .abbreviated, time: .shortened)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { if !item.reply.isEmpty { ShareLink(item: item.reply) } }
+    }
+    private func load() async {
+        do {
+            tasks = (try await SharedConfig.get("/v1/tasks?n=200") as? [[String: Any]] ?? []).compactMap(PastTask.init)
+            problem = ""
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        loaded = true
+    }
 }

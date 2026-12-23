@@ -43,7 +43,12 @@ This product includes or is derived from the following work. Every licence and a
 
 5. Used at runtime, not included: Claude Agent SDK / Claude Code (Anthropic, commercial terms),
    @modelcontextprotocol/sdk (MIT), ws (MIT), zod (MIT), pymobiledevice3 (GPL-3.0, optional, dock mode only,
-   installed separately), SideStore, LocalDevVPN, StikDebug (installed by the owner from their sources).
+   installed separately), SideStore, siboot, WireGuard (installed by the owner from their sources).
+
+6. ios/Wingman/App/Loopback.swift is an independent implementation of the WireGuard responder, written from the
+   published protocol. It uses the public key pair and tunnel settings of SideStore's Loopback tunnel so the same
+   tunnel works with both. No SideStore or siboot code is included. WireGuard is a registered trademark of
+   Jason A. Donenfeld.
 
 Speech to text on the brain
 - Transformers.js (@huggingface/transformers), Copyright Hugging Face, Apache License 2.0.
