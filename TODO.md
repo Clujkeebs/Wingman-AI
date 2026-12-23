@@ -2,9 +2,11 @@
 
 Everything below needs your hands, your accounts or your devices. The rest is done or automatic.
 
-## 1. Put the real app on the iPad (no computer, about 15 minutes, once)
-- [ ] Follow the "Get Wingman" page, or `docs/SETUP.md`. It uses two free App Store apps (a-Shell mini and WireGuard) and your own Apple Account.
-- [ ] Only use the official siboot command on that page. Copies of SideInstaller on other sites are not safe: the tool asks for your Apple Account.
+## 1. Put the real app on the iPad (Windows PC once, then never again)
+- [ ] PC: install Apple's driver (`winget install -e --id Apple.AppleMobileDeviceSupport`) and iloader from iloader.app.
+- [ ] iPad: WireGuard with Loopback on. Then plug in, and in iloader choose Install SideStore and export the pairing file.
+- [ ] iPad: trust your Apple Account, turn on Developer Mode, add the Wingman source in SideStore, install Wingman and iCTRL Runner, connect.
+- No PC around? `docs/SETUP.md` has the route that runs on the iPad alone.
 - Check: Wingman opens, the dot under the greeting is green, "What needs my attention today?" gets an answer.
 
 ## 2. Let Wingman use your other apps
