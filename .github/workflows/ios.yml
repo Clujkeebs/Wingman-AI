@@ -8,7 +8,7 @@ env:
   ICTRL_COMMIT: bd053710b614963fe9dfd50862b596ec791bc7f6   # same commit Stardive vendors
 jobs:
   wingman-app:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # Apple-silicon runners were out of capacity; the IPA is the same
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +43,7 @@ jobs:
 
   screens:
     # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network), light and dark.
-    runs-on: macos-15
+    runs-on: macos-15-intel   # Apple-silicon runners were out of capacity; the IPA is the same
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
@@ -76,7 +76,7 @@ jobs:
               for scene in full empty setup talk device settings; do
                 xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
                 xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene
-                sleep 6
+                sleep 10
                 xcrun simctl io "$UDID" screenshot "shots/$TAG-$scene-$look.png"
               done
             done
@@ -87,7 +87,7 @@ jobs:
         with: { name: Wingman-screens, path: ios/shots }
 
   ictrl-runner:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # Apple-silicon runners were out of capacity; the IPA is the same
     steps:
       - run: brew install xcodegen
       - name: Build iCTRL runner + app (unsigned)
