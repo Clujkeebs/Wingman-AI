@@ -42,9 +42,6 @@ struct SetupView: View {
                     } header: { Text("How you talk to Wingman") } footer: {
                         Text("ChatGPT answers are read-only and can include a photo. Dictation types what you say into the current text field instead of running it as a request.")
                     }
-                    Section { NavigationLink { DeviceControlView() } label: { Label("Use my apps", systemImage: "hand.tap") } } footer: {
-                        Text("Setup and the one tap needed after a restart.")
-                    }
                     ChatGPTSection()
                     AssistantSection()
                     DeviceSection()

@@ -97,7 +97,7 @@ struct DeviceSection: View {
             }.disabled(pairing || !relay.runnerUp || !brain.connected)
             if pairing { Text(brain.statusText) }
             if !note.isEmpty { Text(note) }
-            if !relay.runnerUp { RunnerHelp() }
+            NavigationLink { DeviceControlView() } label: { Label(relay.runnerUp ? "Use my apps" : "Set up Use my apps", systemImage: "hand.tap") }
         }.task {
             await relay.checkRunner()
             let list = await brain.get("/v1/devices") as? [[String: Any]]
