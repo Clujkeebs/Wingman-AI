@@ -118,8 +118,8 @@ struct DeviceControlView: View {
             }
             if control.available && !relay.runnerUp {
                 Section("Set up once") {
-                    step(1, "Tunnel", done: control.tunnel, "In WireGuard, tap +, Create from file, choose Loopback.conf and turn it on. Stay on Wi-Fi.") {
-                        if let file = DeviceControl.file { ShareLink("Save Loopback.conf", item: file) }
+                    step(1, "Tunnel", done: control.tunnel, "Already on from installing? You’re done. Otherwise save Loopback.conf, then in WireGuard tap +, Create from file, choose it and turn it on. Stay on Wi-Fi.") {
+                        if let file = DeviceControl.file { ShareLink(item: file) { Text("Save file") } }
                         Button("Get WireGuard") { openURL(URL(string: "https://apps.apple.com/app/id1441195209")!) }
                     }
                     step(2, "Pairing file", done: control.paired, "In siboot, open Tools, Pairing and export it. Then choose it here: Files, On My \(name), a-Shell, siboot.") {
@@ -154,7 +154,7 @@ struct DeviceControlView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(.body.weight(.medium))
                 Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) { actions() }.buttonStyle(.bordered).controlSize(.small)
+                HStack(spacing: 10) { actions() }.lineLimit(1).fixedSize().buttonStyle(.bordered).controlSize(.small)
             }
         }
         .padding(.vertical, 4)

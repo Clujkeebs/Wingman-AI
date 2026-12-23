@@ -71,13 +71,22 @@ jobs:
             xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
             xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
             xcrun simctl install "$UDID" "$APP"
+            # The first launch on a fresh simulator is slow; do it once before taking pictures.
+            xcrun simctl launch "$UDID" "$BID" -WingmanScreens empty; sleep 40
             for look in light dark; do
               xcrun simctl ui "$UDID" appearance $look
               for scene in full empty setup talk device settings; do
                 xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-                xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene
-                sleep 10
-                xcrun simctl io "$UDID" screenshot "shots/$TAG-$scene-$look.png"
+                PID=$(xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene | awk '{print $NF}')
+                shot="shots/$TAG-$scene-$look.png"
+                # Wait until the screen has drawn: a blank one compresses to almost nothing.
+                for try in $(seq 1 12); do
+                  sleep 6
+                  kill -0 "$PID" || { echo "::error::Wingman quit on $TAG $scene $look"; exit 1; }
+                  xcrun simctl io "$UDID" screenshot "$shot"
+                  [ "$(stat -f %z "$shot")" -gt 200000 ] && break
+                  [ "$try" = 12 ] && { echo "::error::$TAG $scene $look never drew"; exit 1; }
+                done
               done
             done
             xcrun simctl shutdown "$UDID"
