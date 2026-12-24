@@ -5,6 +5,8 @@ export interface Transport {
   post(path: string, body: unknown, timeoutMs: number): Promise<{ status: number; body: any; device?: string }>;
   get(path: string, timeoutMs: number): Promise<{ status: number; body: any; device?: string }>;
   readonly label: string;
+  /** Changes when the device connects again or its runner restarts: what was learned about the runner is then out of date. */
+  readonly session?: number;
 }
 
 export class HttpTransport implements Transport {

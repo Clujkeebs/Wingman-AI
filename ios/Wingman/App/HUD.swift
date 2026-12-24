@@ -21,10 +21,10 @@ struct HUDView: View {
             HStack(spacing: side * 0.1) {
                 Companion(mood: mood, level: voice.level, size: side * 0.28)
                 VStack(alignment: .leading, spacing: side * 0.03) {
-                    Text(mood.word).font(.system(size: side * 0.045, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text(now == nil || mood != .working ? mood.word : brain.liveLine).font(.system(size: side * 0.045, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                     Text(voice.mode == .command ? (voice.transcript.isEmpty ? "What do you need?" : voice.transcript) : now?.text ?? (brain.lastSay.isEmpty ? "All clear." : Speech.plain(brain.lastSay)))
                         .font(.system(size: side * 0.065, weight: .semibold)).lineLimit(5).minimumScaleFactor(0.5)
-                    ForEach(Array((now?.steps.suffix(4) ?? []).enumerated()), id: \.offset) { _, step in
+                    ForEach(Array(OwnerStep.shown(now?.steps ?? []).suffix(3).enumerated()), id: \.offset) { _, step in
                         Label(step.text, systemImage: "checkmark").font(.system(size: side * 0.036)).lineLimit(1)
                     }
                 }

@@ -1,4 +1,4 @@
-// The conversation: what you said, what Wingman answered (with real formatting), and hands-free talk.
+// Answers with real formatting, how they are read out, and hands-free talk.
 import SwiftUI
 import AVFoundation
 
@@ -46,80 +46,29 @@ enum Block: Equatable {
 struct Formatted: View {
     let source: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(Block.parse(source).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let text): Text(Rich.text(text)).fixedSize(horizontal: false, vertical: true)
-                case .heading(let text): Text(Rich.text(text)).font(.headline).padding(.top, 4)
+                case .heading(let text): Text(Rich.text(text)).font(.headline).padding(.top, 8).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 case .item(let marker, let text, let depth):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if !marker.isEmpty { Text(marker).foregroundStyle(.secondary).monospacedDigit() }
+                        if !marker.isEmpty { Text(marker).foregroundStyle(Palette.ink2).monospacedDigit().frame(minWidth: 20, alignment: .leading) }
                         Text(Rich.text(text)).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.leading, CGFloat(depth) * 18)
+                    .padding(.leading, CGFloat(depth) * 16)
                 case .quote(let text):
-                    Text(Rich.text(text)).foregroundStyle(.secondary).padding(.leading, 12)
-                        .overlay(alignment: .leading) { Rectangle().fill(Palette.signal).frame(width: 3) }
+                    Text(Rich.text(text)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).padding(.leading, 12)
+                        .overlay(alignment: .leading) { Capsule().fill(Palette.line).frame(width: 3) }
                 case .code(let text):
                     ScrollView(.horizontal, showsIndicators: false) { Text(text).font(.callout.monospaced()).padding(12) }
-                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 10))
+                        .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
                 case .rule: Divider()
                 }
             }
         }
-        .textSelection(.enabled)
-    }
-}
-
-// MARK: - One exchange
-
-struct Exchange: View {
-    let request: Brain.Request
-    @State var open = false
-    let edit: () -> Void
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Button { withAnimation(Spring.snappy) { open.toggle() } } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Image(systemName: request.uncertain ? "questionmark" : request.failed ? "exclamationmark" : "checkmark").font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(request.failed || request.uncertain ? Palette.bad : Palette.good).frame(width: 16)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(request.text).font(.headline).foregroundStyle(Palette.ink).lineLimit(open ? nil : 2)
-                        if !open { Text(request.reply.isEmpty ? request.progress : Speech.plain(request.reply)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1) }
-                    }
-                    .multilineTextAlignment(.leading)
-                    Spacer(minLength: 8)
-                    if let ended = request.ended { Text(RunCard<EmptyView>.seconds(ended.timeIntervalSince(request.started))).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.ink2).fixedSize() }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityHint(open ? "Hides the answer" : "Shows the answer")
-            if open {
-                Formatted(source: request.reply.isEmpty ? request.progress : request.reply)
-                if !request.uncertain { actions }
-            }
-        }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).plate()
-    }
-
-    private var actions: some View {
-        HStack(spacing: 18) {
-            if request.failed {
-                Button("Try again", systemImage: "arrow.clockwise") { Brain.shared.say(request.text, codex: request.codex) }.labelStyle(.titleAndIcon).foregroundStyle(.orange)
-            }
-            Button("Edit and ask again", systemImage: "pencil", action: edit)
-            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                UIPasteboard.general.string = request.reply
-                copied = true
-                Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-            }
-            Button("Read aloud", systemImage: "speaker.wave.2") { Voice.shared.stopSpeaking(); Voice.shared.say(Speech.plain(request.reply)) }
-            ShareLink(item: request.reply) { Label("Share", systemImage: "square.and.arrow.up") }
-            if request.codex { Text("ChatGPT").font(.caption) }
-        }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.body).foregroundStyle(Palette.ink2)
+        .font(.body).lineSpacing(2).tint(Palette.signal).textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -183,7 +132,7 @@ struct VoicePicker: View {
     @AppStorage("speechVoice") private var source = "puck"
     private var all: [AVSpeechSynthesisVoice] { Speech.voices }
     var body: some View {
-        List {
+        Listing {
             Section { row("Puck", detail: "Default", id: Self.puck) } footer: { Text("Made by your Wingman server. If it is slow or away, the iPad voice speaks instead.") }
             Section {
                 row("Best available", detail: Speech.voice()?.name ?? "", id: "")
@@ -213,7 +162,7 @@ struct VoicePicker: View {
             HStack {
                 Text(name)
                 Spacer()
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+                Text(detail).font(.footnote).foregroundStyle(Palette.ink2)
                 if current == id { Image(systemName: "checkmark").foregroundStyle(Palette.signal) }
             }
         }
@@ -225,77 +174,71 @@ struct VoicePicker: View {
 
 /// Hands-free: say it, hear the answer, keep going. It listens again after each answer until you go quiet.
 struct TalkView: View {
+    var close: () -> Void
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spot: Aim?
 
     private var latest: Brain.Request? { brain.requests.first }
-    private var working: Bool { brain.requests.contains { !$0.finished && !$0.uncertain } }
+    private var working: Bool { brain.requests.contains(where: \.running) }
     private var listening: Bool { voice.mode == .command }
 
     private var mood: Mood {
         if listening { return .listening }
         if !brain.confirms.isEmpty { return .waiting }
-        if working { return (latest?.steps.count ?? 0) > 1 ? .working : .thinking }
+        if working { return latest?.steps.isEmpty == false ? .working : .thinking }
         return latest?.failed == true && !voice.speaking ? .error : .idle
     }
-    private var caption: String {
+    /// The one line under the bird: what you can do now.
+    private var hint: String {
         if listening { return voice.transcript.isEmpty ? "Listening" : "Pause when you’re done" }
         if voice.speaking { return "Tap to interrupt" }
-        if working { return latest?.progress ?? "Working" }
         if !voice.problem.isEmpty { return voice.problem }
         if !voice.speechProblem.isEmpty { return voice.speechProblem }
         return "Tap to talk"
     }
-    private var words: String {
-        if listening { return voice.transcript.isEmpty ? "What do you need?" : voice.transcript }
-        if working { return "On it." }
-        if let latest, !latest.reply.isEmpty { return Speech.plain(latest.reply) }
-        return "What do you need?"
-    }
 
     var body: some View {
         GeometryReader { geo in
-            let short = geo.size.height < 700
-            VStack(spacing: 0) {
+            let page = Page(width: geo.size.width, height: geo.size.height)
+            ScrollView {
+                VStack(spacing: 24) {
+                    Button(action: tap) {
+                        VStack(spacing: 24) {
+                            Companion(mood: mood, level: voice.level, size: page.short ? 64 : 96).padding(.top, page.short ? 12 : 48)
+                            Text(hint).font(.subheadline).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(hint)
+                    if listening, !voice.transcript.isEmpty {
+                        Text(voice.transcript).font(.title3.weight(.semibold)).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                    } else if let latest, working || !latest.answer.isEmpty {
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text(latest.text).font(.title3.weight(.semibold)).lineLimit(3)
+                            JobProgress(request: latest, page: page, aim: spot, resting: brain.aim == nil, waiting: !brain.confirms.isEmpty)
+                            if !latest.answer.isEmpty { Formatted(source: latest.answer) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if !listening {
+                        Text("What do you need?").font(.title2.weight(.semibold))
+                    }
+                }
+                .padding(.bottom, 24).modifier(Column(page: page))
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
                 HStack {
                     Spacer()
-                    Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(Palette.ink).frame(width: 44, height: 44).background(Palette.raised.opacity(0.8), in: Circle()) }
-                        .buttonStyle(.plain).accessibilityLabel("Close talk mode")
+                    Button(action: close) { Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).accessibilityLabel("Close hands-free talk").padding(.trailing, -12)
                 }
-                .padding(.horizontal, 16).padding(.top, 8)
-                Button { tap() } label: {
-                    VStack(spacing: short ? 26 : 44) {
-                        Companion(mood: mood, level: voice.level, size: short ? 96 : 150).padding(.top, short ? 20 : 60)
-                        Text(caption).font(.headline).padding(.horizontal, 18).padding(.vertical, 10)
-                            .background(Palette.raised.opacity(0.85), in: Capsule()).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity).padding(.bottom, 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel(caption)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(words).font(.system(size: words.count > 160 ? 20 : 28, weight: .semibold))
-                            .foregroundStyle(listening && voice.transcript.isEmpty ? Palette.ink2 : Palette.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading).animation(reduceMotion ? nil : Spring.soft, value: words)
-                        if working, let latest {
-                            RunCard(title: latest.text, started: latest.started, steps: latest.steps, waiting: !brain.confirms.isEmpty, stop: { brain.stop() })
-                        }
-                        ForEach(brain.confirms) { c in
-                            Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "), yes: "Approve", no: "Decline") {
-                                brain.answer(c, true)
-                            } decline: { brain.answer(c, false) }
-                        }
-                    }
-                    .padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .background(Palette.page).clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous))
-                .ignoresSafeArea(.container, edges: .bottom)
+                .modifier(Column(page: page)).background(Palette.page)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if AttentionStrip.needed(brain) { AttentionStrip(brain: brain, page: page).padding(.top, 8).padding(.bottom, 12).modifier(Column(page: page)).background(Palette.page) }
             }
         }
-        .foregroundStyle(Palette.ink).background { Sky() }.tint(Palette.signal)
+        .foregroundStyle(Palette.ink).background { Palette.page.ignoresSafeArea() }.tint(Palette.signal)
         .onAppear {
             guard !Fixture.on else { return }
             voice.talkMode = true
@@ -306,6 +249,8 @@ struct TalkView: View {
             voice.talkMode = false
             voice.cancelCommand(); voice.stopSpeaking()
         }
+        .onChange(of: brain.aim, initial: true) { _, now in if let now { spot = now } }
+        .onChange(of: latest?.id) { _, _ in spot = nil }
         .onChange(of: voice.speaking) { was, now in if was && !now { resume() } }
         .onChange(of: working) { was, now in if was && !now { resume(after: 0.6) } }
     }

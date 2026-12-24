@@ -14,7 +14,12 @@ This product includes or is derived from the following work. Every licence and a
    - ios/Scripts/add-ddi.sh copies iCTRL's on-device DDI mount sources (iCTRLApp/DDI, Localized.swift) at
      commit bd053710b614963fe9dfd50862b596ec791bc7f6 into the app build, each file marked as modified.
      iCTRL's own third-party notes (idevice, MIT; LocalDevVPN; DeveloperDiskImage mirror) apply to that build.
-   - CI builds the unmodified iCTRL runner from the same commit.
+   - CI builds the iCTRL runner from the same commit with ios/Runner/ictrl-wingman.patch, a modified version of iCTRL.
+     Each changed or added file says so in its first line; iCTRL's LICENSE and NOTICE.md stay as they are. The patch
+     follows iCTRL's own later commit 540308a for frames that can't be turned into whole numbers, and takes tap_points
+     (several taps in one call) from Stardive, Copyright 2026 Daniel Ou, Apache-2.0.
+   - The names of the private XCTest calls that move the pointer were checked against the headers in WebDriverAgent
+     (https://github.com/appium/WebDriverAgent, BSD-3-Clause, Copyright Facebook, Inc.). No WebDriverAgent code is included.
 
 3. Kestrel (https://github.com/Clujkeebs/kestrel, branch claude/intelligent-bell-gb4gje), Apache-2.0, the owner's own.
    - Ported to TypeScript: firewall.rs → src/core/firewall.ts, audit.rs → src/core/audit.ts,

@@ -3,8 +3,10 @@
 // (the WireGuard loopback tunnel needs the only one). Requests are iCTRL v1 envelopes sealed end to end by the brain;
 // this relay only ever sees ciphertext. It works in the background only while iOS keeps the app running
 // (Voice's audio does that), so every way back into the app calls revive() and trusts no old socket.
+import AVFoundation
 import Foundation
 import Network
+import UIKit
 
 @MainActor
 final class Relay: ObservableObject {
@@ -24,6 +26,7 @@ final class Relay: ObservableObject {
     /// What the server was last told about the runner on this socket.
     private var reported: Bool?
     private var misses = 0
+    private var diarySent = 0
     private var poller: Task<Void, Never>?
     private var hurryUntil = Date.distantPast
     private var monitor: NWPathMonitor?
@@ -49,6 +52,8 @@ final class Relay: ObservableObject {
         openedAt = Date(); heard = Date(); tickAt = Date()
         task.resume()
         receive(task)
+        // Installing through SideStore can change the bundle id, so the server learns the real one from here.
+        send(["type": "hello", "bundle": Bundle.main.bundleIdentifier ?? ""], on: task)
         send(["type": "ping"], on: task)
         beat(task)
         watchNetwork()
@@ -105,6 +110,7 @@ final class Relay: ObservableObject {
                 self.tickAt = now
                 if slept || (self.inFlight == 0 && now.timeIntervalSince(self.heard) > 45) { self.reconnect(); return }
                 self.send(["type": "ping"], on: task)
+                Diary.beat()
             }
         }
     }
@@ -131,6 +137,12 @@ final class Relay: ObservableObject {
     private func send(_ message: [String: Any], on task: URLSessionWebSocketTask) {
         guard let d = try? JSONSerialization.data(withJSONObject: message), let s = String(data: d, encoding: .utf8) else { return }
         task.send(.string(s)) { _ in }
+    }
+
+    private func sendDiary(on task: URLSessionWebSocketTask) {
+        let items = Diary.page()
+        diarySent = items.last?["at"] as? Int ?? 0
+        if !items.isEmpty { send(["type": "diary", "items": items], on: task) }
     }
 
     // MARK: Is the runner there?
@@ -208,7 +220,7 @@ final class Relay: ObservableObject {
                     }
                 case .success(let msg):
                     self.heard = Date()
-                    if !self.connected { self.connected = true }
+                    if !self.connected { self.connected = true; self.sendDiary(on: task) }
                     self.backoff = 0.5
                     if case .string(let s) = msg { Task { await self.forward(s, on: task) } }
                     self.receive(task)
@@ -218,8 +230,9 @@ final class Relay: ObservableObject {
     }
 
     private func forward(_ s: String, on task: URLSessionWebSocketTask) async {
-        guard let d = s.data(using: .utf8), let m = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let id = m["id"] as? String,
-              let path = m["path"] as? String, let method = m["method"] as? String, let url = URL(string: runner + path) else { return }
+        guard let d = s.data(using: .utf8), let m = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+        if m["type"] as? String == "diary-ok" { Diary.clear(upTo: diarySent); return }
+        guard let id = m["id"] as? String, let path = m["path"] as? String, let method = m["method"] as? String, let url = URL(string: runner + path) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = method
         if path == "/pair" { req.timeoutInterval = 95 }
@@ -249,4 +262,66 @@ final class Relay: ObservableObject {
         forwarded += 1
         send(reply, on: task)
     }
+}
+
+/// A few short notes about what iOS did to Wingman, so an outage can be explained afterwards. Never what you
+/// said and never what was on the screen. Sent once, then cleared.
+@MainActor
+enum Diary {
+    private static let store = UserDefaults.standard
+    private static var watches: [NSObjectProtocol] = []
+    private static var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
+    private static var items: [[String: Any]] {
+        get { store.array(forKey: "diary") as? [[String: Any]] ?? [] }
+        set { store.set(newValue, forKey: "diary") }
+    }
+
+    /// At launch. If the last run never said goodbye, note when it was last alive.
+    static func open() {
+        guard watches.isEmpty, !Fixture.on else { return }
+        if store.bool(forKey: "diaryRunning") {
+            let last = max(store.integer(forKey: "diaryBeat"), items.last?["at"] as? Int ?? 0)
+            if last > 0 { items = Array((items + [["at": last, "phase": "gone"]]).suffix(40)) }
+        }
+        store.set(true, forKey: "diaryRunning")
+        watches = [
+            NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+                UserDefaults.standard.set(false, forKey: "diaryRunning") // iOS does not always say this
+            },
+            NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { note in
+                let began = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+                Task { @MainActor in Diary.note("sound", began ? "interrupted" : "back") }
+            },
+        ]
+        note("launch")
+    }
+
+    static func note(_ phase: String, _ note: String = "") {
+        guard !watches.isEmpty else { return } // open() comes first
+        let voice = Voice.shared, bubble = Bubble.shared
+        let scenes = UIApplication.shared.connectedScenes.filter { $0.session.role == .windowApplication }.map { scene -> String in
+            switch scene.activationState {
+            case .foregroundActive: return "active"
+            case .foregroundInactive: return "inactive"
+            case .background: return "background"
+            default: return "none"
+            }
+        }
+        let item: [String: Any] = [
+            "at": now, "phase": phase, "scene": scenes.joined(separator: ","), "engine": voice.canTalkFromBackground,
+            "mode": voice.mode == .command ? "command" : voice.mode == .wake ? "wake" : "off",
+            "bubble": bubble.active, "possible": bubble.possible, "note": note,
+        ]
+        items = Array((items + [item]).suffix(40))
+    }
+
+    static func beat() { store.set(now, forKey: "diaryBeat") }
+
+    /// The newest notes that fit in what the server takes.
+    static func page() -> [[String: Any]] {
+        var page = items
+        while !page.isEmpty, (try? JSONSerialization.data(withJSONObject: page).count) ?? 0 > 3800 { page.removeFirst() }
+        return page
+    }
+    static func clear(upTo at: Int) { items = items.filter { ($0["at"] as? Int ?? 0) > at } }
 }

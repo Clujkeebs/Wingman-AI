@@ -1,20 +1,18 @@
-// Home: one panel. Ask at the top, watch it work underneath, stop it any time. Wingman decides what to do
-// now and what to run in the background.
+// Home: the job in hand is the page. Its request, live steps, where Wingman is acting, then the answer. You ask
+// at the bottom; one strip above the input holds whatever needs you.
 import SwiftUI
 import PhotosUI
 
 // MARK: - Feed
 
-struct NeedItem: Identifiable, Equatable { let id: Int; let ids: [Int]; let text: String }
-struct DoneItem: Identifiable, Equatable { let id: Int; let text: String }
-struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String; var started = Date(); var steps: [StepLine] = [] }
+struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String }
 
-/// What the brain is doing and what it needs from you: open asks, finished work and active runs.
+/// What waits for you and what runs in the background.
 @MainActor
 final class HomeFeed: ObservableObject {
     static let shared = HomeFeed()
-    @Published var needs: [NeedItem] = []
-    @Published var done: [DoneItem] = []
+    /// Open notes from Wingman, repeats counted once.
+    @Published var notes = 0
     @Published var work: [WorkItem] = []
     @Published var problem = ""
     @Published var busy: Set<Int> = []
@@ -25,42 +23,15 @@ final class HomeFeed: ObservableObject {
         do {
             let reports = try await SharedConfig.get("/v1/reports") as? [String: Any] ?? [:]
             let queue = try await SharedConfig.get("/v1/queue?n=12&active=1") as? [[String: Any]] ?? []
-            var seen: [String: Int] = [:]
-            var asks: [NeedItem] = []
-            for row in reports["needs"] as? [[String: Any]] ?? [] {
-                guard let id = row["id"] as? Int, let text = row["text"] as? String else { continue }
-                let key = text.lowercased()
-                if let at = seen[key] { asks[at] = NeedItem(id: asks[at].id, ids: asks[at].ids + [id], text: asks[at].text) }
-                else { seen[key] = asks.count; asks.append(NeedItem(id: id, ids: [id], text: text)) }
-            }
-            needs = asks
-            done = (reports["done"] as? [[String: Any]] ?? []).compactMap { row in
-                guard let id = row["id"] as? Int, let text = row["text"] as? String else { return nil }
-                return DoneItem(id: id, text: text)
-            }
+            notes = Set((reports["needs"] as? [[String: Any]] ?? []).compactMap { ($0["text"] as? String)?.lowercased() }).count
             work = queue.compactMap { row in
                 guard let id = row["id"] as? Int, let status = row["status"] as? String, status == "running" || status == "queued" else { return nil }
                 let waiting = row["waiting"] as? String == "device" ? "Waiting for your device" : status == "queued" ? "Queued" : "Working"
                 return WorkItem(id: id, title: row["title"] as? String ?? "Background job", status: status,
-                                step: row["last_step"] as? String ?? waiting, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000))
-            }
-            for i in work.indices.prefix(3) where work[i].status == "running" {
-                guard let log = (try? await SharedConfig.get("/v1/queue/\(work[i].id)") as? [String: Any])?["log"] as? [[String: Any]], work.indices.contains(i) else { continue }
-                work[i].steps = log.suffix(5).compactMap { row in
-                    guard let text = row["text"] as? String, let ts = row["ts"] as? Double else { return nil }
-                    return StepLine(text: text, at: Date(timeIntervalSince1970: ts / 1000))
-                }
+                                step: (row["last_step"] as? String).flatMap(OwnerStep.shown) ?? waiting)
             }
             problem = ""
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
-    }
-
-    func dismiss(_ need: NeedItem) {
-        needs.removeAll { $0.id == need.id }
-        guard !frozen else { return }
-        Task {
-            for id in need.ids { _ = try? await SharedConfig.post("/v1/reports/\(id)") }
-        }
     }
 
     func stop(_ item: WorkItem) {
@@ -99,410 +70,367 @@ enum Rich {
 struct HomeView: View {
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
-    @EnvironmentObject var bubble: Bubble
     @EnvironmentObject var relay: Relay
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var control = DeviceControl.shared
-    @ObservedObject private var pairing = Pairing.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var typed = ""
-    @State private var showSettings = false
-    @State private var showActivity = false
-    @State private var showReview = false
+    /// What was heard, while you correct it: the difference teaches Wingman your names.
+    @State private var correcting: String?
+    @State private var sheet: Panel?
     @State private var showTalk = false
-    @State private var showDevice = false
-    @State private var earlier = false
     @State private var picture: PhotosPickerItem?
     @State private var jpeg: Data?
     @State private var preparing = false
     @State private var resuming = false
+    @State private var muted = false
+    /// Older jobs you opened, and whether to list them all.
+    @State private var opened: Set<String> = []
+    @State private var all = false
+    /// The newest job, once it is long over: Home is calm again and it moves down to the others.
+    @State private var settled: String?
+    /// Where the pointer was last, so the map stays put between two actions.
+    @State private var spot: Aim?
+    @State private var place = ScrollPosition(edge: .top)
+    @State private var dockHeight: CGFloat = 72
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @FocusState private var editing: Bool
 
+    enum Panel: String, Identifiable { case settings, device, review, activity; var id: String { rawValue } }
+
     private var listening: Bool { voice.mode == .command }
-    private var running: [Brain.Request] { brain.requests.filter { !$0.finished && !$0.uncertain } }
+    private var running: [Brain.Request] { brain.requests.filter(\.running) }
     private var busy: Bool { !running.isEmpty || !feed.work.isEmpty }
-    /// Only what is truly waiting on you. Wingman's own reminders are listed, not announced.
-    private var asks: Int { brain.confirms.count + brain.rules.count }
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hero: Brain.Request? { brain.requests.first.flatMap { $0.id == settled ? nil : $0 } }
+    private var older: [Brain.Request] { brain.requests.filter { !$0.running && $0.id != hero?.id } }
 
     private var mood: Mood {
         if listening { return .listening }
         if !brain.confirms.isEmpty { return .waiting }
-        if let now = running.first { return now.steps.count > (now.spoken ? 1 : 0) ? .working : .thinking }
+        if let now = running.first { return now.steps.isEmpty && now.reply.isEmpty ? .thinking : .working }
         if !brain.connected { return brain.offline ? .paused : .connecting }
-        if feed.work.contains(where: { $0.status == "running" }) { return .working }
-        if let last = brain.requests.first, let ended = last.ended, Date().timeIntervalSince(ended) < 60 { return last.failed ? .error : .done }
+        if let last = hero, let ended = last.ended, Date().timeIntervalSince(ended) < 60 { return last.failed ? .error : .done }
         return .idle
     }
-
-    /// Never "Ready" while something is held back or out of date.
-    private var word: String {
-        guard mood == .idle || mood == .done else { return mood.word }
-        return assistant.paused ? "Paused" : feed.problem.isEmpty ? mood.word : "Out of date"
+    /// The header speaks only when something is wrong. What is happening now is on the page.
+    private var title: String {
+        if !brain.connected { return brain.offline ? "Offline" : "Connecting" }
+        if !feed.problem.isEmpty { return "Out of date" }
+        return assistant.paused ? "Background work paused" : "Wingman"
     }
 
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                let roomy = geo.size.width >= 700
-                VStack(spacing: 0) {
-                    HStack(spacing: roomy ? 28 : 18) {
-                        Button { startTalking() } label: { Companion(mood: mood, level: voice.level, size: roomy ? 84 : 54).contentShape(Rectangle()) }
-                            .buttonStyle(.plain).accessibilityLabel("Talk to Wingman")
-                        // The floating bubble grows out of this tile. iOS only starts it from something you can really see.
-                        BubbleLayerView().frame(width: 240, height: 68).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)).accessibilityHidden(true)
-                    }
-                    .padding(.vertical, roomy ? 34 : 18).frame(maxWidth: .infinity)
-                    panel
-                        .frame(maxWidth: roomy ? 680 : .infinity, maxHeight: .infinity, alignment: .top)
-                        .background(Palette.page)
-                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: roomy ? 24 : 0, bottomTrailingRadius: roomy ? 24 : 0, topTrailingRadius: 24, style: .continuous))
-                        .shadow(color: .black.opacity(roomy ? 0.18 : 0.08), radius: 18, y: 10)
-                        .padding(.bottom, roomy ? 28 : 0)
-                        .ignoresSafeArea(.container, edges: roomy ? [] : .bottom)
-                }
-                .frame(maxWidth: .infinity)
+                let page = Page(width: geo.size.width, height: geo.size.height)
+                work(page)
+                    .safeAreaInset(edge: .top, spacing: 0) { header.modifier(Column(page: page)).background(Palette.page) }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { dock(page) }
             }
-            .background { Sky() }
+            .background { Palette.page.ignoresSafeArea() }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showSettings) { SetupView(close: { showSettings = false }, onDone: { Wiring.start() }).presentationSizing(.page) }
-            .fullScreenCover(isPresented: $showTalk) { TalkView() }
-            .sheet(isPresented: $showDevice) { sheet($showDevice) { DeviceControlView() } }
-            .sheet(isPresented: $showReview) { sheet($showReview) { ReviewView(groups: Fixture.review) } }
-            .onAppear {
-                switch Fixture.scene {
-                case "talk", "listen": showTalk = true
-                case "device", "pair": showDevice = true
-                case "settings", "connections": showSettings = true
-                case "review": showReview = true
-                default: break
+            .sheet(item: Fixture.window == nil ? $sheet : .constant(nil)) { panel($0) }
+            .fullScreenCover(isPresented: Fixture.window == nil ? $showTalk : .constant(false)) { TalkView { showTalk = false } }
+            // Screenshots of a small window: iOS would open these over the whole screen instead.
+            .overlay {
+                if Fixture.window != nil {
+                    if let sheet { panel(sheet).background(Palette.page) } else if showTalk { TalkView { showTalk = false } }
                 }
             }
-            .sheet(isPresented: $showActivity) { NavigationStack { RunsView(close: { showActivity = false }) }.presentationSizing(.page) }
-            .task(id: picture) { await prepareImage() }
-            .task(id: phase) {
-                guard phase == .active else { return }
-                await assistant.refresh()
-                while !Task.isCancelled {
-                    await updates.check()
-                    updates.offer { UIApplication.shared.applicationState == .active && control.busy.isEmpty && !busy && !listening && !voice.speaking && brain.confirms.isEmpty && clean.isEmpty && jpeg == nil && !editing && !showSettings && !showTalk && !showDevice && !showReview && !showActivity }
-                    await feed.load()
-                    do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
-                }
-            }
-            .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
-            .tint(Palette.signal)
         }
+        .foregroundStyle(Palette.ink).tint(Palette.signal)
         .connectPrompt(links) { Wiring.start() }
-    }
-
-    private func sheet<Content: View>(_ open: Binding<Bool>, @ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack { content().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open.wrappedValue = false } } } }
-            .presentationSizing(.page) // use the iPad's room
-    }
-
-    // MARK: The panel
-
-    private var panel: some View {
-        VStack(spacing: 0) {
-            header.padding(.horizontal, 18).padding(.top, 14)
-            composer.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 16)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    notices
-                    held
-                    now
-                    background
-                    if !quiet { reminders; finished }
-                    earlierSection
-                    if quiet { hint; reminders; finished }
-                    setup
-                }
-                .padding(18).padding(.bottom, 24).frame(maxWidth: 680).frame(maxWidth: .infinity)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await brain.recover(); await feed.load() }
+        .onAppear(perform: openFixture)
+        .task(id: picture) { await prepareImage() }
+        .task(id: phase) { await poll() }
+        .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
+        .onChange(of: brain.requests.first?.id) { _, _ in
+            settle()
+            spot = nil
+            withAnimation(Spring.snappy) { place.scrollTo(edge: .top) }
         }
-        .foregroundStyle(Palette.ink)
+        .onChange(of: brain.aim, initial: true) { _, now in if let now { spot = now } }
+        .onChange(of: running.isEmpty) { _, over in if over { spot = nil } }
+        .onChange(of: brain.showApproval, initial: true) { _, on in
+            guard on else { return }
+            brain.showApproval = false
+            sheet = nil; showTalk = false; editing = false
+        }
     }
 
-    private var quiet: Bool { brain.requests.isEmpty && feed.work.isEmpty && asks == 0 }
+    // MARK: Header, 44 points
 
     private var header: some View {
-        HStack(spacing: 2) {
-            Text("Wingman").font(.title3.weight(.semibold)).lineLimit(1).fixedSize()
+        HStack(spacing: 12) {
+            Companion(mood: mood, level: voice.level, size: 24).accessibilityHidden(true)
+            Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            HStack(spacing: 7) {
-                Circle().fill(word == mood.word ? mood.dot : Palette.hold).frame(width: 9, height: 9)
-                Text(word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1).minimumScaleFactor(0.8)
+            if brain.connected, assistant.paused || !feed.problem.isEmpty {
+                let resume = feed.problem.isEmpty
+                Button(resume ? (resuming ? "Resuming" : "Resume") : "Retry") { resume ? resumeWork() : retry() }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.signal).buttonStyle(.plain)
+                    .frame(minHeight: 44).contentShape(Rectangle()).disabled(resuming)
             }
-            .padding(.trailing, 6).accessibilityElement(children: .combine)
-            if !brain.requests.isEmpty { icon("square.and.pencil", "Start over") { withAnimation(Spring.snappy) { brain.startOver() } } }
-            icon("clock", "Activity") { showActivity = true }
-            icon(speak == .never ? "speaker.slash" : "speaker.wave.2", speak == .never ? "Turn spoken answers on" : "Mute spoken answers") {
-                speak = speak == .never ? .spoke : .never
-                if speak == .never { voice.stopSpeaking() }
+            Menu {
+                if brain.requests.contains(where: { !$0.running }) { Button("Start over", systemImage: "square.and.pencil") { withAnimation(Spring.snappy) { brain.startOver() } } }
+                Button("Activity", systemImage: "clock") { sheet = .activity }
+                if feed.notes > 0 { Button("Notes for you (\(feed.notes))", systemImage: "tray") { sheet = .review } }
+                Button("Hands-free talk", systemImage: "waveform") { editing = false; showTalk = true }
+                Toggle(isOn: Binding(get: { speak != .never }, set: { speak = $0 ? .spoke : .never; if !$0 { voice.stopSpeaking() } })) { Label("Spoken answers", systemImage: "speaker.wave.2") }
+                Divider()
+                Button("Settings", systemImage: "gearshape") { sheet = .settings }
+            } label: {
+                Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            icon("gearshape", "Settings") { showSettings = true }
+            .accessibilityLabel("Menu").padding(.trailing, -12) // the dots line up with the text edge
         }
-    }
-    private func icon(_ name: String, _ label: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: name).font(.body).foregroundStyle(Palette.ink2).frame(width: 38, height: 44).contentShape(Rectangle()) }
-            .buttonStyle(.plain).accessibilityLabel(label)
+        .frame(minHeight: Page.header)
     }
 
-    @ViewBuilder private var held: some View {
-        if assistant.paused {
-            strip("Agents are paused", "Background work waits. What you ask here still gets done.", resuming ? "Resuming…" : "Resume") {
-                resuming = true
-                Task {
-                    defer { resuming = false }
-                    do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "resume autopilot"]); await assistant.refresh(); await feed.load() }
-                    catch { brain.notice = "Couldn’t resume. " + error.localizedDescription }
+    // MARK: The work
+
+    private func work(_ page: Page) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                if let hero {
+                    JobView(request: hero, page: page, aim: hero.id == running.first?.id ? spot : nil, resting: brain.aim == nil, waiting: !brain.confirms.isEmpty) { edit(hero, $0) }
+                        .id(hero.id).transition(.opacity)
+                } else {
+                    let rest = older.isEmpty && running.isEmpty && feed.work.isEmpty
+                    welcome(page).frame(minHeight: rest ? max(0, page.height - Page.header - dockHeight - 48) : 0)
                 }
-            }
-        }
-        if !feed.problem.isEmpty { strip("Couldn’t refresh", feed.problem, "Retry") { Task { await feed.load(); await assistant.refresh() } } }
-    }
-    private func strip(_ title: String, _ detail: String, _ button: String, _ act: @escaping () -> Void) -> some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body.weight(.semibold))
-                Text(detail).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button(button, action: act).buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold)).disabled(resuming)
-        }
-        .padding(16).plate()
-    }
-
-    /// The task in hand, with whatever needs your OK inside it.
-    @ViewBuilder private var now: some View {
-        if !running.isEmpty || asks > 0 {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("Now", count: nil)
-                ForEach(running) { r in
-                    RunCard(title: r.text, started: r.started, steps: r.steps.isEmpty ? [StepLine(text: "Thinking", at: r.started)] : r.steps, waiting: !brain.confirms.isEmpty, stop: { brain.stop() }) {
-                        if !r.reply.isEmpty { Formatted(source: r.reply) }
+                ForEach(running.filter { $0.id != hero?.id }) { r in JobView(request: r, page: page, waiting: false) { edit(r, $0) } }
+                if !feed.work.isEmpty {
+                    Rows(title: "In the background", items: feed.work) { item in
+                        BackgroundRow(item: item, latest: latest(item), stop: feed.busy.contains(item.id) ? nil : { feed.stop(item) })
                     }
                 }
-                decisions
-            }
-        }
-    }
-
-    /// One true line about what works right now.
-    private var hint: some View {
-        Text(relay.runnerUp ? "Try “Open Notes”, or ask for something bigger. Long jobs carry on in the background."
-             : "Ask for an answer, a page, a fix or some research. Long jobs carry on in the background.")
-            .font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder private var earlierSection: some View {
-        let past = brain.requests.filter { $0.finished || $0.uncertain }
-        if !past.isEmpty {
-            let shown = earlier ? past : Array(past.prefix(3))
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(running.isEmpty ? "Latest" : "Earlier", count: nil)
-                ForEach(shown) { request in
-                    Exchange(request: request, open: request.id == past.first?.id && running.isEmpty) {
-                        codex = request.codex
-                        flowMode = false
-                        typed = request.text
-                        editing = true
-                    }
-                }
-                if past.count > shown.count {
-                    Button("Show \(past.count - shown.count) more") { withAnimation(Spring.snappy) { earlier = true } }.font(.subheadline.weight(.semibold)).padding(.vertical, 6)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var setup: some View {
-        if !relay.runnerUp {
-            Button { showDevice = true } label: {
-                Group {
-                    if control.busy.isEmpty {
-                        HStack(spacing: 14) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(control.wantsOn ? "Start the helper" : "Let Wingman use your apps").font(.body.weight(.semibold))
-                                Text(control.wantsOn ? "It isn’t running, so Wingman can’t use other apps." : pairing.paired || control.mounted ? "It is turned off" : "Set it up once").font(.footnote).foregroundStyle(Palette.ink2)
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
+                if !older.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Rows(title: "Earlier", items: all ? older : Array(older.prefix(4))) { r in
+                            PastRow(request: r, open: opened.contains(r.id)) {
+                                withAnimation(Spring.snappy) { if opened.remove(r.id) == nil { opened.insert(r.id) } }
+                            } edit: { edit(r, r.text) }
                         }
-                    } else { ControlProgress() }
-                }
-                .multilineTextAlignment(.leading).padding(16).contentShape(Rectangle()).plate()
-            }
-            .buttonStyle(.plain)
-            .task { await pairing.check() }
-        }
-    }
-
-    @ViewBuilder private var notices: some View {
-        UpdateBanner()
-        if !brain.notice.isEmpty || !voice.problem.isEmpty || !voice.speechProblem.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                if !brain.notice.isEmpty { Button { brain.notice = "" } label: { Label(brain.notice, systemImage: "xmark.circle.fill") } }
-                if !voice.problem.isEmpty { Label(voice.problem, systemImage: "mic.slash") }
-                if !voice.speechProblem.isEmpty { Button { voice.speechProblem = "" } label: { Label(voice.speechProblem, systemImage: "speaker.slash") } }
-            }
-            .font(.callout.weight(.medium)).foregroundStyle(.orange).multilineTextAlignment(.leading)
-        }
-    }
-
-    // MARK: Needs you
-
-    @ViewBuilder private var decisions: some View {
-        ForEach(brain.confirms) { c in
-            Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "),
-                     yes: "Approve", no: "Decline") { brain.answer(c, true) } decline: { brain.answer(c, false) }
-        }
-        ForEach(brain.rules) { r in
-            Decision(kind: "Keep this rule?", text: r.text, detail: r.effect == "block" ? "Wingman will refuse this from now on." : "Wingman will ask first from now on.",
-                     yes: "Keep rule", no: "Discard") { brain.answer(r, true) } decline: { brain.answer(r, false) }
-        }
-    }
-
-    /// Wingman's own notes to you. A long pile goes to one screen where it can be cleared at once.
-    @ViewBuilder private var reminders: some View {
-        if !feed.needs.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("Notes from Wingman", count: feed.needs.count)
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(feed.needs.prefix(2).enumerated()), id: \.element.id) { index, need in
-                        if index > 0 { Divider().padding(.leading, 14) }
-                        NeedRow(need: need) { withAnimation(.snappy) { feed.dismiss(need) } }
+                        if !all, older.count > 4 {
+                            Button("Show \(older.count - 4) more") { withAnimation(Spring.snappy) { all = true } }.font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Palette.signal).buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
+                        }
                     }
-                    Divider().padding(.leading, 14)
-                    Button { showReview = true } label: {
-                        Text(feed.needs.count > 2 ? "See all \(feed.needs.count) and clear" : "Review what Wingman started").font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(14).contentShape(Rectangle())
+                }
+            }
+            .padding(.vertical, 24).modifier(Column(page: page))
+        }
+        .scrollPosition($place)
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { await brain.recover(); await feed.load() }
+    }
+
+    /// The newest plain step of a background job.
+    private func latest(_ item: WorkItem) -> String {
+        brain.jobSteps[item.id]?.last.flatMap { OwnerStep.shown($0.text) }.map { Speech.plain($0).replacing("\n", with: " ") } ?? item.step
+    }
+
+    private func welcome(_ page: Page) -> some View {
+        VStack(spacing: 24) {
+            if !page.short { Companion(mood: mood, level: voice.level, size: 72).accessibilityHidden(true) }
+            Text("What do you need?").font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+            VStack(spacing: 8) {
+                ForEach(examples, id: \.self) { example in
+                    Button { Haptics.tick(); brain.say(example) } label: {
+                        Text(example).font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
+                            .background(Palette.card, in: Capsule()).contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
-                .plate()
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+    /// Only things that work right now.
+    private var examples: [String] {
+        relay.connected && relay.runnerUp ? ["Open Messages", "Open Safari", "What did you do today?"] : ["What did you do today?", "What can you do?"]
+    }
+
+    // MARK: Dock. One strip at most, then the input.
+
+    private func dock(_ page: Page) -> some View {
+        VStack(spacing: 8) {
+            if AttentionStrip.needed(brain) { AttentionStrip(brain: brain, page: page) } else { quietStrip }
+            // No room for both, also with very large text: your OK comes first.
+            if brain.confirms.isEmpty || !(page.tight || page.short && textSize.isAccessibilitySize) { composer(page) }
+        }
+        .padding(.top, 8).padding(.bottom, 12).modifier(Column(page: page))
+        .background { Palette.page.ignoresSafeArea(edges: .bottom) }
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [Palette.page.opacity(0), Palette.page], startPoint: .top, endPoint: .bottom).frame(height: 16).offset(y: -16).allowsHitTesting(false)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
+        .animation(Spring.snappy, value: brain.confirms.count + brain.rules.count)
+        .animation(Spring.snappy, value: running.isEmpty)
+    }
+
+    /// Nothing is running and nothing waits for your OK: a problem, then an update, then app control.
+    @ViewBuilder private var quietStrip: some View {
+        if !brain.notice.isEmpty { NoteStrip(text: brain.notice, button: "OK") { brain.notice = "" } }
+        else if !voice.problem.isEmpty { NoteStrip(text: voice.problem) }
+        else if !voice.speechProblem.isEmpty { NoteStrip(text: voice.speechProblem, button: "OK") { voice.speechProblem = "" } }
+        else if updates.available != nil { UpdateBanner() }
+        else if !control.busy.isEmpty { NoteStrip(text: control.busy, detail: control.progress.map { "\(Int(($0 * 100).rounded())) percent" } ?? "", button: "Details") { sheet = .device } }
+        else if !relay.runnerUp, !control.problem.isEmpty { NoteStrip(text: control.problem, button: "Fix") { sheet = .device } }
+        else if !relay.runnerUp, control.paired || control.mounted || control.wantsOn { NoteStrip(text: "Wingman can’t use your apps yet", button: "Turn on") { control.startHelper() } }
+        else if !relay.runnerUp, hero == nil { NoteStrip(text: "Let Wingman use your apps", button: "Set up") { sheet = .device } }
+        else if muted, hero == nil {
+            NoteStrip(text: "Notifications are off, so Wingman can’t reach you from other apps.", button: "Turn on") {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
             }
         }
     }
 
-    // MARK: Working on
+    // MARK: Input
 
-    @ViewBuilder private var background: some View {
-        if !feed.work.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("In the background", count: nil)
-                ForEach(feed.work) { item in
-                    RunCard(title: item.title, started: item.started, steps: item.steps.isEmpty ? [StepLine(text: item.step, at: item.started)] : item.steps,
-                            stop: feed.busy.contains(item.id) ? nil : { feed.stop(item) })
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var finished: some View {
-        if !feed.done.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("Done today", count: nil)
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(feed.done.prefix(4)) { item in
-                        Label { Text(item.text).font(.subheadline).lineLimit(3) } icon: { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(.green) }
-                    }
-                }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading).plate()
-            }
-        }
-    }
-
-    // MARK: Composer
-
-    private var composer: some View {
-        VStack(spacing: 10) {
-            if codex || flowMode {
-                HStack(spacing: 8) {
-                    if codex {
-                        Menu {
-                            Button("New ChatGPT conversation", systemImage: "plus.bubble") { picture = nil; jpeg = nil; brain.newChat() }
-                            Button("Turn off ChatGPT answers", systemImage: "xmark") { codex = false; picture = nil; jpeg = nil }
-                        } label: { ModeChip(title: "ChatGPT answers", icon: "sparkles") }
-                    }
-                    if flowMode {
-                        Button { flowMode = false } label: { ModeChip(title: "Dictation", icon: "text.cursor") }
-                    }
-                    Spacer()
-                }
-            }
-            if flowMode, !brain.lastFlow.isEmpty {
-                HStack {
-                    Text(brain.lastFlowNote.isEmpty ? brain.lastFlow : brain.lastFlowNote).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                    Spacer()
-                    Button("Copy") { UIPasteboard.general.string = brain.lastFlow }.font(.footnote.weight(.semibold))
-                }
-            }
-            if codex, picture != nil {
-                HStack(spacing: 12) {
-                    if let jpeg, let preview = UIImage(data: jpeg) {
-                        Image(uiImage: preview).resizable().scaledToFill().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
-                        Text("Sent with your next question").font(.footnote).foregroundStyle(.secondary)
-                    } else { ProgressView().controlSize(.small); Text("Preparing image…").font(.footnote) }
-                    Spacer()
-                    Button("Remove") { picture = nil; jpeg = nil }.font(.footnote)
-                }
-            }
-            HStack(alignment: .center, spacing: 12) {
-                Button { listening ? voice.talk() : startTalking() } label: {
-                    Image(systemName: listening ? "stop.fill" : "mic.fill").font(.title3.weight(.semibold)).foregroundStyle(Palette.accent)
-                        .frame(width: 46, height: 46).background(Palette.raised, in: Circle())
-                        .overlay(Circle().strokeBorder(Palette.accent, lineWidth: 2 + CGFloat(listening ? voice.level * 4 : 0)))
-                }
-                .buttonStyle(.plain).accessibilityLabel(listening ? "Finish and send" : "Talk")
+    private func composer(_ page: Page) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if codex || flowMode { modes }
+            HStack(alignment: .bottom, spacing: 4) {
                 if listening {
+                    disc("xmark", "Cancel") { voice.cancelCommand() }
                     Text(voice.transcript.isEmpty ? "Listening" : voice.transcript).foregroundStyle(voice.transcript.isEmpty ? Palette.ink2 : Palette.ink)
-                        .lineLimit(5).frame(maxWidth: .infinity, alignment: .leading)
-                    Button { voice.cancelCommand() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.ink2).frame(width: 40, height: 44) }
-                        .buttonStyle(.plain).accessibilityLabel("Cancel")
+                        .lineLimit(page.short ? 2 : 6).truncationMode(.head).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    TextField(flowMode ? "Dictate or paste text to clean up" : codex ? "Ask ChatGPT" : "Ask Wingman to do something", text: $typed, axis: .vertical)
-                        .font(.body).lineLimit(1...6).focused($editing).submitLabel(.send)
-                        .onChange(of: typed) { _, t in if t.hasSuffix("\n") { typed = String(t.dropLast()); send() } } // Return sends
                     if codex {
-                        PhotosPicker(selection: $picture, matching: .images) { Image(systemName: "photo").foregroundStyle(Palette.ink2).frame(width: 36, height: 44) }
-                            .accessibilityLabel("Attach a screenshot or photo")
+                        PhotosPicker(selection: $picture, matching: .images) { Image(systemName: "photo").foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                            .accessibilityLabel("Attach a photo")
                     }
-                    if !clean.isEmpty {
-                        Button(action: send) {
-                            Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 40, height: 40).background(Palette.button, in: Circle())
-                        }
-                        .buttonStyle(.plain).disabled(preparing || (picture != nil && jpeg == nil)).accessibilityLabel("Send")
-                    }
+                    TextField("Ask Wingman", text: $typed, prompt: Text(flowMode ? "Dictate or paste text to clean up" : codex ? "Ask ChatGPT" : "Ask Wingman").foregroundStyle(Palette.ink2), axis: .vertical)
+                        .lineLimit(1...(page.short ? 3 : 6)).focused($editing).submitLabel(.send).padding(.vertical, 11).padding(.leading, codex ? 0 : 12)
+                        .onChange(of: typed) { _, t in if t.hasSuffix("\n") { typed = String(t.dropLast()); send() } } // Return sends
                 }
+                if listening { disc("arrow.up", "Finish and send", filled: true) { voice.talk() } }
+                else if clean.isEmpty { disc("mic.fill", "Talk") { editing = false; voice.talk() } }
+                else { disc("arrow.up", "Send", filled: true, act: send).disabled(preparing || (picture != nil && jpeg == nil)) }
             }
-            .padding(8).plate().overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.line))
+            .font(.body).padding(4)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.field, style: .continuous).strokeBorder(listening ? Palette.accent : Palette.line, lineWidth: listening ? 1.5 + CGFloat(voice.level) * 2 : 1))
+        }
+    }
+    private func disc(_ icon: String, _ label: String, filled: Bool = false, act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(filled ? Color.white : Palette.ink2)
+                .frame(width: 44, height: 44).background(filled ? Palette.button : Color.clear, in: Circle()).contentShape(Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
+    /// Only while a mode is on or a photo waits.
+    @ViewBuilder private var modes: some View {
+        HStack(spacing: 8) {
+            if codex {
+                Menu {
+                    Button("New ChatGPT conversation", systemImage: "plus.bubble") { picture = nil; jpeg = nil; brain.newChat() }
+                    Button("Turn off ChatGPT answers", systemImage: "xmark") { codex = false; picture = nil; jpeg = nil }
+                } label: { ModeChip(title: "ChatGPT answers", icon: "sparkles") }
+            }
+            if flowMode { Button { flowMode = false } label: { ModeChip(title: "Dictation", icon: "text.cursor") }.buttonStyle(.plain).accessibilityHint("Turns it off") }
+            if codex, let jpeg, let preview = UIImage(data: jpeg) {
+                Button { picture = nil; self.jpeg = nil } label: {
+                    Image(uiImage: preview).resizable().scaledToFill().frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Remove photo")
+            } else if codex, picture != nil { ProgressView().controlSize(.small) }
+            Spacer(minLength: 0)
+            if flowMode, !brain.lastFlow.isEmpty {
+                Button("Copy result") { UIPasteboard.general.string = brain.lastFlow }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal).buttonStyle(.plain)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+        }
+        if flowMode, !brain.lastFlow.isEmpty {
+            Text(brain.lastFlowNote.isEmpty ? brain.lastFlow : brain.lastFlowNote).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2)
         }
     }
 
-    private func startTalking() {
-        editing = false
-        if flowMode { voice.talk() } else { showTalk = true }
+    // MARK: Sheets
+
+    @ViewBuilder private func panel(_ p: Panel) -> some View {
+        Group {
+            switch p {
+            case .settings: SetupView(close: { sheet = nil }, onDone: { Wiring.start() })
+            case .activity: NavigationStack { RunsView(close: { sheet = nil }) }
+            case .device: closable { DeviceControlView() }
+            case .review: closable { ReviewView(groups: Fixture.review) }
+            }
+        }
+        .presentationSizing(.form).tint(Palette.signal)
+    }
+    private func closable<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        NavigationStack { content().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } } }
     }
 
+    // MARK: Doing things
+
+    /// Puts a request back in the field. Nothing is sent until you send it.
+    private func edit(_ r: Brain.Request, _ text: String) {
+        codex = r.codex; flowMode = false
+        correcting = r.spoken ? r.heard ?? r.text : nil
+        typed = text; editing = true
+    }
     private func send() {
         guard !clean.isEmpty, !preparing, picture == nil || jpeg != nil else { return }
-        if flowMode { brain.dictate(clean) } else { brain.say(clean, codex: codex, jpeg: codex ? jpeg : nil) }
+        if flowMode { brain.dictate(clean) } else {
+            if let heard = correcting { Vocabulary.shared.learn(heard: heard, edited: clean) }
+            brain.say(clean, codex: codex, jpeg: codex ? jpeg : nil)
+        }
         Haptics.tick()
-        typed = ""; editing = false; picture = nil; jpeg = nil
+        typed = ""; correcting = nil; picture = nil; jpeg = nil; editing = false
     }
-
+    private func retry() { Task { await feed.load(); await assistant.refresh() } }
+    private func resumeWork() {
+        resuming = true
+        Task {
+            defer { resuming = false }
+            do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "resume autopilot"]); await assistant.refresh(); await feed.load() }
+            catch { brain.notice = "Couldn’t resume. " + error.localizedDescription }
+        }
+    }
+    private func settle() {
+        guard !Fixture.on, let last = brain.requests.first, !last.running, Date().timeIntervalSince(last.ended ?? last.started) > 900 else { return }
+        settled = last.id
+    }
+    private var atRest: Bool {
+        UIApplication.shared.applicationState == .active && control.busy.isEmpty && !busy && !listening && !voice.speaking && brain.confirms.isEmpty
+            && clean.isEmpty && jpeg == nil && !editing && sheet == nil && !showTalk
+    }
+    private func poll() async {
+        guard phase == .active, !Fixture.on else { return }
+        settle()
+        muted = !(await Notify.shared.allowed())
+        await Pairing.shared.check()
+        await assistant.refresh()
+        while !Task.isCancelled {
+            await updates.check()
+            updates.offer { atRest }
+            await feed.load()
+            do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
+        }
+    }
+    private func openFixture() {
+        switch Fixture.scene {
+        case "talk": showTalk = true
+        case "device", "pair": sheet = .device
+        case "settings", "connections": sheet = .settings
+        case "review": sheet = .review
+        default: break
+        }
+    }
     private func prepareImage() async {
         jpeg = nil
         guard let selected = picture else { preparing = false; return }
@@ -516,75 +444,12 @@ struct HomeView: View {
     }
 }
 
-// MARK: - Pieces
-
-struct SectionTitle: View {
-    let title: String
-    let count: Int?
-    init(_ title: String, count: Int?) { self.title = title; self.count = count }
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2)
-            if let count, count > 0 {
-                Text("\(count)").font(.footnote.weight(.semibold)).monospacedDigit()
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(.secondary.opacity(0.25), in: Capsule())
-            }
-        }
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
-struct Decision: View {
-    let kind: String, text: String, detail: String, yes: String, no: String
-    let approve: () -> Void, decline: () -> Void
-    init(kind: String, text: String, detail: String, yes: String, no: String, approve: @escaping () -> Void, decline: @escaping () -> Void) {
-        self.kind = kind; self.text = text; self.detail = detail; self.yes = yes; self.no = no; self.approve = approve; self.decline = decline
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) { Companion(mood: .waiting, size: 24); Text(kind).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.holdText) }
-            Text(text).font(.headline).fixedSize(horizontal: false, vertical: true)
-            if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-            HStack(spacing: 10) {
-                Button(action: approve) { Text(yes).foregroundStyle(.white).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.button)
-                Button(action: decline) { Text(no).frame(maxWidth: .infinity) }.buttonStyle(.bordered).tint(.primary)
-            }
-            .controlSize(.large).padding(.top, 2)
-        }
-        .padding(16).frame(maxWidth: .infinity).plate()
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hold, lineWidth: 1.5))
-    }
-}
-
-struct NeedRow: View {
-    let need: NeedItem
-    let dismiss: () -> Void
-    /// An approval nobody answered in time. Nothing was done, and dismissing it approves nothing.
-    private var expired: Bool { need.text.hasPrefix("Approve: ") }
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                if expired { Text("Not done: needed your OK").font(.subheadline.weight(.semibold)) }
-                Text(Rich.text(expired ? String(need.text.dropFirst(9)) : need.text)).font(.subheadline)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Dismiss", action: dismiss).font(.footnote.weight(.semibold))
-                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
-        }
-        .padding(14)
-    }
-}
-
 struct ModeChip: View {
     let title: String
     let icon: String
     var body: some View {
-        Label { Text(title) } icon: { Image(systemName: icon) }
-            .font(.footnote.weight(.semibold))
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(.secondary.opacity(0.25), in: Capsule())
-            .foregroundStyle(.primary)
+        Label(title, systemImage: icon).font(.footnote.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 32)
+            .background(Palette.card, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
@@ -674,26 +539,26 @@ struct WelcomeView: View {
             let roomy = geo.size.width >= 700
             ScrollView {
                 VStack(spacing: 0) {
-                    Companion(mood: checking ? .thinking : .idle, size: 104).padding(.vertical, roomy ? 70 : 44)
-                    VStack(alignment: .leading, spacing: 20) {
-                        Text("Connect Wingman").font(.system(size: 34, weight: .semibold))
+                    Companion(mood: checking ? .thinking : .idle, size: 104).padding(.vertical, roomy ? 64 : 40)
+                    VStack(alignment: .leading, spacing: 24) {
+                        Text("Connect Wingman").font(.largeTitle.weight(.semibold))
                         Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
                             .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                         Button(action: paste) { Text("Paste my Wingman link").font(.headline).foregroundStyle(.white).padding(.horizontal, 8) }
                             .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
                         if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout).foregroundStyle(Palette.holdText) }
                         DisclosureGroup("Enter it by hand") {
-                            VStack(alignment: .leading, spacing: 10) {
-                                TextField("Brain address", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).padding(14).plate()
-                                SecureField("Owner key", text: $token).focused($focused).padding(14).plate()
-                                Button { connect(ConnectLink(url: url, token: token)) } label: { Text(checking ? "Checking…" : "Connect") }
+                            VStack(alignment: .leading, spacing: 12) {
+                                TextField("Server address", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).padding(12).plate()
+                                SecureField("Owner key", text: $token).focused($focused).padding(12).plate()
+                                Button { connect(ConnectLink(url: url, token: token)) } label: { Text(checking ? "Checking" : "Connect") }
                                     .buttonStyle(.bordered).controlSize(.large)
                                     .disabled(checking || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             .padding(.top, 12)
                         }
                     }
-                    .padding(28).frame(maxWidth: roomy ? 620 : .infinity, minHeight: roomy ? 0 : geo.size.height - 192, alignment: .topLeading)
+                    .padding(24).frame(maxWidth: roomy ? 620 : .infinity, minHeight: roomy ? 0 : max(0, geo.size.height - 184), alignment: .topLeading)
                     // On a phone the page runs past the bottom edge, so no sky shows under it.
                     .background { RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Palette.page).padding(.bottom, roomy ? 0 : -600) }
                 }
@@ -706,7 +571,7 @@ struct WelcomeView: View {
 
     private func paste() {
         let text = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let link = URL(string: text).flatMap { ConnectLink($0) } { connect(link); return }
+        if let link = URL(string: text).flatMap({ ConnectLink($0) }) { connect(link); return }
         if !text.isEmpty, !text.contains(" "), !text.contains("://") { token = text; focused = false; note = "Key pasted. Check the address, then tap Connect."; return }
         note = "The clipboard doesn’t hold a Wingman link. Copy it from your Wingman page first."
     }
@@ -757,7 +622,9 @@ enum Fixture {
         guard on else { return [] }
         func item(_ k: String, _ n: Int, _ t: String, _ d: String, _ s: Bool) -> ReviewItem { ReviewItem(kind: k, key: String(n), title: t, detail: d, suggested: s) }
         return [
-            ReviewGroup(kind: "project", title: "Projects", note: "Clearing one also ends its daily run.", items: [item("project", 1, "TCG seller growth", "Wingman set this up (daily 07:30). No command from you started it.", true)]),
+            ReviewGroup(kind: "needs", title: "Reminders", note: "Clearing a reminder never approves anything.", items: [item("needs", 1, "Pick a photo for the shop page.", "From your shop project", false)]
+                + (2...6).map { item("needs", $0, "Autopilot couldn't finish \"Seller growth\": no result recorded.", "From background work", true) }),
+            ReviewGroup(kind: "project", title: "Projects", note: "Clearing one also ends its daily run.", items: [item("project", 1, "Seller growth", "Wingman set this up (daily 07:30). No command from you started it.", true)]),
             ReviewGroup(kind: "request", title: "Past requests", note: "", items: [
                 item("request", 1, "What’s the weather in Lisbon right now?", "Sent by our test run, not by you", true),
                 item("request", 2, "Make a one-page site for a dog walking service called Good Boy Walks and put it online", "Sent by our test run, not by you", true),
@@ -765,6 +632,25 @@ enum Fixture {
             ReviewGroup(kind: "site", title: "Web pages", note: "Clearing a page takes it offline.", items: [item("site", 1, "good-boy-walks", "Published by a test run. It is public.", true)]),
         ]
     }
+
+    private static let longAnswer = """
+        ## Buy the 18-inch model from the second row
+        It is the quietest one that fits a small kitchen, and it dries plastic better than the other two. It costs **$749** this week, down from $829.
+
+        ### How they compare
+        1. **Slim 45**: 44 dB, 9 place settings, $689. The cheapest, but reviewers mention wet plastic after every cycle.
+        2. **Quiet 45 Plus**: 42 dB, 10 place settings, $749. A third rack for cutlery, and the door opens by itself to dry.
+        3. **Compact Pro**: 46 dB, 8 place settings, $879. The best build, but the loudest and the smallest.
+
+        ### Before you order
+        - Measure the opening. All three need 17.7 inches of width and 32 inches of height.
+        - Ask for removal of the old machine. Two of the three stores do it for free.
+        - Check the plug: the Compact Pro is hard-wired and needs an electrician.
+
+        > Prices were checked this morning and can change.
+
+        The full measurements and the installation guide are at [example.com/dishwashers](https://example.com/dishwashers).
+        """
 
     /// Tells the screenshot job that this scene is in front and drawn.
     @MainActor static func ready() async {
@@ -781,46 +667,56 @@ enum Fixture {
         feed.frozen = true
         let brain = Brain.shared
         brain.connected = true
+        if scene != "device" { Relay.shared.connected = true; Relay.shared.runnerUp = true }
         Services.shared.list = [
-            Service(id: "tact", name: "Tact", what: "", state: "connected", detail: "61 tools ready"),
             Service(id: "railway", name: "Railway", what: "", state: "broken", detail: "Not answering. Sign in again."),
+            Service(id: "calendar", name: "Google Calendar", what: "Events and reminders", state: "connected"),
             Service(id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", state: "available"),
             Service(id: "github", name: "GitHub", what: "Repos, issues and pull requests", state: "available", how: "code"),
             Service(id: "notion", name: "Notion", what: "Docs and notes", state: "available"),
             Service(id: "stripe", name: "Stripe", what: "Payments", state: "available"),
             Service(id: "vercel", name: "Vercel", what: "", state: "blocked", how: "none", detail: "Vercel only lets apps it has approved sign in, and Wingman isn’t one."),
         ]
-        if scene == "pair" { Relay.shared.connected = true; Relay.shared.runnerUp = true; Pairing.shared.until = Date().addingTimeInterval(47) }
-        if scene == "device" || scene == "busy" {
+        if scene == "pair" { Pairing.shared.until = Date().addingTimeInterval(47) }
+        if scene == "device" {
             DeviceControl.shared.paired = true
             DeviceControl.shared.busy = "Downloading Apple’s files"
             DeviceControl.shared.progress = 0.42
         }
         if scene == "busy" {
-            feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources", started: (Fixture.now ?? Date()).addingTimeInterval(-7), steps: [StepLine(text: "Searched for sales rankings", at: (Fixture.now ?? Date()).addingTimeInterval(-7)), StepLine(text: "Reading 4 sources", at: (Fixture.now ?? Date()).addingTimeInterval(-4))])]
-            feed.done = [DoneItem(id: 1, text: "Moved Thursday’s dentist appointment to 3 PM"), DoneItem(id: 2, text: "Paid-order emails now include the tracking link")]
-            feed.needs = (1...17).map { NeedItem(id: $0, ids: [$0], text: $0 == 1 ? "Pick a photo for the shop page." : "Autopilot couldn’t finish “TCG seller growth”: no metric recorded.") }
+            feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources"),
+                         WorkItem(id: 8, title: "Write the product page for the walnut desk shelf", status: "queued", step: "Queued")]
+            feed.notes = 3
             return
         }
-        if scene == "listen" { Voice.shared.mode = .command; Voice.shared.transcript = "Move my dentist appointment to Thursday and tell them why"; Voice.shared.level = 0.7; return }
-        guard scene == "full" || scene == "talk" || scene == "answer" else { return }
+        guard ["full", "talk", "answer", "long", "listen"].contains(scene) else { return }
         let t = Fixture.now ?? Date()
         func at(_ s: Double, _ text: String) -> StepLine { StepLine(text: text, at: t.addingTimeInterval(s)) }
-        brain.requests = [
-            Brain.Request(id: "a", text: "Put up a one-page site for my dog walking business", codex: false, spoken: true, task: 1, progress: "Publishing",
-                          started: t.addingTimeInterval(-7), steps: [at(-7, "Heard “put up a one-page site for my dog walking business”"), at(-6.1, "Wrote the page"), at(-3, "Checked it on a phone size"), at(-1.2, "Putting it online")]),
-            Brain.Request(id: "z", text: "Which plan should I ship first, and why?", codex: false, task: 3, progress: "Done",
-                          reply: "## Ship the label preview first\nIt fixes the step where most people stop.\n\n1. **Label preview**: one day, touches one screen\n2. **Bulk import**: four days, needs new storage\n\n> Bulk import can follow next week.",
-                          finished: true, started: t.addingTimeInterval(-90), ended: t.addingTimeInterval(-81), steps: [at(-90, "Read your project notes"), at(-85, "Compared the three plans")]),
-            Brain.Request(id: "b", text: "Open Notes", codex: false, task: 2, progress: "Done", reply: "Opening Notes.", finished: true, started: t.addingTimeInterval(-200), ended: t.addingTimeInterval(-199.4)),
+        func done(_ id: String, _ text: String, _ reply: String, _ ago: Double, steps: [StepLine] = [], failed: Bool = false) -> Brain.Request {
+            Brain.Request(id: id, text: text, codex: false, progress: "Done", reply: reply, finished: true, failed: failed, started: t.addingTimeInterval(-ago), ended: t.addingTimeInterval(8 - ago), steps: steps)
+        }
+        let earlier = [
+            done("b", "Open Notes", "Opened Notes.", 900),
+            done("c", "Move my dentist appointment to Thursday at 3 PM", "Done. It’s on Thursday at 3 PM, and the clinic confirmed.", 4200),
+            done("d", "Order more printer paper", "The store asked for a password, so I stopped. Nothing was ordered.", 9000, failed: true),
         ]
-        if scene == "answer" { brain.requests.removeFirst(); return }
-        brain.confirms = [PendingConfirm(id: "c1", text: "Post the TCG Speed Shipper launch thread on X", because: ["Posting as you needs your OK."])]
-        feed.needs = [
-            NeedItem(id: 1, ids: [1], text: "Link Tact in Settings so Wingman can use your rules, skills and lessons."),
-            NeedItem(id: 2, ids: [2], text: "Add a GitHub token so nightly self-fixes can open pull requests."),
-        ]
-        feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources", started: (Fixture.now ?? Date()).addingTimeInterval(-7), steps: [StepLine(text: "Searched for sales rankings", at: (Fixture.now ?? Date()).addingTimeInterval(-7)), StepLine(text: "Reading 4 sources", at: (Fixture.now ?? Date()).addingTimeInterval(-4))])]
+        switch scene {
+        case "full", "talk":
+            brain.requests = [Brain.Request(id: "a", text: "Go to my texts with Matt and tell him I’m running ten minutes late", codex: false, spoken: true, task: 1, progress: "Tapping Send",
+                                            heard: "Go to my texts with math and tell him I’m running ten minutes late", started: t.addingTimeInterval(-9),
+                                            steps: [at(-7, "Opened Messages"), at(-5, "Opened Matt’s conversation"), at(-2, "Typed “Running ten minutes late, sorry”")])] + earlier
+            brain.aim = Aim(x: 0.93, y: 0.92, aspect: 1180.0 / 820, pressed: true)
+            if scene == "full" { brain.confirms = [PendingConfirm(id: "c1", text: "Send “Running ten minutes late, sorry” to Matt", because: ["Sending a message needs your OK."])] }
+        case "answer":
+            brain.requests = [done("z", "Which plan should I ship first, and why?", "Ship the label preview first. It takes one day and fixes the step where most people stop. Bulk import can follow next week.", 90,
+                                   steps: [at(-90, "Read your project notes"), at(-85, "Compared the three plans")])] + earlier
+        case "long":
+            brain.requests = [done("z", "Compare the three quietest dishwashers under $900 for a small kitchen and tell me which one to buy", longAnswer, 300,
+                                   steps: [at(-300, "Searched the web"), at(-290, "Read 6 reviews"), at(-270, "Checked prices in 3 stores"), at(-260, "Compared the measurements")])] + earlier
+        default:
+            brain.requests = earlier
+            Voice.shared.mode = .command; Voice.shared.transcript = "Move my dentist appointment to Thursday and tell them why"; Voice.shared.level = 0.7
+        }
         #endif
     }
 }

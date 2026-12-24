@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import SwiftUI
 @testable import Wingman
 
 @MainActor
@@ -138,5 +139,91 @@ final class UpdateTests: XCTestCase {
         let url = try XCTUnwrap(Updates.installLink(build)), parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
         XCTAssertEqual(parts.scheme, "sidestore"); XCTAssertEqual(parts.host, "install")
         XCTAssertEqual(parts.queryItems?.first(where: { $0.name == "url" })?.value, link)
+    }
+}
+
+/// What the owner sees of a job: plain words only.
+@MainActor
+final class StepTests: XCTestCase {
+    func testToolNamesNeverShow() {
+        for raw in ["mcp__gmail__search_threads", "Tact start", "Using MCP tools", "ToolSearch", "tap: 12", "Reading controls", "Working", "  "] {
+            XCTAssertNil(OwnerStep.shown(raw), raw)
+        }
+        for plain in ["Opened Messages", "Typed “On my way”", "Contacted the clinic"] { XCTAssertEqual(OwnerStep.shown(plain), plain) }
+    }
+
+    private func brain() -> Brain {
+        let b = Brain()
+        b.requests = [Brain.Request(id: "a", text: "Open Messages", codex: false, task: 7)]
+        return b
+    }
+
+    func testOnlyFinishedStepsAreListed() {
+        let b = brain()
+        func step(_ phase: String?, _ text: String) {
+            var e: [String: Any] = ["type": "step", "task": 7, "kind": "tool", "text": text]
+            if let phase { e["phase"] = phase }
+            b.handle(e)
+        }
+        step("quiet", "Looking at the screen")
+        XCTAssertEqual(b.requests[0].steps.count, 0); XCTAssertEqual(b.liveLine, "Working")
+        step("doing", "Tapping Send")
+        XCTAssertEqual(b.requests[0].steps.count, 0); XCTAssertEqual(b.liveLine, "Tapping Send")
+        step("done", "Tapped Send")
+        XCTAssertEqual(b.requests[0].steps.map(\.text), ["Tapped Send"]); XCTAssertEqual(b.liveLine, "Working")
+        step(nil, "mcp__notion__search")
+        XCTAssertEqual(b.requests[0].steps.count, 1)
+        step(nil, "Opened Notes") // an older server sends no phase
+        XCTAssertEqual(b.requests[0].steps.map(\.text), ["Tapped Send", "Opened Notes"])
+    }
+
+    func testThePointerGoesAway() async {
+        let b = brain()
+        b.handle(["type": "pointer", "device": "ipad", "x": 1.4, "y": 0.5, "aspect": 1.44, "phase": "press"])
+        XCTAssertEqual(b.aim, Aim(x: 1, y: 0.5, aspect: 1.44, pressed: true), "kept on the screen")
+        b.handle(["type": "pointer", "x": 0.2, "y": 0.5, "aspect": 0.0, "phase": "move"])
+        XCTAssertEqual(b.aim?.x, 1, "a bad shape is ignored")
+        try? await Task.sleep(for: .seconds(2.5))
+        XCTAssertNil(b.aim)
+    }
+
+    func testAnApprovalKnowsWhenItEnds() {
+        XCTAssertEqual(PendingConfirm(["id": "1", "text": "Send it", "expiresAt": 2_000.0])?.expiresAt, Date(timeIntervalSince1970: 2))
+        XCTAssertNil(PendingConfirm(["id": "1", "text": "Send it"])?.expiresAt)
+        XCTAssertNil(PendingConfirm(["id": "1"]))
+    }
+}
+
+/// Sizes that must hold in every window.
+@MainActor
+final class LayoutTests: XCTestCase {
+    func testOneMarginPerWidth() {
+        XCTAssertEqual(Page(width: 599, height: 800).gutter, 16); XCTAssertEqual(Page(width: 600, height: 800).gutter, 24)
+        XCTAssertTrue(Page(width: 380, height: 480).short); XCTAssertFalse(Page(width: 620, height: 680).short)
+    }
+
+    func testTheMapKeepsTheShapeOfTheScreen() {
+        for (w, h) in [(1180, 820), (820, 1180), (620, 680), (380, 480), (402, 874)] as [(CGFloat, CGFloat)] {
+            let page = Page(width: w, height: h)
+            for aspect in [1180.0 / 820, 820.0 / 1180, 402.0 / 874] {
+                let size = AimMap.size(aspect, in: page.map)
+                XCTAssertEqual(Double(size.width / size.height), aspect, accuracy: 0.01)
+                XCTAssertLessThanOrEqual(size.width, page.map.width + 0.5); XCTAssertLessThanOrEqual(size.height, page.map.height + 0.5)
+            }
+        }
+    }
+
+    /// However long the words are, the card, the header and the input fit in the smallest window.
+    func testAnApprovalAlwaysFits() async throws {
+        let page = Page(width: 380, height: 480)
+        let card = DecisionCard(kind: "Approve this?", text: String(repeating: "Send this long message to everyone. ", count: 40), detail: "Sending needs your OK.",
+                                yes: "Approve", no: "Decline", limit: page.decision, expires: Date().addingTimeInterval(120), stop: {}, approve: {}, decline: {})
+        let host = UIHostingController(rootView: card)
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map(UIWindow.init(windowScene:)))
+        window.rootViewController = host; window.isHidden = false
+        try? await Task.sleep(for: .milliseconds(500))
+        let height = host.sizeThatFits(in: CGSize(width: 348, height: 2000)).height
+        XCTAssertGreaterThan(height, 200); XCTAssertLessThanOrEqual(height, 480 - Page.header - 80)
+        window.isHidden = true
     }
 }

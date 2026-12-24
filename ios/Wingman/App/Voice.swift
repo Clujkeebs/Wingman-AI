@@ -8,25 +8,14 @@
 // late, broken or not chosen. A separate silent sound keeps Wingman awake behind other apps, because iOS
 // will not let an app start the microphone from there.
 // Wake detection runs fully on device (requiresOnDeviceRecognition); nothing leaves the iPad until
-// the wake phrase is heard. A Porcupine keyword engine can replace the phrase matcher (WakeEngine).
+// the wake phrase is heard. The recognizer is told the names you use, and one recognition task runs from
+// "Hey Wingman" to the end of the command, so nothing you say in one breath is lost.
 import Foundation
 import AVFoundation
 import Speech
 import MediaPlayer
 import Combine
 import UIKit
-
-protocol WakeEngine { func matches(_ partial: String) -> String? }
-
-/// Matches the wake phrase in the recognizer's partial text and returns what follows it.
-struct PhraseWake: WakeEngine {
-    let variants = ["hey wingman", "hey wing man", "hey wingmen", "a wingman", "hey, wingman", "okay wingman", "ok wingman"]
-    func matches(_ partial: String) -> String? {
-        let p = partial.lowercased()
-        for v in variants { if let r = p.range(of: v, options: .backwards) { return String(partial[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) } }
-        return nil
-    }
-}
 
 @MainActor
 final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
@@ -58,10 +47,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// Microphone loudness 0...1 while you are giving a command (drives the orb).
     @Published var level: Float = 0
 
-    var onCommand: ((String) -> Void)?
+    /// The words as they were recognized, and the recognizer's other guesses. Names are put right by whoever listens.
+    var onCommand: ((String, [String]) -> Void)?
     var onPartial: ((String) -> Void)?
     var onListening: ((Bool) -> Void)?
-    var wake: WakeEngine = PhraseWake()
 
     /// One sentence waiting to be said, with its sound if the brain is already making it.
     private final class Line {
@@ -83,7 +72,15 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var synth = AVSpeechSynthesizer()
     private var endpoint: Task<Void, Never>?
     private var restart: Task<Void, Never>?
-    private var commandText = ""
+    private var spoken = SpokenCommand()
+    /// What was recognized. `transcript` shows the same words with the names put right.
+    private var raw = ""
+    private var guesses: [String] = []
+    /// You stopped talking: waiting a moment for the recognizer's last word on it.
+    private var finishing: Task<Void, Never>?
+    private static let lastWord = Duration.milliseconds(300)
+    /// Recognition errors in a row while waiting for the wake phrase.
+    private var misses = 0
     private var heardAt = Date()
     private var tapInstalled = false
     private var ending = Endpointer()
@@ -96,6 +93,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var wantsMic = false
     private var lastBuffer = Date()
     private var paused = false
+    private var comeback: Task<Void, Never>?
+    /// Why the silent sound would not start. Without it iOS closes the link to this device, so it is noted once.
+    private var silenceError = "" { didSet { if silenceError != oldValue, !silenceError.isEmpty { Diary.note("silence", String(silenceError.prefix(80))) } } }
     private var repair: Task<Void, Never>?
     private var freshMic = false
     private var repairs: [Date] = []
@@ -190,7 +190,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private func heard(_ loud: Float) {
         lastBuffer = Date()
         ending.hear(loud)
-        guard mode == .command else { return }
+        guard mode == .command, finishing == nil else { return }
         level = level * 0.5 + loud * 0.5
         if ending.finished() { finishCommand() }
     }
@@ -205,6 +205,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         recognitionID += 1
         wantsMic = false
         endpoint?.cancel(); restart?.cancel()
+        finishing?.cancel(); finishing = nil
         task?.cancel(); request?.endAudio(); request = nil
         closeMic()
         mode = .off
@@ -243,7 +244,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     private var wantsAwake: Bool {
-        !Fixture.on && (!reasons.isEmpty || bubbleShown || mode == .command || Date() < lingerUntil || (alwaysOn && authorized && SharedConfig.configured))
+        !Fixture.on && (!reasons.isEmpty || bubbleShown || mode == .command || Date() < lingerUntil
+            || (SharedConfig.configured && ((alwaysOn && authorized) || DeviceControl.shared.wantsOn)))
     }
 
     private func stayAwake() {
@@ -265,7 +267,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try? s.setActive(true)
         }
-        try? silence.start() // the check below tries again
+        do { try silence.start(); silenceError = "" } catch { silenceError = error.localizedDescription } // the check below tries again
     }
 
     /// Every few seconds: is the microphone still giving sound, and is the silent sound still playing?
@@ -327,7 +329,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private func listenAgain() {
         switch mode {
         case .wake: if speaking && !headphones { hush() } else { beginTask() }
-        case .command: commandText = transcript; beginTask()
+        case .command: if finishing == nil { beginTask(after: raw) }
         case .off: break
         }
     }
@@ -361,15 +363,53 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     private func interrupted() {
         guard !paused else { return }
+        if finishing != nil { deliver() } // you had already finished talking
         paused = true
         stopSpeaking()
         silence.stop()
         stopListening()
+        guard wantsAwake else { return }
+        // iOS does not always say when it is over, and without sound Wingman is suspended within seconds.
+        let hold = BackgroundHold("Keep Wingman connected")
+        comeback?.cancel()
+        comeback = Task { [weak self] in
+            defer { hold.end() }
+            for _ in 0..<25 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, self.paused else { return }
+                if self.silenceBack() { return }
+            }
+        }
+    }
+
+    /// Only the silent sound. The microphone stays off: Siri or a call may still be using it.
+    private func silenceBack() -> Bool {
+        guard wantsAwake, !engine.isRunning, !speaking else { return false }
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try s.setActive(true)
+            silence.stop()
+            try silence.start()
+            silenceError = ""
+        } catch {
+            silenceError = error.localizedDescription
+            return false
+        }
+        paused = false
+        stayAwake()
+        showTalkState()
+        return true
     }
 
     private func interruptionEnded() {
+        comeback?.cancel()
         paused = false
-        resumeListening()
+        resumeListening() // iOS may refuse this behind another app
+        if !engine.isRunning, UIApplication.shared.applicationState != .active {
+            _ = silenceBack() // if not, the check every few seconds tries again
+            if alwaysOn, authorized { problem = Voice.micLost }
+        }
         stayAwake()
         showTalkState()
     }
@@ -390,6 +430,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         if bubbleWatch == nil {
             bubbleWatch = Bubble.shared.$active.sink { [weak self] shown in Task { @MainActor in self?.bubbleChanged(shown) } }
         }
+        comeback?.cancel()
         paused = false // iOS does not always say when an interruption is over
         if wantsMic { if !engine.isRunning || Date().timeIntervalSince(lastBuffer) > 4 { mend(mic: true) } }
         else { resumeListening() }
@@ -424,22 +465,40 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     func cancelCommand() {
         guard mode == .command else { return }
+        raw = ""
         transcript = ""
-        finishCommand()
+        deliver()
     }
 
     func talk() {
         if mode == .command { finishCommand(); return }
         readPermission()
-        if undecided {
+        // Your contacts are asked for once, the first time you talk, so names are right from the start.
+        let names = Vocabulary.shared.unasked && UIApplication.shared.applicationState == .active
+        if undecided || (authorized && names) {
             Task {
-                await requestAuth()
+                if undecided { await requestAuth() }
+                if authorized, names { await Vocabulary.shared.askForContacts() }
                 // iOS has just asked you. Never start the microphone if you left in the meantime.
                 if mode != .command, UIApplication.shared.applicationState != .background { beginTalk() }
             }
             return
         }
         beginTalk()
+    }
+
+    /// You woke it by voice: ask about contacts once, but only when Wingman is in front with nothing to do.
+    private func askForNames() {
+        guard Vocabulary.shared.unasked else { return }
+        Task {
+            for _ in 0..<60 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard mode != .command, !speaking, Brain.shared.state != "working", Brain.shared.confirms.isEmpty,
+                      UIApplication.shared.applicationState == .active else { continue }
+                await Vocabulary.shared.askForContacts()
+                return
+            }
+        }
     }
 
     private func beginTalk() {
@@ -453,7 +512,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         talkAsked = .distantPast
         if !engine.isRunning { startListening(mixWithOthers: !useAirPods, manual: true) }
         guard engine.isRunning else { return }
-        mode = .command; commandText = ""; transcript = ""; problem = ""
+        mode = .command; raw = ""; transcript = ""; guesses = []; problem = ""
         ending.begin()
         onListening?(true)
         beginTask()
@@ -461,8 +520,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         stayAwake()
     }
 
-    private func beginTask() {
+    /// `after` is what you had already said when the microphone had to be replaced.
+    private func beginTask(after: String = "") {
         recognitionID += 1
+        spoken = SpokenCommand(after: after)
         let current = recognitionID
         task?.cancel(); request?.endAudio()
         guard let recognizer, recognizer.isAvailable else {
@@ -474,6 +535,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         req.shouldReportPartialResults = true
         req.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         req.taskHint = .dictation
+        req.contextualStrings = Vocabulary.shared.hints()
+        req.addsPunctuation = SharedConfig.flowMode
         request = req
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             Task { @MainActor in
@@ -485,6 +548,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         restart?.cancel()
         restart = Task { [weak self] in
             try? await Task.sleep(for: .seconds(50))
+            // Never in the middle of a word: it could be "Hey Wingman".
+            for _ in 0..<40 {
+                guard let self, !Task.isCancelled, self.mode == .wake else { return }
+                if self.ending.quiet() { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
             guard let self, !Task.isCancelled, self.mode == .wake else { return }
             self.beginTask()
         }
@@ -493,43 +562,69 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private func onResult(_ result: SFSpeechRecognitionResult?, _ error: Error?) {
         if error != nil, result == nil {
             if mode == .command {
-                problem = "Speech stopped. Nothing was sent. Tap to try again."
-                cancelCommand()
+                if raw.isEmpty {
+                    problem = "Speech stopped. Nothing was sent. Tap to try again."
+                    cancelCommand()
+                } else { deliver() } // what you said was heard
             } else if mode == .wake {
+                let delay = min(2, 0.15 * pow(2, Double(min(misses, 5))))
+                misses += 1
                 restart?.cancel()
                 restart = Task {
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                     if mode == .wake { beginTask() }
                 }
             }
             return
         }
         guard let result else { return }
-        let text = result.bestTranscription.formattedString
+        misses = 0
+        hear(result.bestTranscription.formattedString, ended: result.speechRecognitionMetadata != nil, final: result.isFinal,
+             others: result.transcriptions.dropFirst().map(\.formattedString))
+    }
+
+    /// The words so far of the running task. `ended` when the recognizer closed a stretch of speech.
+    func hear(_ text: String, ended: Bool = false, final: Bool = false, others: [String] = []) {
+        guard mode != .off else { return }
+        spoken.take(text, ended: ended || final)
         // Only reachable with headphones on: over the speaker Wingman does not listen while it talks.
         if speaking, text.split(separator: " ").count >= 2 { stopSpeaking() }
         switch mode {
         case .wake:
-            if let after = wake.matches(text) {
-                lastWakeMs = Date().timeIntervalSince(heardAt) * 1000
-                mode = .command; commandText = after; transcript = after
-                ending.begin(after)
-                onListening?(true)
-                Haptics.tick()
-                scheduleEndpoint(delay: after.isEmpty ? 7000 : 1200)
-                // Fresh task so the wake phrase isn't part of the command transcript.
-                beginTask()
-            } else { heardAt = Date(); if result.isFinal { beginTask() } }
-        case .command:
-            let t = commandText.isEmpty ? text : (text.hasPrefix(commandText) ? text : commandText + " " + text)
-            if ending.heard(t) {
-                transcript = t
-                onPartial?(t)
-                scheduleEndpoint()
+            guard let after = spoken.woken() else {
+                heardAt = Date()
+                if final { beginTask() }
+                return
             }
-            if result.isFinal { finishCommand() }
+            // The same task carries on, so words spoken right after the phrase are not lost.
+            lastWakeMs = Date().timeIntervalSince(heardAt) * 1000
+            restart?.cancel()
+            mode = .command
+            show(after, others)
+            ending.begin(after)
+            onListening?(true)
+            if UIApplication.shared.applicationState == .active { Haptics.tick() } else { Chime.play() }
+            scheduleEndpoint(delay: after.isEmpty ? 7000 : 1200)
+            if !after.isEmpty { onPartial?(after) }
+        case .command:
+            let t = spoken.text
+            if finishing == nil, ending.heard(t) {
+                show(t, others)
+                if !t.isEmpty { onPartial?(t) }
+                scheduleEndpoint(delay: t.isEmpty ? 7000 : 1200)
+            } else if !t.isEmpty { show(t, others) }
         case .off: break
         }
+        guard final else { return }
+        // Only the greeting so far: keep listening for the rest.
+        if raw.isEmpty { beginTask() } else { deliver() }
+    }
+
+    private func show(_ text: String, _ others: [String]) {
+        raw = text
+        guesses = others.map(spoken.plain)
+        let right = Vocabulary.shared.fix(text, others: []).text
+        if transcript != right { transcript = right }
     }
 
     private func scheduleEndpoint(delay: Int = 1200) {
@@ -549,19 +644,36 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         return min(1, (sum / Float(count)).squareRoot() * 14)
     }
 
+    /// You stopped talking. The recognizer's last word is often better for names, so give it a moment,
+    /// but not when it has already settled.
     private func finishCommand() {
-        guard mode == .command else { return }
-        level = 0
+        guard mode == .command, finishing == nil else { return }
+        guard !raw.isEmpty, request != nil, !spoken.settled else { deliver(); return }
         endpoint?.cancel()
-        let t = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        level = 0
+        request?.endAudio(); request = nil
+        finishing = Task { [weak self] in
+            do { try await Task.sleep(for: Voice.lastWord) } catch { return }
+            self?.deliver()
+        }
+    }
+
+    /// Hands the command over, once: whatever comes first ends the wait for the others.
+    private func deliver() {
+        guard mode == .command else { return }
+        finishing?.cancel(); finishing = nil
+        endpoint?.cancel()
+        level = 0
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines), others = guesses
+        raw = ""; guesses = []; spoken = SpokenCommand()
         lingerUntil = Date().addingTimeInterval(10) // until the job it starts takes over
-        mode = .wake; commandText = ""
+        mode = .wake
         onListening?(false)
         if alwaysOn && recognizer?.supportsOnDeviceRecognition == true { beginTask() }
         else { rest() }
         let answers = held
         held = []
-        if !t.isEmpty { onCommand?(t) } else { answers.forEach(say) }
+        if !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach(say) }
     }
 
     // MARK: Speaking
@@ -716,7 +828,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         player = nil
         speaking = false
         lastUtterance = nil
-        if engine.isRunning { if mode == .wake { beginTask() } } else { closeSession() }
+        // With headphones the task never stopped, and may already hold the start of what you are saying.
+        if engine.isRunning { if mode == .wake, request == nil { beginTask() } } else { closeSession() }
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully ok: Bool) {

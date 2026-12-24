@@ -1,0 +1,1288 @@
+diff --git a/iCTRLKit/JSONRPCServer.swift b/iCTRLKit/JSONRPCServer.swift
+index b208474..01a67a2 100644
+--- a/iCTRLKit/JSONRPCServer.swift
++++ b/iCTRLKit/JSONRPCServer.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): tap_points redraws the stream
+ import CryptoKit
+ import Foundation
+ import Network
+@@ -1140,7 +1141,7 @@ class JSONRPCServer {
+     /// band keyframe on the video stream so the browser reflects the change
+     /// with sub-500 ms delay instead of waiting for the next capture tick.
+     private static let uiMutatingMethods: Set<String> = [
+-        "tap", "double_tap", "long_press", "swipe", "drag_up", "drag_down",
++        "tap", "tap_points", "double_tap", "long_press", "swipe", "drag_up", "drag_down",
+         "drag_move", "scroll", "scroll_to_element", "tap_element", "find_and_tap", "page", "collect",
+         "type", "clear_text", "home", "lock", "unlock",
+         "launch_app", "activate_app", "terminate_app", "open_url",
+diff --git a/iCTRLKit/RPCMethod.swift b/iCTRLKit/RPCMethod.swift
+index 5e25a3b..cee9cec 100644
+--- a/iCTRLKit/RPCMethod.swift
++++ b/iCTRLKit/RPCMethod.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): tap_points, pointer_test, the lean and settle options, and their tags
+ import Foundation
+ 
+ struct RPCParamDef: Encodable {
+@@ -26,6 +27,7 @@ struct RPCMethodRegistry {
+                 RPCParamDef(name: "clear_sessions", type: "boolean", required: false, description: "true = revoke all authorized tokens immediately"),
+                 RPCParamDef(name: "nearby_discovery", type: "boolean", required: false, description: "Advertise to nearby Apple devices over peer-to-peer Wi-Fi (needs allow_remote_access). Switching it on is accepted only from this device (the iCTRL app or USB); switching it off from anyone"),
+                 RPCParamDef(name: "device_name", type: "string", required: false, description: "Name advertised to nearby (peer-to-peer) clients, at most 63 bytes; \"\" restores the default (model plus a short device id)"),
++                RPCParamDef(name: "pointer", type: "boolean", required: false, description: "true = move the iPad's pointer to each tap by coordinates just before it (off by default, remembered; adds about 0.2-0.6s per tap). Run pointer_test first and look whether it is drawn. The reply's pointer.state is off, on, failed (refused three times in a row) or too_slow"),
+                 RPCParamDef(name: "stop_server", type: "boolean", required: false, description: "true = stop the service (stops listening ~1s after replying). Re-launch the runner to restart; tokens persist."),
+             ],
+             returns: "{allow_remote_access, listen_port, address, restarted, device_name, lan_addresses, ipv4_interfaces, nearby:{enabled, advertising, status, interface, name, device_id, port}, active_sessions, sessions:[{session_id, client_name, tok, granted_at, last_active_at, expires_at, last_address, last_via: local (this device or USB) | lan | nearby (AWDL) | vpn | cellular | other}], cleared_sessions}"
+@@ -53,6 +55,7 @@ struct RPCMethodRegistry {
+                 RPCParamDef(name: "max_children", type: "number", required: false, description: "Max children per node the accessibility server will walk (default 1000, cap 5000). One of only two knobs that bound the FETCH itself — the expensive phase (on a chat list, fetch is ~99% of the call). Lower it on wide recycling lists where thousands of offscreen rows hang off one container."),
+                 RPCParamDef(name: "enhanced", type: "boolean", required: false, description: "true = richest read, only when asked for everything: the whole tree (no visible-cells shortcut, max_children 5000) plus, as ocr_only, on-screen text the tree lacks (text drawn in images) read by OCR and de-duplicated against the tree. Seconds slower on long lists."),
+                 RPCParamDef(name: "visible_only", type: "boolean", required: false, description: "Return ONLY nodes intersecting the screen, plus their ancestor path. Use on long/infinitely-scrolling lists (chat lists, feeds, timelines): such a list keeps far more rows in the tree than are on screen — measured 91% offscreen on a WeChat chat list — and those offscreen rows exhaust max_elements before the visible ones are reached, so the response truncates while still missing what you can see. This returns the CURRENT VIEWPORT only: to see more, scroll (page{direction:'down'}) and read again, or use scroll_to_element to jump to a known item. Omit it when you need to reason about content just offscreen — scroll_to_element needs the full tree. Cuts payload and node count sharply; cuts TIME only modestly, since a container's frame doesn't bound its children in a recycling list so every node is still visited."),
++                RPCParamDef(name: "lean", type: "boolean", required: false, description: "Skip the extra screen capture that lets later actions report page_check. The system alert check still runs."),
+             ],
+             returns: "{source: the tree as text, truncated, total_returned, max_children_used, timing:{fetch_ms,render_ms}, coordinate_space:'points', channel:{ax_coverage, recommended:'tree'|'ocr', why} for THIS screen, hint}. Includes visible overlay windows automatically. AUTOMATIC OCR FALLBACK: when the accessibility tree returns NO on-screen content (common on chat lists and feeds), the response also carries ocr_items[] — same keys as find_element, each tagged source:'ocr', tap via tap{x:center_x,y:center_y} — plus ocr_count, ocr_timing and ocr_reason explaining why. viewport_warning / sparse_hint flag a tree that is present but suspect."
+         ),
+@@ -101,10 +104,28 @@ struct RPCMethodRegistry {
+                 RPCParamDef(name: "ref", type: "string", required: false, description: "Element ref from find_element/scroll_to_element (preferred over x,y)"),
+                 RPCParamDef(name: "x", type: "number", required: false, description: "X in points (0..point_width) — required if no ref"),
+                 RPCParamDef(name: "y", type: "number", required: false, description: "Y in points (0..point_height) — required if no ref"),
++                RPCParamDef(name: "lean", type: "boolean", required: false, description: "With settle:false and x,y: skip the page check and the look at what is under the point. Only for a caller that has just read the screen itself. System alert checks still run."),
+                 RPCParamDef(name: "fast", type: "boolean", required: false, description: "Use fast mode (bypasses quiescence waiting)"),
+             ],
+             returns: "{message, screen:{coordinate_space, point_width, point_height, scale}}"
+         ),
++        RPCMethodDef(
++            name: "tap_points",
++            description: "Tap several places one after another in a single call, for targets that don't move (a keypad, a grid). Refused while a system alert is up. After an error with may_have_tapped, or a timeout, read the screen: never send it again blindly.",
++            params: [
++                RPCParamDef(name: "points", type: "array", required: true, description: "[[x, y], …] in points, 1 to 40"),
++                RPCParamDef(name: "gap", type: "number", required: false, description: "Seconds between taps (default 0.1, min 0.05; all taps end within 3s)"),
++            ],
++            returns: "{message, count}"
++        ),
++        RPCMethodDef(
++            name: "pointer_test",
++            description: "Move the iPad's pointer through four places without pressing, to see whether this device draws it and how long a move takes.",
++            params: [
++                RPCParamDef(name: "mode", type: "string", required: false, description: "private (default; what config{pointer:true} uses) or hover (XCTest's public call)"),
++            ],
++            returns: "{mode, ok, error, ms:[per move], median_ms, supports_pointer, selectors, pointer, hint}"
++        ),
+         RPCMethodDef(
+             name: "double_tap",
+             description: "Double tap by a 'ref' (from find_element/scroll_to_element — preferred) OR by x,y in POINTS.",
+@@ -261,6 +282,7 @@ struct RPCMethodRegistry {
+             description: "Open a URL from the device — a custom app scheme, a universal/https link, or a deep link to a specific feature. Use this to jump into an app or a particular screen (e.g. 'weixin://' opens WeChat, 'alipays://platformapi/startapp?appId=…' opens an Alipay mini-program, 'https://…' opens in the default browser/handler, 'tel:10086' dials), or to jump BACK to a caller app via its callback URL (e.g. 'minis://done?status=ok'). For simply bringing an app to the front by identity, prefer launch_app with a bundle_id. URL-encode query values as needed.",
+             params: [
+                 RPCParamDef(name: "url", type: "string", required: true, description: "The URL to open (scheme://… or https://…)"),
++                RPCParamDef(name: "settle", type: "boolean", required: false, description: "Default true. false = return as soon as the URL is opened; foreground_app only when already known, else foreground_unknown:true."),
+             ],
+             returns: "{message}"
+         ),
+@@ -269,6 +291,7 @@ struct RPCMethodRegistry {
+             description: "Open an app by bundle identifier (non-blocking, via LSApplicationWorkspace). If you don't know the bundle_id, use resolve_app to find it (e.g. 'Maps' → com.apple.Maps). There is no target app: every read and action applies to whatever is on screen, so if the app later jumps elsewhere, read the screen and decide. The app may still be drawing its first screen when this returns: read right away, and if you see a splash/placeholder, read again (poll ~0.5s, capped) — don't sleep a fixed time.",
+             params: [
+                 RPCParamDef(name: "bundle_id", type: "string", required: true, description: "App bundle identifier (from resolve_app)"),
++                RPCParamDef(name: "settle", type: "boolean", required: false, description: "Default true. false = wait for the app to come to the front, not for its first screen to be drawn."),
+             ],
+             returns: "{message, hint}"
+         ),
+@@ -421,6 +444,9 @@ struct RPCMethodRegistry {
+         "cli_binary",          // GET /skill/clients/cli — static aarch64-musl client
+         "nearby_discovery",    // Bonjour over peer-to-peer Wi-Fi (AWDL) on port+1, when turned on
+         "drag_path",           // drag{points:[{x,y},...]} — one finger through waypoints, no lift at corners
++        "tap_points",          // tap_points{points:[[x,y],...]} — several taps in one call
++        "wingman-lean",        // tap/page_source{lean}, launch_app/open_url{settle:false}, foreground_unknown, last_exit
++        "wingman-pointer",     // pointer_test, config{pointer}
+     ]
+ 
+     static func generateSchemaDocument() -> [String: Any] {
+diff --git a/iCTRLUITests/ActionCommand.swift b/iCTRLUITests/ActionCommand.swift
+index 50f027a..30471c4 100644
+--- a/iCTRLUITests/ActionCommand.swift
++++ b/iCTRLUITests/ActionCommand.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): the lean option
+ import Foundation
+ 
+ struct ActionCommand {
+@@ -42,6 +43,8 @@ struct ActionCommand {
+     var quality: Double?
+     // post-action settle check
+     var settle: Bool?
++    // the caller reads the screen itself: skip what only describes it
++    var lean: Bool?
+     var pages: Int?
+     var minLength: Int?
+     var fresh: Bool?
+@@ -80,6 +83,7 @@ struct ActionCommand {
+         self.country = params?["country"]?.stringValue
+         self.url = params?["url"]?.stringValue
+         self.settle = params?["settle"]?.boolValue
++        self.lean = params?["lean"]?.boolValue
+         self.pages = params?["pages"]?.intValue
+         self.minLength = params?["min_length"]?.intValue
+         self.fresh = params?["fresh"]?.boolValue
+diff --git a/iCTRLUITests/ActionHandler.swift b/iCTRLUITests/ActionHandler.swift
+index 1780b16..38b760f 100644
+--- a/iCTRLUITests/ActionHandler.swift
++++ b/iCTRLUITests/ActionHandler.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): frames that can't trap, fresh screen size, tap_points, lean tap and read, settle:false on launch_app and open_url, foreground_unknown, last_exit, pointer
+ import XCTest
+ import UIKit
+ import Vision
+@@ -199,6 +200,10 @@ class ActionHandler {
+         // which can block for seconds, on every call that names the front
+         // app (several per screen_text — most of the call's time).
+         if let cached = frontByPID[pid] { return cached }
++        // An app no candidate matched stays unnamed: don't ask them all again
++        // on every call. Only after a second miss, so an app still launching
++        // is not written off.
++        if let u = unknownFront, u.pid == pid, u.last - u.first >= 1, nowMonotonic - u.last < 10 { return nil }
+         var candidates: [String] = recentApps
+         for e in AppMemory.shared.openedApps().prefix(12) {
+             if let b = e["bundle_id"] as? String, !candidates.contains(b) { candidates.append(b) }
+@@ -231,8 +236,11 @@ class ActionHandler {
+         }
+         iCTRLUITests.logBuffer.append(String(format: "🔍 front pid %d matched no known app (%.0fms)",
+                                              pid, (nowMonotonic - t0) * 1000))
++        unknownFront = (pid, unknownFront?.pid == pid ? unknownFront?.first ?? nowMonotonic : nowMonotonic, nowMonotonic)
+         return nil
+     }
++    /// The front pid that matched no known app, and when it first and last did.
++    private var unknownFront: (pid: pid_t, first: TimeInterval, last: TimeInterval)?
+ 
+     private static let commonSystemApps = [
+         "com.apple.AppStore", "com.apple.mobilesafari", "com.apple.Preferences", "com.apple.mobileslideshow",
+@@ -251,6 +259,7 @@ class ActionHandler {
+     /// candidates when naming the front app by pid.
+     private var recentApps: [String] = []
+     private func noteOpened(_ bundleId: String) {
++        unknownFront = nil
+         recentApps.removeAll { $0 == bundleId }
+         recentApps.insert(bundleId, at: 0)
+         if recentApps.count > 8 { recentApps.removeLast() }
+@@ -318,7 +327,7 @@ class ActionHandler {
+         // exists to prevent. Better to re-read next call than to lock in a lie.
+         guard !Self.isCompatibilityModeSize(frame) else {
+             iCTRLUITests.logBuffer.append(
+-                "⚠️ screen size read as \(Int(frame.width))x\(Int(frame.height)) "
++                "⚠️ screen size read as \(clampedInt(frame.width))x\(clampedInt(frame.height)) "
+                 + "(iOS compatibility-mode default) — not caching; retrying on next call")
+             return frame
+         }
+@@ -326,6 +335,25 @@ class ActionHandler {
+         return frame
+     }
+ 
++    /// Reads that give the caller coordinates ask for the size again: after the
++    /// iPad is turned the cached one refuses valid taps and hides half the screen.
++    private static let freshSizeReads: Set<String> = [
++        "device_info", "page_source", "view_tree", "ui_tree", "screen_text", "ocr", "find_element",
++    ]
++    private func refreshPointSize() {
++        let start = nowMonotonic
++        var frame = CGRect.zero
++        let failure = ObjCException.catching { frame = self.app.frame }
++        let ms = (nowMonotonic - start) * 1000
++        let usable = failure == nil && frame.width.isFinite && frame.height.isFinite
++            && frame.width >= 100 && frame.height >= 100 && !Self.isCompatibilityModeSize(frame)
++        if !usable || frame != cachedPointSize || ms > 200 {
++            iCTRLUITests.logBuffer.append(String(format: "📐 screen size %dx%d%@ (%.0fms)",
++                clampedInt(frame.width), clampedInt(frame.height), usable ? "" : " not usable, kept the last one", ms))
++        }
++        if usable { cachedPointSize = frame }
++    }
++
+     /// The 320x480 (and 320x568) sizes iOS hands an app that has no launch
+     /// storyboard. Never a real modern device's point size.
+     private static func isCompatibilityModeSize(_ r: CGRect) -> Bool {
+@@ -353,7 +381,7 @@ class ActionHandler {
+             return JSONRPCError(
+                 code: -32602,
+                 message: "\(context): coordinate (\(x), \(y)) is out of bounds. " +
+-                    "Valid tap range is x∈[0,\(Int(w))], y∈[0,\(Int(h))] in POINTS (not pixels). " +
++                    "Valid tap range is x∈[0,\(clampedInt(w))], y∈[0,\(clampedInt(h))] in POINTS (not pixels). " +
+                     "If you computed this from a screenshot, divide pixel coordinates by scale=\(scale) first.",
+                 data: [
+                     "point_width": .double(w),
+@@ -430,6 +458,12 @@ class ActionHandler {
+         fastHandler.lastTouchPoint = nil
+         tapTargetFrame = nil
+         pageKeyboardTop = nil
++        frontUnknown = false
++        if Self.freshSizeReads.contains(method) { refreshPointSize() }
++        if method == "tap_points" { return tapPoints(params) }
++        if method == "pointer_test" {
++            return (PointerGlide.shared.probe(mode: params?["mode"]?.stringValue ?? "private", app: app, screen: pointSize), nil)
++        }
+ 
+         if Self.uiActionMethods.contains(method), cmd.bundleId == nil {
+             let coordinateBased = (cmd.x != nil && cmd.y != nil) || (cmd.fromX != nil && cmd.fromY != nil)
+@@ -466,6 +500,13 @@ class ActionHandler {
+             }
+         }
+ 
++        // Before the captures, so the pointer is in both and never reads as a
++        // change, and before tap's alert checks, so an alert that comes up
++        // meanwhile is seen.
++        if method == "tap", cmd.ref == nil, let x = cmd.x, let y = cmd.y, validateCoordinate(x: x, y: y, context: "tap") == nil {
++            PointerGlide.shared.glide(to: CGPoint(x: x, y: y), screen: pointSize)
++        }
++
+         // Settle check: a frame before the action, then watch until the
+         // screen stops reacting, so the caller can read right away instead of
+         // sleeping a guessed delay. On by default — callers that most need it
+@@ -486,7 +527,7 @@ class ActionHandler {
+             baseline = ScreenSettle.frame(from: img)
+             imageBefore = img
+         } else {
+-            baseline = (settleOn || (blind && lastSeen != nil)) ? ScreenSettle.sample() : nil
++            baseline = (settleOn || (blind && lastSeen != nil && !Self.isLeanTap(cmd))) ? ScreenSettle.sample() : nil
+         }
+         // A deep link is meant to switch apps and names where it landed; while
+         // an app launches each of these process queries costs a noticeable delay.
+@@ -499,6 +540,9 @@ class ActionHandler {
+         readLaps = []
+         var result = dispatchInner(method: method, cmd: cmd)
+         if !readLaps.isEmpty { iCTRLUITests.logBuffer.append("🐢 \(method) slow parts: " + readLaps.joined(separator: " ")) }
++        if Self.isLeanTap(cmd) { lastSeen = nil }
++        // The app in front could not be named, so this is not its tree.
++        if frontUnknown, result.1 == nil { result.0?["foreground_unknown"] = .bool(true) }
+ 
+         if settleOn, result.1 == nil, var data = result.0 {
+             // Stay well inside the 6s call limit: a long type or a slow drag
+@@ -718,6 +762,12 @@ class ActionHandler {
+             result = (data, nil)
+         }
+ 
++        // Lean read: the alert check above stays, the captures below don't.
++        if cmd.lean == true, Self.seenOnRead.contains(method) {
++            if result.1 == nil { lastSeen = nil }
++            return result
++        }
++
+         // "No visible change", yet the next read shows one: this app reacts
+         // late (a sheet, an error page or an alert ~1s after the tap).
+         // Lengthen its quiet window, and tell the reader the last action
+@@ -766,6 +816,14 @@ class ActionHandler {
+         return result
+     }
+ 
++    /// tap{x, y, lean:true, settle:false}: for a caller that has just read the
++    /// screen itself. Skips what only describes the target, never an alert check.
++    private static func isLeanTap(_ cmd: ActionCommand) -> Bool {
++        cmd.name == "tap" && cmd.lean == true && cmd.settle == false && cmd.ref == nil && cmd.fast != false
++    }
++    /// Set by page_source when it fell back to SpringBoard's tree.
++    private var frontUnknown = false
++
+     /// Set by a read that captured the screen anyway (screenshot, OCR), so
+     /// recording what the caller saw costs no second capture.
+     private var readFrame: ScreenSettle.Frame?
+@@ -902,10 +960,10 @@ class ActionHandler {
+     private func offAlertButtons(x: Double, y: Double) -> JSONRPCError? {
+         let buttons = alertButtons()
+         guard !buttons.isEmpty, !buttons.contains(where: { $0.frame.contains(CGPoint(x: x, y: y)) }) else { return nil }
+-        let list = buttons.map { "'\($0.label)' at (\(Int($0.frame.midX)),\(Int($0.frame.midY)))" }
++        let list = buttons.map { "'\($0.label)' at (\(clampedInt($0.frame.midX)),\(clampedInt($0.frame.midY)))" }
+             .joined(separator: ", ")
+         return JSONRPCError(code: -32602, message:
+-            "A system alert is up and (\(Int(x)),\(Int(y))) is on none of its buttons — not tapped, so a " +
++            "A system alert is up and (\(clampedInt(x)),\(clampedInt(y))) is on none of its buttons — not tapped, so a " +
+             "near-miss can't press the wrong one. Its buttons: \(list). Tap one of those centers, or use " +
+             "find_element{element_id:\"<button>\", bundle_id:\"com.apple.springboard\"} → tap{ref}.", data: nil)
+     }
+@@ -1123,7 +1181,7 @@ class ActionHandler {
+         "launch_app", "list_apps", "lock", "long_press", "open", "open_url",
+         "page", "page_down", "page_source", "page_up", "reset", "resolve_app",
+         "screenshot", "scroll", "scroll_to", "scroll_to_element", "search_app",
+-        "search_apps", "snapshot_bench", "swipe", "tap", "tap_element",
++        "search_apps", "snapshot_bench", "swipe", "tap", "tap_element", "tap_points", "pointer_test",
+         "screen_text", "ocr", "terminate_app", "type", "ui_tree", "unlock", "view_tree", "wait",
+     ]
+ 
+@@ -1330,6 +1388,7 @@ class ActionHandler {
+         refStore.removeAll()
+         cachedPointSize = nil
+         frontByPID.removeAll()
++        unknownFront = nil
+         lastSeen = nil
+ 
+         iCTRLUITests.logBuffer.append("♻️ reset — cleared \(refCount) refs")
+@@ -1406,14 +1465,19 @@ class ActionHandler {
+             "screen_height": .double(frame.height),
+             "screen_scale": .double(s),
+             "coordinate_space": .string("points"),
++            // Wingman: which helper this is, since when it runs, how the last run ended.
++            "helper_version": .string(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""),
++            "started_at": .string(ISO8601DateFormatter().string(from: iCTRLUITests.logBuffer.startedAt)),
++            "last_exit": .string(iCTRLUITests.logBuffer.lastExit),
++            "pointer": PointerGlide.shared.json,
+             "hint": .string(
+                 "All tap/swipe/drag/long_press coordinates are in POINTS, range " +
+-                "x∈[0,\(Int(frame.width))] y∈[0,\(Int(frame.height))]. " +
++                "x∈[0,\(clampedInt(frame.width))] y∈[0,\(clampedInt(frame.height))]. " +
+                 "screen_scale (\(s)) is the PANEL's ratio — do NOT divide screenshot pixels by it. " +
+-                "A screenshot defaults to scale 2 (\(Int(frame.width * 2))×\(Int(frame.height * 2)) px), " +
++                "A screenshot defaults to scale 2 (\(clampedInt(frame.width * 2))×\(clampedInt(frame.height * 2)) px), " +
+                 "so dividing by \(s) would put a tap far off target. Always read `scale` from the " +
+                 "screenshot response itself and use point = pixel / that scale. " +
+-                "Bottom tab bars sit above the home-indicator safe area (~y \(Int(frame.height) - 60)–\(Int(frame.height) - 20))."
++                "Bottom tab bars sit above the home-indicator safe area (~y \(clampedInt(frame.height) - 60)–\(clampedInt(frame.height) - 20))."
+             ),
+             // Live device health. This is the call /remote polls for its status
+             // overlay, and the documented home for these metrics — they were
+@@ -1509,7 +1573,7 @@ class ActionHandler {
+             "height": .double(frame.height),
+             "hint": .string(
+                 "This image is \(Int(targetPixelW))×\(Int(targetPixelH)) PIXELS at scale \(targetScale). " +
+-                "tap/swipe coordinates are in POINTS (\(Int(frame.width))×\(Int(frame.height))). " +
++                "tap/swipe coordinates are in POINTS (\(clampedInt(frame.width))×\(clampedInt(frame.height))). " +
+                 "Convert a pixel location (px,py) in THIS image to a tap point with: " +
+                 "x = px / \(targetScale), y = py / \(targetScale)."
+             ),
+@@ -1561,8 +1625,8 @@ class ActionHandler {
+ 
+     /// Downscale to an exact pixel size. Shared by the PNG and JPEG encoders.
+     private static func resize(_ image: UIImage, targetPixels: CGSize) -> UIImage {
+-        let w = max(1, Int(targetPixels.width.rounded()))
+-        let h = max(1, Int(targetPixels.height.rounded()))
++        let w = max(1, clampedInt(targetPixels.width.rounded()))
++        let h = max(1, clampedInt(targetPixels.height.rounded()))
+         let format = UIGraphicsImageRendererFormat()
+         format.scale = 1               // we specify size in raw pixels
+         format.opaque = true
+@@ -1591,7 +1655,7 @@ class ActionHandler {
+         let s = pointSize
+         let onScreen = f.width > 0 && f.height > 0 && f.midX >= 0 && f.midX <= s.width
+             && f.midY >= 0 && f.midY <= s.height
+-        let at = "(\(Int(f.midX)),\(Int(f.midY)))"
++        let at = "(\(clampedInt(f.midX)),\(clampedInt(f.midY)))"
+         guard onScreen else {
+             return "it is off-screen at \(at). Scroll it into view (scroll_to_element), then retry."
+         }
+@@ -1691,7 +1755,7 @@ class ActionHandler {
+             if let b = buttons.first(where: { $0.label == want }) ?? buttons.first(where: { $0.label.contains(want) }) {
+                 let r = fastHandler.fastTap(x: b.frame.midX, y: b.frame.midY)
+                 if r.1 != nil { return r }
+-                return (["message": .string("Tapped ref \(refId) ('\(b.label)') at (\(Int(b.frame.midX)),\(Int(b.frame.midY)))")], nil)
++                return (["message": .string("Tapped ref \(refId) ('\(b.label)') at (\(clampedInt(b.frame.midX)),\(clampedInt(b.frame.midY)))")], nil)
+             }
+         }
+         // A ref re-found in ONE capped walk, tapped at its frame. The live
+@@ -1711,7 +1775,7 @@ class ActionHandler {
+             lastTapTarget = (hit.label, bid, nowMonotonic)
+             let r = fastHandler.fastTap(x: cx, y: cy)
+             if r.1 == nil {
+-                return (["message": .string("Tapped ref \(refId) ('\(hit.label.isEmpty ? hit.identifier : hit.label)') at (\(Int(cx)),\(Int(cy)))")], nil)
++                return (["message": .string("Tapped ref \(refId) ('\(hit.label.isEmpty ? hit.identifier : hit.label)') at (\(clampedInt(cx)),\(clampedInt(cy)))")], nil)
+             }
+         }
+         // Prefer a stable element ref if provided (re-resolves the live element).
+@@ -1739,7 +1803,7 @@ class ActionHandler {
+                 // Fallback to element tap only if the synthesized tap failed.
+                 el!.tap()
+             }
+-            return (["message": .string("Tapped ref \(refId) ('\(label)') at (\(Int(cx)),\(Int(cy)))")], nil)
++            return (["message": .string("Tapped ref \(refId) ('\(label)') at (\(clampedInt(cx)),\(clampedInt(cy)))")], nil)
+         }
+ 
+         guard let x = cmd.x, let y = cmd.y else {
+@@ -1753,6 +1817,12 @@ class ActionHandler {
+         // Off every button of a system alert: refuse and say where they are.
+         if systemAlertUp(), let err = offAlertButtons(x: x, y: y) { return (nil, err) }
+ 
++        if Self.isLeanTap(cmd) {
++            if let err = alertRaisedBeforeTouch(x: x, y: y) { return (nil, err) }
++            lastTapTarget = nil
++            return fastHandler.fastTap(x: x, y: y)
++        }
++
+         if cmd.fast != false {
+             // Sample what sits under the point BEFORE tapping: afterwards the UI
+             // may have moved (a keyboard appearing shifts everything up), so a
+@@ -1779,7 +1849,7 @@ class ActionHandler {
+                     // this the caller sees success and only finds out from a
+                     // screenshot that the keyboard never appeared.
+                     data["hit_warning"] = .string(
+-                        "No labelled element at (\(Int(x)),\(Int(y))) — an unlabelled control, content not in the "
++                        "No labelled element at (\(clampedInt(x)),\(clampedInt(y))) — an unlabelled control, content not in the "
+                         + "accessibility tree (web, custom-drawn — expected if you aimed from OCR), or empty space. "
+                         + "The screen didn't visibly react, so confirm with a fresh read. Coordinates also go "
+                         + "stale when the layout shifts (a keyboard appearing moves everything up).")
+@@ -1800,6 +1870,41 @@ class ActionHandler {
+         ], nil)
+     }
+ 
++    /// Several taps in one event, from Stardive (Copyright 2026 Daniel Ou,
++    /// Apache-2.0), with the alert checks of a single tap added.
++    private func tapPoints(_ params: [String: JSONValue]?) -> ([String: JSONValue]?, JSONRPCError?) {
++        let usage = JSONRPCError(code: -32602, message: "tap_points requires points: [[x, y], …], 1 to 40 of them, in points", data: nil)
++        guard case .array(let raw)? = params?["points"], (1...40).contains(raw.count) else { return (nil, usage) }
++        var points: [CGPoint] = []
++        for item in raw {
++            guard case .array(let pair) = item, pair.count == 2,
++                  let x = pair[0].doubleValue, let y = pair[1].doubleValue else { return (nil, usage) }
++            if let err = validateCoordinate(x: x, y: y, context: "tap_points") { return (nil, err) }
++            points.append(CGPoint(x: x, y: y))
++        }
++        lastTapTarget = nil
++        lastSeen = nil
++        PointerGlide.shared.glide(to: points[0], screen: pointSize)
++        // Precise while an alert is likely, like alertRaisedBeforeTouch. The
++        // first tap would answer the alert and the rest would hit what is under it.
++        if systemAlertUp() {
++            if points.count > 1 {
++                return (nil, JSONRPCError(code: -32602, message:
++                    "Nothing was tapped: a system alert is up, so several taps at once can't be aimed. " + Self.systemAlertHint, data: nil))
++            }
++            if let err = offAlertButtons(x: Double(points[0].x), y: Double(points[0].y)) { return (nil, err) }
++        }
++        // All within 3s, so the reply always beats the 6s limit: a caller that
++        // hears "timed out" could tap everything again.
++        let gap = min(max(params?["gap"]?.doubleValue ?? 0.1, 0.05), 3 / Double(points.count))
++        guard fastHandler.tapSequence(points, gap: gap) else {
++            return (nil, JSONRPCError(code: -32000, message: "tap_points failed and some taps may have landed. Read the screen before tapping again.",
++                                      data: ["may_have_tapped": .bool(true)]))
++        }
++        if let last = points.last { fastHandler.noteTap(at: last) }
++        return (["message": .string("Tapped \(points.count) points"), "count": .int(points.count)], nil)
++    }
++
+     private func doubleTap(_ cmd: ActionCommand) -> ([String: JSONValue]?, JSONRPCError?) {
+         // ref-first, like tap.
+         if let refId = cmd.ref {
+@@ -2049,11 +2154,11 @@ class ActionHandler {
+                 data["from"] = .object(["x": .double(x), "y": .double(y)])
+                 if clampedEndX != endX || clampedEndY != endY {
+                     let travel = hypot(clampedEndX - x, clampedEndY - y)
+-                    data["clamped"] = .string("The end point was off-screen, so the finger travelled \(Int(travel))pt, " +
+-                        "not \(Int(distance))pt. For long moves use page (several screens per call) or repeat the swipe.")
++                    data["clamped"] = .string("The end point was off-screen, so the finger travelled \(clampedInt(travel))pt, " +
++                        "not \(clampedInt(distance))pt. For long moves use page (several screens per call) or repeat the swipe.")
+                 }
+                 data["velocity"] = .string(velocity)
+-                data["note"] = .string("Started at (\(Int(x)),\(Int(y))) — default is screen center. velocity=\(velocity): 'fast' adds momentum (scrolls farther), 'slow' is a precise drag.")
++                data["note"] = .string("Started at (\(clampedInt(x)),\(clampedInt(y))) — default is screen center. velocity=\(velocity): 'fast' adds momentum (scrolls farther), 'slow' is a precise drag.")
+                 return (data, r.1)
+             }
+             return r
+@@ -2348,7 +2453,7 @@ class ActionHandler {
+             guard up else {
+                 return (nil, JSONRPCError(code: -32603, message:
+                     "Typing failed: the field dropped focus when the text was sent as key events, and tapping it again at "
+-                    + "(\(Int(p.x)),\(Int(p.y))) did not bring the keyboard back. Nothing was typed. Tap the field, "
++                    + "(\(clampedInt(p.x)),\(clampedInt(p.y))) did not bring the keyboard back. Nothing was typed. Tap the field, "
+                     + "check the keyboard is up, then type{text, via:\"keyboard\"}.", data: nil))
+             }
+         }
+@@ -3043,11 +3148,20 @@ class ActionHandler {
+         // after a restart (e.g. in the App Store) would read as "nil" in front,
+         // and every read and find_element would miss it. The scheme says where it went.
+         if let bid = Self.bundleForScheme(url.scheme?.lowercased()) { noteOpened(bid) }
++        unknownFront = nil
+         alertWatchUntil = nowMonotonic + Self.settleCallBudget + Self.alertWatchSeconds
+         usleep(150_000)   // the switch itself; settle then waits for the page
+         var out: [String: JSONValue] = [
+             "message": .string("Opened URL \(url.scheme ?? "")://… . Give it a moment, then page_source/screenshot to see where it landed."),
+         ]
++        if cmd.settle == false {
++            // Only what is already known: asking every app takes seconds.
++            let pid = ForegroundApp.frontmostPID()
++            if springboardPID > 0, pid == springboardPID { out["foreground_app"] = .string("com.apple.springboard") }
++            else if let front = frontByPID[pid] { out["foreground_app"] = .string(front) }
++            else { out["foreground_unknown"] = .bool(true) }
++            return (out, nil)
++        }
+         if let front = resolveForegroundBundleId() { out["foreground_app"] = .string(front) }
+         return (out, nil)
+     }
+@@ -3078,7 +3192,9 @@ class ActionHandler {
+             return false
+         }()
+         let preAt = nowMonotonic
+-        let startFrame = ScreenSettle.sample()
++        // settle:false: wait for the app to come to the front, not for it to draw.
++        let watch = cmd.settle != false
++        let startFrame = watch ? ScreenSettle.sample() : nil
+         let captureCost = nowMonotonic - preAt
+         let opened = ForegroundApp.openBundleID(bundleId)
+         guard opened else {
+@@ -3139,7 +3255,8 @@ class ActionHandler {
+         // Not when a capture is slow: then the screen itself is (a hot phone,
+         // a heavy app starting, where one capture can take seconds), and watching
+         // it only makes launch_app overrun. The caller reads next anyway.
+-        let drawn: ScreenSettle.Outcome? = captureCost > 0.35 ? nil :
++        if !watch { lastSeen = nil }
++        let drawn: ScreenSettle.Outcome? = !watch || captureCost > 0.35 ? nil :
+             ScreenSettle.wait(baseline: startFrame, budget: max(0.3, min(1.5, launchStart + 3.8 - nowMonotonic)))
+         if let last = drawn?.last { noteSeen(last) }
+         let settledAt = nowMonotonic
+@@ -3151,6 +3268,8 @@ class ActionHandler {
+         var front: String?
+         if let known = frontByPID[pidNow] {
+             front = known
++        } else if !watch, pidNow != before, pidNow != springboardPID {
++            front = nil   // may still be mid-switch: no name rather than a wrong one
+         } else if pidNow > 0, pidNow != before, pidNow != springboardPID {
+             frontByPID[pidNow] = bundleId
+             front = bundleId
+@@ -3184,8 +3303,8 @@ class ActionHandler {
+                 (settledAt - frontAt) * 1000, (resolvedAt - settledAt) * 1000, alertMs))
+         }
+         var data: [String: JSONValue] = ["message": .string("Opened \(bundleId)."), "settle": drawn?.json ??
+-            .object(["skipped": .string("screen captures are slow right now (\(Int(captureCost * 1000))ms), so the launch wasn't watched")])]
+-        if let front = front { data["foreground_app"] = .string(front) }
++            .object(["skipped": .string(!watch ? "settle:false" : "screen captures are slow right now (\(Int(captureCost * 1000))ms), so the launch wasn't watched")])]
++        if let front = front { data["foreground_app"] = .string(front) } else { data["foreground_unknown"] = .bool(true) }
+         if front == bundleId {
+             // No fixed delay: on current devices apps are usually drawn almost
+             // immediately, and a suggested fixed wait tends to become a blind
+@@ -3239,6 +3358,7 @@ class ActionHandler {
+         var front = resolveForegroundBundleId()
+         while front != bundleId, nowMonotonic < deadline {
+             usleep(150_000)
++            unknownFront = nil
+             front = resolveForegroundBundleId()
+         }
+         var out: [String: JSONValue] = ["message": .string("Activated \(bundleId).")]
+@@ -3752,6 +3872,7 @@ class ActionHandler {
+         //   explicit bundle_id → that app
+         //   otherwise → the app actually in front
+         let inspectedBundleId = cmd.bundleId ?? resolveForegroundBundleId()
++        frontUnknown = inspectedBundleId == nil
+ 
+         let target: XCUIApplication
+         if let bundleId = inspectedBundleId {
+@@ -4140,9 +4261,9 @@ class ActionHandler {
+             guard onScreen else { continue }
+             // Skip a window that's the same size as the app root (already covered).
+             if let appSnap = appSnap,
+-               Int(f.width) == Int(appSnap.frame.width),
+-               Int(f.height) == Int(appSnap.frame.height),
+-               Int(f.minY) == Int(appSnap.frame.minY) {
++               clampedInt(f.width) == clampedInt(appSnap.frame.width),
++               clampedInt(f.height) == clampedInt(appSnap.frame.height),
++               clampedInt(f.minY) == clampedInt(appSnap.frame.minY) {
+                 continue
+             }
+             if let ws = ForegroundApp.safeSnapshot(ofElement: win) as? XCUIElementSnapshot {
+@@ -4641,7 +4762,7 @@ class ActionHandler {
+             let label = rest[..<e.lowerBound]
+             if label.contains("滚动条") || label.lowercased().contains("scroll bar") { continue }
+             guard let f = frameOf(line), inContentBand(f, height: height) else { continue }
+-            parts.append("\(label)@\(Int(f[0])),\(Int(f[1]))")
++            parts.append("\(label)@\(clampedInt(f[0])),\(clampedInt(f[1]))")
+             if parts.count >= 40 { break }
+         }
+         return parts.isEmpty ? nil : parts.joined(separator: "|")
+@@ -4724,7 +4845,7 @@ class ActionHandler {
+             // can't scroll: they made every page there "moved".
+             if label.contains("滚动条") || label.lowercased().contains("scroll bar") { continue }
+             guard let f = Self.frameOf(line), Self.inContentBand(f, height: pointSize.height) else { continue }
+-            parts.append("\(label)@\(Int(f[0])),\(Int(f[1]))")
++            parts.append("\(label)@\(clampedInt(f[0])),\(clampedInt(f[1]))")
+         }
+         return parts.isEmpty ? nil : parts.joined(separator: "|")
+     }
+@@ -4807,7 +4928,7 @@ class ActionHandler {
+             "covers_from_y": .double(top.rounded()),
+             "usable_height": .double(top.rounded()),
+             "hint": .string(
+-                "A keyboard is up and covers y >= \(Int(top)). Coordinates read BEFORE it appeared are "
++                "A keyboard is up and covers y >= \(clampedInt(top)). Coordinates read BEFORE it appeared are "
+                 + "stale — content above it has shifted up. Re-read before tapping by coordinate."),
+         ])
+     }
+@@ -5147,7 +5268,7 @@ class ActionHandler {
+             result["close_candidates"] = .array(b.close.map {
+                 .object(["label": .string($0.text), "x": .double($0.frame.midX.rounded()), "y": .double($0.frame.midY.rounded())])
+             })
+-            advice.append("Ways out on screen: " + b.close.map { "'\($0.text)' at (\(Int($0.frame.midX)),\(Int($0.frame.midY)))" }
++            advice.append("Ways out on screen: " + b.close.map { "'\($0.text)' at (\(clampedInt($0.frame.midX)),\(clampedInt($0.frame.midY)))" }
+                 .joined(separator: ", ") + ".")
+         }
+         guard !advice.isEmpty else { return }
+@@ -5683,7 +5804,7 @@ class ActionHandler {
+                 guard let f = Self.frameOf(line), f[2] > 0, f[3] > 0,
+                       CGRect(x: f[0], y: f[1], width: f[2], height: f[3]).intersects(screen) else { continue }
+                 if parts.count < 40, Self.inContentBand(f, height: pointSize.height) {
+-                    parts.append("\(label)@\(Int(f[0])),\(Int(f[1]))")
++                    parts.append("\(label)@\(clampedInt(f[0])),\(clampedInt(f[1]))")
+                 }
+                 guard label.count >= minLen else { continue }
+                 items.append((label, String(text.prefix { $0 != "," }), f))
+@@ -5738,7 +5859,7 @@ class ActionHandler {
+                 guard let e = Self.ocrScreenText(v) else { continue }
+                 let f = [Double(e.frame.minX), Double(e.frame.minY), Double(e.frame.width), Double(e.frame.height)]
+                 if parts.count < 40, Self.inContentBand(f, height: pointSize.height) {
+-                    parts.append("\(e.text)@\(Int(f[0])),\(Int(f[1]))")
++                    parts.append("\(e.text)@\(clampedInt(f[0])),\(clampedInt(f[1]))")
+                 }
+                 if e.text.count >= minLen { items.append((e.text, "ocr", f)) }
+             }
+@@ -6227,7 +6348,7 @@ class ActionHandler {
+         // allowed to repeat (their frames overlap by nature) but leaf identity is
+         // keyed on type+frame+label.
+         let f = s.frame
+-        let key = "\(s.elementType.rawValue)|\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))|\(s.label)"
++        let key = "\(s.elementType.rawValue)|\(clampedInt(f.minX)),\(clampedInt(f.minY)),\(clampedInt(f.width)),\(clampedInt(f.height))|\(s.label)"
+         let isDup = seenFrames.contains(key)
+ 
+         // Mirror the bounded path's viewport culling so visible_only behaves the
+@@ -6291,7 +6412,7 @@ class ActionHandler {
+         if let v = s.value as? String, !v.isEmpty { parts.append("value: '\(v)'") }
+         if !s.identifier.isEmpty { parts.append("id: '\(s.identifier)'") }
+         let f = s.frame
+-        parts.append("{{\(Int(f.minX)), \(Int(f.minY))}, {\(Int(f.width)), \(Int(f.height))}}")
++        parts.append("{{\(clampedInt(f.minX)), \(clampedInt(f.minY))}, {\(clampedInt(f.width)), \(clampedInt(f.height))}}")
+         return parts.joined(separator: ", ")
+     }
+ 
+@@ -6484,7 +6605,7 @@ class ActionHandler {
+                     guard hit.container != nil else {
+                         return (nil, JSONRPCError(
+                             code: -32602,
+-                            message: "'\(hit.label)' exists off to the side at (\(Int(hit.frame.midX)),\(Int(hit.frame.midY))) " +
++                            message: "'\(hit.label)' exists off to the side at (\(clampedInt(hit.frame.midX)),\(clampedInt(hit.frame.midY))) " +
+                                 "but not inside a scroll view, so dragging sideways could trigger a row's swipe action " +
+                                 "instead. It is on another page/tab — navigate there directly (page_source shows the controls).",
+                             data: ["x": .double(hit.frame.midX), "y": .double(hit.frame.midY)]))
+@@ -6506,7 +6627,7 @@ class ActionHandler {
+                 if aimedStalls >= 2 {
+                     return (nil, JSONRPCError(
+                         code: -32602,
+-                        message: "'\(hit.label)' exists at (\(Int(hit.frame.midX)),\(Int(hit.frame.midY))) but dragging " +
++                        message: "'\(hit.label)' exists at (\(clampedInt(hit.frame.midX)),\(clampedInt(hit.frame.midY))) but dragging " +
+                             "toward it does not move the view — it belongs to a part of the UI that scrolling here " +
+                             "can't reach (another page, tab, month or collapsed section). Navigate there directly " +
+                             "instead; page_source shows the controls for it.",
+@@ -6514,7 +6635,7 @@ class ActionHandler {
+                 }
+                 lastFingerprint = scan.fingerprint
+                 guard fitsAnotherStep() else { break }
+-                trace.append("aim:\(finger)\(Int(travel))")
++                trace.append("aim:\(finger)\(clampedInt(travel))")
+                 let t0 = nowMonotonic
+                 drag(in: area, finger: finger, travel: travel)
+                 stepCost = (nowMonotonic - t0) + scanCost
+@@ -6552,10 +6673,10 @@ class ActionHandler {
+             message = "Stopped after \(steps) scrolls (\(String(format: "%.1f", nowMonotonic - started))s) to stay inside " +
+                 "the call time limit; \(what) not seen yet\(seenEnd). Call scroll_to_element again — it continues " +
+                 "from where the view is now" +
+-                (lastHit.map { ". It is in the tree at (\(Int($0.frame.midX)),\(Int($0.frame.midY))), so it is reachable" } ?? "") + "."
++                (lastHit.map { ". It is in the tree at (\(clampedInt($0.frame.midX)),\(clampedInt($0.frame.midY))), so it is reachable" } ?? "") + "."
+         } else if let hit = lastHit {
+             message = "'\(hit.label)' is in the view but still \(hit.visibility) at " +
+-                "(\(Int(hit.frame.midX)),\(Int(hit.frame.midY))) after \(steps) scrolls toward it. " +
++                "(\(clampedInt(hit.frame.midX)),\(clampedInt(hit.frame.midY))) after \(steps) scrolls toward it. " +
+                 "Raise distance, or call page_source to see what is in the way."
+         } else if endedDirections.count >= 2 {
+             // Both ends seen: this is a statement about the view, not a search
+@@ -7646,7 +7767,7 @@ class ActionHandler {
+             if !best.inView {
+                 result["hint"] = .string(
+                     "This match is \(best.visibility == "partial" ? "only partly on screen" : "OFF screen") " +
+-                    "(center \(Int(best.frame.midX)),\(Int(best.frame.midY))) and no in-view element matched. " +
++                    "(center \(clampedInt(best.frame.midX)),\(clampedInt(best.frame.midY))) and no in-view element matched. " +
+                     "Bring it into view with scroll_to_element{element_id:\"\(elementId)\"" +
+                     (matchMode == "contains" ? ", match:\"contains\"" : "") + "} before tapping.")
+             } else if !others.isEmpty {
+@@ -7691,7 +7812,7 @@ class ActionHandler {
+                 tapTargetFrame = f
+                 let r = fastHandler.fastTap(x: f.midX, y: f.midY)
+                 if r.1 != nil { return r }
+-                return (["message": .string("Tapped '\(hit.label.isEmpty ? hit.value : hit.label)' at (\(Int(f.midX)),\(Int(f.midY))) from the tree snapshot"),
++                return (["message": .string("Tapped '\(hit.label.isEmpty ? hit.value : hit.label)' at (\(clampedInt(f.midX)),\(clampedInt(f.midY))) from the tree snapshot"),
+                          "hint": .string(coordsOnlyNote ?? slowTreeNote(cmd.bundleId ?? resolveForegroundBundleId()))], nil)
+             }
+             return (nil, JSONRPCError(
+@@ -7743,7 +7864,7 @@ class ActionHandler {
+         tail.append("frame=\(Int((nowMonotonic - ts) * 1000))ms")
+         if let sf = lastLocateSnapFrame {
+             let stable = abs(sf.midX - f.midX) <= 2 && abs(sf.midY - f.midY) <= 2
+-            tail.append(stable ? "stable" : "drift(\(Int(sf.midX)),\(Int(sf.midY))→\(Int(f.midX)),\(Int(f.midY)))")
++            tail.append(stable ? "stable" : "drift(\(clampedInt(sf.midX)),\(clampedInt(sf.midY))→\(clampedInt(f.midX)),\(clampedInt(f.midY)))")
+         } else {
+             tail.append("no-snap")
+         }
+@@ -7780,7 +7901,7 @@ class ActionHandler {
+         iCTRLUITests.logBuffer.append("🎯 find_and_tap tail [\(tail.joined(separator: " "))]")
+         return ([
+             "message": .string("find_and_tap '\(label.isEmpty ? elementId : label)' via " +
+-                               (usedNative ? "native XCUIElement.tap()" : "synthesized tap at (\(Int(cx)),\(Int(cy)))")),
++                               (usedNative ? "native XCUIElement.tap()" : "synthesized tap at (\(clampedInt(cx)),\(clampedInt(cy)))")),
+             "matched": .string(String(describing: match)),
+             "frame": .object([
+                 "x": .double(f.origin.x), "y": .double(f.origin.y),
+@@ -7803,7 +7924,7 @@ class ActionHandler {
+                 tapTargetFrame = f
+                 let r = fastHandler.fastTap(x: f.midX, y: f.midY)
+                 if r.1 != nil { return r }
+-                return (["message": .string("Tapped '\(hit.label.isEmpty ? hit.value : hit.label)' at (\(Int(f.midX)),\(Int(f.midY))) from the tree snapshot"),
++                return (["message": .string("Tapped '\(hit.label.isEmpty ? hit.value : hit.label)' at (\(clampedInt(f.midX)),\(clampedInt(f.midY))) from the tree snapshot"),
+                          "hint": .string(coordsOnlyNote ?? slowTreeNote(cmd.bundleId ?? resolveForegroundBundleId()))], nil)
+             }
+             return (nil, JSONRPCError(
+@@ -7832,7 +7953,7 @@ class ActionHandler {
+         tapTargetFrame = f
+         let r = fastHandler.fastTap(x: tx, y: ty)
+         if r.1 != nil { element.tap() }   // fallback only if synthesized tap failed
+-        return (["message": .string("Tapped element '\(label.isEmpty ? elementId : label)' at (\(Int(tx)),\(Int(ty)))")], nil)
++        return (["message": .string("Tapped element '\(label.isEmpty ? elementId : label)' at (\(clampedInt(tx)),\(clampedInt(ty)))")], nil)
+     }
+ 
+     private func findElement(id: String, type: String?) -> XCUIElement {
+diff --git a/iCTRLUITests/FastActionHandler.swift b/iCTRLUITests/FastActionHandler.swift
+index 415ee52..6f0a459 100644
+--- a/iCTRLUITests/FastActionHandler.swift
++++ b/iCTRLUITests/FastActionHandler.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): noteTap, for tap_points
+ import XCTest
+ 
+ class FastActionHandler {
+@@ -30,6 +31,12 @@ class FastActionHandler {
+         return (try? record.synthesize()) != nil
+     }
+ 
++    /// After tap_points: typing that re-focuses a field taps where the last tap was.
++    func noteTap(at point: CGPoint) {
++        lastTouchPoint = point
++        lastTap = (point, Date())
++    }
++
+     func fastTap(x: Double, y: Double) -> ([String: JSONValue]?, JSONRPCError?) {
+         lastTouchPoint = CGPoint(x: x, y: y)
+         lastTap = (CGPoint(x: x, y: y), Date())
+diff --git a/iCTRLUITests/LogBuffer.swift b/iCTRLUITests/LogBuffer.swift
+index e78aa6f..683dfa6 100644
+--- a/iCTRLUITests/LogBuffer.swift
++++ b/iCTRLUITests/LogBuffer.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): SIGTRAP and last_exit
+ import Foundation
+ 
+ class LogBuffer {
+@@ -47,8 +48,13 @@ class LogBuffer {
+     }
+     private var stats: [String: Stat] = [:]
+ 
++    /// How the previous run ended (see LastExit), read before this run writes a line.
++    private(set) var lastExit = "none"
++    let startedAt = Date()
++
+     init(capacity: Int) {
+         self.capacity = capacity
++        lastExit = LastExit.category(logsIn: logsDirectory)
+     }
+ 
+     /// Record one action's execution time (ms) and, unless `quiet`, log it.
+@@ -172,6 +178,7 @@ class LogBuffer {
+         case SIGTERM: return "SIGTERM"; case SIGINT: return "SIGINT"
+         case SIGABRT: return "SIGABRT"; case SIGSEGV: return "SIGSEGV"
+         case SIGILL: return "SIGILL"; case SIGBUS: return "SIGBUS"
++        case SIGTRAP: return "SIGTRAP"
+         case SIGKILL: return "SIGKILL"; default: return "SIG\(s)"
+         }
+     }
+diff --git a/iCTRLUITests/PointerGlide.swift b/iCTRLUITests/PointerGlide.swift
+new file mode 100644
+index 0000000..57979cc
+--- /dev/null
++++ b/iCTRLUITests/PointerGlide.swift
+@@ -0,0 +1,112 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): new file. Shows the pointer moving
++// to where a tap is about to land. Off until config{pointer:true}. It only moves: the tap itself
++// stays the same single touch, sent by the caller after its alert checks, whatever happens here.
++import XCTest
++
++final class PointerGlide {
++    static let shared = PointerGlide()
++
++    private static let onKey = "wingmanPointer"
++    private static let medianKey = "wingmanPointerMs"
++    private static let seconds = 0.18
++
++    /// config runs beside the UI queue, so the switch is locked.
++    private let lock = NSLock()
++    private var gate: PointerGate
++    private var last: CGPoint?
++
++    private init() {
++        let d = UserDefaults.standard
++        gate = PointerGate(enabled: d.bool(forKey: Self.onKey), medianMs: d.object(forKey: Self.medianKey) as? Double)
++    }
++
++    private func locked<T>(_ body: () -> T) -> T {
++        lock.lock()
++        defer { lock.unlock() }
++        return body()
++    }
++
++    /// Why it can't be switched on, or nil.
++    var refusal: String? {
++        locked {
++            gate.tooSlow ? "the pointer took \(Int(gate.medianMs ?? 0))ms per move here, too slow for every tap. "
++                + "Run pointer_test again if that has changed" : nil
++        }
++    }
++
++    func turn(_ on: Bool) {
++        locked { gate.turn(on) }
++        UserDefaults.standard.set(on, forKey: Self.onKey)
++    }
++
++    var json: JSONValue {
++        let g = locked { gate }
++        return .object([
++            "state": .string(g.state),
++            "median_ms": g.medianMs.map { .int(Int($0)) } ?? .null,
++            "wait_ms": .int(Int(g.waitMs)),
++        ])
++    }
++
++    /// Moves the pointer to `point` if it is switched on. Never touches the screen.
++    func glide(to point: CGPoint, screen: CGRect) {
++        let (on, wait) = locked { (gate.state == "on", gate.waitMs) }
++        guard on else { return }
++        let start = ProcessInfo.processInfo.systemUptime
++        var why: NSString?
++        let r = WingmanPointer.move(from: last ?? CGPoint(x: screen.midX, y: screen.midY), to: point,
++                                    seconds: Self.seconds, timeout: wait / 1000, why: &why)
++        last = point
++        let state: String = locked {
++            gate.note(r == .done ? .moved : r == .late ? .late : .refused)
++            return gate.state
++        }
++        if r != .done {
++            iCTRLUITests.logBuffer.append(String(format: "🖱 pointer %.0fms: %@ (%@)",
++                (ProcessInfo.processInfo.systemUptime - start) * 1000, (why as String?) ?? "", state))
++        }
++    }
++
++    /// pointer_test: four moves, no press. The caller looks at the screen: a
++    /// reply says that the event was taken, not that the pointer was drawn.
++    func probe(mode: String, app: XCUIApplication, screen: CGRect) -> [String: JSONValue] {
++        let hover = mode == "hover"
++        let stops: [(CGFloat, CGFloat)] = [(0.3, 0.3), (0.7, 0.3), (0.7, 0.7), (0.3, 0.7)]
++        var from = CGPoint(x: screen.midX, y: screen.midY)
++        var times: [Double] = []
++        var error: String?
++        let start = ProcessInfo.processInfo.systemUptime
++        for (x, y) in stops where error == nil && ProcessInfo.processInfo.systemUptime - start < 9 {
++            let to = CGPoint(x: screen.width * x, y: screen.height * y)
++            var why: NSString?
++            let t = ProcessInfo.processInfo.systemUptime
++            let r = hover
++                ? WingmanPointer.hover(app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)), why: &why)
++                : WingmanPointer.move(from: from, to: to, seconds: Self.seconds, timeout: 2, why: &why)
++            if r == .done { times.append(((ProcessInfo.processInfo.systemUptime - t) * 1000).rounded()) }
++            else { error = (why as String?) ?? "failed" }
++            from = to
++        }
++        last = from
++        let ok = error == nil && times.count == stops.count
++        let median = PointerGate.median(times)
++        if ok, !hover, let median = median {
++            locked { gate.medianMs = median }
++            UserDefaults.standard.set(median, forKey: Self.medianKey)
++        }
++        var selectors: [String: JSONValue] = [:]
++        for (k, v) in WingmanPointer.selectors() { selectors[k] = .bool(v.boolValue) }
++        return [
++            "mode": .string(hover ? "hover" : "private"),
++            "ok": .bool(ok),
++            "error": error.map { .string($0) } ?? .null,
++            "ms": .array(times.map { .double($0) }),
++            "median_ms": median.map { .double($0) } ?? .null,
++            "supports_pointer": WingmanPointer.supported().map { .bool($0.boolValue) } ?? .null,
++            "selectors": .object(selectors),
++            "pointer": json,
++            "hint": .string("Nothing was pressed. Look at the screen: only the owner can say whether the pointer was visible. "
++                + "If it was, config{pointer:true} shows it before each tap."),
++        ]
++    }
++}
+diff --git a/iCTRLUITests/ScreenSettle.swift b/iCTRLUITests/ScreenSettle.swift
+index 7aac9a1..6371e5f 100644
+--- a/iCTRLUITests/ScreenSettle.swift
++++ b/iCTRLUITests/ScreenSettle.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): points and frames that can't trap
+ import UIKit
+ 
+ /// Waits, after an action, until the screen has stopped reacting — so callers
+@@ -214,7 +215,7 @@ enum ScreenSettle {
+     /// a wider area dilutes its change, and the whole screen barely moves.
+     static func localDiff(_ a: Frame, _ b: Frame, at p: CGPoint?, screen: CGSize, ignoring ignore: [Bool]? = nil) -> Double {
+         guard let p = p, screen.width > 0, screen.height > 0 else { return 0 }
+-        let cx = Int(p.x / screen.width * Double(gridW)), cy = Int(p.y / screen.height * Double(gridH))
++        let cx = clampedInt(p.x / screen.width * Double(gridW)), cy = clampedInt(p.y / screen.height * Double(gridH))
+         let rx = max(1, Int(24 / screen.width * Double(gridW))), ry = max(1, Int(24 / screen.height * Double(gridH)))
+         // A point in the status bar (or off the grid) leaves an empty range,
+         // and a closed range with lower > upper is a fatal error that would
+@@ -272,10 +273,10 @@ enum ScreenSettle {
+         var m = [Bool](repeating: false, count: gridW * gridH)
+         guard screen.width > 0, screen.height > 0 else { return m }
+         for r in rects where !r.isEmpty {
+-            let x0 = max(0, Int(r.minX / screen.width * Double(gridW)))
+-            let x1 = min(gridW - 1, Int(ceil(r.maxX / screen.width * Double(gridW))))
+-            let y0 = max(0, Int(r.minY / screen.height * Double(gridH)))
+-            let y1 = min(gridH - 1, Int(ceil(r.maxY / screen.height * Double(gridH))))
++            let x0 = max(0, clampedInt(r.minX / screen.width * Double(gridW)))
++            let x1 = min(gridW - 1, clampedInt(ceil(r.maxX / screen.width * Double(gridW))))
++            let y0 = max(0, clampedInt(r.minY / screen.height * Double(gridH)))
++            let y1 = min(gridH - 1, clampedInt(ceil(r.maxY / screen.height * Double(gridH))))
+             guard x0 <= x1, y0 <= y1 else { continue }
+             for y in y0...y1 { for x in x0...x1 { m[y * gridW + x] = true } }
+         }
+diff --git a/iCTRLUITests/SoftKeyboardTyper.swift b/iCTRLUITests/SoftKeyboardTyper.swift
+index b2711a9..ff383d3 100644
+--- a/iCTRLUITests/SoftKeyboardTyper.swift
++++ b/iCTRLUITests/SoftKeyboardTyper.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): frames that can't trap
+ import XCTest
+ 
+ /// Types by tapping the on-screen keyboard instead of sending key events.
+@@ -202,7 +203,7 @@ final class SoftKeyboardTyper {
+ 
+     /// The whole keyboard as text: what changes when a pick takes.
+     private static func layout(_ keys: [Key]) -> [String] {
+-        keys.map { "\($0.label)@\(Int($0.frame.minX)),\(Int($0.frame.minY))" }
++        keys.map { "\($0.label)@\(clampedInt($0.frame.minX)),\(clampedInt($0.frame.minY))" }
+     }
+ 
+     /// Tap a candidate and check the keyboard changed. No second tap when it
+diff --git a/iCTRLUITests/WingmanPointer.h b/iCTRLUITests/WingmanPointer.h
+new file mode 100644
+index 0000000..e539019
+--- /dev/null
++++ b/iCTRLUITests/WingmanPointer.h
+@@ -0,0 +1,34 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): new file. Moves the iPad's pointer.
++// The private selectors are the ones declared in WebDriverAgent's headers (appium/WebDriverAgent).
++#import <CoreGraphics/CoreGraphics.h>
++#import <Foundation/Foundation.h>
++
++NS_ASSUME_NONNULL_BEGIN
++
++typedef NS_ENUM(NSInteger, WingmanMove) {
++    WingmanMoveDone = 0,
++    WingmanMoveRefused = 1,
++    WingmanMoveLate = 2,
++};
++
++/// Everything is looked up at run time and nothing here can press, click or throw.
++@interface WingmanPointer : NSObject
++
++/// Which private selectors this OS has.
+++ (NSDictionary<NSString *, NSNumber *> *)selectors;
++/// XCUIDevice.supportsPointerInteraction, or nil when it can't be asked.
+++ (nullable NSNumber *)supported;
++
++/// Moves the pointer in `seconds` and waits at most `timeout` for the reply.
+++ (WingmanMove)moveFrom:(CGPoint)from
++                     to:(CGPoint)to
++                seconds:(double)seconds
++                timeout:(double)timeout
++                    why:(NSString * _Nullable * _Nullable)why NS_SWIFT_NAME(move(from:to:seconds:timeout:why:));
++
++/// The public way: `-[XCUICoordinate hover]`. It can block, so only the probe uses it.
+++ (WingmanMove)hover:(id)coordinate why:(NSString * _Nullable * _Nullable)why NS_SWIFT_NAME(hover(_:why:));
++
++@end
++
++NS_ASSUME_NONNULL_END
+diff --git a/iCTRLUITests/WingmanPointer.m b/iCTRLUITests/WingmanPointer.m
+new file mode 100644
+index 0000000..2db7ea7
+--- /dev/null
++++ b/iCTRLUITests/WingmanPointer.m
+@@ -0,0 +1,100 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): new file. Moves the iPad's pointer.
++#import "WingmanPointer.h"
++#import <XCTest/XCTest.h>
++
++/// Declared only: XCTest's own classes answer these, and each is asked about before it is used.
++@interface NSObject (WingmanPointerSelectors)
++- (instancetype)initForMouseEventsAtLocation:(CGPoint)location;
++- (void)moveMouseToPoint:(CGPoint)point atOffset:(double)offset duration:(double)duration;
++- (instancetype)initWithName:(NSString *)name;
++- (void)addPointerEventPath:(id)path;
++- (void)synthesizeEvent:(id)event completion:(void (^)(BOOL, NSError *))completion;
++- (void)hover;
++@end
++
++static Class PathClass(void) { return NSClassFromString(@"XCPointerEventPath"); }
++static Class RecordClass(void) { return NSClassFromString(@"XCSynthesizedEventRecord"); }
++
++static NSObject *Synthesizer(void) {
++    @try { return [XCUIDevice.sharedDevice valueForKey:@"eventSynthesizer"]; }
++    @catch (__unused NSException *e) { return nil; }
++}
++
++@implementation WingmanPointer
++
+++ (NSDictionary<NSString *, NSNumber *> *)selectors {
++    return @{
++        @"initForMouseEventsAtLocation": @([PathClass() instancesRespondToSelector:@selector(initForMouseEventsAtLocation:)]),
++        @"moveMouseToPoint": @([PathClass() instancesRespondToSelector:@selector(moveMouseToPoint:atOffset:duration:)]),
++        @"addPointerEventPath": @([RecordClass() instancesRespondToSelector:@selector(addPointerEventPath:)]),
++        @"synthesizeEvent": @([Synthesizer() respondsToSelector:@selector(synthesizeEvent:completion:)]),
++    };
++}
++
+++ (nullable NSNumber *)supported {
++    @try { return [XCUIDevice.sharedDevice valueForKey:@"supportsPointerInteraction"]; }
++    @catch (__unused NSException *e) { return nil; }
++}
++
+++ (WingmanMove)moveFrom:(CGPoint)from
++                     to:(CGPoint)to
++                seconds:(double)seconds
++                timeout:(double)timeout
++                    why:(NSString * _Nullable * _Nullable)why {
++    @try {
++        NSObject *synthesizer = Synthesizer();
++        if ([[self selectors].allValues containsObject:@NO] || ![RecordClass() instancesRespondToSelector:@selector(initWithName:)]) {
++            if (why) { *why = @"this iPadOS has no private pointer events"; }
++            return WingmanMoveRefused;
++        }
++        NSObject *path = [(NSObject *)[PathClass() alloc] initForMouseEventsAtLocation:from];
++        [path moveMouseToPoint:to atOffset:0 duration:seconds];
++        // The same initialiser as the touches, so both use the same coordinates.
++        NSObject *record = [(NSObject *)[RecordClass() alloc] initWithName:@"Wingman pointer"];
++        if (!path || !record) {
++            if (why) { *why = @"the pointer event could not be built"; }
++            return WingmanMoveRefused;
++        }
++        [record addPointerEventPath:path];
++
++        dispatch_semaphore_t done = dispatch_semaphore_create(0);
++        __block BOOL moved = NO;
++        __block NSString *reason = nil;
++        [synthesizer synthesizeEvent:record completion:^(BOOL ok, NSError *error) {
++            moved = ok && !error;
++            reason = error.localizedDescription;
++            dispatch_semaphore_signal(done);
++        }];
++
++        // Turn the run loop while waiting, in case the reply is delivered there.
++        CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + timeout;
++        while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC)) != 0) {
++            if (CFAbsoluteTimeGetCurrent() >= end) {
++                if (why) { *why = @"no reply in time"; }
++                return WingmanMoveLate;
++            }
++            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.002, true);
++        }
++        if (!moved && why) { *why = reason ?: @"the pointer event was refused"; }
++        return moved ? WingmanMoveDone : WingmanMoveRefused;
++    } @catch (NSException *e) {
++        if (why) { *why = e.reason ?: e.name; }
++        return WingmanMoveRefused;
++    }
++}
++
+++ (WingmanMove)hover:(id)coordinate why:(NSString * _Nullable * _Nullable)why {
++    @try {
++        if (![coordinate respondsToSelector:@selector(hover)]) {
++            if (why) { *why = @"hover is missing"; }
++            return WingmanMoveRefused;
++        }
++        [(NSObject *)coordinate hover];
++        return WingmanMoveDone;
++    } @catch (NSException *e) {
++        if (why) { *why = e.reason ?: e.name; }
++        return WingmanMoveRefused;
++    }
++}
++
++@end
+diff --git a/iCTRLUITests/WingmanSafe.swift b/iCTRLUITests/WingmanSafe.swift
+new file mode 100644
+index 0000000..4185839
+--- /dev/null
++++ b/iCTRLUITests/WingmanSafe.swift
+@@ -0,0 +1,95 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): new file. Number conversion that
++// can't trap (after upstream commit 540308a), why the last run ended, and the pointer's switch.
++// Foundation only, so ios/Runner/test.sh can run it anywhere.
++import Foundation
++
++/// A coordinate as an Int for text and keys. Accessibility frames can be
++/// infinite, null or NaN, and `Int(_:)` traps on those. They become 0.
++func clampedInt<T: BinaryFloatingPoint>(_ v: T) -> Int {
++    guard v.isFinite, abs(v) < 1e15 else { return 0 }
++    return Int(v)
++}
++
++/// Why the previous run ended, as one word. Never any text from the log.
++enum LastExit {
++    /// The first line a run writes.
++    static let runStart = "🧩 setUpWithError begin"
++    private static let signals: Set<String> = [
++        "SIGTERM", "SIGINT", "SIGABRT", "SIGSEGV", "SIGILL", "SIGBUS", "SIGTRAP",
++    ]
++
++    /// `signal:<NAME>` crashed, `stopped` switched off, `exit` ended by itself,
++    /// `none` no trace: iOS ended it, the device restarted, or the volume
++    /// buttons were held. Those three look the same from here.
++    static func category(tail: String) -> String {
++        var lines = tail.split(separator: "\n")
++        if let start = lines.lastIndex(where: { $0.hasSuffix(runStart) }) { lines.removeSubrange(..<start) }
++        let mark = "[exit] 💥 received signal "
++        if let line = lines.last(where: { $0.hasPrefix(mark) }) {
++            let name = String(line.dropFirst(mark.count))
++            return "signal:" + (signals.contains(name) ? name : "other")
++        }
++        let said = lines.compactMap { l in l.range(of: "] ").map { l[$0.upperBound...] } }
++        if said.contains(where: { $0.hasPrefix("Server stopped") || $0.hasPrefix("🛑 Server stopped")
++            || $0.hasPrefix("🛑 Stopping server") }) { return "stopped" }
++        if lines.contains(where: { $0.hasPrefix("[exit] 🚪 atexit") }) { return "exit" }
++        return "none"
++    }
++
++    /// The last 4 KB of a log file. Bytes cut in the middle of a character are replaced.
++    static func tail(of file: URL) -> String {
++        guard let h = try? FileHandle(forReadingFrom: file) else { return "" }
++        defer { try? h.close() }
++        let size = (try? h.seekToEnd()) ?? 0
++        try? h.seek(toOffset: size > 4096 ? size - 4096 : 0)
++        return String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self)
++    }
++
++    static func category(logsIn dir: URL?) -> String {
++        guard let dir = dir,
++              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil),
++              let newest = files.filter({ $0.lastPathComponent.hasPrefix("ictrl-") && $0.pathExtension == "log" })
++                .max(by: { $0.lastPathComponent < $1.lastPathComponent }) else { return "none" }
++        return category(tail: tail(of: newest))
++    }
++}
++
++/// Whether to move the pointer before a tap, and how long to wait for it.
++struct PointerGate {
++    enum Result { case moved, refused, late }
++    /// A pointer slower than this is not worth waiting for on every tap.
++    static let slowMs = 450.0
++
++    var enabled: Bool
++    var medianMs: Double?
++    private(set) var refusals = 0
++
++    init(enabled: Bool, medianMs: Double?) {
++        self.enabled = enabled
++        self.medianMs = medianMs
++    }
++
++    var tooSlow: Bool { (medianMs ?? 0) > Self.slowMs }
++    var state: String {
++        if !enabled { return "off" }
++        if tooSlow { return "too_slow" }
++        return refusals >= 3 ? "failed" : "on"
++    }
++    var waitMs: Double { min((medianMs ?? 500) + 100, 600) }
++
++    /// Late is not a failure: the move may well have been drawn. Three refusals in a row are.
++    mutating func note(_ r: Result) {
++        switch r {
++        case .moved: refusals = 0
++        case .refused: refusals += 1
++        case .late: break
++        }
++    }
++    mutating func turn(_ on: Bool) { enabled = on; refusals = 0 }
++
++    static func median(_ v: [Double]) -> Double? {
++        guard !v.isEmpty else { return nil }
++        let s = v.sorted()
++        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
++    }
++}
+diff --git a/iCTRLUITests/XCTestPrivate-Bridging-Header.h b/iCTRLUITests/XCTestPrivate-Bridging-Header.h
+index 0a953fa..824bd64 100644
+--- a/iCTRLUITests/XCTestPrivate-Bridging-Header.h
++++ b/iCTRLUITests/XCTestPrivate-Bridging-Header.h
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): imports WingmanPointer.h
+ #ifndef XCTestPrivate_Bridging_Header_h
+ #define XCTestPrivate_Bridging_Header_h
+ 
+@@ -8,6 +9,7 @@
+ #import "ForegroundApp.h"
+ #import "QuiescenceDisabler.h"
+ #import "ObjCException.h"
++#import "WingmanPointer.h"
+ 
+ @interface EarlyURLHook : NSObject
+ + (NSArray<NSURL *> *)drainURLs;
+diff --git a/iCTRLUITests/iCTRLUITests.swift b/iCTRLUITests/iCTRLUITests.swift
+index ee28306..6f76f2f 100644
+--- a/iCTRLUITests/iCTRLUITests.swift
++++ b/iCTRLUITests/iCTRLUITests.swift
+@@ -1,3 +1,4 @@
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): SIGTRAP is logged, tap_points and pointer_test, config{pointer}
+ import XCTest
+ import UserNotifications
+ import UIKit
+@@ -341,6 +342,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+         let signals: [(Int32, String)] = [
+             (SIGTERM, "SIGTERM"), (SIGINT, "SIGINT"), (SIGABRT, "SIGABRT"),
+             (SIGSEGV, "SIGSEGV"), (SIGILL, "SIGILL"), (SIGBUS, "SIGBUS"),
++            (SIGTRAP, "SIGTRAP"),  // how a Swift runtime error ends the process
+             (SIGKILL, "SIGKILL"),  // can't actually be caught, but harmless to try
+         ]
+         for (sig, name) in signals {
+@@ -1006,7 +1008,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+     /// runs directly on the RPC queue — no main-thread hop, so it can't be delayed
+     /// by (or delay) a slow UI action.
+     private static let mainThreadMethods: Set<String> = [
+-        "tap", "double_tap", "long_press", "swipe", "scroll", "drag",
++        "tap", "tap_points", "pointer_test", "double_tap", "long_press", "swipe", "scroll", "drag",
+         "page", "page_down", "page_up", "collect",
+         "type", "clear_text", "screenshot", "page_source", "view_tree", "ui_tree",
+         "scroll_to_element", "scroll_to", "find_element", "tap_element", "find_and_tap",
+@@ -1053,7 +1055,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+                 switch v {
+                 case .string(let s): parts.append("\(k)='\(s)'")
+                 case .int(let i): parts.append("\(k)=\(i)")
+-                case .double(let d): parts.append("\(k)=\(Int(d))")
++                case .double(let d): parts.append("\(k)=\(clampedInt(d))")
+                 case .bool(let b): parts.append("\(k)=\(b)")
+                 default: break
+                 }
+@@ -1180,7 +1182,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+     // type: a field that rejects key events is typed again on the on-screen
+     // keys, a tap per letter plus the candidate picks; and a false timeout
+     // there invites a retry that enters the text twice.
+-    private static let extendedTimeoutMethods: Set<String> = ["page_source", "find_and_tap", "tap_element", "collect", "screen_text", "type"]
++    private static let extendedTimeoutMethods: Set<String> = ["page_source", "find_and_tap", "tap_element", "collect", "screen_text", "type", "pointer_test"]
+     private static let extendedRpcTimeout: TimeInterval = 15
+ 
+     private static func rpcBudget(for method: String, params: [String: JSONValue]? = nil) -> TimeInterval {
+@@ -1436,6 +1438,13 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+         if let portValue = params?["listen_port"]?.intValue, !(1...65535).contains(portValue) {
+             return (nil, JSONRPCError(code: -32602, message: "listen_port must be 1..65535", data: nil))
+         }
++        if let on = params?["pointer"]?.boolValue {
++            if on, let why = PointerGlide.shared.refusal {
++                return (nil, JSONRPCError(code: -32602, message: "pointer stays off: \(why)", data: nil))
++            }
++            PointerGlide.shared.turn(on)
++            Self.logBuffer.append(on ? "🖱 Pointer before taps switched on" : "🖱 Pointer before taps switched off")
++        }
+ 
+         var restartNeeded = false
+         var newPort = UInt16(server?.port ?? 8200)
+@@ -1590,6 +1599,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+             "active_sessions": .int(sessions.count),
+             "sessions": .array(sessionList),
+             "cleared_sessions": .int(clearedSessions),
++            "pointer": PointerGlide.shared.json,
+         ]
+         if let revoked = revokedSession {
+             result["revoked_session_id"] = .string(revoked)

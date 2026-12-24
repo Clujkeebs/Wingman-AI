@@ -37,6 +37,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Wingman listens for \"Hey Wingman\" and your commands."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Wingman turns your voice into commands on this iPad."
+        INFOPLIST_KEY_NSContactsUsageDescription: "Wingman uses the names of your contacts to spell them right when you talk. Your contacts stay on this device."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Wingman forwards your brain's requests to the automation runner on this iPad and turns on device control through a tunnel that stays on this device."
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_CFBundleDisplayName: Wingman

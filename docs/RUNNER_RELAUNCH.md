@@ -16,7 +16,7 @@ tested.
 
 1. **On the iPad, no computer (recommended).** Wingman's DDI build (`ios/Scripts/add-ddi.sh`, the `ddi` CI
    artifact) has iCTRL's mount screen. After a reboot: turn on Loopback in WireGuard, open Wingman,
-   go to Settings, Use my apps, tap Turn on control, then tap the iCTRL runner's icon. The first time needs a
+   go to Settings, Use my apps and tap Start. The first time needs a
    pairing file, which siboot exports on iPadOS 27 without a computer (see SETUP.md).
 2. **Dock mode, any computer over USB or Wi-Fi.** On a Linux, Windows or Mac machine that stays on, run
    `tools/dock/dock.sh` (or the systemd unit beside it). It runs `pymobiledevice3 mounter auto-mount`, then
@@ -36,3 +36,52 @@ tested.
   and Shortcut steps still run.
 - The runner IPA from CI is built without iCTRL's iOS 16 shim, because the CI Xcode does not need it. It
   targets iPadOS 17 or later. For iPadOS 16, build it on a Mac with an Xcode that applies the shim.
+
+## Our version of the runner
+
+CI builds iCTRL at a fixed commit with `ios/Runner/ictrl-wingman.patch`. Pairing, approvals and the checks for iOS
+alerts are iCTRL's own and are not changed. The patch adds:
+
+- No more crash on an element whose frame is infinite or not a number.
+- The screen size is read again on every read of the screen, so turning the iPad no longer makes valid taps fail.
+- `lean:true` on `tap` (with x, y and `settle:false`) and `page_source`, `settle:false` on `launch_app` and
+  `open_url`, and `tap_points` for several taps in one call.
+- `foreground_unknown:true` when the app in front could not be named. The tree in that reply is not the app's.
+- `device_info` also returns `helper_version`, `started_at`, `last_exit` and `pointer`.
+
+`capabilities` lists `tap_points`, `wingman-lean` and `wingman-pointer`, so a caller can tell it from the plain runner.
+
+`last_exit` says how the run before this one ended:
+
+| Value | Meaning |
+| --- | --- |
+| `signal:SIGTRAP`, `signal:SIGABRT`, ... | It crashed. The log on the iPad has the last calls before it. |
+| `stopped` | It was switched off, from the notice or by a command. |
+| `exit` | It ended by itself, usually because the test session was closed. |
+| `none` | No trace: iOS ended it, the iPad restarted, or the volume buttons were held. It can't tell these apart. |
+
+### The pointer
+
+Off by default. It moves the iPad's own pointer to each coordinate tap just before the tap, and never presses.
+
+1. Look at the iPad and send `pointer_test`. The pointer should visit four places. A reply of `ok:true` only means
+   that iPadOS took the moves, so what you see decides. If nothing shows, try `pointer_test {mode:"hover"}`.
+2. If you saw it in the default mode, send `config {pointer:true}`. It stays on after a restart. `config {pointer:false}` ends it.
+
+It adds about 0.2 to 0.6 seconds to each tap. It is refused when a move takes more than 0.45 seconds here, and stops
+by itself after three refused moves in a row. `device_info` shows the state.
+
+### Building it
+
+- `ios/Runner/build.sh <new folder>` on a Mac does what CI does. Add `--unpatched` for iCTRL exactly as published.
+  In CI, run the **ipad** workflow by hand and tick the box; such a run can't be released.
+- To change the patch: apply it to a clone at the commit in `build.sh`, edit, run `git add -N .`, then
+  `git diff --binary > ios/Runner/ictrl-wingman.patch`. Raise `ios/Runner/version`: the release stops if the helper changed and
+  its version did not go up, or if its bundle id differs from the one that is out.
+
+### Still to test on the iPad
+
+- `device_info` before and after the update: `device_id` must be the same, and no new pairing request may appear.
+- Taps on a grid of known targets, for example Calculator, in portrait, both landscapes and a moved Stage Manager window.
+  If only landscape misses, iCTRL's commit 540308a has the fix to bring over.
+- `pointer_test`, as above.

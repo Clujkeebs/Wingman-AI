@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// A run's state in the words used everywhere else.
+enum RunWord {
+    static func of(_ status: String) -> String {
+        switch status {
+        case "running": return "Working"
+        case "queued": return "Waiting"
+        case "done": return "Finished"
+        case "cancelled", "canceled", "stopped": return "Stopped"
+        default: return "Didn’t finish"
+        }
+    }
+}
+
 private struct RunItem: Identifiable {
     let id: Int
     let title: String
@@ -10,8 +23,8 @@ private struct RunItem: Identifiable {
         guard let id = data["id"] as? Int, let status = data["status"] as? String else { return nil }
         self.id = id
         self.status = status
-        title = data["title"] as? String ?? "Run #\(id)"
-        detail = data["result"] as? String ?? data["last_step"] as? String ?? ""
+        title = data["title"] as? String ?? "Background job"
+        detail = (data["result"] as? String).map { Speech.plain($0) } ?? (data["last_step"] as? String).flatMap(OwnerStep.shown) ?? ""
     }
 }
 
@@ -29,11 +42,11 @@ struct RunsView: View {
 
     var body: some View {
         Group {
-            List {
+            Listing {
                 Section {
                     if !assistant.data.isEmpty {
                         HStack {
-                            Label(assistant.paused ? "Agents are paused" : "Agents are on", systemImage: assistant.paused ? "pause.circle" : "play.circle.fill")
+                            Label(assistant.paused ? "Background work is paused" : "Background work is on", systemImage: assistant.paused ? "pause.circle" : "play.circle.fill")
                             Spacer()
                             Button(assistant.paused ? "Resume" : "Pause") {
                                 let command = assistant.paused ? "resume autopilot" : "pause autopilot"
@@ -51,7 +64,7 @@ struct RunsView: View {
                     NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
                     NavigationLink { HistoryView() } label: { Label("History", systemImage: "clock") }
                 } footer: {
-                    Text("Pause holds new background jobs. Stop an active one below.")
+                    Text("Pause holds new background jobs. What you ask yourself still gets done.")
                 }
                 if !routines.isEmpty {
                     Section("Scheduled") {
@@ -59,7 +72,7 @@ struct RunsView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(routine.goal).font(.headline).lineLimit(4)
                                 Text("\(routine.schedule) · \(routine.timezone) · \(routine.device)")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(Palette.ink2)
                                 Text("Next \(routine.next.formatted(date: .abbreviated, time: .shortened))").font(.callout)
                             }
                             .swipeActions(allowsFullSwipe: false) {
@@ -75,7 +88,7 @@ struct RunsView: View {
                         }
                     }
                 }
-                if !errorText.isEmpty { Text(errorText).foregroundStyle(.orange) }
+                if !errorText.isEmpty { Text(errorText).foregroundStyle(Palette.bad) }
                 if !loaded { ProgressView() }
                 else if items.isEmpty && routines.isEmpty && errorText.isEmpty {
                     ContentUnavailableView("Nothing in the background", systemImage: "square.stack.3d.up", description: Text("Ask Wingman for something big and it runs here. Tap + to schedule a routine."))
@@ -89,11 +102,11 @@ struct RunsView: View {
                                     RunDetail(id: item.id, title: item.title)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Text(item.status.capitalized).font(.caption.bold()).foregroundStyle(active ? Color.orange : Color.secondary)
+                                        Text(RunWord.of(item.status)).font(.footnote).foregroundStyle(active || item.status == "done" || RunWord.of(item.status) == "Stopped" ? Palette.ink2 : Palette.bad)
                                         Text(item.title).font(.headline)
-                                        if !item.detail.isEmpty { Text(item.detail).lineLimit(2).foregroundStyle(.secondary) }
+                                        if !item.detail.isEmpty { Text(item.detail).lineLimit(2).foregroundStyle(Palette.ink2) }
                                         if active {
-                                            Button(stopping.contains(item.id) ? "Stopping…" : "Stop run", role: .destructive) {
+                                            Button(stopping.contains(item.id) ? "Stopping" : "Stop") {
                                                 Task { await stop(item.id) }
                                             }.buttonStyle(.bordered).disabled(stopping.contains(item.id))
                                         }
@@ -137,7 +150,7 @@ struct RunsView: View {
         do {
             let result = try await SharedConfig.post("/v1/queue/\(id)/cancel")
             await load()
-            if result["ok"] as? Bool != true { errorText = "This run already ended or could not be stopped." }
+            if result["ok"] as? Bool != true { errorText = "This job already ended or could not be stopped." }
         } catch { errorText = error.localizedDescription }
     }
 }
@@ -145,32 +158,39 @@ struct RunsView: View {
 private struct RunDetail: View {
     let id: Int
     let title: String
-    @State private var steps: [String] = []
+    @State private var steps: [StepLine] = []
     @State private var result = ""
-    @State private var status = "Loading…"
+    @State private var status = ""
+    @State private var problem = ""
 
     var body: some View {
-        List {
-            Section(status) {
+        let plain = OwnerStep.shown(steps)
+        Listing {
+            Section {
                 Text(title).font(.headline)
-                if !result.isEmpty { Text(result).textSelection(.enabled); ShareLink(item: result) }
+                if !status.isEmpty { LabeledContent("Status", value: RunWord.of(status)) }
+                if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
+                if !result.isEmpty { Formatted(source: result); ShareLink(item: result) }
             }
-            Section("Steps") { ForEach(steps.indices, id: \.self) { i in Text(steps[i]) } }
-        }.navigationTitle("Run #\(id)").navigationBarTitleDisplayMode(.inline)
-            .refreshable { await load() }.task {
-                repeat {
-                    await load()
-                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
-                } while status == "running" || status == "queued"
-            }
+            if !plain.isEmpty { Section("Steps") { ForEach(plain.indices, id: \.self) { i in Text(plain[i].text) } } }
+        }
+        .navigationTitle("Job").navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task {
+            repeat {
+                await load()
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            } while status == "running" || status == "queued"
+        }
     }
     private func load() async {
         do {
             guard let row = try await SharedConfig.get("/v1/queue/\(id)") as? [String: Any] else { throw SharedConfig.APIError.invalid }
-            status = row["status"] as? String ?? "Unknown"
+            status = row["status"] as? String ?? ""
             result = row["result"] as? String ?? ""
-            steps = (row["log"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
-        } catch { if !Task.isCancelled { status = error.localizedDescription } }
+            steps = (row["log"] as? [[String: Any]] ?? []).compactMap { r in (r["text"] as? String).map { StepLine(text: $0, at: Date(timeIntervalSince1970: (r["ts"] as? Double ?? 0) / 1000)) } }
+            problem = ""
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 }
 
@@ -210,11 +230,11 @@ private struct NewRunView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Listing {
                 Section("What should Wingman do?") {
                     TextField("Prepare a short draft using my project notes…", text: $task, axis: .vertical)
                         .lineLimit(4...12)
-                    if clean.utf16.count > 4000 { Text("Keep this task under 4,001 characters.").foregroundStyle(.orange) }
+                    if clean.utf16.count > 4000 { Text("Keep this task under 4,001 characters.").foregroundStyle(Palette.bad) }
                 }
                 Section {
                     Picker("Run", selection: $cadence) {
@@ -225,17 +245,17 @@ private struct NewRunView: View {
                     }
                     if recurring {
                         DatePicker("At", selection: $when, displayedComponents: .hourAndMinute)
-                        Text(TimeZone.current.identifier).foregroundStyle(.secondary)
+                        Text(TimeZone.current.identifier).foregroundStyle(Palette.ink2)
                     }
                     if devices.count > 1 {
                         Picker("On", selection: $device) { ForEach(devices, id: \.self) { Text($0 == "iphone" ? "iPhone" : $0 == "ipad" ? "iPad" : $0).tag($0) } }
                     }
                 } footer: { Text("Research and writing run even when your devices are off. Work inside other apps waits until the device is connected.") }
-                if assistant.paused { Text("Agents are paused, so this waits until you tap Resume in Activity.").foregroundStyle(.orange) }
-                if !note.isEmpty { Text(note).foregroundStyle(.orange) }
+                if assistant.paused { Text("Background work is paused, so this waits until you tap Resume in Activity.").foregroundStyle(Palette.bad) }
+                if !note.isEmpty { Text(note).foregroundStyle(Palette.bad) }
             }
             .disabled(sending)
-            .navigationTitle("New run").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("New job").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
                 ToolbarItem(placement: .confirmationAction) {

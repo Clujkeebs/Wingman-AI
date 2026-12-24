@@ -24,8 +24,9 @@ export function startTelegram(w: Wingman) {
           if (u.callback_query) {
             if (String(u.callback_query.message?.chat?.id) !== owner) continue;
             const [k, id, ok] = String(u.callback_query.data).split(":");
-            if (k === "c") w.answerConfirm(id, ok === "1"); else if (k === "r") w.approveRule(Number(id), ok === "1");
-            api("answerCallbackQuery", { callback_query_id: u.callback_query.id, text: ok === "1" ? "Approved" : "Declined" }).catch(() => {});
+            let late = false;
+            if (k === "c") late = !w.answerConfirm(id, ok === "1"); else if (k === "r") w.approveRule(Number(id), ok === "1");
+            api("answerCallbackQuery", { callback_query_id: u.callback_query.id, text: late ? "That question has ended" : ok === "1" ? "Approved" : "Declined" }).catch(() => {});
             continue;
           }
           const m = u.message;

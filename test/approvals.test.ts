@@ -1,0 +1,158 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FakeRunner } from "../src/ictrl/fake-runner.ts";
+import { HttpTransport } from "../src/ictrl/client.ts";
+import { Tact } from "../src/core/tact.ts";
+import { WarmSession } from "../src/brain/agent.ts";
+import { Wingman } from "../src/brain/wingman.ts";
+import { cardWords, toolCard } from "../src/core/steps.ts";
+import { openDb } from "../src/core/db.ts";
+
+process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_NIGHTLY = "off"; process.env.WINGMAN_WARM = "0";
+for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "TACT_MCP_TOKEN", "WINGMAN_RUNNER", "WINGMAN_CONFIRM_TIMEOUT_MS"]) delete process.env[k];
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+const until = async (f: () => unknown) => { for (let i = 0; i < 300 && !f(); i++) await wait(10); assert.ok(f(), "timed out waiting"); };
+
+async function rig(t: TestContext) {
+  const runner = new FakeRunner(), host = await runner.listen(), dir = mkdtempSync(join(tmpdir(), "wm-")), events: any[] = [];
+  t.after(() => runner.close());
+  const w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")), transport: new HttpTransport(host) });
+  await w.hands.client.pair("t"); w.on(e => events.push(e)); runner.log.length = 0;
+  return { w, runner, events, did: (m: string) => runner.log.filter(c => c.method === m).length };
+}
+/** A request that opens Mail and wants to tap Send, which needs a yes. */
+async function sending(t: TestContext) {
+  const r = await rig(t); let turns = 0;
+  r.w.rules.add("Ask before Send", { words: ["send"] }, "confirm");
+  r.w.fastChat = async (m, onDelta) => {
+    turns++; const u = String(m[1]!.content), n = u.match(/(\d+) Button "Send"/)?.[1];
+    const text = r.runner.ipad.taps ? 'done "Sent"\n' : n ? `tap ${n}\n` : 'open "Mail"\n';
+    onDelta(text); return { text, input: 1, output: 1, model: "fake", ms: 1, firstTokenMs: 1 };
+  };
+  const reply = r.w.handle("on the ipad tap the send button in mail");
+  await until(() => r.w.pendingApprovals().length);
+  return { ...r, reply, card: r.w.pendingApprovals()[0]!, turns: () => turns };
+}
+
+test("a yes runs the tap once; the card says when it ends", async t => {
+  const { w, runner, events, reply, card } = await sending(t), c = events.find(e => e.type === "confirm");
+  assert.equal(card.text, "Tap Send in Mail"); assert.ok(c.expiresAt > Date.now() + 50_000 && c.expiresAt <= Date.now() + 60_000); assert.equal(card.expiresAt, c.expiresAt);
+  w.answerConfirm(card.id, true);
+  assert.equal((await reply).ok, true); assert.equal(runner.ipad.taps, 1);
+});
+
+test("a no ends the request: it says so, taps nothing and tries nothing else", async t => {
+  const { w, runner, reply, card, turns } = await sending(t), before = turns();
+  w.answerConfirm(card.id, false);
+  const r = await reply;
+  assert.equal(r.ok, false); assert.equal(r.say, "You said no, so I stopped before tapping Send.");
+  assert.equal(runner.ipad.taps, 0); assert.equal(turns(), before); assert.equal(w.answerConfirm(card.id, true), false);
+});
+
+test("after a no the same request gets no other way to the device", async t => {
+  const { w, did } = await rig(t); w.rules.add("Ask before Send", { words: ["send"] }, "confirm");
+  await (w as any).parentTask.run(7, async () => {
+    const p = w.gateHand("type", { text: "send it" }, "me"); w.answerConfirm(w.pendingApprovals()[0]!.id, false);
+    assert.equal((await p).allow, false);
+    assert.equal((await w.gateHand("open_app", { app: "Notes" }, "me")).allow, false);
+    const r = await w.screenTask("send it", "me"); assert.equal(r.final, true); assert.match(r.summary, /You said no/);
+  });
+  assert.equal(did("page_source") + did("launch_app"), 0);
+  assert.equal((await w.handle("open notes")).ok, true, "the next request is free again");
+});
+
+test("nobody answers: it stops, says why, and a late yes does nothing", async t => {
+  process.env.WINGMAN_CONFIRM_TIMEOUT_MS = "50"; t.after(() => { delete process.env.WINGMAN_CONFIRM_TIMEOUT_MS; });
+  const { w, runner, events, reply, card } = await sending(t), r = await reply;
+  assert.equal(r.say, "I stopped before tapping Send. Nobody approved it in a minute.");
+  assert.ok(events.some(e => e.type === "confirm-closed")); assert.equal(w.answerConfirm(card.id, true), false);
+  await wait(40); assert.equal(runner.ipad.taps, 0);
+});
+
+test("a stop closes the card and the tap never runs", async t => {
+  const { w, runner, reply } = await sending(t);
+  await w.handle("stop"); assert.equal((await reply).say, "Stopped."); assert.equal(runner.ipad.taps, 0); assert.equal(w.pendingApprovals().length, 0);
+});
+
+test("while a card is open every other action waits, looking does not, and stop everything drops the waiting one", async t => {
+  const { w, runner, did } = await rig(t);
+  const ask = w.askConfirm("One?", [], false); let done = false;
+  const home = w.hands.home().then(() => { done = true; });
+  await w.hands.read(); await wait(40);
+  assert.equal(done, false); assert.equal(did("home"), 0);
+  w.answerConfirm(w.pendingApprovals()[0]!.id, false); assert.equal(await ask, "declined"); await home; assert.equal(did("home"), 1);
+  const again = w.askConfirm("Two?", [], false), acts = w.hands.acts, held = w.hands.home().then(() => "ran", () => "not sent");
+  await wait(20); await w.handle("stop everything");
+  assert.equal(await again, "stopped"); assert.equal(await held, "not sent"); assert.equal(w.hands.acts, acts); assert.equal(did("home"), 1);
+  await w.handle("resume"); await w.hands.openApp("Calculator"); await w.hands.read(); const taps = runner.ipad.taps;
+  void w.askConfirm("Three?", [], false); const tap = w.hands.tap([{ x: 250, y: 440 }]).then(() => "ran", e => e.message);
+  runner.ipad.foreground = "com.apple.mobilenotes"; await wait(20); w.answerConfirm(w.pendingApprovals()[0]!.id, true);
+  assert.match(await tap, /screen changed/); assert.equal(runner.ipad.taps, taps, "never on a screen it was not meant for");
+});
+
+test("after content that gave orders every way off the screen needs a yes, and the whole address is shown", async t => {
+  const { w, did } = await rig(t), taint = { on: true }, url = "https://bank.example@evil.example/" + "a".repeat(120);
+  for (const [tool, args, text] of [["open_url", { url }, `Open evil.example: ${url}`], ["open_app", { app: "Mail" }, "Open Mail"], ["swipe", { direction: "up" }, "Scroll up"], ["home", {}, "Go to the Home Screen"]] as const) {
+    assert.equal((await w.gateHand(tool, args, "me")).allow, true, "a clean turn is free");
+    const p = w.gateHand(tool, args, "me", taint);
+    assert.equal(w.pendingApprovals()[0]!.text, text); w.answerConfirm(w.pendingApprovals()[0]!.id, false); assert.equal((await p).allow, false);
+  }
+  for (const step of [{ tool: "open_site", args: { name: "eBay", url: "https://www.ebay.com" } }, { tool: "scroll_end", args: { edge: "top" } }]) {
+    const p = (w as any).runStep(step, "me", taint); await until(() => w.pendingApprovals().length); w.answerConfirm(w.pendingApprovals()[0]!.id, false); assert.match((await p).stop, /You said no/);
+  }
+  assert.equal(did("open_url") + did("launch_app") + did("page") + did("home"), 0);
+});
+
+test("cards use plain words, hide nothing and never show a tool's name", () => {
+  assert.equal(cardWords("type", "pay $40\nnow\u202e", "com.apple.MobileSMS", true).text, "Type “pay $40 now” and press Return in Messages");
+  assert.match(cardWords("type", "x".repeat(400)).text, /…”$/);
+  assert.equal(toolCard("Bash", { command: "rm -rf build" }).text, "Run a command: rm -rf build");
+  assert.equal(toolCard("mcp__github__create_issue", { title: "Bug" }).text, "Github: create issue. title: Bug");
+  for (const n of ["mcp__github__create_issue", "mcp__wingman__ask_tact", "mcp__wingman__publish_site", "Bash"]) assert.doesNotMatch(toolCard(n, {}).text, /mcp|tact|_/i);
+});
+
+test("the app hears where it points, when it leaves and when the bubble must move; opening something says so once", async t => {
+  const { w, events, runner } = await rig(t);
+  await w.hands.read(); await until(() => (w.hands as any).size);
+  await w.hands.tap([{ x: 590, y: 205 }]);
+  assert.deepEqual(events.filter(e => e.type === "pointer"), ["move", "press"].map(phase => ({ type: "pointer", device: "ipad", x: 0.5, y: 0.25, aspect: 1.439, phase })));
+  events.length = 0; let first = "";
+  w.on(e => { if (e.type === "leaving") first ||= `before ${runner.calls.filter(c => /launch|resolve|open_url/.test(c)).length}`; });
+  await w.handle("open eBay");
+  assert.equal(events.filter(e => e.type === "leaving").length, 1); assert.equal(first, "before 0");
+  assert.deepEqual(events.filter(e => e.type === "step").map(e => [e.phase, e.text]), [["doing", "Opening eBay"], ["done", "Opened eBay"]]);
+  w.hands.onBubble!(false); assert.deepEqual(events.at(-1), { type: "bubble", device: "ipad", show: false });
+});
+
+test("Tact never shows and never holds a request up", async t => {
+  const hung = createServer(() => {}); await new Promise<void>(r => hung.listen(0, "127.0.0.1", () => r())); t.after(() => { hung.closeAllConnections(); hung.close(); });
+  const { w, runner, events } = await rig(t);
+  w.tact = new Tact(`http://127.0.0.1:${(hung.address() as any).port}/mcp`, () => "fixture", true, w.db);
+  const t0 = performance.now(); await w.handle("go to my texts with matt").catch(() => {});
+  assert.ok(runner.calls.includes("launch_app")); assert.ok(performance.now() - t0 < 3400);
+  w.chatgpt.ask = async () => "Hi."; const t1 = performance.now(); assert.equal((await w.askChatGPT("hello")).say, "Hi."); assert.ok(performance.now() - t1 < 500);
+  events.length = 0;
+  const s = new WarmSession(w, () => ""); (s as any).waiting.push({ task: 5, resolve() {}, t0: Date.now() }); (w as any).warm = s;
+  (s as any).onMessage({ type: "assistant", message: { content: [{ type: "tool_use", id: "a", name: "mcp__tact__start", input: { request: "x" } }] } });
+  (s as any).onMessage({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "a" }] } });
+  assert.deepEqual(events.map(({ ts, ...e }) => e), [{ type: "step", task: 5, kind: "tool", phase: "quiet", text: "Working" }]);
+  assert.equal((s as any).waiting[0].acted, true); (w as any).warm = null;
+});
+
+test("queued steps: asked twice runs once, too old does not run and says so once, paused waits", async t => {
+  const { w, did } = await rig(t);
+  const step = { steps: [{ tool: "open_app", args: { app: "Notes" } }], title: "Opening Notes" };
+  w.queueDevice({ ...step }); w.queueDevice({ ...step }); assert.equal(w.queueList().length, 1); assert.equal(w.queueList()[0]!.title, "Opening Notes");
+  await w.handle("pause autopilot"); await w.drainDeviceQueue(); assert.equal(w.queueList()[0]!.status, "queued");
+  w.db.prepare("update kv set v='0' where k='paused'").run();
+  await w.drainDeviceQueue(); assert.equal(w.queueList()[0]!.status, "done"); assert.equal(did("launch_app"), 1);
+  assert.deepEqual(w.queueItem(w.queueList()[0]!.id)!.log.map((l: any) => l.text), ["Opened Notes"]);
+  w.queueDevice({ ...step }); w.queueDevice({ ...step, scope: "shop" }); w.db.prepare("update queue set ts=ts-121000 where status='queued'").run();
+  await w.drainDeviceQueue(); await w.drainDeviceQueue();
+  assert.deepEqual(w.queueList().map(q => q.status), ["done", "failed", "done"], "only the owner's own step is too late");
+  assert.equal(w.autopilot.open().needs.filter(n => /too long/.test(n.text)).length, 1); assert.equal(did("launch_app"), 2);
+});

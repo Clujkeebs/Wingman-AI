@@ -40,6 +40,7 @@ struct WingmanApp: App {
                     }
                 }
                 .onChange(of: phase) { _, p in
+                    Diary.note(p == .active ? "active" : p == .background ? "background" : "inactive")
                     if p == .active { Wiring.onActive() }
                     if p == .background { Wiring.onLeave() }
                 }
@@ -64,7 +65,7 @@ enum Wiring {
     static var booted = false
     private static var watches: Set<AnyCancellable> = []
     private static var talkWait: Task<Void, Never>?
-    private static var shownState = ""
+    private static var lastShown = ""
 
     /// What the shared intents may ask of the running app. Set before anything else, so a cold launch has them.
     static func hooks() {
@@ -78,33 +79,36 @@ enum Wiring {
         guard !booted else { return }
         booted = true
         if Fixture.on { await Fixture.ready(); return }
+        Diary.open()
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
         brain.onSpeak = { line, spoken in if Speech.When.current.allows(spoken: spoken) { voice.say(line) } }
         brain.onState = { _, _ in refresh() }
         voice.onListening = { _ in refresh() }
         voice.onPartial = { t in
-            if !SharedConfig.flowMode && !SharedConfig.useChatGPT { brain.partial(t) }
-            bubble.update(state: "listening", text: t, ackMs: nil)
+            // The brain prepares for these words, so they must match what is sent at the end.
+            let fixed = Vocabulary.shared.fix(t, others: []).text
+            if !SharedConfig.flowMode && !SharedConfig.useChatGPT { brain.partial(fixed) }
+            bubble.update(state: "listening", text: fixed, ackMs: nil)
         }
-        voice.onCommand = { t in
+        voice.onCommand = { t, others in
             let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-            if phrase == "stop everything" { brain.kill() }
-            else if SharedConfig.flowMode { brain.dictate(t) }
-            else { brain.say(t, codex: SharedConfig.useChatGPT, spoken: true) }
+            if phrase == "stop everything" { brain.kill(); return }
+            let fixed = Vocabulary.shared.fix(t, others: others)
+            if SharedConfig.flowMode { brain.dictate(fixed.text) }
+            else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil) }
         }
-        // The bubble's button and words follow what Wingman is really doing. These fire just before the value
+        // The bubble and the Lock Screen follow what Wingman is really doing. These fire just before the value
         // changes, so look one turn later.
         voice.$mode.map { _ in () }
             .merge(with: voice.$speaking.map { _ in () }, voice.$canTalkFromBackground.map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { Task { @MainActor in refresh() } }
             .store(in: &watches)
-        bubble.onTalk = { if voice.authorized, voice.mode != .command { voice.talk() } }
-        bubble.onStop = {
-            if voice.mode == .command { voice.cancelCommand() }
-            else if voice.speaking { voice.stopSpeaking() }
-            else { brain.cancelCurrent() }
-        }
+        brain.objectWillChange
+            .throttle(for: .milliseconds(50), scheduler: DispatchQueue.main, latest: true)
+            .sink { Task { @MainActor in refresh() } }
+            .store(in: &watches)
+        Notify.shared.watch(false) // a notice left from before Wingman was closed
         guard SharedConfig.configured else { waitToTalk(); return }
         start()
         onActive()
@@ -113,10 +117,12 @@ enum Wiring {
     static func start() {
         Brain.shared.connect()
         Relay.shared.start()
-        Bubble.shared.setup()
+        DeviceControl.shared.holdLink()
+        Bubble.shared.anchor()
         // Asked only once Wingman is connected, so the first thing you see is the welcome screen.
         Task {
             await Voice.shared.requestAuth()
+            await Vocabulary.shared.refresh()
             Notify.shared.ask()
             if UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true, Voice.shared.mode == .off {
                 Voice.shared.startListening(mixWithOthers: !(UserDefaults.standard.bool(forKey: "airpodsControl")))
@@ -134,19 +140,35 @@ enum Wiring {
     /// Puts the real state on the bubble, the Lock Screen and the widget.
     static func refresh() {
         guard booted, !Fixture.on, SharedConfig.configured else { return }
-        let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
-        let listening = voice.mode == .command
-        let state = listening ? "listening" : brain.state
-        let front = UIApplication.shared.applicationState == .active
-        let hint = BubbleFace.hint(wake: voice.mode == .wake, canTalk: voice.canTalkFromBackground || (front && voice.authorized))
-        bubble.speaking = voice.speaking
-        bubble.hint = hint
-        bubble.update(state: state, text: listening ? voice.transcript : brain.statusText, ackMs: nil)
-        LiveStatus.update(state: state, text: listening ? "" : state == "idle" ? hint : brain.statusText, ackMs: nil)
-        if state != shownState {
-            shownState = state
+        let brain = Brain.shared, voice = Voice.shared
+        let running = brain.requests.contains { !$0.finished && !$0.uncertain }
+        let state = shownState(confirm: !brain.confirms.isEmpty, listening: voice.mode == .command, running: running, brain: brain.state)
+        Bubble.shared.update(state: state, text: state == "listening" ? Vocabulary.shared.fix(voice.transcript, others: []).text : "", ackMs: nil)
+        LiveStatus.update(state: state, text: line(state), ackMs: nil)
+        Notify.shared.watch(running)
+        if state != lastShown {
+            lastShown = state
             SharedConfig.lastState = state
             WidgetCenter.shared.reloadTimelines(ofKind: "WingmanHome")
+        }
+    }
+
+    /// An open approval comes first, whatever else is going on. Once it is answered the job is simply running again.
+    static func shownState(confirm: Bool, listening: Bool, running: Bool, brain: String) -> String {
+        if confirm { return "needs-you" }
+        if listening { return "listening" }
+        return running ? "working" : brain
+    }
+
+    /// One plain line for the Lock Screen.
+    private static func line(_ state: String) -> String {
+        let brain = Brain.shared
+        switch state {
+        case "listening": return ""
+        case "working": return brain.liveLine
+        case "needs-you": return brain.confirms.first?.text ?? brain.statusText
+        case "done": return BubbleFace.first(brain.lastSay)
+        default: return Voice.shared.canTalkFromBackground ? "Ready" : "Mic off"
         }
     }
 
@@ -155,15 +177,19 @@ enum Wiring {
         waitToTalk()
         guard booted else { return } // boot() calls this again
         Relay.shared.revive(); Brain.shared.revive()
-        if SharedConfig.configured { Bubble.shared.setup() }
+        DeviceControl.shared.holdLink()
+        Bubble.shared.anchor()
+        if !Brain.shared.confirms.isEmpty { Brain.shared.showApproval = true }
         refresh()
         LiveStatus.cameToFront()
         Task { await Brain.shared.recover() }
+        if SharedConfig.configured { Task { await Vocabulary.shared.refresh() } }
         Task { await DeviceControl.shared.resume() }
     }
 
     static func onLeave() {
         refresh()
+        DeviceControl.shared.holdLink()
         Bubble.shared.leftFront()
     }
 

@@ -1,0 +1,25 @@
+import { test } from "node:test"; import assert from "node:assert/strict";
+import { label, toolWords, deviceWords, StepWatch, type OwnerStep } from "../src/core/steps.ts";
+const BANNED = /tact|mcp|_|tool|screen task|screen read|recall|runner|bundle|com\.apple/i;
+test("internal calls say nothing", () => {
+  for (const n of ["mcp__tact__start","mcp__tact__finish","mcp__railway__logs","mcp__wingman__recall","mcp__wingman__screen_task","mcp__hands__screen_read","mcp__hands__screenshot","Bash","Read","Edit","TodoWrite","Task","ToolSearch","mcp__new__thing"]) assert.equal(toolWords(n, { goal: "x", query: "y" }), null, n);
+});
+test("device and web calls read as plain English", () => {
+  const cases: [string, any, string | undefined, string][] = [
+    ["mcp__hands__open_app", { app: "com.apple.MobileSMS" }, undefined, "Opened Messages"], ["mcp__hands__open_app", { app: "messages" }, undefined, "Opened Messages"],
+    ["mcp__hands__tap", { targets: [4] }, "Sam, Hey are you coming tonight?, 3:42 PM", "Tapped Sam"], ["mcp__hands__tap", { targets: [4] }, "\u2068Sam\u2069", "Tapped Sam"],
+    ["mcp__hands__tap", { targets: [4] }, "482913", "Tapped the screen"], ["mcp__hands__tap", { targets: [{ x: 1, y: 2 }] }, undefined, "Tapped the screen"],
+    ["mcp__hands__type", { text: "my secret" }, undefined, "Typed it in"], ["mcp__hands__open_url", { url: "https://www.ebay.com/sch?q=1" }, undefined, "Opened ebay.com"],
+    ["WebSearch", { query: "x" }, undefined, "Searched the web"]];
+  for (const [n, i, t, want] of cases) { const w = toolWords(n, i, t)!; assert.equal(w.done, want); assert.doesNotMatch(w.doing + w.done, BANNED); assert.doesNotMatch(w.doing + w.done, /secret|tonight/); }
+});
+test("a blocked or failed call is never reported as done", () => {
+  const out: OwnerStep[] = []; const w = new StepWatch(s => out.push(s), n => n === 4 ? "Sam" : undefined);
+  assert.equal(w.see({ type: "assistant", message: { content: [{ type: "tool_use", id: "a", name: "mcp__hands__tap", input: { targets: [4] } }, { type: "tool_use", id: "b", name: "mcp__tact__start", input: {} }] } }), true);
+  w.see({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "a", is_error: true, content: "blocked" }, { type: "tool_result", tool_use_id: "b", content: "ok" }] } });
+  assert.deepEqual(out.map(s => s.phase + ":" + s.text), ["doing:Tapping Sam", "quiet:Working"]);
+  w.see({ type: "assistant", message: { content: [{ type: "tool_use", id: "c", name: "mcp__hands__tap", input: { targets: [4] } }] } });
+  w.see({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c", content: "ok" }] } });
+  assert.equal(out.at(-1)!.text, "Tapped Sam");
+});
+test("names", () => { assert.equal(label("Mr. Smith"), "Mr. Smith"); assert.equal(label("Sam. Running late. 3 PM"), "Sam"); assert.equal(label("👨‍👩‍👧 Family"), "👨👩👧 Family"); });

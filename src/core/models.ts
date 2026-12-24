@@ -55,38 +55,81 @@ export const FAST_MODEL = () => process.env.WINGMAN_FAST_MODEL ?? "google/gemini
 export const FAST_FALLBACK = () => process.env.WINGMAN_FAST_FALLBACK ?? "deepseek/deepseek-v4.1-flash";
 
 export interface ChatMsg { role: "system" | "user" | "assistant"; content: string | any[] }
-export interface ChatOut { text: string; input: number; output: number; model: string; ms: number; firstTokenMs: number }
+export interface ChatOut { text: string; input: number; output: number; model: string; ms: number; firstTokenMs: number;
+  /** The connection broke or ran out of time after text had arrived: this is what came, and its last line may be half. */
+  cut?: boolean;
+  /** The caller had what it needed and ended the reply early. */
+  stopped?: boolean }
+
+/** Small screen steps need no long thinking, and hidden thinking can use up the whole reply. */
+const thinking = (model: string) => /deepseek/.test(model) ? { effort: "none" } : /flash-lite/.test(model) ? { effort: "minimal" } : undefined;
+
+export interface ChatOpts { model?: string; maxTokens?: number; onDelta?: (t: string) => void; signal?: AbortSignal;
+  /** End the reply here without an error, for example once an action changed the screen. */
+  stop?: AbortSignal;
+  /** Time limits in ms: to the first text, and for the whole reply. */
+  firstMs?: number; totalMs?: number; quick?: boolean }
 
 /** OpenRouter chat completions with streaming; onDelta gets text as it arrives (actions run as they stream). */
-export async function openrouterChat(messages: ChatMsg[], opts: { model?: string; maxTokens?: number; onDelta?: (t: string) => void; signal?: AbortSignal } = {}): Promise<ChatOut> {
+export async function openrouterChat(messages: ChatMsg[], opts: ChatOpts = {}): Promise<ChatOut> {
   const model = opts.model ?? FAST_MODEL();
   const t0 = performance.now();
-  const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST", signal: opts.signal ?? AbortSignal.timeout(30_000),
-    headers: { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "content-type": "application/json", "x-title": "Wingman" },
-    body: JSON.stringify({ model, messages, stream: true, max_tokens: opts.maxTokens ?? 400, usage: { include: true } }),
-  });
-  if (r.status === 429) throw Object.assign(new Error("openrouter rate limited"), { rateLimited: true });
-  if (!r.ok || !r.body) throw new Error(`openrouter ${r.status}: ${(await r.text()).slice(0, 200)}`);
   let text = "", buf = "", input = 0, output = 0, first = 0;
-  const dec = new TextDecoder();
-  for await (const chunk of r.body as any) {
-    buf += dec.decode(chunk, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") continue;
-      try {
-        const j = JSON.parse(data);
+  const late = new AbortController(), timeout = () => late.abort(new Error("openrouter took too long"));
+  const total = setTimeout(timeout, opts.totalMs ?? 30_000), wait = opts.firstMs ? setTimeout(timeout, opts.firstMs) : undefined;
+  const signal = AbortSignal.any([late.signal, ...(opts.signal ? [opts.signal] : []), ...(opts.stop ? [opts.stop] : [])]);
+  const sofar = (more: Partial<ChatOut> = {}): ChatOut => ({ text, input, output, model, ms: performance.now() - t0, firstTokenMs: first, ...more });
+  // A reply that ends early never reports its usage, so estimate it.
+  const partial = (more: Partial<ChatOut>) => sofar({ input: input || Math.ceil(JSON.stringify(messages).length / 4), output: output || Math.ceil(text.length / 4), ...more });
+  try {
+    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST", signal,
+      headers: { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "content-type": "application/json", "x-title": "Wingman" },
+      body: JSON.stringify({ model, messages, stream: true, max_tokens: opts.maxTokens ?? 400, usage: { include: true }, ...(opts.quick ? { reasoning: thinking(model) } : {}) }),
+    });
+    if (r.status === 429) throw Object.assign(new Error("openrouter rate limited"), { rateLimited: true });
+    if (!r.ok || !r.body) throw new Error(`openrouter ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const dec = new TextDecoder();
+    for await (const chunk of r.body as any) {
+      buf += dec.decode(chunk, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        let j: any; try { j = JSON.parse(data); } catch { continue; /* keep-alive comments */ }
+        if (j.error) throw new Error(`openrouter: ${String(j.error.message ?? "stream error").slice(0, 200)}`);
         const d = j.choices?.[0]?.delta?.content;
-        if (d) { if (!first) first = performance.now() - t0; text += d; opts.onDelta?.(d); }
+        if (d && !opts.stop?.aborted) { if (!first) { first = performance.now() - t0; clearTimeout(wait); } text += d; opts.onDelta?.(d); }
         if (j.usage) { input = j.usage.prompt_tokens ?? 0; output = j.usage.completion_tokens ?? 0; }
-      } catch { /* keep-alive comments */ }
+      }
     }
-  }
-  return { text, input, output, model, ms: performance.now() - t0, firstTokenMs: first };
+    return sofar();
+  } catch (e: any) {
+    if (opts.signal?.aborted) throw e;
+    if (opts.stop?.aborted) return partial({ stopped: true });
+    const why = late.signal.aborted ? late.signal.reason : e;
+    throw text ? Object.assign(why, { partial: partial({ cut: true }) }) : why;
+  } finally { clearTimeout(total); clearTimeout(wait); }
+}
+
+/** One turn of the screen loop. Its lines run as they arrive, so the second model is asked only when the first
+ *  one said nothing at all: asking again after that would do the same steps twice. */
+export async function fastChat(messages: ChatMsg[], opts: ChatOpts & { onUse?: (o: ChatOut) => void } = {}): Promise<ChatOut> {
+  const ask = async (model: string): Promise<ChatOut> => {
+    try { return await openrouterChat(messages, { maxTokens: 200, firstMs: 6000, totalMs: 15_000, quick: true, ...opts, model }); }
+    catch (e: any) { if (e?.partial && !opts.signal?.aborted) return e.partial; throw e; }
+  };
+  const first = opts.model ?? FAST_MODEL();
+  try {
+    const out = await ask(first);
+    opts.onUse?.(out);
+    if (out.text.trim() || out.stopped || first === FAST_FALLBACK()) return out;
+  } catch (e) { if (opts.signal?.aborted || first === FAST_FALLBACK()) throw e; }
+  const out = await ask(FAST_FALLBACK());
+  opts.onUse?.(out);
+  return out;
 }
 
 /** Codex CLI failover: `codex exec` signed in with a ChatGPT plan. */

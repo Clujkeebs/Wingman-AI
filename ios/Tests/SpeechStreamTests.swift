@@ -66,6 +66,76 @@ final class SpeechStreamTests: XCTestCase {
         XCTAssertTrue(e.finished(at: t + 2.21))
     }
 
+    func testWordsBeforeAPauseAreKept() {
+        var h = HeardText()
+        h.take("Hey wingman go to my", ended: false)
+        h.take("Hey wing man go to my texts", ended: true)
+        h.take("with", ended: false)
+        h.take("with Matt", ended: false)
+        XCTAssertEqual(h.text, "Hey wing man go to my texts with Matt")
+        h.take("Hey wing man go to my texts with Matt", ended: true)
+        XCTAssertEqual(h.text, "Hey wing man go to my texts with Matt", "the whole text again is not said twice")
+        var more = HeardText()
+        more.take("open notes", ended: true)
+        more.take("open notes and write milk", ended: false)
+        XCTAssertEqual(more.text, "open notes and write milk")
+        var quiet = HeardText()
+        quiet.take("go to my texts", ended: false)
+        quiet.take("with", ended: false)
+        XCTAssertEqual(quiet.text, "go to my texts with", "it can start again without saying so")
+    }
+
+    func testACommandWithoutItsGreeting() {
+        func command(_ parts: [(String, Bool)]) -> String? {
+            var c = SpokenCommand(), woke = false
+            for (text, ended) in parts { c.take(text, ended: ended); if !woke { woke = c.woken() != nil } }
+            return woke ? c.text : nil
+        }
+        XCTAssertEqual(command([("Hey wing man open eBay", false)]), "open eBay")
+        XCTAssertEqual(command([("Hey Wingman", false)]), "")
+        XCTAssertEqual(command([("hey wingman", false), ("open eBay", false)]), "open eBay", "started over")
+        XCTAssertEqual(command([("hey wingman", true), ("open", false), ("open eBay", false)]), "open eBay")
+        XCTAssertEqual(command([("hey wingman", false), ("hey women open eBay", false)]), "open eBay", "the phrase was rewritten")
+        XCTAssertEqual(command([("so then hey wingman", false), ("so then hey wingman tell Matt hey wingman is great", false)]), "tell Matt hey wingman is great")
+        XCTAssertNil(command([("he was a wingman", false)]))
+        var talk = SpokenCommand(after: "text Matt")
+        talk.take("that I'm late", ended: false)
+        XCTAssertEqual(talk.text, "text Matt that I'm late", "the microphone was replaced")
+        var greeted = SpokenCommand()
+        greeted.take("Hey wingman tell Matt hey wingman is great", ended: false)
+        XCTAssertEqual(greeted.text, "tell Matt hey wingman is great")
+    }
+
+    /// The recognizer's last word, the timer and Cancel can all come at once.
+    func testACommandIsHandedOverOnce() {
+        let v = Voice.shared, before = (v.onCommand, v.onPartial), always = UserDefaults.standard.object(forKey: "alwaysListen")
+        defer { (v.onCommand, v.onPartial) = before; UserDefaults.standard.set(always, forKey: "alwaysListen"); v.stopListening() }
+        UserDefaults.standard.set(false, forKey: "alwaysListen")
+        var sent: [String] = []
+        v.onPartial = nil
+        v.onCommand = { text, _ in sent.append(text) }
+        v.mode = .command
+        v.hear("open notes")
+        v.hear("open notes please", final: true)
+        v.hear("open notes please", final: true)
+        XCTAssertEqual(sent, ["open notes please"])
+        v.mode = .command
+        v.hear("text math")
+        v.cancelCommand()
+        v.hear("text math", final: true)
+        XCTAssertEqual(sent.count, 1, "Cancel sends nothing")
+        v.mode = .command
+        v.hear("Hey Wingman")
+        XCTAssertEqual(v.transcript, "")
+        v.cancelCommand()
+        XCTAssertEqual(sent.count, 1, "a greeting alone sends nothing")
+    }
+
+    func testTheHeardToneIsAWave() {
+        XCTAssertTrue(ServerVoice.isWave(Chime.wave))
+        XCTAssertEqual(Chime.wave.count, 44 + 2 * 1323)
+    }
+
     func testJobStepsInBothShapes() throws {
         let new = try XCTUnwrap(Brain.JobStep(["type": "step", "qid": 7, "kind": "tool", "text": "Reading", "ts": 2000.0]))
         XCTAssertEqual(new.kind, "tool"); XCTAssertEqual(new.at, Date(timeIntervalSince1970: 2))

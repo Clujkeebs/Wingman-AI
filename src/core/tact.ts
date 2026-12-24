@@ -83,7 +83,7 @@ export class Tact {
     const local = this.localStart(request, project, kind);
     if (!this.remote || !this.optIn) return local;
     // Never hold a voice command hostage to a slow remote MCP handshake.
-    const remote = this.begin(request, project, kind, local);
+    const remote = this.hosted(request, project, kind, local);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<TactRun>(resolve => {
       timer = setTimeout(() => {
@@ -100,7 +100,21 @@ export class Tact {
     finally { clearTimeout(timer); }
   }
 
-  private async begin(request: string, project = "wingman", kind = "general", local: TactRun): Promise<TactRun> {
+  /** Start a run in the background. `now` is what the brain itself knows, at once; `full` follows and is only for finish(). */
+  begin(request: string, project = "wingman", kind = "general"): { now: TactRun; full: Promise<TactRun> } {
+    const now = this.localStart(request, project, kind);
+    return { now, full: this.remote && this.optIn ? new Promise<void>(r => setImmediate(r)).then(() => this.hosted(request, project, kind, now)) : Promise.resolve(now) };
+  }
+  /** One call the owner asked for by name. Without a tool: what there is to call. */
+  async ask(name?: string, args: Record<string, unknown> = {}): Promise<string> {
+    const c = await this.connect();
+    if (!c) return this.lastError ? `Could not connect: ${this.lastError}` : "Not connected. The owner signs in under Settings, Connections.";
+    if (!name) return (await c.listTools()).tools.map(t => `${t.name}: ${String(t.description ?? "").slice(0, 160)} ${JSON.stringify(t.inputSchema?.properties ?? {}).slice(0, 400)}`).join("\n");
+    const r: any = await c.callTool({ name, arguments: args });
+    return (r?.content ?? []).filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n").slice(0, 12_000) || "No answer.";
+  }
+
+  private async hosted(request: string, project = "wingman", kind = "general", local: TactRun): Promise<TactRun> {
     const c = this.remote ? await this.connect() : null;
     if (!c) return local;
     try {

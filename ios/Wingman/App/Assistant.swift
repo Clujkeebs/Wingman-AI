@@ -10,13 +10,6 @@ final class AssistantState: ObservableObject {
     var active: Bool { data["active"] as? Bool == true }
     var connected: Bool { data["connected"] as? Bool == true }
     var paused: Bool { data["paused"] as? Bool == true }
-    var tact: [String: Any] { data["tact"] as? [String: Any] ?? [:] }
-    var title: String {
-        if active { return "ChatGPT · Codex" }
-        if data.isEmpty { return "Assistant settings" }
-        if !connected { return "Connect ChatGPT" }
-        return "ChatGPT off for commands"
-    }
 
     func refresh() async {
         revision += 1
@@ -54,7 +47,7 @@ struct BrainPage: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        Form {
+        Listing {
             Section {
                 if assistant.connected {
                     Picker("Brain", selection: assistant.value("use")) {
@@ -62,7 +55,7 @@ struct BrainPage: View {
                         Text("ChatGPT").tag(true)
                     }.pickerStyle(.inline).labelsHidden()
                 } else { LabeledContent("Claude Code", value: "In use") }
-                if !assistant.error.isEmpty { Text(assistant.error).foregroundStyle(.orange) }
+                if !assistant.error.isEmpty { Text(assistant.error).foregroundStyle(Palette.bad) }
             } header: { Text("Does the work") } footer: { Text("Uses your own plan. Sensitive actions need your OK either way.") }
             if assistant.active {
                 Section {
@@ -83,10 +76,10 @@ struct BrainPage: View {
 struct DraftsView: View {
     @State private var rows: [[String: Any]] = []
     @State private var search = ""
-    @State private var note = "Loading…"
+    @State private var note = "Loading"
     var body: some View {
-        List {
-            if rows.isEmpty { Text(note).foregroundStyle(.secondary) }
+        Listing {
+            if rows.isEmpty { Text(note).foregroundStyle(Palette.ink2) }
             ForEach(rows.indices, id: \.self) { index in
                 let row = rows[index]
                 let title = row["title"] as? String ?? "Untitled"
@@ -95,14 +88,13 @@ struct DraftsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(title).font(.headline)
                             HStack {
-                                Text("#\(id)")
                                 if let ts = row["ts"] as? Double { Text(Date(timeIntervalSince1970: ts / 1000), style: .relative) }
-                            }.font(.caption).foregroundStyle(.secondary)
+                            }.font(.caption).foregroundStyle(Palette.ink2)
                         }
                     }
                 }
             }
-        }.navigationTitle("Drafts").searchable(text: $search)
+        }.navigationTitle("Drafts").navigationBarTitleDisplayMode(.inline).searchable(text: $search)
             .task { await load() }.refreshable { await load() }
     }
 
@@ -119,11 +111,12 @@ private struct DraftView: View {
     let id: Int
     let title: String
     @State private var content = ""
-    @State private var note = "Loading…"
+    @State private var note = "Loading"
     var body: some View {
         ScrollView {
-            Text(content.isEmpty ? note : content).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
-        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            Group { if content.isEmpty { Text(note).foregroundStyle(Palette.ink2) } else { Formatted(source: content) } }
+                .padding(.vertical, 24).padding(.horizontal, 16).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
+        }.background(Palette.page).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !content.isEmpty {
                     Button("Copy") { UIPasteboard.general.string = content }

@@ -40,8 +40,11 @@ final class DeviceControl: ObservableObject {
             guard UserDefaults.standard.object(forKey: "controlOn") as? Bool != newValue else { return }
             objectWillChange.send()
             UserDefaults.standard.set(newValue, forKey: "controlOn")
+            holdLink()
         }
     }
+    /// While you want control on, Wingman stays awake behind other apps, or the brain could not reach them.
+    func holdLink() { Voice.shared.keepAlive(wantsOn && SharedConfig.configured) }
     /// Setting up was cut short: carry on by itself next time the app is open.
     private var unfinished: Bool {
         get { UserDefaults.standard.bool(forKey: "controlWanted") }
@@ -51,6 +54,10 @@ final class DeviceControl: ObservableObject {
     private var startNext = false
     private var alerted = false
     private var outage: Task<Void, Never>?
+    // Starting it again for a new request of yours, once per outage.
+    private var askedAt: Date?
+    private var downAt: Date?
+    private var tried = false
 
     /// The runner answers with its own callback, which is only a hint: any page can open that link.
     static let startLink = URL(string: "ictrl://start?callback=wingman%3A%2F%2Frunner")!
@@ -215,19 +222,40 @@ final class DeviceControl: ObservableObject {
     func runnerChanged(_ up: Bool) {
         outage?.cancel(); outage = nil
         if up {
+            downAt = nil; tried = false
             alerted = false
             startNext = false
             problem = ""; note = ""
             if UserDefaults.standard.object(forKey: "controlOn") == nil { wantsOn = true }
             Notify.shared.helperBack()
         } else {
+            // Refused right after you asked: it was already gone, nobody had looked yet.
+            if let asked = askedAt, Date().timeIntervalSince(asked) < 0.5 { downAt = asked.addingTimeInterval(-1) } else { downAt = .now }
             if !wantsOn { note = "" }
             alertSoon()
         }
     }
 
+    /// Call first for every request you make in Wingman, by voice or typing.
+    func ownerAsked() {
+        askedAt = .now
+        if Relay.shared.runnerUp { Task { await Relay.shared.checkRunner() } }
+    }
+
+    /// Only a request made after the helper stopped may start it again. If you stopped it in the middle of a job
+    /// with the volume buttons, that job never brings it back.
+    static func mayStart(wantsOn: Bool, up: Bool, active: Bool, busy: Bool, tried: Bool, asked: Date?, down: Date?, now: Date) -> Bool {
+        guard wantsOn, !up, active, !busy, !tried, let asked else { return false }
+        return asked > (down ?? .distantPast) && now.timeIntervalSince(asked) < 30
+    }
+
     /// The server asked for something and nothing was there to do it.
-    func commandMissed() { alertSoon() }
+    func commandMissed() {
+        guard Self.mayStart(wantsOn: wantsOn, up: Relay.shared.runnerUp, active: UIApplication.shared.applicationState == .active,
+                            busy: !busy.isEmpty, tried: tried, asked: askedAt, down: downAt, now: .now) else { alertSoon(); return }
+        tried = true
+        Task { await turnOn() }
+    }
 
     /// One notification per outage, and only after a second look.
     private func alertSoon() {
@@ -261,13 +289,14 @@ struct DeviceControlView: View {
     @ObservedObject private var pairing = Pairing.shared
     @Environment(\.openURL) private var openURL
     @State private var picking = false
+    @State private var helpOpen = false
 
     var body: some View {
-        List {
+        Listing {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(title).font(.title2.weight(.semibold))
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(detail).font(.subheadline).foregroundStyle(Palette.ink2)
                     // While the helper is down there is always something to tap.
                     if !control.busy.isEmpty { ControlProgress() }
                     else if !relay.runnerUp {
@@ -279,30 +308,26 @@ struct DeviceControlView: View {
                     } else if control.note.isEmpty {
                         Button("Turn off") { control.turnOff() }.buttonStyle(.bordered)
                     }
-                    if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(.orange) }
+                    if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(Palette.holdText) }
                     if !control.note.isEmpty { Text(control.note).font(.footnote) }
                     Text("While control is on, \(UIDevice.current.systemName) shows “Automation Running” and may dim the screen. That is Apple’s safety notice. To stop control at any time, hold both volume buttons.")
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 4)
             }
             if relay.runnerUp || pairing.paired || pairing.until != nil { PairSection() }
             if control.available && !relay.runnerUp {
-                Section("Set up once") {
-                    step(done: control.tunnel, "Tunnel", "Already on from installing? You’re done. Otherwise save Loopback.conf, then in WireGuard tap +, Create from file, choose it and turn it on. Stay on Wi-Fi.") {
-                        if let file = DeviceControl.file { ShareLink(item: file) { Text("Save file") } }
-                        Button("Get WireGuard") { openURL(URL(string: "https://apps.apple.com/app/id1441195209")!) }
-                    }
-                    step(done: control.paired, "Pairing file", "The file you exported from iloader on your PC. Look in Files, Downloads. If you installed with siboot instead, export it there under Tools, Pairing.") {
-                        Button(control.paired ? "Replace file" : "Choose file") { picking = true }
-                    }
+                if control.tunnel && control.paired {
+                    Section { DisclosureGroup("Setup help", isExpanded: $helpOpen) { setup } }
+                } else {
+                    Section("Set up once") { setup }
                 }
             } else if !control.available {
                 Section { Text("This build doesn’t include on-device control. Install Wingman from the Wingman source.").font(.callout) }
             }
         }
         .navigationTitle("Use my apps").navigationBarTitleDisplayMode(.inline)
-        .tint(Palette.signal)
+        .onChange(of: control.problem, initial: true) { _, why in if why.contains("tunnel") || why.contains("pairing file") { helpOpen = true } }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.propertyList, .xml, .data]) { result in
             if case .success(let url) = result { control.importPairing(url) }
         }
@@ -321,7 +346,7 @@ struct DeviceControlView: View {
     private var title: String {
         if ready { return "Wingman can use your apps" }
         if relay.runnerUp { return pairing.paired ? "Reconnecting" : "Pair it to finish" }
-        return control.wantsOn ? "The helper isn’t running" : "Let Wingman use your apps"
+        return control.wantsOn ? "Wingman can’t use your apps yet" : "Let Wingman use your apps"
     }
     private var detail: String {
         if ready { return "Try “Open Notes and start a shopping list.”" }
@@ -329,12 +354,22 @@ struct DeviceControlView: View {
         return "Tap Start. The helper opens for a moment and brings you back. If the \(UIDevice.current.model) asks for your passcode, enter it first. After a restart, do this again."
     }
 
+    @ViewBuilder private var setup: some View {
+        step(done: control.tunnel, "Tunnel", "Already on from installing? You’re done. Otherwise save Loopback.conf, then in WireGuard tap +, Create from file, choose it and turn it on. Stay on Wi-Fi.") {
+            if let file = DeviceControl.file { ShareLink(item: file) { Text("Save file") } }
+            Button("Get WireGuard") { openURL(URL(string: "https://apps.apple.com/app/id1441195209")!) }
+        }
+        step(done: control.paired, "Pairing file", "The file you exported from iloader on your PC. Look in Files, Downloads. If you installed with siboot instead, export it there under Tools, Pairing.") {
+            Button(control.paired ? "Replace file" : "Choose file") { picking = true }
+        }
+    }
+
     private func step<Actions: View>(done: Bool, _ title: String, _ detail: String, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(done ? Color.green : Palette.signal)
+            Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(done ? Palette.good : Palette.signal)
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(.body.weight(.medium))
-                Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) { actions() }.lineLimit(1).fixedSize().buttonStyle(.bordered).controlSize(.small)
             }
         }
@@ -354,7 +389,7 @@ struct ControlProgress: View {
             }
             if let p = control.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
             Text(control.busy.hasPrefix("Downloading") ? "You can leave this screen or the app. It carries on from here."
-                 : control.busy.hasPrefix("Starting") ? "Wait here until it answers. This can take half a minute." : "Keep Wingman open while it turns on.").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                 : control.busy.hasPrefix("Starting") ? "Wait here until it answers. This can take half a minute." : "Keep Wingman open while it turns on.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -369,7 +404,7 @@ struct PairSection: View {
     var body: some View {
         Section {
             state("Wingman is connected", relay.connected)
-            state("iCTRL Runner is answering", relay.runnerUp)
+            state("The helper is running", relay.runnerUp)
             state("Paired", pairing.paired)
             if let until = pairing.until { allow(until) }
             else if !relay.runnerUp {
@@ -383,7 +418,7 @@ struct PairSection: View {
     }
 
     private func state(_ text: String, _ on: Bool) -> some View {
-        Label { Text(text) } icon: { Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.green : Color.secondary) }
+        Label { Text(text) } icon: { Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Palette.good : Palette.ink2) }
             .accessibilityValue(on ? "Yes" : "No")
     }
 
@@ -392,15 +427,15 @@ struct PairSection: View {
             HStack {
                 Text("Now tap Allow").font(.headline)
                 Spacer()
-                Text(timerInterval: Date()...max(until, Date().addingTimeInterval(1)), countsDown: true).monospacedDigit().foregroundStyle(.secondary)
+                Text(timerInterval: Date()...max(until, Date().addingTimeInterval(1)), countsDown: true).monospacedDigit().foregroundStyle(Palette.ink2)
             }
             // What to look for.
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    Image(systemName: "app.fill").font(.title).foregroundStyle(.secondary)
+                    Image(systemName: "app.fill").font(.title).foregroundStyle(Palette.ink2)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("iCTRLUITests-Runner").font(.subheadline.weight(.semibold))
-                        Text("wingman-brain wants to control this device").font(.footnote).foregroundStyle(.secondary)
+                        Text("wingman-brain wants to control this device").font(.footnote).foregroundStyle(Palette.ink2)
                     }
                 }
                 .padding(12)
@@ -409,7 +444,7 @@ struct PairSection: View {
             }
             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
             Text("1. Find this notification at the top of the screen, or swipe down from the top edge.\n2. Touch and hold it.\n3. Tap Allow.").font(.callout)
-            Text("No notification? In the Settings app open Notifications, iCTRLUITests-Runner, turn on Allow Notifications, then pair again.").font(.footnote).foregroundStyle(.secondary)
+            Text("No notification? In the Settings app open Notifications, iCTRLUITests-Runner, turn on Allow Notifications, then pair again.").font(.footnote).foregroundStyle(Palette.ink2)
         }
         .padding(.vertical, 6)
     }

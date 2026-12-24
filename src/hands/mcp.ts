@@ -1,8 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Hands, DeviceOffline } from "./hands.js";
+import { Hands, DeviceOffline, same } from "./hands.js";
 import { HAND_TOOLS, ToolSpec, ToolOut } from "./tools.js";
 
-export type Gate = (tool: ToolSpec, args: any) => Promise<{ allow: boolean; reason?: string }>;
+export type Gate = (tool: ToolSpec, args: any) => Promise<{ allow: boolean; reason?: string;
+  /** The owner answered a card, so time passed and the screen may be another one. */
+  asked?: boolean }>;
+export const CHANGED = "The screen changed while waiting. Read it again.";
+const failed = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 
 export function toMcpContent(out: ToolOut) {
   const content: any[] = [{ type: "text", text: out.text }];
@@ -11,12 +15,27 @@ export function toMcpContent(out: ToolOut) {
 }
 
 export async function runTool(hands: Hands, t: ToolSpec, args: any, gate?: Gate) {
-  if (gate && t.mutates) {
-    const g = await gate(t, args);
-    if (!g.allow) return { content: [{ type: "text" as const, text: `blocked: ${g.reason ?? "rule card"}` }], isError: true };
+  try {
+    // Looking needs no gate. Everything else does: an app, a link or a swipe can also lead somewhere it should not.
+    if (gate && (t.mutates || (t.name !== "screen_read" && t.name !== "screenshot"))) {
+      const was = hands.last;
+      const g = await gate(t, args);
+      if (!g.allow) return failed(`blocked: ${g.reason ?? "rule card"}`);
+      const picks = t.name === "tap" ? args.targets : [];
+      if (g.asked && (t.name === "tap" || t.name === "type")) {
+        const now = was && await hands.backTo(was, picks);
+        if (!now) return failed(CHANGED);
+        if (t.name === "tap") args = { ...args, targets: now };
+      } else if (t.name === "tap" && hands.last !== was) {
+        // Another read came in between: the numbers belong to the screen that was judged.
+        const at = picks.map((p: any) => typeof p === "number" ? was?.elements.find(e => e.n === p) : p);
+        if (!was || !hands.last || !same(was, hands.last) || at.includes(undefined)) return failed(CHANGED);
+        args = { ...args, targets: at.map((p: any) => ({ x: p.x, y: p.y })) };
+      }
+    }
+    return toMcpContent(await t.run(hands, args));
   }
-  try { return toMcpContent(await t.run(hands, args)); }
-  catch (e: any) { return { content: [{ type: "text" as const, text: e instanceof DeviceOffline ? `${e.message} ${e.sent ? "The step was sent and may have run. Do not repeat it; read the screen or tell the owner to check." : "Nothing was done."}` : `error: ${e.message}` }], isError: true }; }
+  catch (e: any) { return failed(e instanceof DeviceOffline ? `${e.message} ${e.sent ? "The step was sent and may have run. Do not repeat it; read the screen or tell the owner to check." : "Nothing was done."}` : `error: ${e.message}`); }
 }
 
 export function buildHandsMcp(hands: () => Hands, gate?: Gate): McpServer {

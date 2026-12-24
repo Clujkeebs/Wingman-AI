@@ -38,7 +38,7 @@ final class KeyboardModel: ObservableObject {
         initialized = false
         seen.removeAll()
         Task { await poll() }
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in Task { @MainActor in await self?.poll() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in Task { @MainActor in await self?.poll() } }
     }
     func stop() {
         session = UUID()

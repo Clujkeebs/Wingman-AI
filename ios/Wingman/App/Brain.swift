@@ -4,8 +4,27 @@ import Foundation
 import SwiftUI
 import UIKit
 
-struct PendingConfirm: Identifiable, Equatable { let id: String; let text: String; let because: [String] }
+struct PendingConfirm: Identifiable, Equatable {
+    let id: String; let text: String; let because: [String]
+    var expiresAt: Date?
+    init(id: String, text: String, because: [String], expiresAt: Date? = nil) { self.id = id; self.text = text; self.because = because; self.expiresAt = expiresAt }
+    init?(_ e: [String: Any]) {
+        guard let id = e["id"] as? String, let text = e["text"] as? String else { return nil }
+        self.init(id: id, text: text, because: e["because"] as? [String] ?? [], expiresAt: (e["expiresAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) })
+    }
+}
 struct ProposedRule: Identifiable, Equatable { let id: Int; let text: String; let effect: String }
+
+/// Where Wingman is acting: 0 to 1 across and down the screen, and the screen's width over its height.
+struct Aim: Equatable {
+    var x: Double; var y: Double; var aspect: Double; var pressed: Bool
+    init(x: Double, y: Double, aspect: Double, pressed: Bool) { self.x = x; self.y = y; self.aspect = aspect; self.pressed = pressed }
+    init?(_ e: [String: Any]) {
+        guard let x = e["x"] as? Double, let y = e["y"] as? Double, let aspect = e["aspect"] as? Double,
+              x.isFinite, y.isFinite, aspect.isFinite, aspect > 0 else { return nil }
+        self.init(x: min(max(x, 0), 1), y: min(max(y, 0), 1), aspect: aspect, pressed: e["phase"] as? String == "press")
+    }
+}
 
 // Ask iOS for time to finish one command if the runner opens another app.
 // End on completion or system expiry. Background time is never guaranteed.
@@ -38,6 +57,12 @@ final class Brain: ObservableObject {
     @Published var lastDoneMs: Double?
     @Published var confirms: [PendingConfirm] = []
     @Published var rules: [ProposedRule] = []
+    /// Where it acted in the last moment. Empty again 1.5 s after the last action.
+    @Published var aim: Aim?
+    private var aimOver: Task<Void, Never>?
+    /// You came back while something waits for your OK: Home puts away what covers it.
+    @Published var showApproval = false
+    private var frontAt = Date.distantPast
     @Published var lastFlow = ""             // last Flow dictation, cleaned
     @Published var lastFlowNote = ""         // "Typed on ipad" / "Copied"
     /// The line, and whether it answers something you said out loud.
@@ -62,7 +87,9 @@ final class Brain: ObservableObject {
         let codex: Bool
         var spoken = false
         var task: Int?
-        var progress = "Sending…"
+        var progress = "Sending"
+        /// What was recognised, when a name in it was put right.
+        var heard: String?
         var reply = ""
         var finished = false
         var failed = false
@@ -86,7 +113,6 @@ final class Brain: ObservableObject {
         let kind: String
         let text: String
         let at: Date
-        var line: StepLine { StepLine(text: text, at: at) }
 
         /// Reads {qid, kind, text, ts}. Older brains send only qid and text.
         init?(_ e: [String: Any], now: Date = Date()) {
@@ -103,7 +129,12 @@ final class Brain: ObservableObject {
 
     init() {
         activeWatch = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
-            Task { @MainActor in if let self, self.ws != nil { self.revive() } }
+            Task { @MainActor in
+                guard let self else { return }
+                self.frontAt = Date()
+                if !self.confirms.isEmpty { self.showApproval = true }
+                if self.ws != nil { self.revive() }
+            }
         }
     }
 
@@ -142,7 +173,8 @@ final class Brain: ObservableObject {
         ws = nil; connected = false
         requests = []; confirms = []; rules = []; jobSteps = [:]
         lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
-        setState("idle", "Connecting…")
+        aimOver?.cancel(); aim = nil; showApproval = false
+        setState("idle", "Connecting")
     }
 
     private func ping(_ task: URLSessionWebSocketTask) {
@@ -201,6 +233,7 @@ final class Brain: ObservableObject {
                 switch result {
                 case .failure:
                     self.connected = false; self.ws = nil
+                    self.holdAwake() // a request that may be lost must not keep Wingman awake for good
                     let delay = self.backoff; self.backoff = min(self.backoff * 2, 15)
                     self.retry?.cancel()
                     self.retry = Task { [weak self] in
@@ -247,16 +280,28 @@ final class Brain: ObservableObject {
         onState?(s, text)
     }
 
-    private func handle(_ e: [String: Any]) {
+    /// What it is doing this second, in plain words. Empty when nothing you asked for is running.
+    var liveLine: String { requests.first(where: \.running)?.progress ?? "" }
+
+    private func point(_ to: Aim) {
+        aim = to
+        aimOver?.cancel()
+        aimOver = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            self?.aim = nil
+        }
+    }
+
+    func handle(_ e: [String: Any]) {
         let type = e["type"] as? String ?? ""
         switch type {
         case "ack":
             guard let ref = e["ref"] as? String, let i = requests.firstIndex(where: { $0.id == ref && !$0.finished }) else { return }
             requests[i].task = e["task"] as? Int
             lastAckMs = e["ms"] as? Double
-            requests[i].progress = requests[i].codex ? "Asking ChatGPT…" : "Working…"
+            requests[i].progress = requests[i].codex ? "Asking ChatGPT" : "Working"
         case "step" where e["qid"] is Int:
-            guard let step = JobStep(e) else { return }
+            guard e["phase"] == nil || e["phase"] as? String == "done", let step = JobStep(e), step.kind == "text" || OwnerStep.shown(step.text) != nil else { return }
             var list = jobSteps[step.qid] ?? []
             if list.last?.text == step.text, list.last?.kind == step.kind { return }
             list.append(step)
@@ -278,8 +323,18 @@ final class Brain: ObservableObject {
                     // answer: ChatGPT mode has no tools, and the brain may mark a piece with answer: true.
                     if requests[i].codex || e["answer"] as? Bool == true { readOut(requests[i].speech.stream(text), i) }
                 } else {
-                    if type == "step" { requests[i].speech.workStarted() }
-                    requests[i].progress = text; requests[i].step(text); setState("working", text)
+                    let plain = OwnerStep.shown(text)
+                    if type == "step" {
+                        requests[i].speech.workStarted() // hidden work too: text before it was a note, not the answer
+                        switch e["phase"] as? String {
+                        case "quiet", "doing": break
+                        default: if let plain { requests[i].step(plain) } // done, or an older server
+                        }
+                    }
+                    // A finished step is not what it is doing now.
+                    let now = type == "status" || e["phase"] as? String == "doing" ? plain ?? "Working" : "Working"
+                    requests[i].progress = now
+                    setState("working", now)
                 }
             }
         case "speak":
@@ -289,19 +344,24 @@ final class Brain: ObservableObject {
             }
         case "approvals":
             let items = e["items"] as? [[String: Any]] ?? []
-            confirms = items.compactMap { item in
-                guard let id = item["id"] as? String, let text = item["text"] as? String else { return nil }
-                return PendingConfirm(id: id, text: text, because: item["because"] as? [String] ?? [])
-            }
+            confirms = items.compactMap(PendingConfirm.init)
+            if !confirms.isEmpty, Date().timeIntervalSince(frontAt) < 5 { showApproval = true } // the bubble was tapped and the link had to reopen
         case "confirm-closed":
             if let id = e["id"] as? String { confirms.removeAll { $0.id == id }; Notify.shared.closed(id) }
         case "confirm":
-            confirms.append(PendingConfirm(id: e["id"] as? String ?? "", text: e["text"] as? String ?? "", because: e["because"] as? [String] ?? []))
-            Notify.shared.approval(e["id"] as? String ?? "", e["text"] as? String ?? "")
+            guard let c = PendingConfirm(e), !confirms.contains(where: { $0.id == c.id }) else { return }
+            confirms.append(c)
+            Notify.shared.approval(c.id, c.text)
             onSpeak?("Needs your OK.", talking)
-            setState("needs-you", e["text"] as? String ?? "")
+            setState("needs-you", c.text)
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
+        case "pointer":
+            if let to = Aim(e) { point(to) }
+        case "leaving":
+            if e["device"] as? String == SharedConfig.deviceName { Bubble.shared.leaving() }
+        case "bubble":
+            if e["device"] as? String == SharedConfig.deviceName, let on = e["show"] as? Bool { Bubble.shared.show(on) }
         case "flow":
             onFlow(e)
         case "brief":
@@ -321,23 +381,31 @@ final class Brain: ObservableObject {
         setState("idle", "New ChatGPT conversation")
     }
 
-    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false) {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil) {
+        DeviceControl.shared.ownerAsked()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let t = WakeWords.strip(text)
+        guard !t.isEmpty else { // only the name was said
+            if spoken { onSpeak?("What do you need?", true) } else { notice = "What do you need?" }
+            return
+        }
+        deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 })
+    }
+
+    private func deliver(_ t: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil) {
         quieten(all: false)
         let id = UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
+        if let heard { payload["heard"] = heard }
         if codex {
             if let jpeg { payload["jpeg"] = jpeg.base64EncodedString() }
             if let previous = requests.first(where: { $0.codex && $0.finished && !$0.failed })?.task {
                 payload["previous"] = previous
             }
         }
-        var request = Request(id: id, text: t, codex: codex, spoken: spoken)
-        if spoken { request.step("Heard “\(t.prefix(80))”") }
-        requests.insert(request, at: 0)
+        requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken, heard: heard), at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
-        setState("working", codex ? "Asking ChatGPT…" : "Working…")
+        setState("working", codex ? "Asking ChatGPT" : "Working")
         // One POST owns delivery. The socket supplies progress, never a second attempt.
         let window = codex ? nil : CommandWindow()
         Task {
@@ -350,7 +418,7 @@ final class Brain: ObservableObject {
                     return
                 }
                 requests[i].uncertain = true
-                requests[i].progress = "Delivery unconfirmed. Check History before repeating this command."
+                requests[i].progress = "This may not have arrived. Look in Activity before you ask again."
                 setState("needs-you", error.localizedDescription)
                 await recover()
             }
@@ -380,7 +448,7 @@ final class Brain: ObservableObject {
         for r in requests where !r.finished {
             guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
                   let ok = row["ok"] as? Int else { continue }
-            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "See History."], speak: false)
+            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Activity, History."], speak: false)
         }
     }
 
@@ -404,7 +472,7 @@ final class Brain: ObservableObject {
             if let id = row["id"] as? Int, tasks.contains(id) { continue }
             known.insert(ref)
             older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: "Done",
-                                 reply: reply, finished: true, failed: ok != 1))
+                                 reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)))
         }
         requests += older
     }
@@ -481,14 +549,14 @@ final class Brain: ObservableObject {
         // The brain cannot stop a ChatGPT mode answer by itself, so do not claim it did.
         if running.contains(where: \.codex) { notice = "ChatGPT mode finishes its answer, but it won’t be read out." }
         if !running.isEmpty, running.allSatisfy(\.codex) { return }
-        Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "cancel"]) } catch { notice = "Stop didn’t reach your brain. " + error.localizedDescription } }
+        Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "cancel"]) } catch { notice = "Stop didn’t reach Wingman. " + error.localizedDescription } }
     }
 
     /// Stop everything: every task, waiting approvals and Autopilot.
     func kill() {
         Voice.shared.cancelCommand()
         quieten(all: true)
-        say("stop everything")
+        deliver("stop everything") // not through say(): stopping must never start the helper
     }
 
     // REST for the full app

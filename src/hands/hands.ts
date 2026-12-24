@@ -4,6 +4,8 @@ import { IctrlClient, Transport, RunnerError } from "../ictrl/client.js";
 import { parsePageSource, compactElements, renderElements, diffElements, screenFingerprint, Element } from "../ictrl/pagesource.js";
 import { KeyRecord } from "../ictrl/crypto.js";
 import { redact } from "../core/redact.js";
+import { scan } from "../core/firewall.js";
+import { builtIn, appKey, isBundle, matchApp } from "./apps.js";
 
 /** The device did not answer. `sent`: an action left the brain and may have run, so it must never be repeated blindly. */
 export class DeviceOffline extends Error {
@@ -14,9 +16,28 @@ export class DeviceOffline extends Error {
 /** Failures that happen before anything reaches the device. */
 const NOT_SENT = /^(IPAD_AWAY|RUNNER_DOWN|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH)$/;
 /** Reading twice does no harm. */
-const READS = new Set(["page_source", "screenshot", "resolve_app", "device_info"]);
+const READS = new Set(["page_source", "screenshot", "resolve_app", "device_info", "config"]);
+/** These act on whatever is in front, so after a wait it must still be the screen they were meant for. */
+const ON_SCREEN = new Set(["tap", "tap_points", "type", "page", "swipe"]);
+const HOME = "com.apple.springboard", DAY = 86_400_000;
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-export interface Screen { app: string; elements: Element[]; text: string; fingerprint: string; keyboard: boolean; at: number }
+export interface Screen { app: string; elements: Element[]; text: string; fingerprint: string; keyboard: boolean; at: number;
+  /** The title of a system prompt on top of the app. */
+  alert?: string;
+  /** Only the browser's own controls could be read, not the page. */
+  chromeOnly?: boolean;
+  /** Something the model has to know about this read. Wingman's words, not the screen's. */
+  note?: string }
+type Point = { x: number; y: number };
+/** Where Wingman acts, in points on a screen of w by h. */
+export interface Aim { x: number; y: number; w: number; h: number; phase: "move" | "press" }
+export const same = (a: Screen, b: Screen) => a.app === b.app && a.fingerprint === b.fingerprint && a.keyboard === b.keyboard && a.alert === b.alert;
+/** The app is not on this device, or nothing carries that name. */
+export class NoSuchApp extends RunnerError {}
+/** Small lasting notes by key: which app a name opens, and which sites have no app here. */
+export interface Notes { get(key: string): string | undefined | null; set(key: string, value: string | null): void }
+const inMemory = (): Notes => { const m = new Map<string, string>(); return { get: k => m.get(k), set: (k, v) => { if (v === null) m.delete(k); else m.set(k, v); } }; };
 
 export interface HandsStats { calls: number; ms: number; lastLatencyMs: number }
 
@@ -27,11 +48,56 @@ export class Hands {
   /** Actions that ran or may have run. Compare before and after to know if a goal already touched the screen. */
   acts = 0;
   onAction?: (method: string, params: object, ms: number) => void;
+  onAim?: (a: Aim) => void;
+  /** Called once just before another app, a link or the Home Screen comes to the front. */
+  onLeaving?: () => void;
+  /** Asks the app to hide (false) its floating window for the rest of the job. */
+  onBubble?: (show: boolean) => void;
+  /** Waits while a question to the owner is open, and says whether it had to. Every action waits for it; looking does not. */
+  hold?: () => Promise<boolean>;
+  /** Wingman's own bundle id, as its app reported it. */
+  ownBundle: () => string = () => "";
+  notes: Notes = inMemory();
+  /** How the screen answered the last single tap, when it was asked to watch. */
+  settled?: { stable?: boolean; changed?: boolean };
+
+  // What is known about this connection. A new session forgets it.
+  private session?: number;
+  private tags?: Set<string>;
+  private asking = false;
+  private size?: { w: number; h: number };
+  private noTapPoints = false;
+  /** The screen before something was opened: if the next read still shows it, the app was slow. */
+  private before: Screen | null = null;
+  private opening: { key: string; bundle: string } | null = null;
+  /** The app a tap was meant for, until the next read. */
+  private tappedIn = "";
+  private freed = false;
   constructor(transport: Transport, record: KeyRecord | null) { this.client = new IctrlClient(transport, record); }
 
   get paired() { return !!this.client.record; }
+  /** A new job: the floating window may be asked to move away once more. */
+  newJob() { this.freed = false; this.tappedIn = ""; }
+
+  /** Learns once per connection what the runner can do and how big the screen is. Never in the way of a step. */
+  private learn() {
+    const now = this.client.transport.session;
+    if (now !== this.session) { this.session = now; this.tags = undefined; this.size = undefined; this.noTapPoints = false; }
+    if (this.tags || this.asking) return;
+    this.asking = true;
+    this.client.call<any>("device_info", {}, 5000).then(r => {
+      if (this.client.transport.session !== now) return;
+      this.tags = new Set((Array.isArray(r?.capabilities) ? r.capabilities : []).map(String));
+      const w = Number(r?.point_width), h = Number(r?.point_height);
+      if (w > 0 && h > 0) this.size = { w, h };
+    }, () => { /* asked again at the next read */ }).finally(() => { this.asking = false; });
+  }
+  private get lean() { return !!this.tags?.has("wingman-lean") && this.session === this.client.transport.session; }
 
   private async rpc<T = any>(method: string, params: object = {}, timeoutMs = 30_000): Promise<T> {
+    // Again after each wait: another card may have opened while it looked.
+    while (!READS.has(method) && await this.hold?.())
+      if (ON_SCREEN.has(method) && this.last && !same(this.last, await this.look())) throw new RunnerError("The screen changed while I waited, so I did nothing.");
     const t0 = performance.now();
     try {
       const r = await this.client.call<T>(method, params, timeoutMs);
@@ -60,17 +126,74 @@ export class Hands {
 
   async online(): Promise<boolean> { try { return !!(await this.client.whoami()); } catch { return false; } }
 
+  private async look(): Promise<Screen> {
+    const r = await this.rpc<any>("page_source", { visible_only: true, max_children: 60, ...(this.lean ? { lean: true } : {}) });
+    const nodes = parsePageSource(String(r.source ?? ""));
+    const root = nodes.find(n => n.kind === "Application")?.frame;
+    // After a turn the screen has the same sides the other way round.
+    if (root && this.size && root.w === this.size.h && root.h === this.size.w) this.size = { w: root.w, h: root.h };
+    const elements = compactElements(nodes, root);
+    const warning = String(r.warning ?? "");
+    // The runner names the Home Screen when it cannot tell which app is in front.
+    const unknown = r.foreground_unknown === true || /could not determine the foreground app/i.test(warning);
+    const app = unknown ? "unknown" : String(r.bundle_id ?? nodes.find(n => n.kind === "Application")?.label ?? "");
+    const alert = r.system_alert ? String(r.system_alert_title ?? "").replace(/\s+/g, " ").slice(0, 120) : undefined;
+    const text = (alert === undefined ? "" : `A system prompt is on top${alert ? `: ${alert}` : ""}\n`) + renderElements(elements);
+    return { app, elements, text, fingerprint: screenFingerprint(app, elements), keyboard: !!r.keyboard?.visible, at: Date.now(), alert, chromeOnly: /browser chrome only/i.test(warning) || undefined };
+  }
+
   /** Compact accessibility read + diff against the previous read. */
   async read(): Promise<{ screen: Screen; diff: ReturnType<typeof diffElements> | null }> {
-    const r = await this.rpc<any>("page_source", { visible_only: true, max_children: 60 });
-    const nodes = parsePageSource(String(r.source ?? ""));
-    const root = nodes.find(n => n.kind === "Application");
-    const elements = compactElements(nodes, root?.frame);
-    const app = String(r.bundle_id ?? root?.label ?? "");
-    const screen: Screen = { app, elements, text: renderElements(elements), fingerprint: screenFingerprint(app, elements), keyboard: !!r.keyboard?.visible, at: Date.now() };
-    const diff = this.last && this.last.app === app ? diffElements(this.last.elements, elements) : null;
+    const prev = this.last, { before, tappedIn, opening } = this;
+    this.before = null; this.tappedIn = ""; this.opening = null;
+    let screen = await this.look();
+    this.learn();
+    if (before && same(before, screen)) { await sleep(400); screen = await this.look(); }
+    if (opening && screen.app === opening.bundle) this.notes.set(`app:${opening.key}`, opening.bundle);
+    const own = this.ownBundle();
+    if (own && screen.app === own && tappedIn && tappedIn !== own && !this.freed) {
+      // Only the floating window brings Wingman up after a tap in another app. Go back; the tap needs a new decision.
+      this.freed = true;
+      this.onBubble?.(false);
+      await this.rpc("launch_app", { bundle_id: tappedIn });
+      screen = await this.look();
+      if (screen.app === own) { await sleep(400); screen = await this.look(); }
+      screen = { ...screen, note: "The floating window was in the way. Nothing was tapped. Choose again." };
+    }
+    const diff = prev && prev.app === screen.app ? diffElements(prev.elements, screen.elements) : null;
     this.last = screen;
     return { screen, diff };
+  }
+
+  /** The numbers these picks have on another read of the same screen, or null when it is not the same or not certain. */
+  private match(was: Screen, now: Screen, picks: Array<number | Point>): number[] | null {
+    if (!same(was, now)) return null;
+    const out: number[] = [];
+    for (const p of picks) {
+      const old = typeof p === "number" ? was.elements.find(e => e.n === p)
+        : was.elements.filter(e => Math.abs(p.x - e.x) * 2 <= e.w && Math.abs(p.y - e.y) * 2 <= e.h).sort((a, b) => a.w * a.h - b.w * b.h)[0];
+      // Same number, same thing, same place: certain, also when another control has the same words.
+      const there = typeof p === "number" && old ? now.elements.find(e => e.n === old.n) : undefined;
+      if (old && there && there.kind === old.kind && there.text === old.text && Math.hypot(there.x - old.x, there.y - old.y) <= 2) { out.push(there.n); continue; }
+      const found = old?.text ? now.elements.filter(e => e.kind === old.kind && e.text === old.text) : [];
+      if (found.length !== 1) return null;
+      out.push(found[0]!.n);
+    }
+    return out;
+  }
+
+  /** After the owner answered a card: back to the screen it was about. Null means it is not that screen any more, so do nothing. */
+  async backTo(was: Screen, picks: Array<number | Point>, reopen = true): Promise<number[] | null> {
+    this.tappedIn = ""; // he may have opened Wingman himself, to answer
+    let { screen } = await this.read();
+    if (screen.app !== was.app) {
+      if (!reopen || !was.app.includes(".") || was.app === HOME) return null;
+      this.before = screen;
+      this.onLeaving?.();
+      await this.rpc("launch_app", { bundle_id: was.app });
+      ({ screen } = await this.read());
+    }
+    return this.match(was, screen, picks);
   }
 
   async screenshot(scale = 0.5, quality = 0.5): Promise<{ data: string; mime: string }> {
@@ -78,20 +201,58 @@ export class Hands {
     return { data: String(r.data), mime: "image/jpeg" };
   }
 
-  private elementPoint(n: number): { x: number; y: number } {
+  /** The words on what lies at a point of the last screen read. */
+  textAt(p: Point): string | undefined {
+    return this.last?.elements.filter(e => e.text && Math.abs(p.x - e.x) * 2 <= e.w && Math.abs(p.y - e.y) * 2 <= e.h).sort((a, b) => a.w * a.h - b.w * b.h)[0]?.text;
+  }
+
+  private elementPoint(n: number): Point {
     const e = this.last?.elements.find(x => x.n === n);
-    if (!e) throw new RunnerError(`element ${n} is not on the last screen read; call screen_read again`);
+    if (!e) throw new RunnerError(`element ${n} is not on the last screen read; read the screen again`);
     return { x: e.x, y: e.y };
   }
 
-  /** Tap one or more elements (by number from the last read) or points, in one request when possible. */
-  async tap(targets: Array<number | { x: number; y: number }>): Promise<string> {
+  private aim(p: Point, phase: Aim["phase"]) { if (this.size && p.x >= 0 && p.y >= 0 && p.x <= this.size.w && p.y <= this.size.h) this.onAim?.({ x: p.x, y: p.y, ...this.size, phase }); }
+
+  private async tapOne(p: Point, how: object = { settle: false }) {
+    this.aim(p, "move");
+    const r = await this.rpc<any>("tap", { x: p.x, y: p.y, ...how });
+    this.aim(p, "press");
+    return r;
+  }
+
+  /** Tap one or more elements (by number from the last read) or points, in one request when possible.
+   *  `watch`: seconds to wait for the screen to answer. `fresh`: the caller has just read the screen, so the runner need not check it again. */
+  async tap(targets: Array<number | Point>, opts: { watch?: number; fresh?: boolean } = {}): Promise<string> {
     const pts = targets.map(t => (typeof t === "number" ? this.elementPoint(t) : t));
-    if (pts.length === 1) { const r = await this.rpc<any>("tap", { ...pts[0], settle: false }); return r?.hit ? `tapped ${r.hit}` : "tapped"; }
-    try { await this.rpc("tap_points", { points: pts.map(p => [p.x, p.y]) }); }
-    catch (e) { if (!(e instanceof RunnerError)) throw e; await this.rest(pts.map(p => () => this.rpc("tap", { ...p, settle: false }))); }
+    this.settled = undefined; this.learn();
+    const app = this.last?.app ?? "";
+    this.tappedIn = app.includes(".") && app !== HOME ? app : ""; // the Home Screen has Wingman's own icon
+    if (pts.length === 1) {
+      const r = await this.tapOne(pts[0]!, opts.watch ? { settle: true, settle_timeout: opts.watch } : { settle: false, ...(opts.fresh && this.lean ? { lean: true } : {}) });
+      if (r?.settle) this.settled = { stable: r.settle.stable, changed: r.settle.screen_changed };
+      // The label comes from the screen, so it is data like the rest of it.
+      const hit = scan(String((typeof r?.hit === "string" ? r.hit : r?.hit?.label) ?? "").replace(/\s+/g, " "));
+      return hit.text.trim() && !hit.flagged ? `tapped ${hit.text.trim().slice(0, 80)}` : "tapped";
+    }
+    if (!this.noTapPoints) {
+      this.aim(pts[0]!, "move");
+      try {
+        await this.rpc("tap_points", { points: pts.map(p => [p.x, p.y]) });
+        this.aim(pts.at(-1)!, "press");
+        return `tapped ${pts.length} points`;
+      } catch (e) {
+        // Only a runner that does not know the method has certainly tapped nothing.
+        if (!(e instanceof RunnerError) || (e.data as any)?.code !== -32601) throw e;
+        this.noTapPoints = true;
+      }
+    }
+    await this.rest(pts.map(p => () => this.tapOne(p)));
     return `tapped ${pts.length} points`;
   }
+
+  /** Shows or hides the runner's own pointer on the device. Runners without one ignore it. */
+  async pointer(on: boolean) { await this.rpc("config", { pointer: on }); }
 
   async type(text: string, submit = false) {
     await this.rest([() => this.rpc("type", { text, settle: false }), ...(submit ? [() => this.rpc("type", { text: "", submit: true, settle: false })] : [])]);
@@ -104,20 +265,63 @@ export class Hands {
     return `swiped ${direction}`;
   }
 
-  async home() { await this.rpc("home"); return "home screen"; }
+  async home() { this.onLeaving?.(); await this.rpc("home"); return "home screen"; }
 
-  async openApp(name: string): Promise<string> {
-    let bundle = name.includes(".") ? name : "";
-    if (!bundle) {
-      const r = await this.rpc<any>("resolve_app", { text: name }).catch(() => ({ apps: [] }));
-      const apps: any[] = r?.apps ?? [];
-      bundle = (apps.find(a => String(a.name).toLowerCase() === name.toLowerCase()) ?? apps[0])?.bundle_id ?? name;
-    }
-    await this.rpc("launch_app", { bundle_id: bundle });
-    return `opened ${bundle}`;
+  /** Which app a name means. The device searches its own list and the App Store. */
+  private async resolve(name: string): Promise<string> {
+    const r = await this.rpc<any>("resolve_app", { text: name });
+    const id = matchApp(name, Array.isArray(r?.apps) ? r.apps : []);
+    if (!id) throw new NoSuchApp(`I couldn't find an app called ${name.trim().slice(0, 60)}.`);
+    return id;
   }
 
-  async openUrl(url: string) { await this.rpc("open_url", { url }); return `opened ${url}`; }
+  private async launch(name: string): Promise<string> {
+    const key = appKey(name), sure = isBundle(name.trim());
+    const known = sure ? name.trim() : builtIn(name) ?? this.notes.get(`app:${key}`);
+    let bundle = known || await this.resolve(name);
+    const go = async () => {
+      this.before = this.last && this.last.app !== bundle ? this.last : null;
+      this.tappedIn = "";
+      try { return await this.rpc<any>("launch_app", { bundle_id: bundle, ...(this.lean ? { settle: false } : {}) }); }
+      catch (e) { this.before = null; throw e instanceof RunnerError && /could not open|not installed|no app/i.test(e.message) ? new NoSuchApp(e.message, e.status, e.data) : e; }
+    };
+    let r: any;
+    try { r = await go(); }
+    catch (e) {
+      if (!(e instanceof NoSuchApp) || !known || sure) throw e;
+      this.notes.set(`app:${key}`, null);
+      const again = await this.resolve(name);
+      if (again === bundle) throw e;
+      bundle = again; r = await go();
+    }
+    const front = typeof r?.foreground_app === "string" ? r.foreground_app : "";
+    if (!sure && !builtIn(name)) this.opening = { key, bundle };
+    // A launch that did not wait cannot know yet what ends up in front; the next read does.
+    return front && front !== bundle && !this.lean ? `opened ${bundle}, but ${front} is in front` : `opened ${bundle}`;
+  }
+
+  private async go(url: string) {
+    this.before = this.last; this.tappedIn = "";
+    await this.rpc("open_url", { url, settle: false });
+    return `opened ${url}`;
+  }
+
+  async openApp(name: string): Promise<string> { this.onLeaving?.(); return this.launch(name); }
+  async openUrl(url: string) { this.onLeaving?.(); return this.go(url); }
+
+  /** Opens a site's own app, or the site when the device does not have the app. */
+  async openSite(name: string, url: string): Promise<string> {
+    this.onLeaving?.();
+    const key = `site:${appKey(name)}`;
+    if (Date.now() - Number(this.notes.get(key) ?? 0) > DAY) {
+      try { return await this.launch(name); }
+      catch (e) {
+        if (!(e instanceof RunnerError)) throw e; // it may have opened: never try a second way
+        if (e instanceof NoSuchApp) this.notes.set(key, String(Date.now()));
+      }
+    }
+    return this.go(url);
+  }
 
   async runShortcut(name: string, input?: string) {
     const u = new URL("shortcuts://run-shortcut");

@@ -1,24 +1,33 @@
 import SwiftUI
-import PhotosUI
 
 struct RootView: View {
     @State private var configured = SharedConfig.configured
     var body: some View {
         if let size = Fixture.window {
-            content.frame(width: size.width, height: size.height).clipShape(RoundedRectangle(cornerRadius: 12))
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.gray)
-        } else { content }
+            // A window larger than this screen is shown smaller, never cut off.
+            GeometryReader { geo in
+                content.frame(width: size.width, height: size.height).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .scaleEffect(min(1, geo.size.width / size.width, geo.size.height / size.height))
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            }
+            .background(Color.gray)
+        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest) }
     }
     @ViewBuilder private var content: some View {
-        if Fixture.scene == "setup" || (!configured && !Fixture.on) {
+        if Fixture.scene == "bubble" { BubbleGallery() }
+        else if Fixture.scene == "setup" || (!configured && !Fixture.on) {
             WelcomeView(onDone: { configured = true; Wiring.start() })
         } else {
             HomeView()
         }
     }
+    /// Smaller than this and an approval would not fit with its buttons.
+    private func smallest() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.sizeRestrictions?.minimumSize = CGSize(width: 380, height: 480) }
+    }
 }
 
-/// Settings in the order people look for them. Rarely used switches are one level down.
+/// What you use most first. Setup and rarely used switches are behind one row.
 struct SetupView: View {
     var close: (() -> Void)? = nil
     var onDone: () -> Void
@@ -28,11 +37,9 @@ struct SetupView: View {
     @AppStorage("alwaysListen") private var alwaysListen = true
     @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
-    @AppStorage("speechVoice") private var voiceSource = "puck"
     @ObservedObject private var assistant = AssistantState.shared
     @State private var wiping = false
     @State private var wiped = ""
-    @AppStorage("airpodsControl") private var airpods = false
     @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @ObservedObject private var bubble = Bubble.shared
@@ -49,54 +56,41 @@ struct SetupView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section {
-                    go("connections", "Connections", services.linked.isEmpty ? "Gmail, GitHub, Notion and more" : services.linked.map(\.name).joined(separator: ", "))
-                    go("apps", "Use my apps", apps)
-                }
-                Section {
+            Listing {
+                Section("Voice") {
                     Picker("Speak answers", selection: $speak) { ForEach(Speech.When.allCases) { Text($0.title).tag($0) } }
                         .onChange(of: speak) { _, now in if now == .never { voice.stopSpeaking() } }
-                    if speak != .never {
-                        NavigationLink { VoicePicker() } label: { LabeledContent("Voice", value: voiceSource == "device" ? Speech.voice()?.name ?? "" : "Puck") }
-                        Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
-                        if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(.orange) }
-                    }
                     Toggle("Listen for “Hey Wingman”", isOn: $alwaysListen)
                         .onChange(of: alwaysListen) { _, _ in Voice.shared.applySettings() }
-                    Toggle(isOn: $airpods) { label("Press AirPods to talk", "Pauses your music") }
-                        .onChange(of: airpods) { _, _ in Voice.shared.applySettings() }
+                    go("voice", "Voice and names", "")
+                }
+                Section("Apps and accounts") {
+                    go("apps", "Use my apps", apps)
+                    go("connections", "Connections", services.linked.isEmpty ? "Gmail, GitHub, Notion and more" : services.linked.map(\.name).joined(separator: ", "))
                 }
                 Section {
-                    go("review", "Not started by you", "See what Wingman did on its own and clear it")
-                    NavigationLink("Memory") { MemoryView() }
-                    NavigationLink("Rules") { RulesView() }
-                    Button("Start fresh", role: .destructive) { wiping = true }
-                        .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
-                            Button("Start fresh", role: .destructive) { wipe() }
-                        } message: { Text("Memory, history, projects, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your brain first.") }
-                    if !wiped.isEmpty { Text(wiped).font(.callout) }
-                }
+                    Toggle("Floating bubble", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
+                } footer: { Text(bubble.problem.isEmpty ? "Shows what Wingman is doing on top of other apps." : bubble.problem) }
                 Section {
-                    go("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
-                    go("typing", "Dictation and keyboard", flowMode ? "Dictation is on" : "")
-                    go("screens", "Bubble and second screen", bubble.bubbleEnabled ? "Bubble is on" : "")
-                    go("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
+                    go("memory", "Memory", "")
+                    go("rules", "Rules", "")
                 }
+                Section { go("advanced", "Advanced", "Keyboard, second screen, updates and server") }
             }
             .navigationDestination(for: String.self) { page($0) }
-            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).tint(Palette.signal)
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
             .task { await assistant.refresh(); await pairing.check() }
             .task { if SharedConfig.configured, services.list.isEmpty { await services.load() } }
         }
+        .tint(Palette.signal)
     }
 
     /// "On" only when all three links really hold.
     private var apps: String {
         if !control.busy.isEmpty { return control.busy }
         if relay.runnerUp { return !pairing.paired ? "Pair it to finish" : relay.connected ? "On" : "Reconnecting" }
-        return pairing.paired || control.mounted ? "The helper isn’t running" : "Not set up"
+        return pairing.paired || control.mounted ? "Turned off" : "Not set up"
     }
 
     private func wipe() {
@@ -110,83 +104,135 @@ struct SetupView: View {
         }
     }
 
-    private func label(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-            if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
-        }
-    }
     private func go(_ id: String, _ title: String, _ detail: String) -> some View {
-        NavigationLink(value: id) { label(title, detail) }
+        NavigationLink(value: id) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2) }
+            }
+        }
     }
 
     @ViewBuilder private func page(_ id: String) -> some View {
         switch id {
         case "connections": ServicesView()
         case "apps": DeviceControlView()
+        case "voice": VoicePage()
+        case "voices": VoicePicker()
+        case "memory": MemoryView()
+        case "rules": RulesView()
         case "review": ReviewView(groups: Fixture.review)
-        case "brain":
-            BrainPage()
-        case "typing":
-            Form {
-                Section {
-                    Toggle("Dictation mode", isOn: $flowMode)
-                    if flowMode { Toggle("Polish long dictation with AI", isOn: $polish) }
-                } footer: { Text("What you say is typed into the current text field instead of being done.") }
-                Section("Wingman keyboard") {
-                    Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
-                }
-            }.navigationTitle("Dictation and keyboard")
-        case "screens":
-            Form {
-                Section { Toggle("Floating bubble", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() })) } footer: { Text(bubble.problem.isEmpty ? "Shows what Wingman is doing on top of other apps." : bubble.problem) }
-                Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Text("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
-                Section("Second screen") {
-                    if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
-                    Text("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.").font(.callout)
-                }
-            }.navigationTitle("Bubble and second screen")
-        default:
-            Form {
-                connection
-                if SharedConfig.configured {
-                    Section {
-                        Button(copied ? "Copied" : "Copy Claude connector link") {
-                            Task {
-                                guard let link = (await Brain.shared.get("/v1/connector") as? [String: Any])?["url"] as? String else { check = "Couldn’t get the link."; return }
-                                UIPasteboard.general.string = link
-                                copied = true
-                            }
-                        }
-                    } header: { Text("Use Wingman in Claude") } footer: { Text("Add it as a custom connector. The link works like a password, so don’t share it.") }
-                }
-            }.navigationTitle("Server")
+        case "brain": BrainPage()
+        case "typing": typing
+        case "server": server
+        default: advanced
         }
     }
 
-    private var connection: some View {
-                Section("Connection") {
-                    TextField("https://wingman-brain-production.up.railway.app", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    SecureField("Owner key", text: $token)
-                    Button(saving ? "Checking…" : "Save and connect") {
-                        saving = true
-                        let address = url, key = token.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var advanced: some View {
+        Listing {
+            Section {
+                go("typing", "Dictation and keyboard", flowMode ? "Dictation is on" : "")
+                go("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
+                go("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
+            }
+            Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Text("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
+            Section {
+                if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
+            } header: { Text("Second screen") } footer: { Text("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.") }
+            Section {
+                go("review", "Not started by you", "See what Wingman did on its own and clear it")
+                Button("Start fresh", role: .destructive) { wiping = true }
+                    .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
+                        Button("Start fresh", role: .destructive) { wipe() }
+                    } message: { Text("Memory, history, projects, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
+                if !wiped.isEmpty { Text(wiped).font(.callout) }
+            }
+        }
+        .navigationTitle("Advanced").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var typing: some View {
+        Listing {
+            Section {
+                Toggle("Dictation mode", isOn: $flowMode)
+                if flowMode { Toggle("Polish long dictation with AI", isOn: $polish) }
+            } footer: { Text("What you say is typed into the current text field instead of being done.") }
+            Section("Wingman keyboard") {
+                Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
+            }
+        }
+        .navigationTitle("Dictation and keyboard").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var server: some View {
+        Listing {
+            Section("Connection") {
+                TextField("https://wingman-brain-production.up.railway.app", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                SecureField("Owner key", text: $token)
+                Button(saving ? "Checking" : "Save and connect", action: reconnect)
+                    .disabled(saving || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if !check.isEmpty { Text(check).font(.callout) }
+            }
+            if SharedConfig.configured {
+                Section {
+                    Button(copied ? "Copied" : "Copy Claude connector link") {
                         Task {
-                            defer { saving = false }
-                            do {
-                                let base = try await SharedConfig.verify(address, key: key)
-                                guard address == url, key == token.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-                                Brain.shared.disconnect()
-                                Relay.shared.stop()
-                                SharedConfig.brainURL = base
-                                SharedConfig.token = key
-                                check = "Connected."
-                                onDone()
-                            } catch { check = error.localizedDescription }
+                            guard let link = (await Brain.shared.get("/v1/connector") as? [String: Any])?["url"] as? String else { check = "Couldn’t get the link."; return }
+                            UIPasteboard.general.string = link
+                            copied = true
                         }
-                    }.disabled(saving || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if !check.isEmpty { Text(check).font(.callout) }
+                    }
+                } header: { Text("Use Wingman in Claude") } footer: { Text("Add it as a custom connector. The link works like a password, so don’t share it.") }
+            }
+        }
+        .navigationTitle("Server").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func reconnect() {
+        saving = true
+        let address = url, key = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            defer { saving = false }
+            do {
+                let base = try await SharedConfig.verify(address, key: key)
+                guard address == url, key == token.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                Brain.shared.disconnect()
+                Relay.shared.stop()
+                SharedConfig.brainURL = base
+                SharedConfig.token = key
+                check = "Connected."
+                onDone()
+            } catch { check = error.localizedDescription }
+        }
+    }
+}
+
+/// How it sounds, and the names it has learned to hear.
+struct VoicePage: View {
+    @ObservedObject private var voice = Voice.shared
+    @ObservedObject private var words = Vocabulary.shared
+    @AppStorage("speechVoice") private var source = "puck"
+    @AppStorage("airpodsControl") private var airpods = false
+    @State private var asked = false
+
+    var body: some View {
+        Listing {
+            Section {
+                NavigationLink(value: "voices") { LabeledContent("Voice", value: source == "device" ? Speech.voice()?.name ?? "" : "Puck") }
+                Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
+                if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
+            }
+            Section { Toggle("Press AirPods to talk", isOn: $airpods).onChange(of: airpods) { _, _ in Voice.shared.applySettings() } } footer: { Text("This pauses your music.") }
+            Section {
+                if words.unasked, !asked { Button("Use names from my contacts") { Task { await words.askForContacts(); asked = true } } }
+                ForEach(words.lessons) { l in
+                    LabeledContent(l.heard, value: l.meant)
+                        .swipeActions(allowsFullSwipe: false) { Button("Forget", role: .destructive) { words.forget(l) } }
                 }
+            } header: { Text("Names") } footer: { Text("When a name is heard wrong, edit your request and ask again. Wingman remembers it. Your contacts stay on this device.") }
+        }
+        .navigationTitle("Voice and names").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -201,7 +247,7 @@ struct MemoryView: View {
     @State private var loaded = false
 
     var body: some View {
-        List {
+        Listing {
             Section {
                 HStack {
                     TextField("Remember that I…", text: $fact, axis: .vertical).lineLimit(1...4)
@@ -209,7 +255,7 @@ struct MemoryView: View {
                         .disabled(fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+            if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
             if loaded && facts.isEmpty && lessons.isEmpty && problem.isEmpty {
                 ContentUnavailableView(q.isEmpty ? "Nothing remembered yet" : "No match", systemImage: "brain.head.profile",
                                        description: Text(q.isEmpty ? "Tell Wingman what you like and how you work." : "Try another word."))
@@ -219,7 +265,7 @@ struct MemoryView: View {
         }
         .searchable(text: $q, prompt: "Search memory").onSubmit(of: .search) { Task { await load() } }
         .onChange(of: q) { _, now in if now.isEmpty { Task { await load() } } }
-        .navigationTitle("Memory").task { await load() }.refreshable { await load() }
+        .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline).task { await load() }.refreshable { await load() }
     }
 
     @ViewBuilder private func rows(_ title: String, _ list: [Row]) -> some View {
@@ -272,8 +318,8 @@ struct RulesView: View {
     @State private var problem = ""
     @State private var loaded = false
     var body: some View {
-        List {
-            if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+        Listing {
+            if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
             if loaded && rules.isEmpty && problem.isEmpty {
                 ContentUnavailableView("No rules yet", systemImage: "hand.raised", description: Text("Say “never post without asking me” and Wingman offers to keep it as a rule."))
             }
@@ -286,7 +332,7 @@ struct RulesView: View {
                 }
             } footer: { if !rules.isEmpty { Text("Rules apply to everything Wingman does, including background work.") } }
         }
-        .navigationTitle("Rules").task { await load() }.refreshable { await load() }
+        .navigationTitle("Rules").navigationBarTitleDisplayMode(.inline).task { await load() }.refreshable { await load() }
     }
     private func set(_ i: Int, _ on: Bool) {
         guard let id = rules[i]["id"] as? Int else { return }
@@ -330,8 +376,8 @@ struct HistoryView: View {
         return Dictionary(grouping: hits) { Calendar.current.startOfDay(for: $0.date) }.map { (day: $0.key, items: $0.value) }.sorted { $0.day > $1.day }
     }
     var body: some View {
-        List {
-            if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+        Listing {
+            if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
             if loaded && days.isEmpty && problem.isEmpty {
                 ContentUnavailableView(q.isEmpty ? "Nothing yet" : "No match", systemImage: "clock")
             }
@@ -341,13 +387,13 @@ struct HistoryView: View {
                         NavigationLink { detail(item) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.text).lineLimit(2)
-                                if !item.reply.isEmpty { Text(Speech.plain(item.reply)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                                if !item.reply.isEmpty { Text(Speech.plain(item.reply)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2) }
                                 HStack(spacing: 6) {
                                     Text(item.date.formatted(date: .omitted, time: .shortened))
                                     if !item.from.isEmpty { Text(item.from).fontWeight(.semibold) }
-                                    if !item.ok { Text("Didn’t finish").foregroundStyle(.orange) }
+                                    if !item.ok { Text("Didn’t finish").foregroundStyle(Palette.bad) }
                                 }
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Palette.ink2)
                             }
                         }
                     }
@@ -355,15 +401,15 @@ struct HistoryView: View {
             }
         }
         .searchable(text: $q, prompt: "Search history")
-        .navigationTitle("History").task { await load() }.refreshable { await load() }
+        .navigationTitle("History").navigationBarTitleDisplayMode(.inline).task { await load() }.refreshable { await load() }
     }
     private func detail(_ item: PastTask) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 Text(item.text).font(.title3.weight(.semibold)).textSelection(.enabled)
-                if item.reply.isEmpty { Text("No answer was saved.").foregroundStyle(.secondary) } else { Formatted(source: item.reply) }
+                if item.reply.isEmpty { Text("No answer was saved.").foregroundStyle(Palette.ink2) } else { Formatted(source: item.reply) }
             }
-            .padding(20).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
+            .padding(.vertical, 24).padding(.horizontal, 16).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(Palette.page)
         .navigationTitle(item.date.formatted(date: .abbreviated, time: .shortened)).navigationBarTitleDisplayMode(.inline)

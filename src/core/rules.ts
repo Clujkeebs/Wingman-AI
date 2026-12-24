@@ -32,6 +32,8 @@ export class Rules {
   decide(f: Facts): { effect: Effect; because: string[] } {
     if (!f.mutates) return { effect: "allow", because: [] };
     const hay = `${f.action} ${f.app ?? ""} ${f.text ?? ""} ${f.recipient ?? ""} ${f.domain ?? ""}`.toLowerCase();
+    // Characters nobody sees can split a word, so the words are looked for with and without them.
+    const seen = hay.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, ""), has = (w: string) => { const word = new RegExp(`\\b${w}\\b`, "i"); return word.test(hay) || word.test(seen); };
     let effect: Effect = "allow";
     const because: string[] = [];
     const bump = (e: Effect, why: string) => { because.push(why); if (e === "block" || (e === "confirm" && effect === "allow")) effect = e; };
@@ -41,12 +43,12 @@ export class Rules {
       if (m.any_mutation) hit = true;
       if (m.action?.some(a => f.action === a || f.action.startsWith(a + "."))) hit = true;
       if (m.app?.some(a => (f.app ?? "").toLowerCase().includes(a.toLowerCase()))) hit = true;
-      if (m.words?.some(w => new RegExp(`\\b${w}\\b`, "i").test(hay))) hit = true;
+      if (m.words?.some(has)) hit = true;
       if (m.amount_over !== undefined && f.amount_usd !== undefined && f.amount_usd > m.amount_over) hit = true;
       if (hit) bump(c.effect, c.text);
     }
     if (f.tainted) bump("confirm", "this turn read content that tried to give instructions");
-    if (f.source !== "owner" && RISK_WORDS.some(w => hay.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");
+    if (f.source !== "owner" && RISK_WORDS.some(w => hay.includes(w) || seen.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");
     return { effect, because };
   }
 }

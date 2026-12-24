@@ -15,6 +15,7 @@ export interface ToolSpec<S extends z.ZodRawShape = any> {
 }
 export type ToolOut = { text: string; image?: { data: string; mime: string } };
 
+export const CHROME_ONLY = "The page itself cannot be read here, only the browser's own controls. Do not guess what is on it.";
 const target = z.union([z.number().int().describe("element number from screen_read"), z.object({ x: z.number(), y: z.number() })]);
 
 export const HAND_TOOLS: ToolSpec[] = [
@@ -26,6 +27,8 @@ export const HAND_TOOLS: ToolSpec[] = [
       const { screen, diff } = await h.read();
       let text = `app: ${screen.app}${screen.keyboard ? " (keyboard up)" : ""}\n${screen.text || "(no readable elements)"}`;
       if (diff && !diff.same) text += `\nchanged: +${diff.added.slice(0, 8).join(", ") || "-"} / -${diff.removed.slice(0, 8).join(", ") || "-"}`;
+      if (screen.note) text = `${screen.note}\n${text}`;
+      if (screen.chromeOnly) text = `${CHROME_ONLY}\n${text}`;
       return a.screenshot ? { text, image: await h.screenshot() } : { text };
     },
   },

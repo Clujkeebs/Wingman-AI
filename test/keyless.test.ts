@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { transcribeProvider } from "../src/brain/transcribe.js";
-import { describeTool } from "../src/brain/agent.js";
+import { toolWords } from "../src/core/steps.js";
 import { openDb } from "../src/core/db.js";
 import { accessToken, signedIn, signOut } from "../src/core/oauth.js";
 
@@ -13,10 +13,9 @@ test("transcription needs no key: the brain runs Whisper itself", () => {
 });
 
 test("steps read as plain language, never raw commands", () => {
-  assert.equal(describeTool("Bash", { command: "for u in https://a; do curl $u; done", description: "Check which sites respond" }), "Check which sites respond");
-  assert.equal(describeTool("Bash", { command: "rm -rf x" }), "Running a check");
-  assert.equal(describeTool("WebFetch", { url: "https://tactmcp.com/docs" }), "Opening tactmcp.com");
-  assert.equal(describeTool("mcp__wingman__recall", { query: "products" }), "Recall: products");
+  assert.equal(toolWords("Bash", { command: "rm -rf x", description: "Check which sites respond" }), null);
+  assert.equal(toolWords("mcp__wingman__recall", { query: "products" }), null);
+  assert.deepEqual(toolWords("WebFetch", { url: "https://example.com/docs" }), { doing: "Reading example.com", done: "Read example.com" });
 });
 
 test("signed-in tokens are stored per server and removed on sign-out", () => {

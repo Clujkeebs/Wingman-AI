@@ -16,7 +16,7 @@ enum LiveStatus {
     /// `ackMs` is no longer shown: it was not the wait you feel.
     static func update(state: String, text: String, ackMs: Double?) {
         let next = WingmanActivityAttributes.ContentState(state: state, text: String(text.prefix(120)), ackMs: nil)
-        guard next != shown || activity == nil else { return }
+        guard next != shown else { return } // cameToFront() starts a new one
         shown = next
         changedAt = Date()
         push()

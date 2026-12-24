@@ -5,6 +5,7 @@
 import type { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
 import { Transport, HttpTransport } from "../ictrl/client.js";
+import { redactPrivate } from "../core/redact.js";
 
 /** What happened to a relay socket when it closed, for the log. */
 export interface RelayClosed { id: number; ageMs: number; code: number; current: boolean }
@@ -14,7 +15,27 @@ export interface RelayTimes { pingMs: number; graceMs: number }
 const fail = (message: string, code: string) => Object.assign(new Error(message), { cause: { code } });
 /** The app reached for the runner and nothing was listening, so the request never ran. */
 const REFUSED = /could not connect|ECONNREFUSED|connection refused|-1004/i;
-let sockets = 0;
+let sockets = 0, sessions = 0;
+const BUNDLE = /^[A-Za-z0-9.-]{3,155}$/;
+/** What the app noted about its own time in the background. Only these fields, short, and never anything private. */
+const DIARY = ["at", "phase", "scene", "engine", "silence", "paused", "mode", "bubble", "possible", "note"] as const;
+export type DiaryItem = Partial<Record<(typeof DIARY)[number], string | number | boolean>>;
+export function diaryItems(raw: unknown): DiaryItem[] {
+  const out: DiaryItem[] = [];
+  let size = 0;
+  for (const it of Array.isArray(raw) ? raw.slice(0, 40) : []) {
+    if (!it || typeof it !== "object") continue;
+    const item: DiaryItem = {};
+    for (const k of DIARY) {
+      const v = (it as any)[k];
+      if (typeof v === "string") item[k] = redactPrivate(v.slice(0, 80), false); else if (typeof v === "boolean" || Number.isFinite(v)) item[k] = v;
+    }
+    size += JSON.stringify(item).length;
+    if (size > 4096) break;
+    if (Object.keys(item).length) out.push(item);
+  }
+  return out;
+}
 
 export class RelayTransport implements Transport {
   private ws: WebSocket | null = null;
@@ -24,7 +45,13 @@ export class RelayTransport implements Transport {
   lastSeen = 0;
   /** Is the helper on the device running? null: the app has not said (old builds never say "down"). */
   runner: boolean | null = null;
+  session = 0;
+  /** The app's own bundle id. Sideloading can change it, so the app says what it is. */
+  bundle = "";
+  /** When the helper went away, and whether the socket went with it. Whoever handles onUp clears it. */
+  down: { at: number; socket: boolean } | null = null;
   onUp?: () => void;
+  onDiary?: (items: DiaryItem[]) => void;
   onClosed?: (c: RelayClosed) => void;
   constructor(private direct: HttpTransport | null = process.env.WINGMAN_RUNNER ? new HttpTransport(process.env.WINGMAN_RUNNER) : null, private times: RelayTimes = { pingMs: 15_000, graceMs: 4_000 }) {}
   get label() { return this.ws ? "relay(ipad-app)" : this.direct ? this.direct.label : "none"; }
@@ -32,7 +59,7 @@ export class RelayTransport implements Transport {
 
   attach(ws: WebSocket): number {
     const id = ++sockets, since = Date.now(), old = this.ws;
-    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false;
+    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false; this.session = ++sessions;
     // The old socket may be half dead: a polite close would wait for an answer that never comes.
     if (old) { this.dropPending(old); old.terminate(); }
     clearTimeout(this.grace);
@@ -52,6 +79,10 @@ export class RelayTransport implements Transport {
       if (ws !== this.ws) return;
       this.lastSeen = Date.now();
       let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
+      if (!m || typeof m !== "object") return;
+      if (typeof m.bundle === "string" && BUNDLE.test(m.bundle) && (m.type === "runner" || m.type === "hello")) this.bundle = m.bundle;
+      if (m.type === "hello") return;
+      if (m.type === "diary") { const items = diaryItems(m.items); if (items.length) this.onDiary?.(items); return ws.send(JSON.stringify({ type: "diary-ok" })); }
       if (m.type === "runner" && typeof m.up === "boolean") { this.legacy = false; return this.setRunner(m.up); }
       if (m.type === "runner-ready") { this.legacy = true; this.runner = null; return this.setRunner(true); }
       if (m.type === "ping") return ws.send(JSON.stringify({ type: "pong" }));
@@ -61,12 +92,13 @@ export class RelayTransport implements Transport {
       if (!m.error) return p.resolve({ status: m.status, body: m.body, device: m.device });
       if (!REFUSED.test(String(m.error))) return p.reject(new Error(String(m.error)));
       if (this.legacy) this.runner = null; // an old build said "ready" once and never says "stopped"
+      else if (this.runner !== null) this.setRunner(false);
       p.reject(fail(String(m.error), "RUNNER_DOWN"));
     });
     ws.on("close", code => {
       clearInterval(beat);
       const current = this.ws === ws;
-      if (current) { this.ws = null; this.runner = null; clearTimeout(this.grace); }
+      if (current) { this.down ??= { at: Date.now(), socket: true }; this.ws = null; this.runner = null; clearTimeout(this.grace); }
       this.dropPending(ws);
       this.onClosed?.({ id, ageMs: Date.now() - since, code, current });
     });
@@ -77,7 +109,8 @@ export class RelayTransport implements Transport {
     clearTimeout(this.grace);
     const was = this.runner;
     this.runner = up;
-    if (up && was !== true) this.onUp?.();
+    if (!up) this.down ??= { at: Date.now(), socket: false };
+    if (up && was !== true) { this.session = ++sessions; this.onUp?.(); }
   }
 
   private dropPending(ws: WebSocket) {

@@ -19,6 +19,10 @@ the pairing file under **Manage Pairing File** for Wingman's Use my apps. Then t
 siboot is a separate open-source project. Never use a copy from another site: it asks for your Apple Account.
 Install the runner with SideStore, not siboot: the runner's nested test bundle needs SideStore's signing.
 
+To update the runner, tap **Update** next to **iCTRL Runner** in SideStore. Do not delete the old one first: that would
+lose the pairing. The update stops the runner, so afterwards open Wingman, go to **Settings → Use my apps** and tap
+**Start**, or give a command. iOS may ask for your passcode. You should not have to pair again.
+
 ### Wingman
 
 1. In SideStore, open **Sources**, tap **+** and add `https://github.com/Clujkeebs/Wingman-AI/releases/download/ios-latest/source.json`. Install **Wingman** (and **iCTRL Runner** if you want Wingman to use your other apps). Every push that changes the app publishes a new build there. SideStore lists it under updates, and Wingman shows a banner with an **Open** button. One tap on Update installs it and keeps your setup.

@@ -2,12 +2,13 @@
 // calls a model only if the screen changed. Steps are stored by target TEXT, not element number, so
 // they survive reordering; each step remembers the screen fingerprint it was recorded on.
 import { DB } from "./db.js";
+import { unwake } from "./router.js";
 import { Hands } from "../hands/hands.js";
 import { RecipeStep, exec, Action } from "./screenloop.js";
 
 export interface Recipe { id: number; name: string; intent: string; steps: RecipeStep[]; runs: number; fails: number; avg_ms: number }
 
-export const intentKey = (s: string) => s.toLowerCase().replace(/^(hey |ok )?wingman[, ]*/, "").replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+export const intentKey = (s: string) => unwake(s).toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
 
 export class Recipes {
   constructor(private db: DB) {}
@@ -26,7 +27,7 @@ export class Recipes {
   }
 
   /** Replay. Returns how far it got; `diverged` means the screen no longer matches and a model must take over. */
-  async replay(r: Recipe, hands: Hands, gate: (a: Action, target?: string) => Promise<boolean>): Promise<{ ok: boolean; done: number; diverged: boolean; ms: number }> {
+  async replay(r: Recipe, hands: Hands, gate: (a: Action, target?: string) => Promise<{ allow: boolean; reason?: string; asked?: boolean }>): Promise<{ ok: boolean; done: number; diverged: boolean; ms: number; reason?: string }> {
     const t0 = performance.now();
     let done = 0;
     for (const step of r.steps) {
@@ -41,7 +42,14 @@ export class Recipes {
       } else if (screen.fingerprint !== step.fp && step.action.op === "type" && !screen.keyboard) {
         this.stat(r.name, false, performance.now() - t0); return { ok: false, done, diverged: true, ms: performance.now() - t0 };
       }
-      if ((step.action.op === "tap" || step.action.op === "type" || step.action.op === "enter") && !(await gate(step.action, step.target))) return { ok: false, done, diverged: false, ms: performance.now() - t0 };
+      const g = await gate(step.action, step.target), stop = (reason?: string) => ({ ok: false, done, diverged: false, ms: performance.now() - t0, reason });
+      if (!g.allow) return stop(g.reason);
+      if (g.asked && /^(tap|type|enter|swipe)$/.test(step.action.op)) {
+        const picks = step.action.op === "tap" ? step.action.n : [], now = await hands.backTo(screen, picks.map(n => resolve!(n)));
+        if (!now) return stop("The screen changed while I waited, so I stopped.");
+        const at = new Map(picks.map((n, i) => [n, now[i]!]));
+        resolve = n => at.get(n)!;
+      }
       await exec(hands, step.action, resolve);
       done++;
     }

@@ -64,7 +64,7 @@ test("sign-in from the app: page, return to the app, live tools, then disconnect
   const back = await fetch(await follow(page), { redirect: "manual" });
   assert.equal(back.headers.get("location"), "wingman://signed-in?name=notes");
   const row = (await b.api("/v1/services")).find((x: any) => x.id === "notes");
-  assert.equal(row.state, "connected"); assert.equal(row.detail, "1 tools ready");
+  assert.equal(row.state, "connected"); assert.equal(row.detail, "");
   s.tokens.clear();
   assert.equal((await b.api("/v1/services")).find((x: any) => x.id === "notes").state, "broken", "a revoked sign-in shows as broken");
   await b.api("/v1/oauth/notes/signout", {});

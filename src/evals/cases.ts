@@ -19,6 +19,10 @@ export const ROUTER_CASES: [string, string][] = [
   ["put it on autopilot", "autopilot"], ["fix the bug in kestrel login and open a pull request", "quick"], ["write a proposal for a sponsorship with a card shop", "quick"],
   ["what's 17 percent of 240", "quick"], ["what time is it in tokyo", "quick"], ["how do i say thank you in spanish", "quick"], ["what's on my plate today", "quick"],
   ["summarize what you did today", "quick"], ["is it going to rain", "quick"], ["what's my locker number", "quick"],
+  ["go to my texts with math", "screen"], ["go to my texts", "direct"], ["go to matt's texts", "screen"], ["open messages", "direct"], ["yo", "local"], ["Yo", "local"],
+  ["hey wing man", "control"], ["Hey wing man open eBay", "direct"], ["hey wingmen stop everything", "control"], ["Hay wingman", "control"], ["Hey, Wingman.", "control"], ["ok wing-man", "control"],
+  ["wing mirror for a golf", "quick"], ["open the Wingman app", "direct"], ["find red shoes on ebay", "direct"], ["find me a dentist", "quick"],
+  ["when I say math in texts I mean Matt", "flow"], ["text me that link", "screen"], ["text him that I'm late", "screen"], ["show me messages about the outage", "quick"],
   ["watch me post a listing", "teach"], ["teach you how to check my grades", "teach"],
 ];
 
@@ -88,6 +92,7 @@ export const FLOW_CASES: [string, Record<string, any>, string][] = [
   ["send the report to sam, actually, to jordan", {}, "Send the report to jordan."],
   ["the the deadline is is tomorrow", {}, "The deadline is tomorrow."],
   ["hi team new paragraph here is the plan colon new line bullet finish slides bullet send invoice", { app: "com.apple.mobilemail" }, "Hi team\n\nHere is the plan:\n- Finish slides\n- Send invoice"],
+  ["I need help with math and I text math today", { dictionary: { math: "Matt" } }, "I need help with math and I text Matt today."],
   ["can you call me question mark", {}, "Can you call me?"],
   ["i love it. scratch that. it looks good", {}, "It looks good."],
   ["update on tact mcp for kingmcw", { dictionary: { "tact mcp": "Tact MCP", kingmcw: "kingmcw" } }, "Update on Tact MCP for kingmcw."],

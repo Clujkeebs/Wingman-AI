@@ -43,6 +43,15 @@ const NOISE_IDS = /^(_Tt|UIView|Mode: )/;
 
 export interface Element { n: number; kind: string; text: string; x: number; y: number; w: number; h: number }
 
+const HOLDS = new Set(["Cell", "Button", "Link", "Icon"]), INSIDE = new Set(["StaticText", "Image"]);
+/** Direction marks come in pairs. A cut must not leave one open. */
+function cut(t: string): string {
+  if (t.length <= 80) return t;
+  const s = t.slice(0, 80);
+  const open = (s.match(/[\u2066-\u2068]/g)?.length ?? 0) - (s.match(/\u2069/g)?.length ?? 0);
+  return open > 0 ? s + "\u2069".repeat(open) : s;
+}
+
 /** Compact numbered element list: only things worth reading or tapping, deduped, centers in points. */
 export function compactElements(nodes: Node[], screen?: Frame): Element[] {
   const out: Element[] = [];
@@ -57,7 +66,14 @@ export function compactElements(nodes: Node[], screen?: Frame): Element[] {
     const key = `${nd.kind}|${text}|${Math.round(f.x)}|${Math.round(f.y)}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ n: out.length + 1, kind: nd.kind, text: text.slice(0, 80), x: Math.round(f.x + f.w / 2), y: Math.round(f.y + f.h / 2), w: Math.round(f.w), h: Math.round(f.h) });
+    const e: Element = { n: out.length + 1, kind: nd.kind, text: cut(text), x: Math.round(f.x + f.w / 2), y: Math.round(f.y + f.h / 2), w: Math.round(f.w), h: Math.round(f.h) };
+    // A row and the label drawn on top of it are one thing to tap. The row keeps its place and gets all the words.
+    if (INSIDE.has(e.kind)) {
+      const row = out.findLast(o => HOLDS.has(o.kind) && Math.abs(o.x - e.x) <= 12 && Math.abs(o.y - e.y) <= 12 && o.w >= e.w && o.h >= e.h);
+      if (row?.text.includes(e.text)) continue;
+      if (row && row.text.length + e.text.length <= 78) { row.text = [row.text, e.text].filter(Boolean).join(", "); continue; }
+    }
+    out.push(e);
   }
   return out;
 }

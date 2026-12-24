@@ -1,4 +1,4 @@
-// Wingman's look: one small companion with clear states, one panel, a sky behind it.
+// Wingman's look: one small companion with clear states on a plain page, and a map of where it is acting.
 // Colours, radii and springs are adapted from Freefall (MIT, Copyright (c) 2026 Freefall contributors,
 // github.com/walidboulanouar/freefall); see NOTICE. The companion's shape and drawing are ours.
 import SwiftUI
@@ -15,7 +15,6 @@ enum Palette {
     static let accentDeep = pair(0xE34A1C, 0xF0582B)
     /// Behind white button text: dark enough to read in both modes.
     static let button = pair(0xC63D12, 0xCC4218)
-    static let accentSoft = pair(0xFF6233, 0xFF7246, 0.12, 0.18)
     /// Accent-coloured words: darker in light mode so they stay readable.
     static let signal = pair(0xC63D12, 0xFF8A62)
     static let hold = pair(0xF2A600, 0xFFBB2E)
@@ -25,8 +24,9 @@ enum Palette {
     static let ink = pair(0x15171C, 0xF3F4F7)
     static let ink2 = pair(0x5A606C, 0xA4A9B5)
     static let line = pair(0x15171C, 0xFFFFFF, 0.10, 0.10)
-    static let page = pair(0xFFFFFF, 0x1D1F26)
-    static let card = pair(0xF2F3F5, 0x15171C)
+    /// The page is the furthest back in both modes; cards, then raised controls, come forward from it.
+    static let page = pair(0xFFFFFF, 0x121317)
+    static let card = pair(0xF2F3F5, 0x1D1F26)
     static let raised = pair(0xFFFFFF, 0x282B34)
     static let sky: [Color] = [pair(0x8DB3EC, 0x0E1222), pair(0xC9D3EA, 0x1F2140), pair(0xF6C9A8, 0x5B3A4A), pair(0xF4A27C, 0x9A5440)]
 }
@@ -36,7 +36,33 @@ enum Spring {
     static let soft = Animation.spring(response: 0.55, dampingFraction: 0.90)
 }
 
-/// High and cool to low and warm.
+/// Page sizes in one place. 4-point grid: 4, 8, 12, 16, 24, 32.
+struct Page: Equatable {
+    var width: CGFloat, height: CGFloat
+    static let column: CGFloat = 640
+    static let header: CGFloat = 44
+    var wide: Bool { width >= 600 }
+    var gutter: CGFloat { wide ? 24 : 16 }
+    /// Too short for the large companion: a small window, or the keyboard is up.
+    var short: Bool { height < 560 }
+    /// How tall an approval's words may grow before they scroll. Its frame, the header and the input take the other 272.
+    var decision: CGFloat { max(72, min(height * 0.4, height - 272)) }
+    /// No room for an approval and the input: the approval wins.
+    var tight: Bool { height < 344 }
+    /// The room for the map of the screen.
+    var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(320, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
+}
+enum Radius { static let small: CGFloat = 12, card: CGFloat = 20, field: CGFloat = 26 }
+
+/// One centred column with the same side margins for the header, the work and the input.
+struct Column: ViewModifier {
+    let page: Page
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: Page.column).padding(.horizontal, page.gutter).frame(maxWidth: .infinity)
+    }
+}
+
+/// High and cool to low and warm. Only on the welcome screen and the second display.
 struct Sky: View {
     var body: some View { LinearGradient(colors: Palette.sky, startPoint: .top, endPoint: .bottom).ignoresSafeArea() }
 }
@@ -54,14 +80,6 @@ enum Mood: Equatable {
         case .paused: return "Offline"
         case .error: return "Needs a look"
         case .done: return "Done"
-        }
-    }
-    var dot: Color {
-        switch self {
-        case .idle, .done: return Palette.good
-        case .waiting, .paused: return Palette.hold
-        case .error: return Palette.bad
-        default: return Palette.accent
         }
     }
 }
@@ -156,85 +174,58 @@ private struct Shake: GeometryEffect {
 }
 
 extension View {
-    /// A quiet card on the panel.
-    func plate() -> some View { background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+    /// A quiet card on the page.
+    func plate() -> some View { background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)) }
+    /// Lists and forms sit on the same page colour as the rest of Wingman.
+    func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.page).tint(Palette.signal) }
 }
 
-// MARK: - A piece of work
+/// A list whose rows are Wingman's cards.
+struct Listing<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { List { Group { content() }.listRowBackground(Palette.card) }.wingmanList() }
+}
 
-struct StepLine: Equatable { let text: String; let at: Date }
+// MARK: - Where Wingman is acting
 
-/// What Wingman is doing: the task, a running clock, Stop always in reach, and each step ticked off.
-struct RunCard<Extra: View>: View {
-    let title: String
-    let started: Date
-    let steps: [StepLine]
-    /// Nil while it is still running.
-    var ended: Date? = nil
-    var failed = false
-    var waiting = false
-    var stop: (() -> Void)?
-    @ViewBuilder var extra: () -> Extra
+/// The screen in its real shape, with Wingman's pointer gliding to the point and pressing. Earlier presses stay as small marks.
+struct AimMap: View {
+    let aim: Aim
+    /// Between two actions the pointer rests where it was.
+    var resting = false
+    var fit = CGSize(width: 320, height: 240)
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var marks: [CGPoint] = []
 
-    private var now: Date { Fixture.now ?? Date() }
+    static func size(_ aspect: Double, in fit: CGSize) -> CGSize {
+        let a = CGFloat(min(max(aspect, 0.3), 3.5))
+        let w = min(fit.width, fit.height * a)
+        return CGSize(width: w, height: w / a)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(title).font(.headline).lineLimit(3).textSelection(.enabled)
-                Spacer(minLength: 8)
-                Group {
-                    if let ended { Text(Self.seconds(ended.timeIntervalSince(started))) }
-                    else if Fixture.on { Text("0:07") }
-                    else { Text(started, style: .timer) }
-                }
-                .font(.subheadline.monospacedDigit()).foregroundStyle(Palette.ink2).fixedSize()
-                if ended == nil, let stop {
-                    Button(action: stop) {
-                        HStack(spacing: 7) { RoundedRectangle(cornerRadius: 2).fill(Palette.bad).frame(width: 11, height: 11); Text("Stop").font(.subheadline.weight(.semibold)) }
-                            .padding(.horizontal, 14).frame(minHeight: 36)
-                            .background(Palette.raised, in: Capsule()).overlay(Capsule().strokeBorder(Palette.line))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Stop this")
-                }
+        let size = Self.size(aim.aspect, in: fit)
+        let shape = RoundedRectangle(cornerRadius: min(size.width, size.height) * 0.09, style: .continuous)
+        let x = CGFloat(aim.x) * size.width, y = CGFloat(aim.y) * size.height
+        ZStack(alignment: .topLeading) {
+            shape.fill(Palette.card)
+            ForEach(marks.indices, id: \.self) { i in
+                Circle().fill(Palette.accent.opacity(0.35)).frame(width: 6, height: 6).position(x: marks[i].x * size.width, y: marks[i].y * size.height)
             }
-            if !steps.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
-                        let last = i == steps.count - 1, open = last && ended == nil
-                        let took = (last ? ended : steps[i + 1].at)?.timeIntervalSince(step.at)
-                        line(step.text, open: open, bad: last && failed, took: took, tail: !last)
-                    }
-                }
-            }
-            extra()
+            Circle().stroke(Palette.accent, lineWidth: 2.5).frame(width: 40, height: 40)
+                .scaleEffect(aim.pressed ? 1 : 0.3).opacity(aim.pressed ? 1 : 0).position(x: x, y: y)
+            // The wing's nose, at 4 of its 28 points, is the exact spot.
+            Wing().fill(LinearGradient(colors: [Palette.accentHi, Palette.accent, Palette.accentDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Wing().stroke(.white, style: StrokeStyle(lineWidth: 2, lineJoin: .round)))
+                .frame(width: 28, height: 28).scaleEffect(aim.pressed ? 0.84 : 1, anchor: .topLeading)
+                .offset(x: x - 4, y: y - 4).opacity(resting ? 0.55 : 1)
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).plate()
-    }
-
-    private func line(_ text: String, open: Bool, bad: Bool, took: TimeInterval?, tail: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                if open { Circle().strokeBorder(waiting ? Palette.hold : Palette.accent, lineWidth: 2.5) }
-                else {
-                    Circle().fill(bad ? Palette.bad.opacity(0.16) : Palette.accentSoft)
-                    Image(systemName: bad ? "xmark" : "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(bad ? Palette.bad : Palette.accent)
-                }
-            }
-            .frame(width: 22, height: 22)
-            .background(alignment: .top) { if tail { Palette.line.frame(width: 1.5, height: 200).offset(y: 24) } }
-            Text(text).font(open ? .body.weight(.semibold) : .body).foregroundStyle(open ? Palette.ink : Palette.ink.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if let took, took >= 0.05 { Text(Self.seconds(took)).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.ink2).fixedSize() }
+        .frame(width: size.width, height: size.height).clipShape(shape)
+        .overlay(shape.strokeBorder(Palette.ink2.opacity(0.6), lineWidth: 2))
+        .animation(still ? nil : Spring.soft, value: aim).animation(still ? nil : Spring.soft, value: resting)
+        .onChange(of: aim.pressed, initial: true) { _, down in
+            if down { marks = Array((marks + [CGPoint(x: aim.x, y: aim.y)]).suffix(5)) }
         }
-        .padding(.bottom, tail ? 10 : 0).clipped()
-    }
-
-    static func seconds(_ s: TimeInterval) -> String { s < 60 ? String(format: "%.1f s", max(0, s)) : String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
-}
-extension RunCard where Extra == EmptyView {
-    init(title: String, started: Date, steps: [StepLine], ended: Date? = nil, failed: Bool = false, waiting: Bool = false, stop: (() -> Void)?) {
-        self.init(title: title, started: started, steps: steps, ended: ended, failed: failed, waiting: waiting, stop: stop) { EmptyView() }
+        .accessibilityElement(children: .ignore).accessibilityLabel("A map of the screen, showing where Wingman is acting")
     }
 }

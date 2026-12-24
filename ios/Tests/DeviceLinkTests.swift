@@ -67,26 +67,71 @@ final class GroupStoreTests: XCTestCase {
 
 @MainActor
 final class BubbleTests: XCTestCase {
-    func testTheButtonFollowsWhatWingmanIsDoing() {
-        XCTAssertFalse(Bubble.isPaused(floating: false, busy: false), "iOS only floats something that plays")
-        XCTAssertTrue(Bubble.isPaused(floating: true, busy: false), "idle offers play, which is talk")
-        XCTAssertFalse(Bubble.isPaused(floating: true, busy: true), "busy offers pause, which is stop")
-        for state in ["listening", "working", "speaking"] { XCTAssertTrue(BubbleFace(state: state).busy, state) }
-        for state in ["idle", "done", "needs-you"] { XCTAssertFalse(BubbleFace(state: state).busy, state) }
+    private func face(_ now: BubbleFace.Now) -> BubbleFace { .make(now) }
+
+    func testAnApprovalComesFirst() {
+        for state in ["working", "listening", "done", "idle"] {
+            let f = face(.init(state: state, live: "Tapping Send", confirm: "Send “Hi” to Matt", heard: "hello", answer: "Done.", speaking: true))
+            XCTAssertEqual(f.mood, .waiting, state)
+            XCTAssertEqual(f.title, "Needs your OK")
+            XCTAssertEqual(f.detail, "Send “Hi” to Matt")
+        }
+        XCTAssertEqual(Wiring.shownState(confirm: true, listening: true, running: true, brain: "done"), "needs-you")
+        XCTAssertEqual(Wiring.shownState(confirm: false, listening: true, running: true, brain: "done"), "listening")
+        XCTAssertEqual(Wiring.shownState(confirm: false, listening: false, running: true, brain: "needs-you"), "working", "answered, so it carries on")
+        XCTAssertEqual(Wiring.shownState(confirm: false, listening: false, running: false, brain: "done"), "done")
     }
 
-    func testItOnlyPromisesWhatWorks() {
-        XCTAssertEqual(BubbleFace.hint(wake: true, canTalk: false), "Open Wingman to talk")
-        XCTAssertEqual(BubbleFace.hint(wake: false, canTalk: true), "Tap play to talk")
-        XCTAssertEqual(BubbleFace.hint(wake: true, canTalk: true), "Say “Hey Wingman”")
-        XCTAssertEqual(BubbleFace(state: "idle", text: "Connecting", hint: "Tap play to talk").line, "Tap play to talk")
-        XCTAssertEqual(BubbleFace(state: "done", text: "It is 21 degrees.", hint: "Tap play to talk").line, "It is 21 degrees.")
+    func testItSaysWhatIsGoingOn() {
+        let working = face(.init(state: "working", live: "Opening Messages", request: "Go to my texts"))
+        XCTAssertEqual(working.title, "Opening Messages"); XCTAssertEqual(working.detail, "Go to my texts")
+        XCTAssertEqual(face(.init(state: "working")).title, "Working")
+        XCTAssertEqual(face(.init(state: "listening")).title, "Listening")
+        XCTAssertEqual(face(.init(state: "listening", heard: "open  notes", level: 1)).title, "open notes")
+        XCTAssertEqual(face(.init(state: "listening", level: 1)).level, 8)
+        XCTAssertEqual(face(.init(state: "done", answer: "It is 21 degrees. Rain later.", age: 1)).title, "It is 21 degrees.")
+        XCTAssertEqual(face(.init(state: "done", answer: "It is 21 degrees.", age: 7)).title, "Ready", "an answer does not stay all day")
+        XCTAssertEqual(face(.init(state: "idle", micOff: true)).title, "Mic off")
     }
 
-    func testItDrawsAFrame() throws {
-        let picture = try XCTUnwrap(BubbleFace(state: "working", text: "Opening Notes", hint: "").image())
-        XCTAssertEqual(picture.width, 960)
-        XCTAssertNotNil(Bubble.sampleBuffer(from: picture))
+    func testIdleExplainsNoControls() {
+        for off in [true, false] {
+            let f = face(.init(micOff: off)), words = (f.title + " " + f.detail).lowercased()
+            for word in ["tap", "play", "say"] { XCTAssertFalse(words.contains(word), words) }
+        }
+    }
+
+    func testThePlayerIsOnlyTheFallback() {
+        XCTAssertEqual(Bubble.kind(misses: 0), .call)
+        XCTAssertEqual(Bubble.kind(misses: 1), .call)
+        XCTAssertEqual(Bubble.kind(misses: 2), .player)
+    }
+
+    func testThePointerIsWhereWingmanActs() {
+        let wide = BubbleFace.outline(1180.0 / 820), tall = BubbleFace.outline(820.0 / 1180)
+        XCTAssertEqual(wide.width / wide.height, 1180.0 / 820, accuracy: 0.01)
+        XCTAssertEqual(tall.width / tall.height, 820.0 / 1180, accuracy: 0.01)
+        for s in [wide, tall] { XCTAssertLessThanOrEqual(s.height, 100); XCTAssertLessThanOrEqual(s.width, 112.01) }
+        let r = CGRect(x: 10, y: 20, width: 100, height: 50)
+        XCTAssertEqual(BubbleFace.place(.init(x: 0.25, y: 0.5, aspect: 2), in: r), CGPoint(x: 35, y: 45))
+        XCTAssertEqual(BubbleFace.place(.init(x: 1.4, y: -1, aspect: 2), in: r), CGPoint(x: 110, y: 20), "never outside the screen")
+    }
+
+    func testItDrawsAtTheSizeOfTheWindow() throws {
+        let f = face(.init(state: "working", live: "Tapping Matt", map: .init(x: 0.2, y: 0.4, aspect: 1.44, pressed: true)))
+        for size in [CGSize(width: 360, height: 132), CGSize(width: 220, height: 81), CGSize(width: 520, height: 190)] {
+            let picture = try XCTUnwrap(f.image(size))
+            XCTAssertEqual(picture.width, Int(size.width) * 2); XCTAssertEqual(picture.height, Int(size.height) * 2)
+            XCTAssertNotNil(Bubble.sampleBuffer(from: picture))
+        }
+    }
+
+    func testOnlyApprovalsShowInFront() {
+        XCTAssertTrue(Notify.shows(category: "approval", active: true))
+        XCTAssertTrue(Notify.shows(category: "approval", active: false))
+        XCTAssertFalse(Notify.shows(category: "", active: true))
+        XCTAssertFalse(Notify.shows(category: "runner", active: true))
+        XCTAssertTrue(Notify.shows(category: "", active: false))
     }
 }
 
@@ -102,5 +147,22 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertEqual(QuickAsk.read(["say": "It is 9:41.", "ok": true]).text, "It is 9:41.")
         XCTAssertEqual(QuickAsk.read(["ok": true, "say": ""]).text, "Done.")
         XCTAssertNil(QuickAsk.read(["ack": true, "task": 7]).text)
+    }
+
+    func testOnlyANewRequestStartsTheHelper() {
+        let now = Date(), before = now.addingTimeInterval(-10), after = now.addingTimeInterval(-2)
+        func may(wants: Bool = true, up: Bool = false, active: Bool = true, busy: Bool = false, tried: Bool = false, asked: Date?, down: Date?) -> Bool {
+            DeviceControl.mayStart(wantsOn: wants, up: up, active: active, busy: busy, tried: tried, asked: asked, down: down, now: now)
+        }
+        XCTAssertTrue(may(asked: after, down: before))
+        XCTAssertTrue(may(asked: after, down: nil), "never seen running")
+        XCTAssertFalse(may(asked: before, down: after), "stopped in the middle of that job")
+        XCTAssertFalse(may(asked: nil, down: before))
+        XCTAssertFalse(may(wants: false, asked: after, down: before))
+        XCTAssertFalse(may(up: true, asked: after, down: before))
+        XCTAssertFalse(may(active: false, asked: after, down: before))
+        XCTAssertFalse(may(busy: true, asked: after, down: before))
+        XCTAssertFalse(may(tried: true, asked: after, down: before), "once per outage")
+        XCTAssertFalse(may(asked: now.addingTimeInterval(-31), down: now.addingTimeInterval(-60)))
     }
 }

@@ -20,6 +20,7 @@ import { Wingman } from "../brain/wingman.js";
 import { ChatMsg } from "../core/models.js";
 import { ROUTER_CASES, INJECTIONS, BENIGN, REDACT, RULE_CASES, MEMORY_FACTS, MEMORY_QUERIES, SCREEN_CASES, FLOW_CASES } from "./cases.js";
 import { flowClean } from "../core/flow.js";
+import { fakeMessages } from "./fake-messages.js";
 
 process.env.WINGMAN_QUIET = "1";
 const args = new Set(process.argv.slice(2));
@@ -112,6 +113,8 @@ async function main() {
     const nReplay = SCREEN_CASES.filter(c => /calculator/.test(c.goal)).length;
     suites.push({ name: live ? "screen_tasks_live" : "screen_tasks_oracle", cases: SCREEN_CASES.length + nReplay, passed: passed + replayOk, failures: f, extra: { done_p50_ms: pct(ms, 0.5), tokens_per_task: Math.round(tok.reduce((a, b) => a + b, 0) / tok.length), prompt_tokens_per_turn: turns ? Math.round(promptTokens / turns) : 0, replay_model_turns: turns - turnsBefore } });
   }
+  // 7b. how soon the device moves, with the delays of a real iPad
+  if (!live) suites.push(await firstMoves());
   // 8. context size for a quick task (tokens the big model sees per request)
   {
     for (const m of MEMORY_FACTS) await w.memory.add("semantic", m);
@@ -140,6 +143,37 @@ async function main() {
   console.log(`gate vs baseline: ${gate.ok ? "PROMOTABLE" : "REJECTED"} — ${gate.why.join("; ") || "no baseline"}`);
   if (args.has("--gate") && !gate.ok) process.exit(1);
   process.exit(0);
+}
+
+const DELAY: Record<string, number> = { page_source: 500, tap: 600, launch_app: 1400, open_url: 1400, resolve_app: 300 };
+/** Request to first device call, one request at a time, against a device and a model that take as long as the real ones. */
+export async function firstMoves(): Promise<Suite> {
+  const runner = new FakeRunner(), host = await runner.listen(), dir = mkdtempSync(join(tmpdir(), "wm-eval-"));
+  const w = new Wingman({ dataDir: dir, db: openDb(join(dir, "wingman.db")), transport: new HttpTransport(host) });
+  await w.hands.client.pair("eval");
+  fakeMessages(runner.ipad, ["Mom", "Matt, Sam & Jo", "Maybe: Matt", "Matt", "Mateo", "Maria"]);
+  runner.ipad.apps.push({ bundle: "com.example.dead", name: "Dead End", screen: () => [{ kind: "Button", label: "Continue", x: 100, y: 100, w: 100, h: 40 }] });
+  const { client } = w.hands, call = client.call.bind(client);
+  let first = 0, models = 0, agents = 0;
+  client.call = (async (method: string, params: any, ms: any) => { first ||= performance.now(); const r = await call(method, params, ms); await new Promise(res => setTimeout(res, DELAY[method] ?? 50)); return r; }) as typeof client.call;
+  w.ensureWarm = () => { agents++; return null; };
+  w.fastChat = async (messages, onDelta) => {
+    models++; await new Promise(res => setTimeout(res, 800));
+    const text = /app com\.example\.dead/.test(String(messages[1].content)) ? "tap 1\n" : 'open "Dead End"\n';
+    onDelta(text); return { text, input: 1, output: 1, model: "oracle", ms: 800, firstTokenMs: 800 };
+  };
+  const f: string[] = [], extra: Record<string, number> = {};
+  const run = async (say: string, key: string) => { first = models = agents = 0; runner.log.length = 0; const t0 = performance.now(), r = await w.handle(say, { source: "voice" }); extra[`${key}_first_ms`] = Math.round(first - t0); extra[`${key}_done_ms`] = Math.round(performance.now() - t0); return r; };
+  for (const [say, key, front] of [["open eBay", "ebay", "com.apple.mobilesafari"], ["open messages", "messages", "com.apple.MobileSMS"], ["go to my texts with matt", "thread", "com.apple.MobileSMS"]]) {
+    const r = await run(say!, key!);
+    if (!r.ok || runner.ipad.foreground !== front) f.push(`${say}: ${r.say}`);
+    if (!(extra[`${key}_first_ms`]! <= 1500)) f.push(`${say}: first move after ${extra[`${key}_first_ms`]} ms`);
+    if (agents || models) f.push(`${say}: used a model`);
+  }
+  await run("on the ipad tap continue in dead end", "dead");
+  if (runner.log.filter(c => c.method === "tap").length !== 1) f.push("tapped the same dead spot again");
+  await runner.close();
+  return { name: "first_moves", cases: 4, passed: 4 - new Set(f.map(x => x.split(":")[0])).size, failures: f, extra };
 }
 
 export function gateCheck(r: { pass_rate: number; ack_p95_ms: number; tokens_per_task: number }, base: any): { ok: boolean; why: string[] } {

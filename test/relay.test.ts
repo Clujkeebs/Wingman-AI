@@ -196,3 +196,21 @@ test("scroll and back use the hands directly and never wait in a queue", async t
   assert.equal(away.say, "The iPad helper stopped. Open Wingman and tap Start.");
   assert.equal(w.queueList().length, 0);
 });
+
+test("relay: the app's bundle id and diary are checked and start nothing", async () => {
+  const { r, ups } = relayFor({ pingMs: 15_000, graceMs: 5_000 }), s = new Sock(), kept: any[] = [];
+  r.onDiary = d => kept.push(d); r.attach(s as any);
+  const first = r.session;
+  s.say({ type: "hello", bundle: "app.example.wingman" }); assert.equal(r.bundle, "app.example.wingman");
+  for (const bad of ["a b", "x", "../../etc", 7, "a".repeat(200)]) s.say({ type: "hello", bundle: bad });
+  assert.equal(r.bundle, "app.example.wingman");
+  s.say({ type: "diary", items: [{ at: 1, phase: "background", note: "x".repeat(300), secret: "no", bubble: true, silence: { a: 1 } }, "junk", ...Array(100).fill({ at: 2, note: "y".repeat(80) })] });
+  assert.deepEqual(kept[0][0], { at: 1, phase: "background", bubble: true, note: "x".repeat(80) });
+  assert.ok(kept[0].length <= 40 && JSON.stringify(kept[0]).length < 5000);
+  s.say({ type: "diary", items: "junk" }); s.say(null as any);
+  assert.equal(s.sent.filter(m => m.type === "diary-ok").length, 2);
+  assert.equal(kept.length, 1); assert.equal(ups(), 0); assert.equal(r.runner, null);
+  s.say({ type: "runner", up: true }); assert.notEqual(r.session, first, "a runner that came back is asked again what it can do");
+  s.answer = () => ({ error: "runner unreachable: Could not connect to the server. (-1004)" });
+  assert.equal(await code(r.post("/rpc", {}, 1000)), "RUNNER_DOWN"); assert.equal(r.runner, false);
+});

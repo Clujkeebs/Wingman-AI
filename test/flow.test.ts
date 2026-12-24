@@ -83,7 +83,7 @@ test("keyboard only gets its device's dictation and approvals survive a reconnec
   const [prompt] = events.find(e => e.type === "approvals").items;
   assert.deepEqual(prompt.because, ["owner rule"]);
   assert.ok(w.answerConfirm(prompt.id, false));
-  assert.equal(await ready, false);
+  assert.equal(await ready, "declined");
   assert.equal(w.pendingApprovals().length, 0);
   await w.flow("for the phone", { device: "iphone", insert: false });
   await w.flow("for the tablet", { device: "ipad", insert: false });

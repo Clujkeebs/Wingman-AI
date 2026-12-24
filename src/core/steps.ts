@@ -1,0 +1,103 @@
+// The only place that turns a tool call into words for the owner. Everything it does not know is hidden.
+export interface OwnerStep { phase: "doing" | "done" | "quiet"; text: string }
+export interface Words { doing: string; done: string }
+export const QUIET: OwnerStep = { phase: "quiet", text: "Working" };
+
+const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\p{Cc}]/gu;
+/** A short, safe name for something on the screen. Screen text is data: cut hard, and never show codes or message text. */
+export function label(raw: unknown): string {
+  const s = String(raw ?? "").replace(/[\n\r\t]+/g, " | ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  const first = s.split(/ \| |, |: |; |(?<=\S{3})\. /)[0]!.trim();
+  if (!first || /^#?\d+$/.test(first) || /\d{4,}/.test(first) || /[@/\\{}<>]/.test(first)) return "";
+  return first.length > 28 ? first.slice(0, 27).trimEnd() + "…" : first;
+}
+const BUNDLES: Record<string, string> = { "com.apple.mobilesms": "Messages", "com.apple.mobilesafari": "Safari", "com.apple.mobilemail": "Mail", "com.apple.mobilenotes": "Notes",
+  "com.apple.mobilecal": "Calendar", "com.apple.preferences": "Settings", "com.apple.mobileslideshow": "Photos", "com.apple.maps": "Maps", "com.apple.music": "Music", "com.apple.reminders": "Reminders" };
+export function appName(raw: unknown): string {
+  const s = String(raw ?? "").trim();
+  if (/^[a-z][\w-]*(\.[\w-]+){1,}$/i.test(s)) return BUNDLES[s.toLowerCase()] ?? "the app";
+  const n = label(s);
+  return !n ? "the app" : /^[a-z][A-Z]/.test(n) ? n : n[0]!.toUpperCase() + n.slice(1); // eBay stays eBay
+}
+export function site(raw: unknown): string {
+  try { const u = new URL(String(raw)); return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, "").slice(0, 40) : ""; } catch { return ""; }
+}
+const both = (doing: string, done: string): Words => ({ doing, done });
+
+/** One action on the device. `target` is the visible name of what was tapped. */
+export function deviceWords(op: string, args: any = {}, target?: string): Words | null {
+  switch (op) {
+    case "tap": { const t = label(target); return t ? both(`Tapping ${t}`, `Tapped ${t}`) : both("Tapping the screen", "Tapped the screen"); }
+    case "type": case "type_text": return args.text === "" ? both("Pressing Return", "Pressed Return") : both("Typing", "Typed it in"); // never the text itself
+    case "enter": return both("Pressing Return", "Pressed Return");
+    case "open": case "open_app": { const a = appName(args.app); return both(`Opening ${a}`, `Opened ${a}`); }
+    case "url": case "open_url": { const h = site(args.url); return h ? both(`Opening ${h}`, `Opened ${h}`) : both("Opening a link", "Opened a link"); }
+    case "swipe": return both("Scrolling", "Scrolled");
+    case "home": return both("Going to the Home Screen", "Went to the Home Screen");
+    case "run_shortcut": { const n = label(args.name); return n ? both(`Running ${n}`, `Ran ${n}`) : both("Running a shortcut", "Ran a shortcut"); }
+    default: return null;
+  }
+}
+/** Words for one agent tool call, or null when the owner has no use for it. New tools are hidden until listed here. */
+export function toolWords(name: string, input: any = {}, target?: string): Words | null {
+  if (name === "WebSearch") return both("Searching the web", "Searched the web");
+  if (name === "WebFetch") { const h = site(input?.url); return h ? both(`Reading ${h}`, `Read ${h}`) : both("Reading a page", "Read a page"); }
+  if (name === "mcp__wingman__publish_site") return both("Putting the page online", "Put the page online");
+  if (name.startsWith("mcp__hands__")) return deviceWords(name.slice(12), input ?? {}, target);
+  return null;
+}
+
+/** Follows one agent session: says what starts, and says it is done only when its result came back without an error. */
+export class StepWatch {
+  private open = new Map<string, Words>();
+  constructor(private say: (s: OwnerStep) => void, private nameOf: (n: number) => string | undefined = () => undefined) {}
+  /** Returns whether the message called a tool. */
+  see(m: any): boolean {
+    const blocks: any[] = Array.isArray(m?.message?.content) ? m.message.content : [];
+    let called = false;
+    for (const b of blocks) {
+      if (m.type === "assistant" && b?.type === "tool_use") {
+        called = true;
+        const n = Array.isArray(b.input?.targets) ? b.input.targets.at(-1) : undefined;
+        const w = toolWords(b.name, b.input, typeof n === "number" ? this.nameOf(n) : undefined);
+        if (w) { this.open.set(b.id, w); this.say({ phase: "doing", text: w.doing }); } else this.say(QUIET);
+      } else if (m.type === "user" && b?.type === "tool_result") {
+        const w = this.open.get(b.tool_use_id); this.open.delete(b.tool_use_id);
+        if (w && !b.is_error) this.say({ phase: "done", text: w.done });
+      }
+    }
+    return called;
+  }
+}
+
+/** What a card asks. `doing` finishes the sentence "I stopped before …". */
+export interface Card { text: string; doing: string }
+/** Card text shows what will really happen: whole, up to a limit that is visible, with nothing hidden in it. */
+const plain = (raw: unknown, max = 300) => { const s = String(raw ?? "").replace(/[\n\r\t]+/g, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim(); return s.length > max ? s.slice(0, max - 1) + "…" : s; };
+const lower = (s: string) => s[0]!.toLowerCase() + s.slice(1);
+/** The question before one action on the device. */
+export function cardWords(op: string, target?: string, app?: string, submit = false): Card {
+  const t = plain(target), name = appName(app), where = app && name !== "the app" && t.toLowerCase() !== name.toLowerCase() ? ` in ${name}` : "", host = site(target);
+  const text = {
+    tap: !t || /^#\d+$|^[\d.]+,[\d.]+$/.test(t) ? `Tap something that has no name${where}` : `Tap ${t}${where}`,
+    type: t ? `Type “${t}”${submit ? " and press Return" : ""}${where}` : `Press Return${where}`, enter: `Press Return${where}`,
+    open: `Open ${t}`, url: host ? `Open ${host}: ${t}` : `Open this link: ${t}`,
+    swipe: `Scroll ${t}${where}`, home: "Go to the Home Screen", run_shortcut: `Run the shortcut ${t}`,
+  }[{ type_text: "type", open_app: "open", open_url: "url" }[op] ?? op];
+  const words = deviceWords(op, { app: target, url: target, name: target, text: target }, target);
+  return { text: text ?? `Do this on the device: ${plain(op.replace(/_/g, " "))} ${t}`.trim(), doing: words ? lower(words.doing) : "doing that" };
+}
+/** The question before an agent tool runs. */
+export function toolCard(name: string, input: any): Card {
+  const about = plain(input && typeof input === "object" ? Object.entries(input).map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : input);
+  if (name === "Bash") return { text: `Run a command: ${plain(input?.command)}`, doing: "running a command" };
+  if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) return { text: `Change the file ${plain(input?.file_path ?? input?.notebook_path)}`, doing: "changing a file" };
+  const [, server, tool] = name.match(/^mcp__(.+?)__(.+)$/) ?? [, "", name], words = tool!.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase().trim();
+  if (server === "wingman") {
+    if (tool === "screen_task") return { text: `On your device: ${plain(input?.goal)}`, doing: "using your device" };
+    const known = toolWords(name, input), what = tool === "ask_tact" ? "Ask the service you named" : words[0]!.toUpperCase() + words.slice(1);
+    return { text: `${what}${about ? `. ${about}` : ""}`, doing: known ? lower(known.doing) : "doing that" };
+  }
+  const service = server ? server.replace(/[_-]+/g, " ").replace(/\b(mcp|server)\b/gi, "").trim() : "";
+  return { text: `${service ? `${service[0]!.toUpperCase() + service.slice(1)}: ` : ""}${words}${about ? `. ${about}` : ""}`, doing: service ? `changing something in ${service[0]!.toUpperCase() + service.slice(1)}` : "doing that" };
+}

@@ -16,6 +16,14 @@ export class FakeIpad {
   url = "";
   ranShortcuts: string[] = [];
   taps = 0;
+  /** What device_info reports; older runners have no tap_points. */
+  tags: string[] = [];
+  tapPoints = true;
+  /** A system prompt on top of the app, and what the runner says when it cannot read a page. */
+  alert = "";
+  warning = "";
+  /** Runs after each tap, for screens that change late or not at all. */
+  afterTap?: () => void;
   apps: App[];
   constructor() {
     const icon = (name: string, bundle: string, i: number): El => ({ kind: "Icon", label: name, x: 40 + (i % 6) * 130, y: 120 + Math.floor(i / 6) * 140, w: 90, h: 90, onTap: () => { this.foreground = bundle; } });
@@ -48,11 +56,12 @@ export class FakeIpad {
     for (const e of this.elements()) lines.push(`    ${e.kind}, label: '${e.label}'${e.value !== undefined ? `, value: '${e.value}'` : ""}, {{${e.x}, ${e.y}}, {${e.w}, ${e.h}}}`);
     return lines.join("\n");
   }
-  tapAt(x: number, y: number): string | null {
+  tapAt(x: number, y: number): { label: string; element_type: string } | null {
     this.taps++;
     const hit = this.elements().find(e => x >= e.x && x <= e.x + e.w && y >= e.y && y <= e.y + e.h);
     hit?.onTap?.();
-    return hit ? `${hit.kind} '${hit.label}'` : null;
+    this.afterTap?.();
+    return hit ? { label: hit.label, element_type: hit.kind } : null;
   }
   resolve(text: string) {
     const q = text.toLowerCase();
@@ -60,11 +69,15 @@ export class FakeIpad {
   }
   dispatch(method: string, p: any): any {
     switch (method) {
-      case "device_info": return { model: "iPad (fake)", name: "Wingman Fake iPad", screen: { width: 1180, height: 820 }, ios: "27.0" };
-      case "page_source": return { format: "text", source: this.pageSource(), bundle_id: this.foreground, keyboard: { visible: this.draft !== null } };
+      case "device_info": return { model: "iPad (fake)", name: "Wingman Fake iPad", screen: { width: 1180, height: 820 }, point_width: 1180, point_height: 820, capabilities: this.tags, ios: "27.0" };
+      case "page_source": return { format: "text", source: this.pageSource(), bundle_id: this.foreground, keyboard: { visible: this.draft !== null }, ...(this.warning ? { warning: this.warning } : {}), ...(this.alert ? { system_alert: true, system_alert_title: this.alert } : {}) };
       case "screenshot": return { format: "jpeg", data: Buffer.from(`fake-jpeg:${this.foreground}`).toString("base64"), width: 1180, height: 820 };
-      case "tap": return { hit: this.tapAt(p.x, p.y) };
-      case "tap_points": for (const [x, y] of p.points) this.tapAt(x, y); return { tapped: p.points.length };
+      case "tap": {
+        const before = this.pageSource() + this.foreground, hit = this.tapAt(p.x, p.y);
+        return { hit, ...(p.settle === false ? {} : { settle: { stable: true, waited_ms: 0, screen_changed: this.pageSource() + this.foreground !== before } }) };
+      }
+      case "config": return { ok: true };
+      case "tap_points": if (!this.tapPoints) throw Object.assign(new Error("unknown method tap_points"), { code: -32601 }); for (const [x, y] of p.points) this.tapAt(x, y); return { tapped: p.points.length };
       case "type": if (this.draft !== null) this.draft += p.text ?? ""; else if (this.foreground === "com.apple.mobilesafari") this.url += p.text ?? ""; return { typed: (p.text ?? "").length };
       case "home": this.foreground = "com.apple.springboard"; return { ok: true };
       case "swipe": case "page": case "scroll": return { moved: false };
@@ -72,13 +85,13 @@ export class FakeIpad {
       case "launch_app": {
         const a = this.apps.find(x => x.bundle === p.bundle_id || x.name.toLowerCase() === String(p.bundle_id ?? p.name ?? "").toLowerCase());
         if (!a) throw Object.assign(new Error(`no app ${p.bundle_id}`), { code: -32000 });
-        this.foreground = a.bundle; return { bundle_id: a.bundle, launched: true };
+        this.foreground = a.bundle; return { bundle_id: a.bundle, foreground_app: a.bundle, launched: true };
       }
       case "open_url": {
         const url = String(p.url);
         if (url.startsWith("shortcuts://run-shortcut")) { this.ranShortcuts.push(new URL(url).searchParams.get("name") ?? ""); this.foreground = "com.apple.shortcuts"; }
         else if (/^https?:/.test(url)) { this.url = url; this.foreground = "com.apple.mobilesafari"; }
-        return { opened: url };
+        return { opened: url, foreground_app: this.foreground };
       }
       case "is_locked": return { locked: false };
       case "screen_text": return { items: this.elements().map(e => ({ text: e.label, x: e.x + e.w / 2, y: e.y + e.h / 2 })) };
@@ -94,6 +107,7 @@ export class FakeRunner {
   keys = new Map<string, KeyRecord>();
   server: Server;
   calls: string[] = [];
+  log: { method: string; params: any }[] = [];
   deviceId: string;
   constructor(private opts: FakeRunnerOpts = {}) {
     this.deviceId = opts.deviceId ?? "fake-" + randomBytes(4).toString("hex");
@@ -128,7 +142,7 @@ export class FakeRunner {
     const rec = this.keys.get(env.tok);
     if (!rec) return [401, { error: { message: "unknown key" } }];
     const { body, nonce } = openRequest(rec, env);
-    this.calls.push(body.method);
+    this.calls.push(body.method); this.log.push({ method: body.method, params: body.params ?? {} });
     let resp: object;
     try { resp = { jsonrpc: "2.0", id: body.id, result: this.ipad.dispatch(body.method, body.params ?? {}) }; }
     catch (e: any) { resp = { jsonrpc: "2.0", id: body.id, error: { code: e.code ?? -32000, message: e.message } }; }

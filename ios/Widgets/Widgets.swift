@@ -14,25 +14,38 @@ struct WingmanWidgetsBundle: WidgetBundle {
     }
 }
 
-private let amber = Color(red: 1.0, green: 0.70, blue: 0.28)
-private let ember = Color(red: 0.97, green: 0.42, blue: 0.22)
+private func hex(_ v: UInt32) -> Color { Color(red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255) }
+/// Dark enough behind white words.
+private let button = hex(0xC63D12)
 
-/// The same orb as in the app, still: warm when idle, violet while working, red while listening.
-private struct WidgetOrb: View {
-    let state: String
-    var size: CGFloat
-    private var colors: [Color] {
-        switch state {
-        case "listening": return [Color(red: 1, green: 0.38, blue: 0.36), Color(red: 0.85, green: 0.12, blue: 0.36)]
-        case "working": return [amber, Color(red: 0.56, green: 0.42, blue: 1)]
-        case "needs-you": return [Color(red: 1, green: 0.86, blue: 0.32), amber]
-        default: return [amber, ember]
+/// The same wing as in the app: a swept shape in a 28-point box, nose up and to the left.
+private struct WingShape: Shape {
+    func path(in r: CGRect) -> Path {
+        let k = r.width / 28
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * k, y: r.minY + y * k) }
+        return Path {
+            $0.move(to: p(4, 4)); $0.addQuadCurve(to: p(25, 12), control: p(16, 5.5))
+            $0.addLine(to: p(15.8, 15.8)); $0.addLine(to: p(12, 25))
+            $0.addQuadCurve(to: p(4, 4), control: p(5.5, 16)); $0.closeSubpath()
         }
     }
+}
+
+/// Amber when it needs you, orange for everything else, with a small mark for how it stands.
+private struct WidgetWing: View {
+    let state: String
+    var size: CGFloat
+    private var colors: [Color] { state == "needs-you" ? [hex(0xFFD071), hex(0xF2A600)] : [hex(0xFF9C73), hex(0xFF7246), hex(0xF0582B)] }
+    private var glyph: String? {
+        switch state { case "needs-you": return "pause.fill"; case "done": return "checkmark"; default: return nil }
+    }
     var body: some View {
-        Circle().fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(Circle().fill(RadialGradient(colors: [.white.opacity(0.6), .clear], center: UnitPoint(x: 0.34, y: 0.28), startRadius: 0, endRadius: size * 0.5)))
+        let k = size / 28
+        WingShape().fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(WingShape().stroke(.white, style: StrokeStyle(lineWidth: 1.8 * k, lineJoin: .round)))
+            .overlay { if let glyph { Image(systemName: glyph).font(.system(size: 6 * k, weight: .heavy)).foregroundStyle(.white).position(x: 11.4 * k, y: 11.4 * k) } }
             .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
@@ -40,7 +53,7 @@ private struct ActivityButton: View {
     let working: Bool
     var body: some View {
         if working { Button(intent: StopTaskIntent()) { Image(systemName: "stop.fill") }.tint(.red).accessibilityLabel("Stop this task") }
-        else { Button(intent: TalkToWingmanIntent()) { Image(systemName: "mic.fill") }.tint(ember).accessibilityLabel("Talk") }
+        else { Button(intent: TalkToWingmanIntent()) { Image(systemName: "mic.fill") }.tint(button).accessibilityLabel("Talk") }
     }
 }
 
@@ -58,7 +71,7 @@ struct WingmanLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WingmanActivityAttributes.self) { ctx in
             HStack(spacing: 12) {
-                WidgetOrb(state: shown(ctx).state, size: 38)
+                WidgetWing(state: shown(ctx).state, size: 38)
                 VStack(alignment: .leading) {
                     Text(shown(ctx).title).font(.headline)
                     if !shown(ctx).text.isEmpty { Text(shown(ctx).text).font(.subheadline).lineLimit(2) }
@@ -68,12 +81,12 @@ struct WingmanLiveActivity: Widget {
             }.padding()
         } dynamicIsland: { ctx in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { WidgetOrb(state: shown(ctx).state, size: 32) }
+                DynamicIslandExpandedRegion(.leading) { WidgetWing(state: shown(ctx).state, size: 32) }
                 DynamicIslandExpandedRegion(.center) { VStack { Text(shown(ctx).title).font(.headline); Text(shown(ctx).text).font(.subheadline).lineLimit(2) } }
                 DynamicIslandExpandedRegion(.trailing) { ActivityButton(working: shown(ctx).state == "working") }
-            } compactLeading: { WidgetOrb(state: shown(ctx).state, size: 20) }
+            } compactLeading: { WidgetWing(state: shown(ctx).state, size: 20) }
               compactTrailing: { Text(shown(ctx).state == "working" ? "…" : "") }
-              minimal: { WidgetOrb(state: shown(ctx).state, size: 20) }
+              minimal: { WidgetWing(state: shown(ctx).state, size: 20) }
         }
     }
 }
@@ -103,12 +116,12 @@ struct WingmanHomeWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "WingmanHome", provider: StatusProvider()) { e in
             VStack(alignment: .leading, spacing: 8) {
-                WidgetOrb(state: e.state, size: 34)
+                WidgetWing(state: e.state, size: 34)
                 if e.state != "idle" { Text(title(e.state)).font(.headline) }
                 Text(e.status).font(.subheadline.weight(.medium)).lineLimit(3)
                 Spacer(minLength: 0)
                 HStack {
-                    Button(intent: TalkToWingmanIntent()) { Label("Talk", systemImage: "mic.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(ember)
+                    Button(intent: TalkToWingmanIntent()) { Label("Talk", systemImage: "mic.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(button)
                     if e.state == "working" { Button(intent: StopTaskIntent()) { Image(systemName: "stop.fill") }.tint(.red).accessibilityLabel("Stop this task") }
                 }
             }.containerBackground(.fill.tertiary, for: .widget)

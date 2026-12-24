@@ -44,7 +44,7 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         loading = true
         defer { loading = false }
         do {
-            list = (try await SharedConfig.get("/v1/services") as? [[String: Any]] ?? []).compactMap(Service.init)
+            list = (try await SharedConfig.get("/v1/services") as? [[String: Any]] ?? []).compactMap(Service.init).filter { $0.id != "tact" } // works by itself; nothing for you to do
             problem = ""
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
@@ -124,15 +124,15 @@ struct ServicesView: View {
     private func rows(_ states: String...) -> [Service] { services.list.filter { states.contains($0.state) } }
 
     var body: some View {
-        List {
-            if !services.problem.isEmpty { Label(services.problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout) }
-            if services.list.isEmpty && services.loading { HStack(spacing: 12) { ProgressView(); Text("Asking each service…").foregroundStyle(.secondary) } }
+        Listing {
+            if !services.problem.isEmpty { Text(services.problem).foregroundStyle(Palette.bad).font(.callout) }
+            if services.list.isEmpty && services.loading { HStack(spacing: 12) { ProgressView(); Text("Asking each service").foregroundStyle(Palette.ink2) } }
             if !services.linked.isEmpty {
-                Section("Connected") {
+                Section("In use") {
                     ForEach(services.linked) { s in
                         row(s) {
                             if s.state == "broken" && s.how != "none" { connect(s, "Sign in again") }
-                            else if s.state == "connected" { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.green).accessibilityLabel("Working") }
+                            else if s.state == "connected" { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.good).accessibilityLabel("Working") }
                         }
                         .swipeActions(allowsFullSwipe: false) { if s.removable { Button("Disconnect", role: .destructive) { leaving = s } } }
                         .contextMenu { if s.removable { Button("Disconnect", systemImage: "minus.circle", role: .destructive) { leaving = s } } }
@@ -148,12 +148,17 @@ struct ServicesView: View {
                 Section("Can’t be added") { ForEach(rows("blocked")) { s in row(s) { EmptyView() } } }
             }
         }
-        .navigationTitle("Connections").navigationBarTitleDisplayMode(.inline).tint(Palette.signal)
+        .navigationTitle("Connections").navigationBarTitleDisplayMode(.inline)
         .task { await services.load() }.refreshable { await services.load() }
         .confirmationDialog("Disconnect \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { if let s = leaving { services.disconnect(s) } }
         }
         .sheet(isPresented: Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } })) { codeSheet }
+    }
+
+    /// Connected is all you need to know when it works. The server's detail says what is wrong when it does not.
+    static func line(_ s: Service) -> String {
+        s.state == "connected" ? "Connected" : s.detail.isEmpty ? s.what : s.detail
     }
 
     private func connect(_ s: Service, _ label: String) -> some View {
@@ -162,28 +167,28 @@ struct ServicesView: View {
     }
 
     private func row<Action: View>(_ s: Service, @ViewBuilder action: () -> Action) -> some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(s.name).font(.body.weight(.medium))
-                Text(s.detail.isEmpty ? s.what : s.detail).font(.footnote).foregroundStyle(s.state == "broken" ? Color.orange : Color.secondary)
+                Text(Self.line(s)).font(.footnote).foregroundStyle(s.state == "broken" ? Palette.bad : Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             action()
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
     }
 
     private var codeSheet: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 24) {
             Text("Type this code on GitHub").font(.title2.weight(.semibold))
             Text(services.code).font(.system(size: 44, weight: .bold, design: .monospaced)).minimumScaleFactor(0.6).lineLimit(1).textSelection(.enabled).privacySensitive()
             Button { UIPasteboard.general.string = services.code; copied = true; openURL(URL(string: "https://github.com/login/device")!) } label: {
                 Text("Copy code and open GitHub").frame(maxWidth: .infinity)
             }.buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
             Text(copied ? "Copied. Come back here when GitHub says you’re done." : "Only type it on github.com. This closes by itself when GitHub accepts it.")
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
         }
-        .padding(28).presentationDetents([.medium]).tint(Palette.signal)
+        .padding(24).presentationDetents([.medium]).tint(Palette.signal)
     }
 }

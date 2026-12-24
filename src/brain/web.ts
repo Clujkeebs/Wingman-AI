@@ -294,8 +294,9 @@ function onEvent(e) {
   if (e.type === "status" && e.state === "working" && j) { j.steps.push(e.text); patch(j); return; }
   if (e.type === "delta") { if (j) { j.result = (j.result || "") + e.text; patch(j); } return; }
   else if (e.type === "step") {
-    if (e.qid) { const q = S.queue.find(x => x.id === e.qid); if (q) { q.last_step = e.text; q.status = "running"; } if (openQ && openQ.id === e.qid) { openQ.log.push({ ts: Date.now(), text: e.text }); drawSheet(); } }
-    else if (j) { j.steps = (j.steps || []).concat(e.text).slice(-30); patch(j); return; }
+    if (e.phase === "quiet") return;
+    if (e.qid) { const q = S.queue.find(x => x.id === e.qid); if (q) { q.last_step = e.text; q.status = "running"; } if (e.phase !== "doing" && openQ && openQ.id === e.qid) { openQ.log.push({ ts: Date.now(), text: e.text }); drawSheet(); } }
+    else if (j) { const before = j.steps || []; j.steps = (e.phase === "done" && j.doing ? before.slice(0, -1) : before).concat(e.text).slice(-30); j.doing = e.phase === "doing"; patch(j); return; }
     soon();
   }
   else if (e.type === "done") { if (j) { j.result = e.say || j.result || "Done."; j.status = e.ok === false ? "failed" : "done"; j.ms = e.ms; save(); speak(e.say); soon(); } if (e.lane === "control") refresh(); else refreshQueue().then(soon); }

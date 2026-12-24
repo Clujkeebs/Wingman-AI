@@ -2,6 +2,8 @@
 // Deterministic first (fillers, stutters, spoken corrections, voice commands, dictionary, snippets,
 // per-app style), so it is instant and costs nothing. An optional model pass can polish long dictation.
 
+import { isCommonWord, nameFits } from "./names.js";
+
 export type Style = "formal" | "casual" | "very-casual";
 export interface FlowOpts {
   style?: Style;
@@ -114,7 +116,10 @@ export function flowClean(raw: string, opts: FlowOpts = {}): FlowOut {
   }
   for (const [spoken, written] of Object.entries(opts.dictionary ?? {}).sort((a, b) => b[0].length - a[0].length)) {
     const re = new RegExp(`\\b${esc(spoken)}\\b`, "gi");
-    if (re.test(s)) { s = s.replace(re, () => hold(written)); changes.push(`dictionary ${written}`); }
+    // "math" may mean Matt in "text math", never in "help with math".
+    const ordinary = isCommonWord(spoken) && spoken.toLowerCase() !== written.toLowerCase();
+    const next = s.replace(re, (word, at: number, all: string) => ordinary && !nameFits(all.slice(0, at), all.slice(at + word.length)) ? word : hold(written));
+    if (next !== s) { s = next; changes.push(`dictionary ${written}`); }
   }
   s = s.replace(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|april|june|july|august|september|october|november|december)\b/gi, w => w[0].toUpperCase() + w.slice(1).toLowerCase());
 

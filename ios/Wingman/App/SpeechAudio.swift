@@ -1,5 +1,5 @@
-// Two small helpers Voice owns: the voice that runs on your own brain, and the silent sound that keeps
-// Wingman awake behind other apps. Neither one touches the microphone.
+// Three small helpers Voice owns: the voice that runs on your own brain, the silent sound that keeps Wingman
+// awake behind other apps, and the short tone that says it heard you. None of them touches the microphone.
 import Foundation
 import AVFoundation
 
@@ -62,4 +62,30 @@ final class SilentLoop {
         node = nil
         engine = nil
     }
+}
+
+/// A short soft tone: Wingman heard its name while another app was in front, where it cannot tap your hand.
+@MainActor
+enum Chime {
+    private static var player: AVAudioPlayer?
+
+    static func play() {
+        player = try? AVAudioPlayer(data: wave)
+        player?.play()
+    }
+
+    /// 60 ms at 880 Hz, fading in and out, as a 16-bit mono WAV.
+    nonisolated static let wave: Data = {
+        let rate = 22_050, count = rate * 60 / 1000
+        var out = Data()
+        func put<T: FixedWidthInteger>(_ n: T) { withUnsafeBytes(of: n.littleEndian) { out.append(contentsOf: $0) } }
+        out += Data("RIFF".utf8); put(UInt32(36 + count * 2)); out += Data("WAVEfmt ".utf8)
+        put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16))
+        out += Data("data".utf8); put(UInt32(count * 2))
+        for i in 0..<count {
+            let t = Double(i) / Double(count)
+            put(Int16(sin(Double(i) * 2 * .pi * 880 / Double(rate)) * sin(t * .pi) * 5000))
+        }
+        return out
+    }()
 }

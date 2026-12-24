@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { Wingman } from "../src/brain/wingman.ts";
+import { runGPT } from "../src/brain/gpt.ts";
 import { ChatGPT } from "../src/core/chatgpt.ts";
 import { FakeRunner } from "../src/ictrl/fake-runner.ts";
 import { HttpTransport } from "../src/ictrl/client.ts";
@@ -121,7 +122,7 @@ test("a denied Send tap blocks the model's success claim", async t => {
   w.answerConfirm(decision.id,false);
   const r = await pending;
   assert.equal(r.ok,false);
-  assert.match(r.say,/did not approve/);
+  assert.match(r.say,/^You said no, so I stopped before tapping Send\.$/);
   assert.equal(runner.ipad.taps,0);
 });
 
@@ -129,11 +130,40 @@ test("a changed display invalidates a previously approved control", async t => {
   const {w,runner} = await fixture(t);
   const pending = w.handle("In Mail tap Send");
   await waitFor(() => !!w.pendingApprovals().length);
+  // Another message is open now, with a Send button in the same place.
+  const mail = runner.ipad.apps.find(a => a.name === "Mail")!, buttons = mail.screen;
+  mail.screen = () => [...buttons(),{kind:"StaticText",label:"To: somebody else",x:100,y:100,w:300,h:40}];
   runner.ipad.foreground = "com.apple.springboard";
   w.answerConfirm(w.pendingApprovals()[0].id,true);
   const r = await pending;
   assert.equal(runner.ipad.taps,0);
   assert.equal(r.ok,false);
+});
+
+test("an approved control is tapped on the screen it was approved on, once, after going back to it", async t => {
+  const {w,runner} = await fixture(t);
+  const pending = w.handle("In Mail tap Send");
+  await waitFor(() => !!w.pendingApprovals().length);
+  runner.ipad.foreground = "com.apple.springboard"; // the owner left the app to answer
+  const from = runner.calls.length;
+  w.answerConfirm(w.pendingApprovals()[0].id,true);
+  assert.equal((await pending).ok,true);
+  assert.equal(runner.ipad.taps,1);
+  assert.deepEqual(runner.calls.slice(from).filter(c => c !== "page_source" && c !== "device_info"),["launch_app","tap"]);
+});
+
+test("the owner sees what happens on the device in plain words, and never a tap that was refused", async t => {
+  const {w} = await fixture(t);
+  const said: string[] = [], step = (text: string, phase?: string) => { said.push(`${phase}: ${text}`); };
+  const job = {goal:"Open Calculator and tap 7",scope:"me",device:w.device,signal:new AbortController().signal,step};
+  assert.equal((await runGPT(w,job)).ok,true);
+  assert.deepEqual(said,["doing: Opening Calculator","done: Opened Calculator","doing: Tapping the screen","done: Tapped the screen"]);
+  said.length = 0;
+  const pending = runGPT(w,{...job,goal:"In Mail tap Send"});
+  await waitFor(() => !!w.pendingApprovals().length);
+  w.answerConfirm(w.pendingApprovals()[0].id,false);
+  assert.equal((await pending).ok,false);
+  assert.deepEqual(said,["doing: Opening Mail","done: Opened Mail"]);
 });
 
 test("unknown tool and unverified side effect fail closed", async t => {

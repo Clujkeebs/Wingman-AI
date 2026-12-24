@@ -30,10 +30,14 @@ struct ReviewView: View {
     @State private var done = ""
 
     private var all: [ReviewItem] { groups.flatMap(\.items) }
+    /// Notes to you come first.
+    private var ordered: [ReviewGroup] { groups.filter { $0.kind == "needs" } + groups.filter { $0.kind != "needs" } }
+    /// The same failure over and over is one line, not a pile.
+    static func unfinished(_ i: ReviewItem) -> Bool { i.kind == "needs" && i.title.hasPrefix("Autopilot couldn") }
 
     var body: some View {
-        List {
-            if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+        Listing {
+            if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
             if !done.isEmpty {
                 HStack {
                     Text(done)
@@ -45,12 +49,14 @@ struct ReviewView: View {
             else if all.isEmpty && problem.isEmpty {
                 ContentUnavailableView("Only your own things here", systemImage: "checkmark.circle", description: Text("Anything Wingman starts without you shows up in this list."))
             }
-            ForEach(groups) { group in
+            ForEach(ordered) { group in
                 Section {
-                    ForEach(group.items) { item in line(item) }
+                    let failed = group.items.filter(Self.unfinished), rest = failed.count > 1 ? group.items.filter { !Self.unfinished($0) } : group.items
+                    ForEach(rest) { item in line(item.title, item.detail, [item]) }
+                    if failed.count > 1 { line("\(failed.count) background jobs didn’t finish", "Clearing them doesn’t run anything again.", failed) }
                 } header: {
                     HStack {
-                        Text("\(group.title) (\(group.items.count))")
+                        Text("\(group.kind == "needs" ? "Notes from Wingman" : group.title) (\(group.items.count))")
                         Spacer()
                         let every = group.items.allSatisfy { picked.contains($0.id) }
                         Button(every ? "Untick all" : "Tick all") { group.items.forEach { if every { picked.remove($0.id) } else { picked.insert($0.id) } } }
@@ -59,12 +65,12 @@ struct ReviewView: View {
                 } footer: { if !group.note.isEmpty { Text(group.note) } }
             }
         }
-        .navigationTitle("Not started by you").navigationBarTitleDisplayMode(.inline).tint(Palette.signal)
+        .navigationTitle("Not started by you").navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             if !picked.isEmpty {
-                Button { asking = true } label: { Text(working ? "Clearing…" : "Clear \(picked.count) ticked").frame(maxWidth: .infinity) }
+                Button { asking = true } label: { Text(working ? "Clearing" : "Clear \(picked.count) ticked").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large).disabled(working)
-                    .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(.bar)
+                    .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity).background(Palette.page)
                     .confirmationDialog("Clear \(picked.count) items?", isPresented: $asking, titleVisibility: .visible) {
                         Button("Clear \(picked.count)", role: .destructive) { clear() }
                     } message: { Text("You can undo this for 30 days.") }
@@ -74,14 +80,14 @@ struct ReviewView: View {
         .refreshable { await load() }
     }
 
-    private func line(_ item: ReviewItem) -> some View {
-        let on = picked.contains(item.id)
-        return Button { if on { picked.remove(item.id) } else { picked.insert(item.id) } } label: {
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Palette.signal : Color.secondary)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading)
-                    Text(item.detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+    private func line(_ title: String, _ detail: String, _ items: [ReviewItem]) -> some View {
+        let ids = Set(items.map(\.id)), on = ids.isSubset(of: picked)
+        return Button { if on { picked.subtract(ids) } else { picked.formUnion(ids) } } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Palette.signal : Palette.ink2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading)
+                    if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.leading) }
                 }
                 Spacer(minLength: 0)
             }

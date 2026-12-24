@@ -13,8 +13,7 @@ struct ChatGPTSection: View {
     var body: some View {
         Section {
             if connected {
-                Label(plan.isEmpty ? "ChatGPT connected" : "ChatGPT · " + plan.capitalized, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                LabeledContent("ChatGPT", value: plan.isEmpty ? "Connected" : plan.capitalized)
                 Button("Disconnect ChatGPT", role: .destructive) { confirming = true }
                     .confirmationDialog("Sign out of Codex on your Wingman server?", isPresented: $confirming) {
                         Button("Disconnect", role: .destructive) { run("logout") }
@@ -30,7 +29,7 @@ struct ChatGPTSection: View {
             if busy { ProgressView() }
             if !note.isEmpty { Text(note).font(.callout) }
         } header: {
-            Text("ChatGPT")
+            Text("ChatGPT account")
         } footer: {
             Text(connected ? "Signed in through Codex, on your plan." : "For plans with Codex. First turn on device code login in ChatGPT, Settings, Security. The sign-in stays on your own server.")
         }

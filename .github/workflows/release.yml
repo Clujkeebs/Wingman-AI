@@ -36,6 +36,13 @@ jobs:
           mkdir -p out
           cp dl/Wingman-ddi-unsigned/*.ipa "out/Wingman-$NUMBER.ipa"
           cp dl/iCTRL-runner-unsigned/iCTRLUITests-Runner.ipa out/iCTRL-Runner.ipa
+          # Same bundle ids as the helper that is out, and a higher version when it changed.
+          OLD=
+          if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -qx iCTRL-Runner.ipa; then
+            gh release download "$TAG" -p iCTRL-Runner.ipa -D released
+            OLD=released/iCTRL-Runner.ipa
+          fi
+          python3 ios/Runner/check.py out/iCTRL-Runner.ipa $OLD
           cp ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon.png out/icon.png
           python3 tools/ios_source.py out "https://github.com/${{ github.repository }}/releases/download/$TAG" > out/source.json
           cat out/source.json

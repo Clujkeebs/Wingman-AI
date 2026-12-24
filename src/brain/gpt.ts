@@ -9,6 +9,8 @@ import { estTokens } from "../core/context.js";
 import { kvGet } from "../core/db.js";
 import type { TactRun } from "../core/tact.js";
 import { DeviceOffline, type Screen } from "../hands/hands.js";
+import { CHROME_ONLY } from "../hands/tools.js";
+import { deviceWords, QUIET, type OwnerStep } from "../core/steps.js";
 
 const short = z.string().trim().min(1).max(300);
 const tools = {
@@ -29,12 +31,6 @@ const tools = {
 } as const;
 type Name = keyof typeof tools;
 const deviceTools = new Set<Name>(["read_screen","view_screen","open_app","tap","type_text","swipe","home"]);
-const progress: Record<Name, string> = {
-  read_screen: "Reading controls", view_screen: "Inspecting the screen", open_app: "Opening an app",
-  tap: "Checking the selected control", type_text: "Checking the text field", swipe: "Scrolling", home: "Going home",
-  recall: "Looking up saved context", recent_runs: "Checking previous work", projects: "Checking projects", save_draft: "Saving a draft",
-  read_draft: "Reading a draft", handoff: "Starting a background run", needs_owner: "Waiting for you"
-};
 const sensitive = /\b(send|submit|post|publish|delete|remove|erase|confirm|authorize|allow|install|share|pay|transfer|purchase|order|buy|subscribe|place bid|sign in|log in|checkout)\b/i;
 const privateField = /\b(password|passcode|verification code|one.time code|security code|otp|securetextfield|recovery phrase)\b/i;
 const busy = new WeakSet<Device>();
@@ -48,7 +44,7 @@ interface Job {
   goal: string; scope: string; device: Device; signal: AbortSignal;
   previousGroup?: { project: string } | { routine: number };
   background?: boolean; requireDevice?: boolean; task?: number; tact?: TactRun;
-  onText?: (s: string) => void; step: (s: string) => void;
+  onText?: (s: string) => void; step: (text: string, phase?: OwnerStep["phase"]) => void;
 }
 
 export async function runGPT(w: Wingman, job: Job) {
@@ -102,12 +98,13 @@ export async function runGPT(w: Wingman, job: Job) {
       .map(line => privateField.test(line) ? "[private field]" : line).join("\n")));
     tainted ||= wrapped.flagged;
     snapshot = screen; observed = true; pendingCheck = false;
-    return output(`App ${screen.app}; keyboard ${screen.keyboard ? "open" : "closed"}\n${wrapped.text}`);
+    const notes = [screen.note, screen.chromeOnly ? CHROME_ONLY : ""].filter(Boolean).map(n => n + "\n").join("");
+    return output(`${notes}App ${screen.app}; keyboard ${screen.keyboard ? "open" : "closed"}\n${wrapped.text}`);
   };
   async function invoke(tool: string, input: unknown, turn: AbortSignal): Promise<ToolResult> {
     const name = tool as Name;
     if (blocker) return output(blocker, true);
-    if (!names.includes(name)) return fail("Tool unavailable for this run.");
+    if (!names.includes(name)) return fail("That is not available for this run.");
     const mutation = deviceTools.has(name) && name !== "read_screen" && name !== "view_screen";
     if (mutation) skippedAction = name;
     const parsed = tools[name][1].strict().safeParse(input);
@@ -119,7 +116,7 @@ export async function runGPT(w: Wingman, job: Job) {
       if (background && kvGet(w.db, "gpt:autopilot-device") !== "1") return fail("Background device access is off.");
       if (name === "view_screen" && kvGet(w.db, "gpt:vision") !== "1") return fail("Screen images are off.");
     }
-    job.step(progress[name]);
+    if (!deviceTools.has(name)) job.step(QUIET.text, QUIET.phase);
     if (name === "recent_runs" || name === "projects") {
       const data = name === "recent_runs" ? previousRuns() : w.autopilot.list().map(p => [p.name, p.goal, p.metric, p.metric_value]);
       const wrapped = asData("Work history", redact(JSON.stringify(data)));
@@ -146,7 +143,7 @@ export async function runGPT(w: Wingman, job: Job) {
     if (name === "save_draft") {
       const id = w.db.prepare("insert into drafts(ts,scope,title,body) values(?,?,?,?)").run(Date.now(), scope, redact(args.title), redact(args.body)).lastInsertRowid;
       evidence = "Draft #" + id + " · " + redact(args.title);
-      job.step(evidence);
+      job.step("Saved a draft", "done");
       return output(evidence);
     }
     if (name === "handoff") {
@@ -183,20 +180,25 @@ export async function runGPT(w: Wingman, job: Job) {
     if (name === "tap" && !element) return output("That control is no longer available. Read the screen again.", true);
     const target = String(element?.text || args.app || args.text || args.direction || name);
     const risky = sensitive.test(target) || (name === "tap" && !element?.text) || (name === "type_text" && !!background);
-    const allowed = await w.allowGPTAction(name, target, scope, !!background, tainted || risky, device);
+    const allowed: { allow: boolean; reason?: string; asked?: boolean } = await w.allowGPTAction(name, target, scope, !!background, tainted || risky, device);
     if (!allowed.allow) return fail(allowed.reason || "Stopped for owner review.");
+    let number = args.number as number;
     if (name === "tap" || name === "type_text") {
-      const { screen } = await hands.read();
-      if (snapshot!.app !== screen.app || snapshot!.text !== screen.text || snapshot!.keyboard !== screen.keyboard) {
+      // Only an answered card may bring the app back; without one, somebody else is using the device.
+      const now = await hands.backTo(snapshot!, name === "tap" ? [number] : [], allowed.asked ?? (risky || tainted));
+      if (!now) {
         snapshot = undefined;
         if (risky || tainted) return fail("The screen changed after approval. Nothing was tapped or typed.");
         return output("The screen changed. Read again before acting.", true);
       }
+      if (name === "tap") number = now[0]!;
     }
     signal.throwIfAborted();
     turn.throwIfAborted();
     if (background && kvGet(w.db, "gpt:autopilot-device") !== "1") return fail("Background device access was turned off.");
-    if (name === "tap") await hands.tap([args.number]);
+    const words = deviceWords(name, args, element?.text);
+    if (words) job.step(words.doing, "doing");
+    if (name === "tap") await hands.tap([number], { fresh: true });
     else if (name === "type_text") await hands.type(args.text, false);
     else if (name === "open_app") await hands.openApp(args.app);
     else if (name === "swipe") await hands.swipe(args.direction);
@@ -204,17 +206,17 @@ export async function runGPT(w: Wingman, job: Job) {
     else return fail("Unsupported action.");
     if (skippedAction === name) skippedAction = "";
     pendingCheck = true; snapshot = undefined;
-    job.step("Verifying the result on " + (device.name === "iphone" ? "iPhone" : "iPad"));
-    evidence = name + " on " + device.name;
+    if (words) job.step(words.done, "done");
+    evidence = (words?.done ?? "Used the device") + " on the " + (device.name === "iphone" ? "iPhone" : device.name === "ipad" ? "iPad" : device.name);
     return output("Action returned. Call read_screen to check the result.");
   }
   try {
-    job.step("Using ChatGPT with Wingman tools");
+    hands.newJob();
     const answer = await w.chatgpt.agent({ prompt, instructions, tools: specs, onText: job.onText,
       timeout: background ? 900_000 : 300_000,
       invoke: async (...args) => {
         try { return await invoke(...args); }
-        catch (e) { return fail(e instanceof DeviceOffline ? (e.code === "RUNNER_DOWN" ? e.message : "The device disconnected.") + " Check its screen before retrying." : "The tool failed. Check Activity before retrying."); }
+        catch (e) { return fail(e instanceof DeviceOffline ? (e.code === "RUNNER_DOWN" ? e.message : "The device disconnected.") + " Check its screen before retrying." : "That step failed. Check Activity before you ask again."); }
       }
     }, signal);
     if (pendingCheck && !blocker) blocker = "The last device action was not verified. Check the screen before retrying.";

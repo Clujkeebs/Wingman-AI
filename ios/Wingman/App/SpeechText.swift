@@ -1,5 +1,5 @@
 // The words side of speech, with no audio in it so it can be tested: cutting an answer into sentences
-// while it streams, keeping track of what was already said, and deciding when you have finished talking.
+// while it streams, keeping track of what was already said, and putting together what you say.
 import Foundation
 
 /// Collects streamed text and hands back each sentence once it is certain the sentence has ended.
@@ -125,6 +125,79 @@ struct AnswerSpeech {
     }
 }
 
+/// The words of one recognition task. iOS can start its text again after a pause, which used to lose what came before.
+struct HeardText {
+    private var kept = "", now = "", paused = false
+    var text: String { [kept, now].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    /// The recognizer closed the last stretch of speech: these words will not change any more.
+    var settled: Bool { paused && !now.isEmpty }
+
+    /// `ended` is true when the recognizer closed a stretch of speech (its result carried speechRecognitionMetadata).
+    mutating func take(_ next: String, ended: Bool) {
+        guard !next.isEmpty else { paused = paused || ended; return }
+        if HeardText.repeats(kept, next) { kept = "" } // it went back to the whole text
+        else if !now.isEmpty, !HeardText.continues(now, next), paused || HeardText.shrank(now, next) { kept = text }
+        now = next
+        paused = ended
+    }
+
+    private static func words(_ s: String) -> [Substring] { NameFixer.key(s).split(separator: " ") }
+
+    /// A revision keeps most of its opening words. New speech does not.
+    private static func continues(_ old: String, _ new: String) -> Bool {
+        let a = words(old).prefix(4), b = words(new).prefix(4)
+        return b.count >= a.count && zip(a, b).filter { $0 == $1 }.count * 2 >= a.count
+    }
+
+    /// All of the old words again, give or take one in five.
+    private static func repeats(_ old: String, _ new: String) -> Bool {
+        let a = words(old), b = words(new)
+        return !a.isEmpty && b.count >= a.count && zip(a, b).filter { $0 == $1 }.count * 5 >= a.count * 4
+    }
+
+    /// Started again without saying so: a revision never drops from a sentence to a word.
+    private static func shrank(_ old: String, _ new: String) -> Bool {
+        let a = words(old), b = words(new)
+        return a.count >= 4 && b.count * 2 < a.count && a.first != b.first
+    }
+}
+
+/// One spoken command, from the wake phrase or the Talk button to the end, without the greeting.
+/// It stays the same recognition task all the way, so no word is lost and "texts with" still helps to hear "Matt".
+struct SpokenCommand {
+    private var heard = HeardText()
+    /// Said before the microphone was replaced.
+    private var before = ""
+    /// The words up to and including the wake phrase, once it was heard.
+    private var greeting: [Substring]?
+
+    init(after before: String = "") { self.before = before }
+
+    var settled: Bool { heard.settled }
+    var text: String { [before, plain(heard.text)].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    mutating func take(_ text: String, ended: Bool) { heard.take(text, ended: ended) }
+
+    /// What follows the wake phrase, or nil while it has not been said.
+    mutating func woken() -> String? {
+        guard let rest = WakeWords.after(heard.text) else { return nil }
+        let all = heard.text.split(separator: " ")
+        greeting = Array(all.dropLast(rest.split(separator: " ").count))
+        return rest
+    }
+
+    /// The same for one of the recognizer's other guesses.
+    func plain(_ text: String) -> String {
+        guard let greeting else { return WakeWords.strip(text) }
+        if let rest = WakeWords.after(text) { return rest }
+        // The phrase was rewritten ("hey women open eBay"): drop as many words.
+        let words = text.split(separator: " ")
+        if let a = greeting.first, let b = words.first, a.lowercased() == b.lowercased() { return words.dropFirst(greeting.count).joined(separator: " ") }
+        return WakeWords.strip(text)
+    }
+}
+
 /// Decides when you have finished a command: a short quiet moment after your voice, longer when the
 /// words so far clearly go on. The quiet level follows the room.
 struct Endpointer {
@@ -154,6 +227,9 @@ struct Endpointer {
         changedAt = now
         return true
     }
+
+    /// Nobody has spoken for a moment.
+    func quiet(at now: Date = Date()) -> Bool { voicedAt.map { now.timeIntervalSince($0) >= 0.8 } ?? true }
 
     static func goesOn(_ text: String) -> Bool {
         guard let last = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }).last else { return false }
