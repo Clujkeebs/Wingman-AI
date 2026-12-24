@@ -133,7 +133,7 @@ struct Companion: View {
                 if mood == .listening {
                     ForEach([1, 2], id: \.self) { n in
                         Circle().stroke(Palette.accent.opacity(n == 1 ? 0.65 : 0.3), lineWidth: 2 * k)
-                            .scaleEffect(1 + CGFloat(n) * (0.16 + (still ? 0.1 : loud * 0.28)))
+                            .scaleEffect(1 + CGFloat(n) * (0.16 + (still ? 0.1 : loud * 0.28)) * (size < 32 ? 0.55 : 1)) // in the header the rings stay off the title
                     }
                 }
                 if mood == .working {

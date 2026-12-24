@@ -223,6 +223,7 @@ final class LayoutTests: XCTestCase {
         let card = DecisionCard(kind: "Approve this?", text: String(repeating: "Send this long message to everyone. ", count: 40), detail: "Sending needs your OK.",
                                 yes: "Approve", no: "Decline", limit: page.decision, expires: Date().addingTimeInterval(120), stop: {}, approve: {}, decline: {})
         let host = UIHostingController(rootView: card)
+        host.safeAreaRegions = [] // the card alone, not the status bar and home bar of the test iPad
         let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map(UIWindow.init(windowScene:)))
         window.rootViewController = host; window.isHidden = false
         // The words are measured on the first layout and the card grows on the next; a busy simulator takes its time.
