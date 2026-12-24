@@ -1897,6 +1897,8 @@ export class Wingman {
         if (NOTHING.test(text)) return;
         answer = plain; asked = q ?? "";
         this.agents.say(a!.id, "agent", plain);
+        // What came of a yes to something it offered. Looking ahead has no row of its own on Home, so this is the only place.
+        if (quiet) this.notices.add({ kind: q ? "needs" : "done", title: (this.offered ?? "Done").slice(0, 90), body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, urgent: true });
         if (!me && !quiet) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}` });
         this.emit({ type: "agents" });
       } }).catch((e: any): AgentResult => ({ text: "", error: String(e.message ?? e).slice(0, 300), sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider }));
@@ -1962,7 +1964,9 @@ export class Wingman {
   setProactive(on: boolean) { kvSet(this.db, "proactive", on ? "1" : "0"); }
   /** Twice a day: is there something he would be glad to hear now? Only with something to look at, and never for nothing. */
   lookAhead(why = "It is time to look ahead."): boolean {
-    if (!this.proactive || this.paused || (!this.tact.remote && !Object.keys(this.mcpAll()).length)) return false;
+    if (!this.proactive || this.paused) return false;
+    // With no account linked it still knows what it was told. With nothing at all there is nothing to look at.
+    if (!this.tact.remote && !Object.keys(this.mcpAll()).length && !this.agentList().length && !this.db.prepare("select 1 from memory where layer='semantic' limit 1").get()) return false;
     const a = this.agents.get(LOOKOUT) ?? this.agents.create({ name: "Looking ahead", role: LOOKOUT_ROLE, origin: "wingman" });
     if (a.role !== LOOKOUT_ROLE) this.agents.set(a.id, { role: LOOKOUT_ROLE });
     const team = this.agentList().map(x => `${x.name} (${x.status}${x.last ? `, last: ${x.last.text.slice(0, 120)}` : ""})`).join("; ");
@@ -1971,10 +1975,11 @@ export class Wingman {
     return true;
   }
   /** "Do it" on something it suggested: the one that suggested it knows what it meant. */
+  private offered?: string;
   acceptIdea(id: number): boolean {
     const n = this.notices.get(id), a = n?.agent ? this.agents.get(n.agent) : this.agents.get(LOOKOUT);
     if (!n || n.kind !== "idea" || !a) return false;
-    this.notices.see([id]);
+    this.notices.see([id]); this.offered = n.title;
     this.tellAgent(a, `The owner said yes to "${n.title}"${n.run ? `: ${n.run}` : ""}. Do it now and tell them the result.`, "note");
     return true;
   }

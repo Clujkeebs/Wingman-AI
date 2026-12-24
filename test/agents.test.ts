@@ -242,6 +242,13 @@ test("'connect my Gmail' opens that sign-in on the iPad, and says so when it can
   assert.ok(!Object.keys((buildServers(w, "agent-x", { on: false }) as any).wingman.instance._registeredTools).includes("connect_account"), "only the owner's own session");
 });
 
+test("what comes of a yes to an offer reaches the owner; with nothing known it does not look at all", async () => {
+  const { w, idle } = rig((_w, first, on) => { if (/said yes/.test(first)) on.answer("The letter is ready: Dear team."); else on.answer("NOTHING NEW"); });
+  assert.equal(w.lookAhead(), false); await w.memory.add("semantic", "Applies for an internship."); assert.equal(w.lookAhead(), true); await idle(); assert.equal(w.notices.list().length, 0, "silent when there is nothing");
+  const id = w.notices.add({ kind: "idea", title: "Your letter is drafted", run: "give it", agent: "looking-ahead" }); assert.ok(w.acceptIdea(id)); await idle();
+  const n = w.notices.list()[0]!; assert.equal(n.kind, "done"); assert.equal(n.title, "Your letter is drafted"); assert.match(n.body, /Dear team/); assert.equal(n.agent, "looking-ahead");
+});
+
 test("a change that only missed GitHub goes live by itself once it is connected", async () => {
   const { w } = rig(), r = repo(w); w.shipCheck = pass; r.change("src/core/router.ts", "two\n");
   g(r.dir, "remote", "set-url", "--push", "origin", "/nowhere/403"); await (w as any).ship(r.a); assert.equal(r.live("src/core/router.ts"), "one"); assert.ok(w.notices.list().some(n => /ready to improve/.test(n.title)) || kvGet(w.db, "self:waits") !== "1");
