@@ -13,7 +13,7 @@ AIs** (any service with a key, for answers, for apps or for agents), **models on
 **voices** you mix yourself, and **teaching**: correct an answer once and it stays corrected.
 
 It belongs to its owner, who can [invite people](docs/PEOPLE.md): each gets a separate Wingman with their own AI. How it fits together: [conversation](docs/CONVERSATION.md), [agents](docs/AGENTS.md) and
-[AIs, voices and locking in](docs/AIS.md).
+[AIs, voices and locking in](docs/AIS.md) and [mail, small apps, cards and files](docs/EVERYDAY.md).
 
 - **Brain** (`src/`, TypeScript, Node 22): Claude Agent SDK, a router with an instant lane, a screen loop,
   replayable recipes, agents and coding sessions, memory (SQLite FTS5 + embeddings, and Tact), firewall, rules,

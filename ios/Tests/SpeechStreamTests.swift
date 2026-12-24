@@ -154,4 +154,15 @@ final class SpeechStreamTests: XCTestCase {
         XCTAssertFalse(ServerVoice.isWave(Data("{\"error\":\"not ready\"}".utf8)))
         XCTAssertTrue(ServerVoice.isWave(Data("RIFF".utf8) + Data(count: 60)))
     }
+
+    func testCuttingIn() {
+        let answer = "The quiet one is down to seven hundred dollars this week."
+        XCTAssertEqual(Interruption.heard("the quiet one is down to seven", over: answer), .none, "its own voice")
+        XCTAssertEqual(Interruption.heard("the quiet one is down stop", over: answer), .hush)
+        XCTAssertEqual(Interruption.heard("the quiet one is down hey wingman what about the other", over: answer), .wake)
+        XCTAssertEqual(Interruption.heard("quiet", over: answer), .none, "it says that word itself")
+        XCTAssertEqual(Interruption.heard("your stop is live", over: "Your shop is live."), .none, "a word of its own, heard wrong")
+        XCTAssertEqual(Interruption.heard("hey wingman is ready", over: "Hey, Wingman is ready."), .none)
+        XCTAssertEqual(Interruption.heard("stop it went out this morning to maria", over: "It went out this morning to Maria."), .none, "said long ago in this stretch")
+    }
 }

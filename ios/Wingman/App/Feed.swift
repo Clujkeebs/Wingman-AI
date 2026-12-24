@@ -1,6 +1,7 @@
 // What the server knows: your helpers and what you build, what Wingman wants to tell you, what still runs, and the session you
 // are locked in to.
 import SwiftUI
+import WidgetKit
 
 struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String }
 
@@ -27,6 +28,8 @@ final class HomeFeed: ObservableObject {
     /// The account something is waiting for, until you sign in to it.
     @Published var wants = ""
     private var asked = ""
+    /// What the widget was last told.
+    private var shownOutside = ""
     /// How many answers in your mail are waiting for you.
     @Published var mail = 0
     /// iOS shows no notifications of Wingman.
@@ -69,6 +72,8 @@ final class HomeFeed: ObservableObject {
             MiniApps.shared.take(list: rows("minis"))
             let letters = (home["mail"] as? [String: Any])?["open"] as? Int ?? 0, want = home["wants"] as? String ?? ""
             if mail != letters { withAnimation(Spring.answer) { mail = letters } }
+            let state = "\(letters) " + agents.filter { $0.waiting || $0.working }.map { $0.slug + $0.status }.joined(separator: " ")
+            if state != shownOutside { shownOutside = state; WidgetCenter.shared.reloadTimelines(ofKind: "WingmanWaiting") }
             if want != asked { // it comes up by itself, once
                 asked = want; wants = want == "tact" ? "" : want
                 if !want.isEmpty, want != "tact" { linking = want }

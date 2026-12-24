@@ -40,6 +40,7 @@ struct WingmanApp: App {
                     }
                     // Any page or app can open these, so they are only hints: nothing here starts a job or is taken as proof.
                     switch url.host {
+                    case "open": Wiring.show(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
                     case "talk": if voice.authorized { Wiring.askToTalk() }
                     case "stop": Wiring.quiet(); brain.cancelCurrent()
                     case "runner": Relay.shared.hurry()
@@ -85,6 +86,22 @@ enum Wiring {
         InApp.quiet = { quiet() }
         InApp.revive = { Relay.shared.revive(); Brain.shared.revive() }
         InApp.stopFailed = { Brain.shared.notice = $0 }
+    }
+
+    /// A widget was tapped: it opens the page it is about. It can only show something.
+    static func show(_ what: [URLQueryItem]) {
+        let stage = Stage.shared
+        for i in what {
+            guard let v = i.value, v.count < 60 else { continue }
+            switch (i.name, v) {
+            case ("mini", _): stage.show(.mini(v))
+            case ("agent", _): HomeFeed.shared.wanted = v
+            case ("corner", "mail"): stage.show(.mail)
+            case ("corner", "tact"): stage.show(.tact)
+            case ("corner", "files"): stage.show(.files)
+            default: break
+            }
+        }
     }
 
     static func boot() async {

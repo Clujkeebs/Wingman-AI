@@ -10,6 +10,8 @@ struct WingmanWidgetsBundle: WidgetBundle {
     var body: some Widget {
         WingmanLiveActivity()
         WingmanHomeWidget()
+        WaitingWidget()
+        MiniWidget()
         WingmanControl()
     }
 }

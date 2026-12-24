@@ -110,7 +110,8 @@ struct FileCard: View {
 
 struct Handed: Identifiable, Equatable {
     enum What: Equatable { case file(Data), link(URL), text(String) }
-    let id = UUID(), name: String, what: What
+    let id = UUID()
+    let name: String, what: What
     var small: UIImage?
     var icon: String { switch what { case .file: return "doc.fill"; case .link: return "link"; case .text: return "text.quote" } }
     static func == (a: Handed, b: Handed) -> Bool { a.id == b.id }

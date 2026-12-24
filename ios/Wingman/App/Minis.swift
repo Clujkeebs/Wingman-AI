@@ -1,6 +1,7 @@
 // Small apps you asked for in a sentence: what an entry is made of, how it is listed and what is added up came from Wingman; the
 // app draws it and keeps nothing. One on the first screen shows its numbers, and opened it can be filled in by hand or by voice.
 import SwiftUI
+import WidgetKit
 
 struct Mini: Identifiable, Equatable {
     enum Value: Equatable {
@@ -100,9 +101,11 @@ final class MiniApps: ObservableObject {
     @Published private(set) var open: [String: Mini] = [:]
     @Published var problem = ""
 
-    func take(list rows: [[String: Any]]) { let now = rows.compactMap(Mini.init); if now != list { withAnimation(Spring.answer) { list = now } } }
+    func take(list rows: [[String: Any]]) { let now = rows.compactMap(Mini.init); if now != list { withAnimation(Spring.answer) { list = now }; Self.widgets() } }
+    /// The one on your Home Screen shows the same numbers a moment later.
+    private static func widgets() { if !Fixture.on { WidgetCenter.shared.reloadTimelines(ofKind: "WingmanApps") } }
     func of(_ slug: String) -> Mini? { open[slug] ?? list.first { $0.slug == slug } }
-    func put(_ m: Mini) { open[m.slug] = m; if let i = list.firstIndex(where: { $0.slug == m.slug }) { list[i] = m } }
+    func put(_ m: Mini) { open[m.slug] = m; if let i = list.firstIndex(where: { $0.slug == m.slug }) { if list[i].totals != m.totals || list[i].count != m.count { Self.widgets() }; list[i] = m } }
 
     func load(_ slug: String) async {
         guard !Fixture.on else { return }

@@ -259,3 +259,31 @@ struct Endpointer {
         return now.timeIntervalSince(voicedAt) >= Endpointer.patience(words) && now.timeIntervalSince(changedAt) >= 0.3
     }
 }
+
+/// Words that cut in while Wingman talks over the speaker. It hears its own voice there, so only a few words count, and only
+/// when it is not saying anything that sounds like them.
+enum Interruption: Equatable {
+    case none, hush, wake
+
+    static func heard(_ text: String, over mine: String) -> Interruption {
+        let said = words(mine)
+        if WakeWords.after(text) != nil, !said.contains(where: { near($0, "wingman") }) { return .wake }
+        let last = words(text).suffix(3)
+        for w in ["stop", "quiet", "enough"] where last.contains(w) && !said.contains(where: { near($0, w) }) { return .hush }
+        return .none
+    }
+    private static func words(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "’" }.map(String.init) }
+    /// The same word but for one letter, or a longer form of it: "shop" and "stopped" could both be heard as "stop".
+    static func near(_ a: String, _ b: String) -> Bool {
+        if a.hasPrefix(b) { return true }
+        let x = Array(a), y = Array(b)
+        guard abs(x.count - y.count) <= 1 else { return false }
+        var row = Array(0...y.count)
+        for i in x.indices {
+            var next = [i + 1]
+            for j in y.indices { next.append(min(row[j + 1] + 1, next[j] + 1, row[j] + (x[i] == y[j] ? 0 : 1))) }
+            row = next
+        }
+        return row[y.count] <= 1
+    }
+}

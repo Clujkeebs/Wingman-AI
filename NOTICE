@@ -26,6 +26,7 @@ This product includes or is derived from the following work. Every licence and a
      rules.rs → src/core/rules.ts, memory.rs + embed.rs → src/core/memory.ts (RRF of BM25 and cosine),
      context.rs → src/core/context.ts and src/core/router.ts, initiative.rs + routines.rs →
      src/core/autopilot.ts, src/core/jobs.ts and src/core/schedule.ts, ghost.rs → src/core/recipes.ts.
+   - The small apps (src/core/minis.ts) take their idea from its App Forge. They are written anew.
 
 4. Freefall (https://github.com/walidboulanouar/freefall), MIT License:
    - The instant command grammar (src/core/router.ts), the risky-word safety floor (src/core/rules.ts)

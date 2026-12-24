@@ -159,7 +159,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             if manual { return }
             if alwaysOn && recognizer?.supportsOnDeviceRecognition == true {
                 mode = .wake
-                if speaking && !headphones { hush() } else { beginTask() }
+                beginTask()
             } else if alwaysOn {
                 rest()
                 problem = "Hey Wingman needs on-device speech recognition. Tap to talk instead."
@@ -331,7 +331,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
                     problem = Voice.micLost
                 }
             }
-        } else if speaking && !headphones && engine.isRunning { hush() } // headphones came off mid-answer
+        } else if speaking && !headphones && engine.isRunning { listenOver(line?.text ?? "") } // headphones came off mid-answer
         if wantsAwake { startSilence() }
         showTalkState()
     }
@@ -339,7 +339,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// The microphone was replaced: carry on with what it was doing.
     private func listenAgain() {
         switch mode {
-        case .wake: if speaking && !headphones { hush() } else { beginTask() }
+        case .wake: beginTask()
         case .command: if finishing == nil { beginTask(after: raw) }
         case .off: break
         }
@@ -535,6 +535,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// `after` is what you had already said when the microphone had to be replaced.
     private func beginTask(after: String = "") {
         recognitionID += 1
+        ownWords = speaking && !headphones ? line?.text ?? "" : ""
         spoken = SpokenCommand(after: after)
         let current = recognitionID
         task?.cancel(); request?.endAudio()
@@ -599,8 +600,14 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     func hear(_ text: String, ended: Bool = false, final: Bool = false, others: [String] = []) {
         guard mode != .off else { return }
         spoken.take(text, ended: ended || final)
-        // Only reachable with headphones on: over the speaker Wingman does not listen while it talks.
-        if speaking, text.split(separator: " ").count >= 2 { stopSpeaking() }
+        if speaking, !headphones {
+            // Over the speaker it hears itself too, so only "stop" and "Hey Wingman" cut in.
+            switch Interruption.heard(text, over: ownWords) {
+            case .none: if final { beginTask() }; return
+            case .hush: Haptics.tick(); stopSpeaking(); return
+            case .wake: ownWords = ""; stopSpeaking() // the words after the phrase are in this same stretch of listening
+            }
+        } else if speaking, text.split(separator: " ").count >= 2 { stopSpeaking() }
         switch mode {
         case .wake:
             guard let after = spoken.woken() else {
@@ -750,9 +757,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             return
         }
         speechProblem = AVAudioSession.sharedInstance().outputVolume < 0.02 ? "Your volume is all the way down. Turn it up to hear Wingman." : ""
-        if engine.isRunning && !headphones { hush() }
         let now = lines.removeFirst()
         line = now
+        if engine.isRunning && !headphones { listenOver(now.text) }
         retried = false
         speaking = true
         guard serverVoice, !now.kept else { speak(now.text); return }
@@ -852,6 +859,15 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
     }
 
+    /// What Wingman has said since this stretch of listening began. Over the speaker it hears that as well.
+    private var ownWords = ""
+    /// Goes on listening while it talks over the speaker, for "stop" and "Hey Wingman".
+    private func listenOver(_ text: String) {
+        guard mode == .wake, recognizer?.supportsOnDeviceRecognition == true else { hush(); return }
+        if request == nil || ownWords.isEmpty { beginTask() }
+        ownWords += " " + text
+    }
+
     /// Stop recognizing without stopping the microphone: iOS won't let an app restart it from the background.
     private func hush() {
         recognitionID += 1
@@ -882,7 +898,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         speaking = false
         lastUtterance = nil
         // With headphones the task never stopped, and may already hold the start of what you are saying.
-        if engine.isRunning { if mode == .wake, request == nil { beginTask() } } else { closeSession() }
+        // Over the speaker it holds Wingman's own words, so that one starts anew.
+        if engine.isRunning { if mode == .wake, request == nil || !ownWords.isEmpty { beginTask() } } else { closeSession() }
         openFloor()
     }
 

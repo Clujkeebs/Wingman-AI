@@ -115,7 +115,7 @@ app asks for is that sign-in (a page, no key). From then on:
 
 ## Connections
 
-**Settings → Connections** lists about 85 accounts by the name you know them by, each with its real state. **Connect**
+**Settings, Apps and accounts** lists about 85 accounts by the name you know them by, each with its real state. **Connect**
 opens that service's own sign-in page. No keys. Most register Wingman themselves; Gmail, Google Calendar, Slack and others
 that only let approved partners in go through Composio, which asks you to sign in once and then goes straight on to the
 app you wanted. GitHub shows a one-time code to type on github.com. The list is `src/brain/catalog.ts`.
