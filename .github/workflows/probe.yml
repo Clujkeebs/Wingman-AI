@@ -1,0 +1,14 @@
+name: probe
+# Which kinds of Mac GitHub has free right now. Temporary.
+on:
+  push:
+    paths: [".github/workflows/probe.yml"]
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-14, macos-15, macos-15-intel, macos-26] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 3
+    steps:
+      - run: xcodebuild -version; ls /Applications | grep -i xcode; xcrun simctl list runtimes | grep iOS; uname -m; sysctl -n hw.ncpu
