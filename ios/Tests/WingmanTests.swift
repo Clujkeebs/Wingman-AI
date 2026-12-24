@@ -109,3 +109,27 @@ final class DownloadTests: XCTestCase {
         XCTAssertFalse(f.complete)
     }
 }
+
+final class UpdateTests: XCTestCase {
+    private func source(_ build: String, _ link: String) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["apps": [["name": "Wingman", "versions": [["version": "0.4.30", "buildVersion": build, "downloadURL": link]]]]])
+    }
+    private let link = "https://github.com/clujkeebs/wingman-ai/releases/download/ios-latest/Wingman-30.ipa"
+
+    func testOnlyANewerBuildFromOurOwnReleaseIsOffered() throws {
+        let build = try XCTUnwrap(Updates.newer(source("30", link), than: 22))
+        XCTAssertEqual(build.number, 30)
+        XCTAssertNil(Updates.newer(source("30", link), than: 30), "same build")
+        XCTAssertNil(Updates.newer(source("30", link), than: 31), "never goes back")
+        XCTAssertNil(Updates.newer(source("30", "https://example.com/Wingman-30.ipa"), than: 22), "someone else's file")
+        XCTAssertNil(Updates.newer(source("31", link), than: 22), "file and build must match")
+        XCTAssertNil(Updates.newer(Data("no".utf8), than: 22))
+    }
+
+    func testSideStoreGetsTheWholeAddress() throws {
+        let build = try XCTUnwrap(Updates.newer(source("30", link), than: 22))
+        let url = try XCTUnwrap(Updates.installLink(build)), parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(parts.scheme, "sidestore"); XCTAssertEqual(parts.host, "install")
+        XCTAssertEqual(parts.queryItems?.first(where: { $0.name == "url" })?.value, link)
+    }
+}

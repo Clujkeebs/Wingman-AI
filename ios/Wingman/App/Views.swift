@@ -26,6 +26,7 @@ struct SetupView: View {
     @State private var url = SharedConfig.brainURL.isEmpty ? "https://wingman-brain-production.up.railway.app" : SharedConfig.brainURL
     @State private var token = SharedConfig.token
     @AppStorage("alwaysListen") private var alwaysListen = true
+    @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("speakReplies") private var speakReplies = true
     @AppStorage("airpodsControl") private var airpods = false
     @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
@@ -114,6 +115,7 @@ struct SetupView: View {
         case "screens":
             Form {
                 Section { Toggle("Floating bubble", isOn: Binding(get: { bubble.active }, set: { $0 ? bubble.start() : bubble.stop() })) } footer: { Text("Shows what Wingman is doing on top of other apps.") }
+                Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Text("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
                 Section("Second screen") {
                     if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
                     Text("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.").font(.callout)

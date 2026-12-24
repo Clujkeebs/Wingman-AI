@@ -67,29 +67,6 @@ final class HomeFeed: ObservableObject {
     }
 }
 
-// MARK: - Updates
-
-/// Checks the published SideStore source for a newer build than this one.
-@MainActor
-final class Updates: ObservableObject {
-    static let shared = Updates()
-    static let source = "https://github.com/Clujkeebs/Wingman-AI/releases/download/ios-latest/source.json"
-    @Published var available: String?
-    private var checked = Date.distantPast
-
-    func check() async {
-        guard !Fixture.on, Date().timeIntervalSince(checked) > 600, let url = URL(string: Self.source) else { return }
-        checked = Date()
-        guard let (data, _) = try? await URLSession.shared.data(from: url),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let app = (root["apps"] as? [[String: Any]])?.first(where: { $0["name"] as? String == "Wingman" }),
-              let latest = (app["versions"] as? [[String: Any]])?.first,
-              let build = Int(latest["buildVersion"] as? String ?? "") else { return }
-        let mine = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
-        available = build > mine ? (latest["version"] as? String ?? "A new version") : nil
-    }
-}
-
 // MARK: - Rich text
 
 enum Rich {
@@ -181,8 +158,9 @@ struct HomeView: View {
             .task(id: phase) {
                 guard phase == .active else { return }
                 await assistant.refresh()
-                await updates.check()
                 while !Task.isCancelled {
+                    await updates.check()
+                    updates.offer { UIApplication.shared.applicationState == .active && !busy && !listening && !voice.speaking && brain.confirms.isEmpty && clean.isEmpty && jpeg == nil && !editing && !showSettings && !showTalk && !showDevice && !showReview && !showActivity }
                     await feed.load()
                     do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
                 }
@@ -366,22 +344,8 @@ struct HomeView: View {
         }
     }
 
-    private func updateBanner(_ version: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: "arrow.down.circle.fill").font(.title2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Wingman \(version) is ready").font(.subheadline.weight(.semibold))
-                Text("Open SideStore and tap Update. Your setup stays.").font(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Button("Open") { if let url = URL(string: "sidestore://") { openURL(url) } }
-                .buttonStyle(.borderedProminent).controlSize(.small)
-        }
-        .padding(14).plate()
-    }
-
     @ViewBuilder private var notices: some View {
-        if let version = updates.available { updateBanner(version) }
+        UpdateBanner()
         if !brain.notice.isEmpty || !voice.problem.isEmpty || !voice.speechProblem.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 if !brain.notice.isEmpty { Button { brain.notice = "" } label: { Label(brain.notice, systemImage: "xmark.circle.fill") } }
