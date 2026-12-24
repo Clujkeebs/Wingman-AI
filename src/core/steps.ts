@@ -48,7 +48,22 @@ export function toolWords(name: string, input: any = {}, target?: string): Words
   return null;
 }
 
-/** Follows one agent session: says what starts, and says it is done only when its result came back without an error. */
+/** In a coding session the files and the tests are the work, so they are named, never their content. */
+export function codeWords(name: string, input: any = {}, target?: string): Words | null {
+  if (/^(?:Read|Grep|Glob)$/.test(name)) return both("Reading the files", "Read the files");
+  if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) return both("Changing the files", "Changed the files");
+  if (name === "Bash") {
+    const c = String(input?.command ?? "");
+    if (/\bgit clone\b/.test(c)) return both("Getting the code", "Got the code");
+    if (/\b(?:npm|pnpm|yarn|bun) (?:ci|i|install|add)\b|\bpip3? install\b/.test(c)) return both("Installing what it needs", "Installed what it needs");
+    if (/\b(?:npm|pnpm|yarn|bun)(?: run)? test\b|--test\b|\b(?:pytest|vitest|jest|playwright test)\b|(?:cargo|go) test\b|\s--gate\b/.test(c)) return both("Running the tests", "Ran the tests");
+    if (/\btsc\b|\b(?:npm|pnpm|yarn|bun) run build\b|\b(?:cargo|go) build\b/.test(c)) return both("Building it", "Built it");
+    if (/\bgit push\b/.test(c)) return both("Saving it to GitHub", "Saved it to GitHub");
+    if (/\bgit commit\b/.test(c)) return both("Saving the work", "Saved the work");
+  }
+  return toolWords(name, input, target);
+}
+
 /** The outline of a screen for the owner's map: where things are, never what they say. */
 export function outline(els: Array<{ kind: string; x: number; y: number; w: number; h: number }>, w: number, h: number, max = 60): number[][] {
   const to = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000, out: number[][] = [];
@@ -61,9 +76,10 @@ export function outline(els: Array<{ kind: string; x: number; y: number; w: numb
   return out;
 }
 
+/** Follows one agent session: says what starts, and says it is done only when its result came back without an error. */
 export class StepWatch {
   private open = new Map<string, Words>();
-  constructor(private say: (s: OwnerStep) => void, private nameOf: (n: number) => string | undefined = () => undefined) {}
+  constructor(private say: (s: OwnerStep) => void, private nameOf: (n: number) => string | undefined = () => undefined, private words: typeof toolWords = toolWords) {}
   /** Returns whether the message called a tool. */
   see(m: any): boolean {
     const blocks: any[] = Array.isArray(m?.message?.content) ? m.message.content : [];
@@ -72,7 +88,7 @@ export class StepWatch {
       if (m.type === "assistant" && b?.type === "tool_use") {
         called = true;
         const n = Array.isArray(b.input?.targets) ? b.input.targets.at(-1) : undefined;
-        const w = toolWords(b.name, b.input, typeof n === "number" ? this.nameOf(n) : undefined);
+        const w = this.words(b.name, b.input, typeof n === "number" ? this.nameOf(n) : undefined);
         if (w) { this.open.set(b.id, w); this.say({ phase: "doing", text: w.doing }); } else this.say(QUIET);
       } else if (m.type === "user" && b?.type === "tool_result") {
         const w = this.open.get(b.tool_use_id); this.open.delete(b.tool_use_id);

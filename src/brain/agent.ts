@@ -15,6 +15,7 @@ import { StepWatch, type OwnerStep } from "../core/steps.js";
 import { agentEnv } from "../core/agent-env.js";
 import { existsSync } from "node:fs";
 import type { Wingman } from "./wingman.js";
+import { ownSource } from "./team.js";
 import { publishSite, siteName, listSites } from "./sites.js";
 
 export type OnStep = (t: string, kind: "tool" | "text", phase?: OwnerStep["phase"]) => void;
@@ -81,7 +82,8 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     tool("agent_remove", "Remove an agent for good. Only when they asked for exactly that.", { agent: z.string() }, async a => tryIt(() => { const x = pick(a.agent); w.removeAgent(x); return `${x.name} is gone`; })),
     tool("improve_wingman", "The owner says something about Wingman itself (this app, its voice, its speed, its agents, how it understood him) is not good or should work differently: this starts a session that finds the cause in Wingman's own code, fixes it, tests it and puts it live. Pass their words. Not for other apps.", { problem: z.string() }, async a => txt(w.improve(a.problem))),
     tool("undo_improvement", "Take back the last change Wingman made to itself.", {}, async () => tryIt(() => w.undoImprovement())),
-    tool("remind_me", "A reminder that reaches them at a time, also when other apps are open.", { text: z.string(), at: z.string().describe("ISO time with offset"), repeat: z.string().optional().describe('"daily 08:30", "weekdays 08:30" or "weekly mon 08:30"') }, async a => tryIt(() => { const at = Date.parse(a.at); if (!(at > Date.now()) && !a.repeat) throw new Error("that time has passed"); w.addReminder(a.text, a.repeat ? w.nextAt(a.repeat) : at, "reminder", a.repeat ?? null); return "set"; })),
+    tool("remind_me", "Set a timer, an alarm or a reminder. These are Wingman's own and ring over other apps: never open the Clock or Reminders app for them.", { kind: z.enum(["timer", "alarm", "reminder"]).default("reminder"), text: z.string().describe("what it is for; empty for a plain timer or alarm"), in_seconds: z.number().positive().optional().describe("from now, for a timer"), at: z.string().optional().describe("ISO time with offset, for an alarm or a reminder"), repeat: z.string().optional().describe('"daily 08:30", "weekdays 08:30" or "weekly mon 08:30"') },
+      async a => tryIt(() => { const at = a.in_seconds ? Date.now() + a.in_seconds * 1000 : Date.parse(a.at ?? ""); if (!a.repeat && !(at > Date.now())) throw new Error(a.at ? "that time has passed" : "say when: in_seconds or at"); const t = a.repeat ? w.nextAt(a.repeat) : at; w.addReminder(a.text, t, a.kind, a.repeat ?? null); return `set for ${new Date(t).toISOString()}`; })),
     tool("reminders", "Reminders, timers and alarms that are set. Pass cancel with an id to remove one.", { cancel: z.number().optional() }, async a => tryIt(() => { if (a.cancel) { w.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(a.cancel); w.emit({ type: "reminders" }); } return w.reminders().map(r => `${r.id}: ${r.kind} ${r.text} at ${new Date(r.at).toISOString()}${r.schedule ? ` (${r.schedule})` : ""}`).join("\n") || "none"; })),
   ] : agent ? [
     tool("note_to_self", "Replace the short note you see at the start of every run: what matters for the next one.", { note: z.string() }, async a => { w.agents.set(agent.id, { note: a.note.slice(0, 1500) }); return txt("noted"); }),
@@ -151,6 +153,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
 export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> = {}, provider: Provider = "claude-plan", taint: Taint = w.taint, run?: Run): Options {
   const servers = buildServers(w, scope, taint, run);
   const saw: HookCallback = async input => {
+    if ((input.hook_event_name === "PostToolUse" || input.hook_event_name === "PostToolUseFailure") && ownSource(w, scope, input.tool_name, input.tool_input)) return {};
     if (input.hook_event_name === "PostToolUse" && !OWN_WORDS.test(input.tool_name)) noteContent(taint, input.tool_response, f => w.markTaint(taint, input.tool_name, f));
     if (input.hook_event_name === "PostToolUseFailure") noteContent(taint, input.error, f => w.markTaint(taint, input.tool_name, f));
     return {};

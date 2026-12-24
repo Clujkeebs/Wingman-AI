@@ -1,7 +1,7 @@
 // The agents with the real model, sealed from every real account: made by talking, working on their own computer, asked
 // about, corrected while they work, and a small coding session with a test. Uses the plan, so it is run by hand.
 //   npx tsx src/evals/team-live.ts [--only=agent|code|self]
-import { mkdtempSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,9 +37,16 @@ if (!only || only === "code") {
   check("its own tests pass when run again here", ok && files.some(f => /test/.test(f)));
 }
 if (only === "self") {
-  process.env.WINGMAN_SELF_REPO = "Clujkeebs/Wingman-AI"; process.env.WINGMAN_SELF_BRANCH = "claude/determined-maxwell-bofife";
-  w.shipCheck = async () => ({ ok: false, log: "This is a rehearsal: nothing goes live. Do not change anything; finish." }); // never pushes
-  await w.handle("set a timer for 3 minutes"); await say("Wingman, when I say set a timer for three minutes and thirty seconds you say you can't, that's not working"); await idle(600_000);
-  console.log(w.agents.messages(w.agents.get("wingman")!.id).filter(m => m.who === "agent").map(m => m.text).join("\n---\n"));
+  // The whole way for real, against a copy of the repository on this machine: nothing here can reach GitHub.
+  const copy = join(dir, "origin.git"), cfg = join(dir, "gitconfig"), branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"]).toString().trim();
+  execFileSync("git", ["clone", "--quiet", "--bare", process.cwd(), copy]);
+  writeFileSync(cfg, `[url "file://${copy}"]\n\tinsteadOf = https://github.com/Clujkeebs/Wingman-AI.git\n[url "file:///nowhere/"]\n\tinsteadOf = https://github.com/\n`);
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: cfg, WINGMAN_SELF_REPO: "Clujkeebs/Wingman-AI", WINGMAN_SELF_BRANCH: branch });
+  const head = () => execFileSync("git", ["-C", copy, "rev-parse", branch]).toString().trim(), before = head();
+  await say("set a timer for three and a half minutes");
+  await say(process.argv.find(x => x.startsWith("--problem="))?.slice(10) ?? "Wingman isn't good at timers: when I say set a timer for three and a half minutes it takes way longer than when I say set a timer for three minutes");
+  const t = Date.now(); while (Date.now() - t < 1_500_000 && !w.db.prepare("select 1 from notices where key like 'ship:%' or key like 'ask:%' or key='self:failed'").get()) await new Promise(r => setTimeout(r, 1000));
+  check("the change passed every check and went live on the copy", head() !== before);
+  console.log(execFileSync("git", ["-C", copy, "log", "--stat", "-p", "--format=%h %s", `${before}..${branch}`]).toString().slice(0, 14_000));
 }
 process.exit();

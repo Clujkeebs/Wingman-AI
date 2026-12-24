@@ -1,5 +1,5 @@
 import { test } from "node:test"; import assert from "node:assert/strict";
-import { label, toolWords, deviceWords, StepWatch, type OwnerStep , outline } from "../src/core/steps.ts";
+import { codeWords, label, toolWords, deviceWords, StepWatch, type OwnerStep , outline } from "../src/core/steps.ts";
 const BANNED = /tact|mcp|_|tool|screen task|screen read|recall|runner|bundle|com\.apple/i;
 test("internal calls say nothing", () => {
   for (const n of ["mcp__tact__start","mcp__tact__finish","mcp__railway__logs","mcp__wingman__recall","mcp__wingman__screen_task","mcp__hands__screen_read","mcp__hands__screenshot","Bash","Read","Edit","TodoWrite","Task","ToolSearch","mcp__new__thing"]) assert.equal(toolWords(n, { goal: "x", query: "y" }), null, n);
@@ -29,4 +29,11 @@ test("the outline of a screen is numbers only, stays on the screen and skips wha
   const out = outline([el("Cell", 100, 50, 200, 100), el("StaticText", 990, 500, 100, 20), el("Image", 500, 500, 1000, 1000), el("Button", 5, 5, 0, 0)], 1000, 1000);
   assert.deepEqual(out, [[0, 0, 0.2, 0.1, 1], [0.94, 0.49, 0.06, 0.02, 0]]);
   assert.equal(outline(Array.from({ length: 200 }, () => el("Cell", 100, 50, 200, 100)), 1000, 1000).length, 60);
+});
+
+test("a coding session names the work, never what is in the command", () => {
+  const d = (n: string, i: any = {}) => codeWords(n, i)?.done;
+  assert.equal(d("Edit", { file_path: "secret.ts" }), "Changed the files"); assert.equal(d("Bash", { command: "npm test" }), "Ran the tests"); assert.equal(d("Bash", { command: "npx tsx --test a.ts" }), "Ran the tests");
+  assert.equal(d("Bash", { command: "npm ci" }), "Installed what it needs"); assert.equal(d("Bash", { command: "git commit -m x" }), "Saved the work"); assert.equal(d("Bash", { command: "echo $TOKEN" }), undefined);
+  assert.equal(d("WebSearch"), "Searched the web"); assert.equal(d("mcp__tact__start"), undefined);
 });

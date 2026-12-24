@@ -90,6 +90,30 @@ export const CORRECTS = /^(?:no\b|nope\b|wait\b|not (?:that|this|the)\b|wrong\b|
 const ACT = /^(?:also )*(?:open|get rid|go|goto|show|take me|bring|pull up|get me to|navigate|switch|jump|move|tap|press|click|hit|select|choose|pick|scroll|swipe|close|find|search|look for|look up|sort|filter|order (?:by|them|these|it by)|put (?:it|them|these|those|this|that)|turn|toggle|enable|disable|set|change|make it|add|save|delete|remove|clear|archive|mark|check|read|play|pause|skip|reply|answer|send|text|write (?:him|her|them|back)|type|copy|paste|share|post|buy|pay|check ?out|get|let|log|track|view|see|expand|zoom|rotate|refresh|reload|undo|redo|mute|unmute|star|flag|pin|tell (?!me\b)|ask (?!me\b)|email|message|call|facetime|track|log)\b/;
 const ASKS = /^(?:what|what's|whats|who|who's|whose|why|how|how's|when|when's|where|where's|which|is|are|was|were|do|does|did|has|have|can|could|should|will|would|am|any)\b/;
 const POINTS = /\b(?:this|that|these|those|here|there|screen|page|it|its|it's|they|them|their|he|she|him|her|his|the (?:first|second|third|last|top|other|next) one|one|ones|do i have|in (?:the|this) app)\b/;
+/** He says that Wingman itself is not good, or asks it to change itself. Only when he names it, talks to it, or says that "the app"
+ *  does not work well: "this page isn't working" with eBay open is about eBay, and "Wingman, don't open that" is an order. */
+export function aboutWingman(utterance: string, u: string): boolean {
+  if (/^(?:please |can you |could you )?(?:improve|fix|change|update|upgrade) (?:yourself|wingman|your (?:own )?(?:code|app|voice|settings))\b/.test(u)) return true;
+  const t = utterance.trim().toLowerCase().replace(/[‘’]/g, "'").replace(/[,.!]+/g, " ").replace(/\s+/g, " ").trim();
+  if (/\?$/.test(t) || t.split(" ").length < 3) return false;
+  const m = t.match(/^(?:(?:hey|ok|okay|so|also|and|but|btw|by the way|honestly|i think|i feel like) )*(wingman|(?:the|this) (?:wingman )?app|(?:the wingman|your) (?:app|voice|bubble|cursor|pointer|listening|hearing|answers?|replies|notifications?|home screen)|you(?:'re|r)?)(?:'s)? (.+)$/);
+  if (!m) return false;
+  const who = m[1]!, rest = m[2]!;
+  const bad = /\b(?:slow|laggy|broken|wrong|bug|buggy|bugs|terrible|stupid|annoying|ass|sucks?|bad|crash(?:es|ed|ing)?|fr(?:oze|eezes?|eezing|ozen)|goofy|weird|ugly|awful|useless)\b/;
+  if (who.startsWith("you") && !who.startsWith("your ")) // spoken to: only when it is about how it works
+    return /\b(?:isn't|is not|not|doesn't|didn't|don't|can't|keeps?|too|so|always|never|still|really)\b|^\S+ing\b/.test(rest) && /\b(?:working|work|listen(?:ing)?|hear(?:ing)?|voice|bubble|app)\b/.test(rest) || bad.test(rest) && !/^(?:can|could|should|must|need)\b/.test(rest);
+  // Said about it, in the third person: a complaint or a wish. Not "the app isn't loading, close it": that is work to do.
+  if (/(?:,|\band\b|\bso\b|\bthen\b)\s*(?:please )?(?:close|open|quit|restart|reload|refresh|go|try|tap|press|switch)\b/.test(utterance.toLowerCase())) return false;
+  // "Hey Wingman, the voice sounds bad": the sentence after the name says what is meant.
+  if (who === "wingman" && /^(?:(?:the|your) (?:app|voice|bubble|cursor|pointer|listening|hearing|answers?|replies|notifications?)|you(?:'re|r)?)\b/.test(rest)) return aboutWingman(rest.replace(/^the /, "your "), rest);
+  if (/^(?:is|are|was|isn't|aren't) (?:it|that|there|this|these|he|she|they|my|the|your|a|an|any)\b/.test(rest)) return false; // a question to it
+  const says = /^(?:(?:is|are|was|feels?|looks?|sounds?|seems?) (?:not |still |really |too |so |very |kinda |kind of |pretty |a bit |a little |always )*\w|(?:isn't|aren't|wasn't|doesn't|does not|didn't|did not|won't|can't|cannot|keeps?|kept|stopped|stops|takes|took|needs? to|should(?:n't)?)\b|(?:never|always) \w+s\b)/;
+  const more = who.startsWith("your ") && /\b(?:too|not|never|always|\w+n't)\b/.test(rest);
+  if (!says.test(rest) && !more) return false;
+  if (/^(?:the|this) app$/.test(who)) return /\b(?:working|work|listen(?:ing)?|understand\w*|hear(?:ing)?|respond\w*|answer\w*)\b/.test(rest) && /\b(?:well|like this|right|properly|good|me)\b/.test(rest); // only what no other app does
+  return !/^(?:is|are|was|feels?|looks?|sounds?|seems?)\b/.test(rest) || bad.test(rest) || /\b(?:not|too|\w+n't)\b/.test(rest);
+}
+
 /** Making, writing or working something out: not a matter of tapping. */
 const WRITES = /^(?:please )?(?:write|draft|compose|summari[sz]e|translate|calculate|research|brainstorm|explain|define|convert|recommend|suggest)\b/;
 const MAKES = /^(?:please |can you |could you )*(?:write|draft|compose|create|build|design|summari[sz]e|translate|calculate|plan|research|brainstorm|explain|tell me|give me|list|compare|recommend|suggest|define|convert|find me|work on|help me)\b/;
@@ -127,9 +151,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )(.{3,})$`, "i"));
     if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
   }
-  // About Wingman itself. Only when he names it or talks to it: "this app is slow" with eBay open is about eBay.
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
-  if (/^(?:please |can you |could you )?(?:improve|fix|change|update|upgrade) (?:yourself|wingman|your (?:own )?(?:code|app|voice|settings))\b/.test(u) || (/^(?:hey[, ]+)?(?:wingman|(?:your|the wingman) app|you(?:'re|r| are)?)\b/i.test(utterance.trim().replace(/[,.]/g, "")) && /\b(?:isn't|is not|not|doesn't|didn't|don't|can't|keeps?|too|so|always|never|still|wrong|broken|bug|buggy|slow|laggy|terrible|stupid|annoying|ass|sucks?|bad|crash(?:es|ed)?|froze|freezes)\b/.test(u) && /\b(?:working|work|slow|broken|listen(?:ing)?|hear(?:ing)?|crash\w*|freez\w*|app|voice|bubble|bug\w*|laggy|wrong|terrible|suck\w*|stupid)\b/.test(u) && u.split(" ").length >= 3 && !/\?$/.test(utterance.trim()))) return { lane: "self", op: "improve", text: said, say: "" };
+  if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
   if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };
   if ((m = u.match(/^(always|never) (ask( me)? before|let you|do) (.+)$/)) || (m = u.match(/^(new rule|rule)[: ]+(.+)$/))) return { lane: "rule", text: u, say: "Rule card drafted. Tap to approve." };
