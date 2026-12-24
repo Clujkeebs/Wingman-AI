@@ -147,7 +147,11 @@ jobs:
               sleep 6
               kill -0 "$PID" || { echo "::error::Wingman quit on $TAG $item $LOOK"; exit 1; }
               xcrun simctl io "$UDID" screenshot "$shot"
-              [ "$(stat -f %z "$shot")" -gt 150000 ] && break
+              if [ "$(stat -f %z "$shot")" -gt 150000 ]; then
+                # Home draws first; a sheet opens over it a moment later.
+                case "$scene" in setup|device|settings|connections|review) sleep 6; xcrun simctl io "$UDID" screenshot "$shot";; esac
+                break
+              fi
               [ "$try" = 12 ] && { echo "::error::$TAG $item $LOOK never drew"; exit 1; }
             done
           done
@@ -179,7 +183,7 @@ jobs:
 
   publish:
     # Publishes the newest app to a SideStore source, so updates show up in SideStore and in the app.
-    needs: [wingman-app, ictrl-runner, app-tests]
+    needs: [wingman-app, ictrl-runner, app-tests, screens]
     if: github.ref == 'refs/heads/claude/determined-maxwell-bofife' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

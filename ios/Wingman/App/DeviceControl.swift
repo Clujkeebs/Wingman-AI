@@ -354,7 +354,7 @@ struct ControlProgress: View {
             }
             if let p = control.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
             Text(control.busy.hasPrefix("Downloading") ? "You can leave this screen or the app. It carries on from here."
-                 : control.busy.hasPrefix("Starting") ? "Wait here until it answers. This can take half a minute." : "Keep Wingman open while it turns on.").font(.footnote).foregroundStyle(.secondary)
+                 : control.busy.hasPrefix("Starting") ? "Wait here until it answers. This can take half a minute." : "Keep Wingman open while it turns on.").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
