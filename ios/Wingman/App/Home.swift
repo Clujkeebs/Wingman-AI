@@ -545,7 +545,7 @@ struct WelcomeView: View {
                         Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
                             .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                         Button(action: paste) { Text("Paste my Wingman link").font(.headline).foregroundStyle(.white).padding(.horizontal, 8) }
-                            .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
+                            .buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).controlSize(.large)
                         if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout).foregroundStyle(Palette.holdText) }
                         DisclosureGroup("Enter it by hand") {
                             VStack(alignment: .leading, spacing: 12) {

@@ -90,7 +90,7 @@ struct UpdateBanner: View {
                 }
                 Spacer(minLength: 8)
                 if updates.countdown != nil { Button("Later") { updates.later() }.buttonStyle(.bordered).tint(Palette.ink).controlSize(.small) }
-                else { Button("Update") { updates.install() }.buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.small) }
+                else { Button("Update") { updates.install() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).controlSize(.small) }
             }
             .padding(14).plate()
         }

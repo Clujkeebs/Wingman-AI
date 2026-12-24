@@ -301,7 +301,7 @@ struct DeviceControlView: View {
                     if !control.busy.isEmpty { ControlProgress() }
                     else if !relay.runnerUp {
                         Button { control.startHelper() } label: { Text("Start").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
+                            .buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).controlSize(.large)
                         if control.available && control.mounted && !control.problem.isEmpty {
                             Button("Turn on control again") { Task { await control.turnOn(remount: true) } }.buttonStyle(.bordered).tint(Palette.ink)
                         }
@@ -410,7 +410,7 @@ struct PairSection: View {
             else if !relay.runnerUp {
                 Text("The helper has stopped. Tap Start above.").font(.callout)
             } else if !pairing.paired {
-                Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).tint(Palette.button).disabled(!brain.connected)
+                Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).disabled(!brain.connected)
             }
             if !pairing.note.isEmpty { Text(pairing.note).font(.callout) }
         }
