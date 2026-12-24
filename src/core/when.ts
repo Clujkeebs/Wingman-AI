@@ -49,9 +49,27 @@ function moment(y: number, mo: number, d: number, h: number, mi: number, tz: str
 
 const CLOCK = "(?:(\\d{1,2})(?::(\\d{2}))?(?: ?(am|pm|a\\.m\\.?|p\\.m\\.?|o'?clock))?|(noon|midnight))";
 const DAY = "(today|tonight|tomorrow|this (?:morning|afternoon|evening)|(?:next |on |this )?(?:" + DAYS.join("|") + "))(?: (morning|afternoon|evening|night))?";
+const HOUR = `(?:\\d{1,2}|${ONES.slice(1, 13).reverse().join("|")})`, MIN = `(?:oh ?(?:${ONES.slice(1, 10).join("|")})|(?:twenty|thirty|forty|fifty)(?: (?:${ONES.slice(1, 10).join("|")}))?|${ONES.slice(10, 20).reverse().join("|")})`;
+// What may follow a bare "at six" when it is a clock and not a number of things: "at six tomorrow", but not "look at six listings".
+const AFTER = `(?= (?:$|am|pm|a\\.m|p\\.m|o'?clock|today|tonight|tomorrow|this |on |every |in the |to |that |about |for |and |then |so |please|sharp|or so|i |i'm |${DAYS.join("|")}|next ))`;
+/** Clock times in words, as digits: "half past seven" is "at 7:30", "at six thirty" is "at 6:30", "an hour and fifteen" is "an hour and fifteen minutes". */
+export function digits(text: string): string {
+  const two = (n: number) => String(n).padStart(2, "0"), n = (s: string) => /^\d/.test(s) ? Number(s) : word(s), re = (s: string) => new RegExp(s, "gi");
+  const min = (s: string) => n(s.toLowerCase().replace(/^oh ?/, "")), at = (p: string | undefined, h: number, m: number) => ` ${p ?? "at"} ${h}:${two(m)}`;
+  return ` ${text.replace(new RegExp(`\\b(${HOUR})-(${MIN})\\b`, "gi"), "$1 $2").replace(new RegExp(`\\b(${Object.keys(TENS).join("|")})-(${ONES.slice(1, 10).join("|")})\\b`, "gi"), "$1 $2").replace(/\s+/g, " ").trim()} `
+    .replace(re(` (?:(at|around|by) )?(?:a )?(half|quarter) (past|after|to|till|before) (${HOUR})(?= )`), (all, p, q, way, h) => { const x = n(h.toLowerCase()), back = /to|till|before/i.test(way), m = /half/i.test(q) ? 30 : back ? 45 : 15; return x > 12 || x < 1 || back && /half/i.test(q) ? all : at(p, back ? (x === 1 ? 12 : x - 1) : x, m); })
+    .replace(re(` (at|around|by) (\\d{1,2}|${MIN}|${ONES.slice(1, 10).join("|")})(?: minutes?)? (past|after|to|till|before) (${HOUR})(?= )`), (all, p, q, way, h) => { const x = n(h.toLowerCase()), m = min(q), back = /to|till|before/i.test(way); return x > 12 || x < 1 || !(m > 0 && m < 60) ? all : at(p, back ? (x === 1 ? 12 : x - 1) : x, back ? 60 - m : m); })
+    .replace(re(` (?:(at|around|by) )?(${ONES.slice(1, 13).reverse().join("|")}) (${MIN}) ?(am|pm|a\\.m\\.?|p\\.m\\.?)(?= )`), (_all, p, h, m, ap) => `${at(p, n(h.toLowerCase()), min(m))} ${ap}`)
+    .replace(re(` (at|around|by) (${HOUR}) (${MIN})${AFTER}`), (all, p, h, m) => min(m) > 59 ? all : at(p, n(h.toLowerCase()), min(m)))
+    .replace(re(` (at|around|by) (${ONES.slice(1, 13).reverse().join("|")})${AFTER}`), (_all, p, h) => ` ${p} ${n(h.toLowerCase())}`)
+    .replace(re(` (${ONES.slice(1, 13).reverse().join("|")}) ?(am|pm|a\\.m\\.?|p\\.m\\.?|o'?clock)(?= )`), (_all, h, ap) => ` ${n(h.toLowerCase())} ${ap}`)
+    .replace(re(` (hours?) and (\\d{1,2}|${WORD})(?= (?:$|to |that |from now))`), " $1 and $2 minutes").trim();
+}
 /** A time in a sentence and the sentence without it, or null when no time is certain. */
 export function when(text: string, now: number, tz: string): { at: number; rest: string; every?: "day" | "weekday" | "week" } | null {
-  const t = ` ${text.replace(/\s+/g, " ").trim()} `, low = t.toLowerCase();
+  const t = ` ${digits(text)} `, low = t.toLowerCase();
+  // "Look at 3 listings", "in an hour and two people": a number that is not surely a time is for the model.
+  if (new RegExp(` (?:in|after) ${NUM} ${UNIT} and ${NUM}(?= )(?! ${UNIT})(?!${AFTER.replace("(?= ", "(?: ")})`).test(low) && !/ and (?:a )?(?:half|quarter)(?= )/.test(low)) return null;
   const cut = (m: RegExpMatchArray) => (t.slice(0, m.index!) + " " + t.slice(m.index! + m[0].length)).replace(/\s+/g, " ").trim();
   let m = low.match(new RegExp(` (?:in|after) (${NUM} ${UNIT}(?: and a (?:half|quarter))?(?:(?: and)? ${NUM} ${UNIT})?)(?: from now)?(?= )`));
   if (m) { const ms = duration(m[1]!); return ms ? { at: now + ms, rest: cut(m) } : null; }
@@ -64,6 +82,7 @@ export function when(text: string, now: number, tz: string): { at: number; rest:
   type Pick = { m: RegExpMatchArray; day?: string; part?: string; h?: string; mi?: string; ap?: string; w?: string };
   const pick: Pick | null = dc ? { m: dc, day: dc[1], part: dc[2], h: dc[3], mi: dc[4], ap: dc[5], w: dc[6] } : cd ? { m: cd, day: cd[5], part: cd[6], h: cd[1], mi: cd[2], ap: cd[3], w: cd[4] } : c ? { m: c, day: undefined, part: undefined, h: c[1], mi: c[2], ap: c[3], w: c[4] } : day ? { m: day, day: day[1], part: day[2], h: undefined, mi: undefined, ap: undefined, w: undefined } : null;
   if (!pick) return null;
+  if (pick.h && !pick.mi && !pick.ap && !new RegExp("^" + AFTER).test(low.slice(low.indexOf(pick.m[0]) < 0 ? low.length - 1 : low.indexOf(pick.m[0]) + pick.m[0].length) || " ")) return null;
   const n = local(now, tz), part = pick.part ?? (/tonight/.test(pick.day ?? "") ? "night" : pick.day?.match(/morning|afternoon|evening/)?.[0]);
   let h: number, mi = Number(pick.mi ?? 0), guess = false;
   if (pick.w) { h = pick.w === "noon" ? 12 : 24; }

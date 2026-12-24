@@ -53,7 +53,7 @@ struct SetupView: View {
     @ObservedObject private var prefs = Prefs.shared
     @State private var check = ""
     @State private var copied = false
-    @State private var path: [String] = Fixture.scene == "connections" ? ["connections"] : []
+    @State private var path: [String] = ["connections", "ais"].filter { $0 == Fixture.scene }
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiWindow
 
@@ -69,6 +69,11 @@ struct SetupView: View {
                     go("voice", "Voice and names", "")
                 }
                 proactive
+                Section {
+                    go("ais", "AIs and models", "Yours, on this device, and who does what")
+                    go("learned", "What Wingman learned", "")
+                    go("lock", "Locking in", "")
+                }
                 Section("Apps and accounts") {
                     go("apps", "Use my apps", apps)
                     go("connections", "Connections", services.linked.isEmpty ? "Tact, Gmail, GitHub and more" : services.linked.map(\.name).joined(separator: ", "))
@@ -142,6 +147,9 @@ struct SetupView: View {
         case "apps": DeviceControlView()
         case "voice": VoicePage()
         case "voices": VoicePicker()
+        case "ais": AisView()
+        case "learned": LessonsView(who: "wingman-self", name: "Wingman")
+        case "lock": LockApps()
         case "memory": MemoryView()
         case "rules": RulesView()
         case "review": ReviewView(groups: Fixture.review)
@@ -236,13 +244,14 @@ struct VoicePage: View {
     @ObservedObject private var voice = Voice.shared
     @ObservedObject private var words = Vocabulary.shared
     @AppStorage("speechVoice") private var source = "puck"
+    @AppStorage("serverVoice") private var server = VoiceNames.usual
     @AppStorage("airpodsControl") private var airpods = false
     @State private var asked = false
 
     var body: some View {
         Listing {
             Section {
-                NavigationLink(value: "voices") { LabeledContent("Voice", value: source == "device" ? Speech.voice()?.name ?? "" : "Puck") }
+                NavigationLink(value: "voices") { LabeledContent("Voice", value: source == "device" ? Speech.voice()?.name ?? "" : VoiceNames.title(server)) }
                 Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
             }

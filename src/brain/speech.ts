@@ -26,6 +26,13 @@ export const VOICES: readonly string[] = [
  *  sounds like a cartoon. Half of a steadier voice's melody keeps Puck's sound and brings the swing from 14 to 9 semitones,
  *  and short lines stop sounding like someone else (measured on six lines the app says, December 2026). */
 export const MELODY: Record<string, { from: string; share: number }> = { am_puck: { from: "am_michael", share: 0.5 } };
+/** A voice he made himself: some of one, some of another, and how fast. "mix:am_puck+af_heart:40:105" is 40 percent Heart at 105 percent. */
+export interface Mix { a: string; b: string; share: number; speed: number }
+export function mixOf(voice: string): Mix | null {
+  const m = voice.match(/^mix:([a-z]{2}_[a-z]+)\+([a-z]{2}_[a-z]+):(\d{1,3}):(\d{2,3})$/); if (!m || !VOICES.includes(m[1]!) || !VOICES.includes(m[2]!)) return null;
+  const share = Number(m[3]), speed = Number(m[4]); return share <= 100 && speed >= 70 && speed <= 140 ? { a: m[1]!, b: m[2]!, share: share / 100, speed: speed / 100 } : null;
+}
+export function blend(a: Float32Array, b: Float32Array, share: number): Float32Array { const out = new Float32Array(a.length); for (let i = 0; i < out.length; i++) out[i] = a[i]! * (1 - share) + b[i]! * share; return out; }
 const HALF = 128, STYLE = 256;
 /** The style for a text of `n` sounds: the voice's own first half, and its second half mixed with the steadier one. */
 export function styleFor(voice: Float32Array, melody: Float32Array | null, share: number, n: number): Float32Array {
@@ -158,7 +165,7 @@ export class Speech {
   async say(raw: unknown, voice: unknown = DEFAULT_VOICE, signal?: AbortSignal): Promise<Buffer> {
     if (typeof raw !== "string" || !raw.trim()) throw new SpeechError("text is required", 400);
     if (raw.length > MAX_TEXT) throw new SpeechError(`text is limited to ${MAX_TEXT} characters`, 400);
-    if (typeof voice !== "string" || !VOICES.includes(voice)) throw new SpeechError("unknown voice", 400);
+    if (typeof voice !== "string" || !VOICES.includes(voice) && !mixOf(voice)) throw new SpeechError("unknown voice", 400);
     const text = speakable(raw);
     if (!/[\p{L}\p{N}]/u.test(text)) throw new SpeechError("nothing to say in this text", 400);
     const key = `${voice}\n${text}`, hit = this.cache.get(key);
@@ -272,15 +279,25 @@ export function warmSpeech(log: (s: string) => void): void { speech ??= new Spee
 export function useSpeech(s: Speech | undefined): void { speech = s; }
 
 /** Answer POST /v1/speech. The caller has already checked the owner token. */
-export async function speak(res: ServerResponse, body: string, log: (s: string) => void = () => {}): Promise<void> {
+export async function speak(res: ServerResponse, body: string, log: (s: string) => void = () => {}, own?: (voice: string, text: string, signal: AbortSignal) => Promise<Buffer> | null): Promise<void> {
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   // The connection can close while the body is still being read, before the listener above exists.
   if (res.destroyed || res.socket?.destroyed) gone.abort();
   const fail = (code: number, error: string) => { if (!res.destroyed) { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify({ error })); } };
-  if (!speechEnabled()) return fail(503, "The server voice is off (WINGMAN_TTS=off).");
   let b: any;
   try { b = JSON.parse(body); } catch { return fail(400, "JSON expected"); }
+  // One of his own services. When it fails, Wingman's own voice says it, so nothing is lost.
+  if (typeof b?.voice === "string" && b.voice.startsWith("own:")) {
+    const text = typeof b.text === "string" && b.text.length <= MAX_TEXT ? speakable(b.text) : "", asked = own && text ? own(b.voice, text, gone.signal) : null;
+    try {
+      const pcm = asked ? await asked : null;
+      if (res.destroyed) return;
+      if (pcm?.length) { const clip = wav([Float32Array.from({ length: pcm.length >> 1 }, (_, i) => pcm.readInt16LE(i * 2) / 32768)]); res.writeHead(200, { "content-type": "audio/wav", "content-length": clip.length, "cache-control": "no-store" }); return void res.end(clip); }
+    } catch (e: any) { log(`own voice failed (${e?.name ?? "Error"})`); }
+    b.voice = DEFAULT_VOICE;
+  }
+  if (!speechEnabled()) return fail(503, "The server voice is off (WINGMAN_TTS=off).");
   try {
     const clip = await (speech ??= new Speech(new KokoroProcess(), log)).say(b?.text, b?.voice ?? undefined, gone.signal);
     if (res.destroyed) return;
@@ -295,7 +312,7 @@ async function child() {
   // If the server runs out of memory, Linux should end the voice and never the brain.
   try { writeFileSync("/proc/self/oom_score_adj", "1000"); } catch { /* not Linux */ }
   const send = (m: object) => { process.send!(m); };
-  let tts: any;
+  let tts: any, asked = DEFAULT_VOICE;
   try {
     const { StyleTextToSpeech2Model, AutoTokenizer, env } = await import("@huggingface/transformers");
     const { KokoroTTS } = await import("kokoro-js");
@@ -312,17 +329,19 @@ async function child() {
     const { Tensor } = await import("@huggingface/transformers"), folder = join(dirname(createRequire(import.meta.url).resolve("kokoro-js")), "..", "voices"), voices = new Map<string, Float32Array>();
     const file = (v: string) => { let d = voices.get(v); if (!d) { const b = readFileSync(join(folder, `${v}.bin`)); voices.set(v, d = new Float32Array(new Uint8Array(b).buffer)); } return d; };
     tts.generate_from_ids = async (ids: any, o: { voice: string; speed: number }) => {
-      const m = MELODY[o.voice], style = styleFor(file(o.voice), m ? file(m.from) : null, m?.share ?? 0, ids.dims.at(-1));
+      const one = (v: string) => { const m = MELODY[v]; return styleFor(file(v), m ? file(m.from) : null, m?.share ?? 0, ids.dims.at(-1)); };
+      const mix = mixOf(asked), style = mix ? blend(one(mix.a), one(mix.b), mix.share) : one(o.voice);
       const { waveform } = await (model as any)({ input_ids: ids, style: new Tensor("float32", style, [1, STYLE]), speed: new Tensor("float32", [o.speed], [1]) });
       return { audio: waveform.data as Float32Array };
     };
     // The first run is slower than the rest.
-    await tts.generate("Hello.", { voice: DEFAULT_VOICE, speed: SPEED });
+    asked = DEFAULT_VOICE; await tts.generate("Hello.", { voice: DEFAULT_VOICE, speed: SPEED });
   } catch (e: any) { return send({ failed: String(e?.message ?? e).slice(0, 200) }); }
   let last: Promise<void> = Promise.resolve();
   process.on("message", (m: any) => {
     last = last.then(async () => {
-      try { send({ id: m.id, audio: (await tts.generate(m.text, { voice: m.voice, speed: SPEED })).audio }); }
+      // The library knows only its own names. A mix goes by its first voice, which also decides the accent.
+      try { asked = m.voice; const mix = mixOf(asked); send({ id: m.id, audio: (await tts.generate(m.text, { voice: mix?.a ?? asked, speed: mix ? SPEED * mix.speed : SPEED })).audio }); }
       catch (e: any) { send({ id: m.id, error: e?.name ?? "Error" }); }
     });
   });

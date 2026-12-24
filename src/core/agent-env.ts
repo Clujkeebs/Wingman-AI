@@ -2,7 +2,9 @@
 // own secrets stay out of their environment. They keep what they need: PATH, HOME, git, gh and their sign-in.
 import type { Provider } from "./models.js";
 
-const BRAIN_ONLY = [/^WINGMAN_/, /^SLACK_/, /^TELEGRAM_/, /^GMAIL_/, /^TACT_/, /^OPENROUTER_/, /^DEEPGRAM_/, /^ELEVENLABS_/];
+const BRAIN_ONLY = [/^WINGMAN_/, /^SLACK_/, /^TELEGRAM_/, /^GMAIL_/, /^TACT_/, /^OPENROUTER_/, /^DEEPGRAM_/, /^ELEVENLABS_/, /^RAILWAY_/, /^VAPID/,
+  // How the brain itself runs. With them an install in someone's project leaves its test tools out, and its server takes the brain's port.
+  /^NODE_ENV$/, /^PORT$/];
 const CLAUDE_PLAN = ["CLAUDE_CODE_OAUTH_TOKEN"];
 const CLAUDE_KEY = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 

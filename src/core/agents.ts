@@ -9,7 +9,7 @@ export type AgentKind = "agent" | "code";
 /** idle: nothing to do. working. waiting: it asked something. paused: the owner stopped it. */
 export type AgentStatus = "idle" | "working" | "waiting" | "paused";
 export interface Agent { id: number; slug: string; name: string; kind: AgentKind; role: string; repo: string | null; branch: string | null; base: string | null;
-  schedule: string | null; task: string | null; may: EffectKind[]; status: AgentStatus; session_id: string | null; note: string | null; active: number; created: number; last_at: number | null; origin: string | null }
+  schedule: string | null; task: string | null; may: EffectKind[]; status: AgentStatus; session_id: string | null; note: string | null; /** One of the owner's own AIs that it runs on. */ ai?: number | null; active: number; created: number; last_at: number | null; origin: string | null }
 export interface AgentMsg { id: number; agent: number; ts: number; who: "owner" | "agent" | "note"; text: string; taken: number; seen: number }
 export interface Ask { id: number; agent: number | null; ts: number; key: string; text: string; does: EffectKind[]; status: "open" | "yes" | "no" | "used" }
 
@@ -43,7 +43,7 @@ export class Agents {
     const want = words(said), score = all.map(a => { const h = words(`${a.name} ${a.role} ${a.repo ?? ""}`); return { a, n: [...want].filter(w => h.has(w)).length }; }).filter(x => x.n).sort((x, y) => y.n - x.n);
     return score.length && (score.length === 1 || score[0]!.n > score[1]!.n) ? score[0]!.a : null;
   }
-  set(id: number, p: Partial<Pick<Agent, "name" | "role" | "repo" | "branch" | "base" | "schedule" | "task" | "may" | "status" | "session_id" | "note" | "last_at">>) {
+  set(id: number, p: Partial<Pick<Agent, "name" | "role" | "repo" | "branch" | "base" | "schedule" | "task" | "may" | "ai" | "status" | "session_id" | "note" | "last_at">>) {
     for (const [k, v] of Object.entries(p)) this.db.prepare(`update agents set ${k}=? where id=?`).run(k === "may" ? JSON.stringify(v) : v as any, id);
   }
   /** Gone from the list. What it wrote stays in its folder. */
@@ -61,6 +61,9 @@ export class Agents {
     this.db.prepare(`update agent_msgs set taken=1 where id in (${rows.map(() => "?").join(",")})`).run(...rows.map(r => r.id));
     return rows.map(r => r.who === "owner" ? r.text : `[Wingman] ${r.text}`).join("\n\n");
   }
+  /** It could not start on what it was told: the newest messages of the owner count as unread again. */
+  giveBack(id: number, since: number) { this.db.prepare("update agent_msgs set taken=0 where agent=? and who<>'agent' and id>?").run(id, since); }
+  lastId(id: number): number { return Number((this.db.prepare("select coalesce(max(id),0) n from agent_msgs where agent=? and taken=1").get(id) as any).n); }
   hasNew(id: number): boolean { return !!this.db.prepare("select 1 from agent_msgs where agent=? and taken=0 limit 1").get(id); }
   messages(id: number, n = 60): AgentMsg[] { return (this.db.prepare("select * from agent_msgs where agent=? order by id desc limit ?").all(id, n) as unknown as AgentMsg[]).reverse(); }
   unseen(id: number): number { return Number((this.db.prepare("select count(*) n from agent_msgs where agent=? and who='agent' and seen=0").get(id) as any).n); }
@@ -76,6 +79,12 @@ export class Agents {
   }
   asked(id: number): Ask | null { const r = this.db.prepare("select * from asks where id=?").get(id) as any; return r ? { ...r, does: JSON.parse(r.does) } : null; }
   openAsks(): Ask[] { return (this.db.prepare("select * from asks where status='open' order by id desc").all() as any[]).map(r => ({ ...r, does: JSON.parse(r.does) })); }
+  /** Questions that no longer make sense, by the start of their key. Returns what was closed. */
+  close(agent: number, key: string): number[] {
+    const ids = (this.db.prepare("select id from asks where agent=? and status='open' and substr(key,1,?)=?").all(agent, key.length, key) as any[]).map(r => Number(r.id));
+    for (const id of ids) this.db.prepare("update asks set status='used' where id=?").run(id);
+    return ids;
+  }
   answer(id: number, yes: boolean): Ask | null {
     if (!this.db.prepare("update asks set status=? where id=? and status='open'").run(yes ? "yes" : "no", id).changes) return null;
     return this.asked(id);

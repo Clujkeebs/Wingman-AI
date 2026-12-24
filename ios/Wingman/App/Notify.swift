@@ -39,12 +39,12 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         return n.idea ? "idea" : n.kind == "remind" ? "remind" : n.agent.isEmpty ? "news" : "agent"
     }
 
-    /// Something Wingman or an agent wants you to know. `job` is the reminder it is about.
-    @MainActor func notice(_ n: NoticeItem, job: Int?, several: Bool) {
-        Self.shown = max(Self.shown, n.id)
+    /// Something Wingman or an agent wants you to know. `job` is the reminder it is about, `ids` every notice it stands for.
+    @MainActor func notice(_ n: NoticeItem, job: Int?, several: Bool, ids: [Int]) {
+        Self.shown = Self.remember(ids.map(String.init), in: Self.shown)
         guard several || n.agent.isEmpty || n.agent != HomeFeed.shared.reading || UIApplication.shared.applicationState != .active else { return }
         let kind = Self.category(n, several: several)
-        guard let job else { post("notice-\(n.id)", n.title, n.body, category: kind, info: ["notice": String(n.id), "agent": several ? "" : n.agent]); return }
+        guard let job else { post("notice-\(n.id)", n.title, n.body, category: kind, info: ["notice": String(n.id), "agent": several || n.idea ? "" : n.agent]); return }
         // This device rings its own reminders, also when Wingman is closed. Only one that has not rung yet is shown here.
         Task {
             let mine = ReminderItem.prefix(job)
@@ -56,13 +56,25 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The newest notice this device has shown, so one is never shown again after a restart.
-    private static var shown: Int {
-        get { SharedConfig.defaults.integer(forKey: "noticeShown") }
-        set { SharedConfig.defaults.set(newValue, forKey: "noticeShown") }
+    /// What this device has shown, so nothing is shown again after a restart: notices by number, questions by name.
+    private static var shown: [String] {
+        get { SharedConfig.defaults.stringArray(forKey: "noticesShown") ?? [] }
+        set { if newValue != shown { SharedConfig.defaults.set(newValue, forKey: "noticesShown") } }
     }
+    static func remember(_ new: [String], in old: [String]) -> [String] { Array((old + new.filter { !old.contains($0) }).suffix(300)) }
     /// They are on screen now.
-    @MainActor func caughtUp(_ list: [NoticeItem]) { Self.shown = max(Self.shown, list.map(\.id).max() ?? 0) }
+    @MainActor func caughtUp(_ list: [NoticeItem]) {
+        Self.shown = Self.remember(list.flatMap { [String($0.id)] + ($0.approval.isEmpty ? [] : [$0.approval]) }, in: Self.shown)
+    }
+    /// The server counts from one again.
+    func forget() { Self.shown = [] }
+    /// What came in while Wingman was closed and has not been shown here: only what the server thought worth a sound.
+    static func missed(_ list: [NoticeItem], shown: [String], now: Date = Date()) -> [NoticeItem] {
+        list.filter { n in
+            n.sent && !n.seen && n.kind != "remind" && now.timeIntervalSince(n.at) < 86_400
+                && !shown.contains(String(n.id)) && (n.approval.isEmpty || !shown.contains(n.approval))
+        }.sorted { $0.id < $1.id }
+    }
 
     /// Rings on this device at the right second, with or without the server or the app.
     @MainActor func schedule(_ list: [ReminderItem]) async {
@@ -92,19 +104,20 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     /// iOS woke Wingman for a moment while it was closed: show what came in since.
     @MainActor func catchUp() async {
         guard SharedConfig.configured, let home = try? await SharedConfig.get("/v1/home") as? [String: Any] else { return }
+        HomeFeed.shared.startOver(home["fresh"] as? String ?? "")
         await schedule((home["reminders"] as? [[String: Any]] ?? []).compactMap(ReminderItem.init))
-        let last = Self.shown
-        let new = (home["notices"] as? [[String: Any]] ?? []).compactMap(NoticeItem.init)
-            .filter { $0.id > last && !$0.seen && $0.at.timeIntervalSinceNow > -86_400 && $0.kind != "remind" }.sorted { $0.id < $1.id }
-        let there = Set(await center.deliveredNotifications().map(\.request.identifier))
+        let new = Self.missed((home["notices"] as? [[String: Any]] ?? []).compactMap(NoticeItem.init), shown: Self.shown)
         for n in new.suffix(4) {
-            if n.approval.isEmpty { notice(n, job: nil, several: false) }
-            else if !there.contains("approval-" + n.approval) { approval(n.approval, n.body.isEmpty ? n.title : n.body) }
-            Self.shown = max(Self.shown, n.id)
+            if n.approval.isEmpty { notice(n, job: nil, several: false, ids: [n.id]) } else { approval(n.approval, n.body.isEmpty ? n.title : n.body) }
         }
+        Self.shown = Self.remember(new.map { String($0.id) }, in: Self.shown)
     }
 
-    @MainActor func approval(_ id: String, _ text: String) { post("approval-" + id, "Needs your OK", text, category: "approval", info: ["confirm": id]) }
+    /// `quiet`: other news rang in the same moment.
+    @MainActor func approval(_ id: String, _ text: String, quiet: Bool = false) {
+        Self.shown = Self.remember([id], in: Self.shown)
+        post("approval-" + id, "Needs your OK", text, category: "approval", info: ["confirm": id], quiet: quiet)
+    }
     @MainActor func finished(_ title: String, _ text: String) { post(UUID().uuidString, title, text) }
     /// Only a tap can start the helper: iOS lets Wingman open it from the front alone. False when Wingman is on
     /// screen, which already shows it.
@@ -150,12 +163,12 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    @MainActor private func post(_ id: String, _ title: String, _ text: String, category: String = "", info: [String: String] = [:]) {
+    @MainActor private func post(_ id: String, _ title: String, _ text: String, category: String = "", info: [String: String] = [:], quiet: Bool = false) {
         guard Self.shows(category: category, active: UIApplication.shared.applicationState == .active) else { return }
         let content = UNMutableNotificationContent()
         content.title = String(title.prefix(80))
         content.body = String(text.prefix(240))
-        content.sound = .default
+        content.sound = quiet ? nil : .default
         content.categoryIdentifier = category
         content.userInfo = info
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
@@ -175,7 +188,10 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             case "reply" where !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                 _ = try await SharedConfig.post("/v1/agents/\(agent)/say", ["text": words])
             case "no": _ = try await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
-            case UNNotificationDefaultActionIdentifier: if !agent.isEmpty { HomeFeed.shared.wanted = agent }
+            case UNNotificationDefaultActionIdentifier:
+                // An offer, or several at once, are on Home. An agent opens only when you have it.
+                if !agent.isEmpty, !HomeFeed.shared.has(agent) { await HomeFeed.shared.load() }
+                HomeFeed.shared.wanted = HomeFeed.shared.has(agent) ? agent : ""
             default: break
             }
         } catch { tell("That didn’t reach Wingman", "Open the app and try again.") }

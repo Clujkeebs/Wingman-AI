@@ -3,7 +3,9 @@
 // Everything about the iPad that needs understanding goes to the screen model with the conversation and the screen,
 // and only real reasoning reaches a big model. A lane that turns out wrong hands over to the next one; it never ends
 // the request.
+import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
+  | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status"; say: string }
@@ -58,6 +60,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   active?: boolean;
   /** A question to the owner is open: what it asks, and what it would do. */
   question?: string; questionDoes?: string[];
+  /** For times in what he says, and whether he is locked in now. */
+  lock?: { on: boolean; now: number; tz: string };
   /** His agents, to know when one is spoken to. */
   agents?: { slug: string; name: string }[];
   /** Is this the name of an app that is known to be here? */
@@ -99,11 +103,15 @@ export function aboutWingman(utterance: string, u: string): boolean {
   const m = t.match(/^(?:(?:hey|ok|okay|so|also|and|but|btw|by the way|honestly|i think|i feel like) )*(wingman|(?:the|this) (?:wingman )?app|(?:the wingman|your) (?:app|voice|bubble|cursor|pointer|listening|hearing|answers?|replies|notifications?|home screen)|you(?:'re|r)?)(?:'s)? (.+)$/);
   if (!m) return false;
   const who = m[1]!, rest = m[2]!;
+  // Work to go on with, a place he is in, a question or praise is not a complaint: "you're in the wrong app, open eBay", "it is working well now".
+  if (/^(?:in|on|at) (?:the|my|a|this|that)\b|\b(?:tapped|opened|clicked|picked|chose|typed|pressed|sent|deleted|selected|bought)\b|^not (?:done|finished)\b|\bkeep (?:going|working)\b|\bgo back\b/.test(rest) && !/\b(?:always|keeps|every time|again and again)\b|\bkeep (?!going|working)/.test(rest)) return false;
+  if (/^(?:should|can|could|would|do|does|did|didn't|don't|have|haven't|will|won't|shall|what|when|where|who|why|how) (?:i|we|my|he|she|they|it|that|this|the|you)\b/.test(rest)) return false;
+  if (/^(?:is|are|works?|working|runs?|sounds?|looks?|feels?)\b.*\b(?:well|great|good|fine|perfect(?:ly)?|better|nice|amazing)\b/.test(rest) && !/\b(?:not|never|too|but|except)\b|n't\b/.test(rest)) return false;
   const bad = /\b(?:slow|laggy|broken|wrong|bug|buggy|bugs|terrible|stupid|annoying|ass|sucks?|bad|crash(?:es|ed|ing)?|fr(?:oze|eezes?|eezing|ozen)|goofy|weird|ugly|awful|useless)\b/;
   if (who.startsWith("you") && !who.startsWith("your ")) // spoken to: only when it is about how it works
     return /\b(?:isn't|is not|not|doesn't|didn't|don't|can't|keeps?|too|so|always|never|still|really)\b|^\S+ing\b/.test(rest) && /\b(?:working|work|listen(?:ing)?|hear(?:ing)?|voice|bubble|app)\b/.test(rest) || bad.test(rest) && !/^(?:can|could|should|must|need)\b/.test(rest);
   // Said about it, in the third person: a complaint or a wish. Not "the app isn't loading, close it": that is work to do.
-  if (/(?:,|\band\b|\bso\b|\bthen\b)\s*(?:please )?(?:close|open|quit|restart|reload|refresh|go|try|tap|press|switch)\b/.test(utterance.toLowerCase())) return false;
+  if (/(?:,|\band\b|\bso\b|\bthen\b)\s*(?:please )?(?:close|open|quit|restart|reload|refresh|go|try|tap|press|switch|delete|remove|uninstall)\b/.test(utterance.toLowerCase())) return false;
   // "Hey Wingman, the voice sounds bad": the sentence after the name says what is meant.
   if (who === "wingman" && /^(?:(?:the|your) (?:app|voice|bubble|cursor|pointer|listening|hearing|answers?|replies|notifications?)|you(?:'re|r)?)\b/.test(rest)) return aboutWingman(rest.replace(/^the /, "your "), rest);
   if (/^(?:is|are|was|isn't|aren't) (?:it|that|there|this|these|he|she|they|my|the|your|a|an|any)\b/.test(rest)) return false; // a question to it
@@ -143,7 +151,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   let m: RegExpMatchArray | null;
   // memory keeps the owner's own casing and punctuation
   const said = unwake(utterance).trim();
-  if ((m = said.match(/^(?:please\s+)?remember(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1], say: "Got it." };
+  if ((m = said.match(/^(?:please\s+)?remember(?:\s+(?:for (?:later|the future|next time)(?: on)?|from now on))?(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1], say: "Got it." };
   if ((m = said.match(/^(?:please\s+)?forget(?:\s+that)?(?:\s+about)?[,:]?\s+(.+?)\.?$/i)) && !/^(it|that|everything)$/i.test(m[1])) return { lane: "memory", op: "forget", text: m[1], say: "Forgotten." };
   // To one of his agents by name: "tell Scout to check Reddit too", "Scout, stop looking at that".
   if (ctx.agents?.length) {
@@ -152,6 +160,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
   }
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
+  if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
   if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };

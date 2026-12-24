@@ -140,6 +140,13 @@ export class Hands {
     }
   }
 
+  /** Only which app is in front: a look at one element. It changes nothing that a task remembers. */
+  async inFront(): Promise<{ app: string; name?: string }> {
+    const r = await this.rpc<any>("page_source", { visible_only: true, max_children: 1, lean: true }), app = r.foreground_unknown === true ? "" : String(r.bundle_id ?? "");
+    const name = parsePageSource(String(r.source ?? "")).find(n => n.kind === "Application")?.label.replace(/\p{Cf}/gu, "").trim().slice(0, 40);
+    return { app, ...(name ? { name } : {}) };
+  }
+
   async online(): Promise<boolean> { try { return !!(await this.client.whoami()); } catch { return false; } }
 
   private async look(): Promise<Screen> {

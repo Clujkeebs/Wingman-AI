@@ -8,7 +8,12 @@ A personal AI that lives as a dot on an iPad and a brain on Railway. You talk to
 3. **Coding sessions.** Long work on a repository, with its own branch and tests. "Wingman isn't good at …" starts one on
    Wingman itself: the change goes live after its own checks, and "undo that change" takes it back.
 
-It is for its owner only. How they fit together: [conversation](docs/CONVERSATION.md) and [agents](docs/AGENTS.md).
+Around that: **lock in** (a stretch of time for one thing, with small news held back and distracting apps noticed), **your own
+AIs** (any service with a key, for answers, for apps or for agents), **models on the iPad itself** or on your computer at home,
+**voices** you mix yourself, and **teaching**: correct an answer once and it stays corrected.
+
+It is for its owner only. How they fit together: [conversation](docs/CONVERSATION.md), [agents](docs/AGENTS.md) and
+[AIs, voices and locking in](docs/AIS.md).
 
 - **Brain** (`src/`, TypeScript, Node 22): Claude Agent SDK, a router with an instant lane, a screen loop,
   replayable recipes, agents and coding sessions, memory (SQLite FTS5 + embeddings, and Tact), firewall, rules,

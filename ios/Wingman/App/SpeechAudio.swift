@@ -15,7 +15,7 @@ enum ServerVoice {
     /// One sentence as a WAV, or nil when the brain cannot give one.
     static func fetch(_ text: String) async -> Data? {
         guard SharedConfig.configured, let url = URL(string: SharedConfig.brainURL + "/v1/speech"),
-              let body = try? JSONSerialization.data(withJSONObject: ["text": text, "voice": "am_puck"]) else { return nil }
+              let body = try? JSONSerialization.data(withJSONObject: ["text": text, "voice": UserDefaults.standard.string(forKey: "serverVoice") ?? VoiceNames.usual]) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("Bearer \(SharedConfig.token)", forHTTPHeaderField: "Authorization")

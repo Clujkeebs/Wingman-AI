@@ -11,9 +11,10 @@ final class HomeFeed: ObservableObject {
     @Published var notices: [NoticeItem] = []
     @Published var reminders: [ReminderItem] = []
     @Published var work: [WorkItem] = []
+    @Published var lock = LockState()
     @Published var problem = ""
     @Published var busy: Set<Int> = []
-    /// An agent to open, asked for from a notification.
+    /// An agent to open, asked for from a notification. Empty is Home itself.
     @Published var wanted: String?
     /// An account to sign in to, asked for by voice.
     @Published var linking: String?
@@ -39,7 +40,14 @@ final class HomeFeed: ObservableObject {
             startOver(home["fresh"] as? String ?? "")
             agents = rows("agents").compactMap(AgentItem.init)
             notices = rows("notices").compactMap(NoticeItem.init)
+            if let now = LockState(home["lock"] as? [String: Any]), now != lock { lock = now }
             reminders = rows("reminders").compactMap(ReminderItem.init)
+            // An agent's question is here too when it was asked while the link was down.
+            if home["approvals"] != nil {
+                let brain = Brain.shared, now = PendingConfirm.merged(brain.confirms, server: rows("approvals").compactMap(PendingConfirm.init))
+                for gone in brain.confirms where !now.contains(where: { $0.id == gone.id }) { Notify.shared.closed(gone.id) }
+                if now != brain.confirms { brain.confirms = now }
+            }
             await Notify.shared.schedule(reminders)
             if UIApplication.shared.applicationState == .active { Notify.shared.caughtUp(notices) }
             let queue = try await SharedConfig.get("/v1/queue?n=12&active=1") as? [[String: Any]] ?? []
@@ -57,6 +65,8 @@ final class HomeFeed: ObservableObject {
         return WorkItem(id: id, title: row["title"] as? String ?? "Background job", status: status, step: step ?? waiting)
     }
 
+    func has(_ agent: String) -> Bool { agents.contains { $0.slug == agent } }
+
     /// Several changes in a moment are one look.
     func soon() {
         later?.cancel()
@@ -67,7 +77,7 @@ final class HomeFeed: ObservableObject {
     }
 
     /// The server was cleared: this device forgets the same things, once.
-    private func startOver(_ id: String) {
+    func startOver(_ id: String) {
         guard !id.isEmpty, SharedConfig.defaults.string(forKey: "freshStart") != id else { return }
         SharedConfig.defaults.set(id, forKey: "freshStart")
         Brain.shared.forgetAll()

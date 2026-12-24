@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { DB } from "./db.js";
 import { agentEnv } from "./agent-env.js";
 
-export type Provider = "claude-plan" | "anthropic-api" | "codex" | "openrouter";
+export type Provider = "claude-plan" | "anthropic-api" | "codex" | "openrouter" | "own";
 export type Need = "reason" | "fast";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -31,6 +31,7 @@ export class UsageMeter {
       "anthropic-api": !!process.env.ANTHROPIC_API_KEY && !this.limited("anthropic-api"),
       codex: this.subscription || (process.env.WINGMAN_CODEX === "1" && !this.limited("codex")),
       openrouter: !!process.env.OPENROUTER_API_KEY && !this.limited("openrouter"),
+      own: false, // chosen by name, never by this order
     };
   }
   /** Why a provider is off, in words the owner can act on. */
@@ -54,10 +55,12 @@ export class UsageMeter {
 export const FAST_MODEL = () => process.env.WINGMAN_FAST_MODEL ?? "google/gemini-3.5-flash-lite";
 export const FAST_FALLBACK = () => process.env.WINGMAN_FAST_FALLBACK ?? "deepseek/deepseek-v4.1-flash";
 
-export interface ChatMsg { role: "system" | "user" | "assistant"; content: string | any[] }
+export interface ChatMsg { role: "system" | "user" | "assistant" | "tool"; content: string | any[]; tool_calls?: any[]; tool_call_id?: string }
 export interface ChatOut { text: string; input: number; output: number; model: string; ms: number; firstTokenMs: number;
   /** The connection broke or ran out of time after text had arrived: this is what came, and its last line may be half. */
   cut?: boolean;
+  /** What it wants done, when it was given tools. */
+  calls?: { id: string; name: string; args: string }[];
   /** The caller had what it needed and ended the reply early. */
   stopped?: boolean }
 
@@ -68,27 +71,33 @@ export interface ChatOpts { model?: string; maxTokens?: number; onDelta?: (t: st
   /** End the reply here without an error, for example once an action changed the screen. */
   stop?: AbortSignal;
   /** Time limits in ms: to the first text, and for the whole reply. */
-  firstMs?: number; totalMs?: number; quick?: boolean }
+  firstMs?: number; totalMs?: number; quick?: boolean;
+  /** Another service that speaks the same format: one of the owner's own AIs. */
+  at?: { url: string; headers: Record<string, string>; name: string; preset: string; fetcher?: typeof fetch };
+  tools?: { name: string; description: string; schema: object }[] }
 
 /** OpenRouter chat completions with streaming; onDelta gets text as it arrives (actions run as they stream). */
 export async function openrouterChat(messages: ChatMsg[], opts: ChatOpts = {}): Promise<ChatOut> {
   const model = opts.model ?? FAST_MODEL();
   const t0 = performance.now();
   let text = "", buf = "", input = 0, output = 0, first = 0;
-  const late = new AbortController(), timeout = () => late.abort(new Error("openrouter took too long"));
+  const calls: { id: string; name: string; args: string }[] = [], at = opts.at, who = at?.name ?? "openrouter";
+  const late = new AbortController(), timeout = () => late.abort(new Error(`${who} took too long`));
   const total = setTimeout(timeout, opts.totalMs ?? 30_000), wait = opts.firstMs ? setTimeout(timeout, opts.firstMs) : undefined;
   const signal = AbortSignal.any([late.signal, ...(opts.signal ? [opts.signal] : []), ...(opts.stop ? [opts.stop] : [])]);
-  const sofar = (more: Partial<ChatOut> = {}): ChatOut => ({ text, input, output, model, ms: performance.now() - t0, firstTokenMs: first, ...more });
+  const sofar = (more: Partial<ChatOut> = {}): ChatOut => ({ text, input, output, model, ms: performance.now() - t0, firstTokenMs: first, ...(calls.length ? { calls: calls.filter(Boolean) } : {}), ...more });
   // A reply that ends early never reports its usage, so estimate it.
   const partial = (more: Partial<ChatOut>) => sofar({ input: input || Math.ceil(JSON.stringify(messages).length / 4), output: output || Math.ceil(text.length / 4), ...more });
   try {
-    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST", signal,
-      headers: { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "content-type": "application/json", "x-title": "Wingman" },
-      body: JSON.stringify({ model, messages, stream: true, max_tokens: opts.maxTokens ?? 400, usage: { include: true }, ...(opts.quick ? { reasoning: thinking(model) } : {}) }),
+    const router = !at || at.preset === "openrouter", max = opts.maxTokens ?? 400;
+    const r = await (at?.fetcher ?? fetch)(`${at?.url ?? "https://openrouter.ai/api/v1"}/chat/completions`, {
+      method: "POST", signal, ...(at ? { redirect: "error" as const } : {}),
+      headers: at?.headers ?? { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "content-type": "application/json", "x-title": "Wingman" },
+      body: JSON.stringify({ model, messages, stream: true, ...(at?.preset === "openai" ? { max_completion_tokens: Math.max(max, 2000) } : { max_tokens: max }), ...(router ? { usage: { include: true } } : at?.preset === "mistral" ? {} : { stream_options: { include_usage: true } }), ...(opts.quick && router ? { reasoning: thinking(model) } : {}),
+        ...(opts.tools?.length ? { tools: opts.tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } })) } : {}) }),
     });
-    if (r.status === 429) throw Object.assign(new Error("openrouter rate limited"), { rateLimited: true });
-    if (!r.ok || !r.body) throw new Error(`openrouter ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (r.status === 429) throw Object.assign(new Error(`${who} rate limited`), { rateLimited: true, status: 429 });
+    if (!r.ok || !r.body) throw Object.assign(new Error(`${who} ${r.status}: ${(await r.text()).slice(0, 200)}`), { status: r.status || 502 });
     const dec = new TextDecoder();
     for await (const chunk of r.body as any) {
       buf += dec.decode(chunk, { stream: true });
@@ -99,8 +108,13 @@ export async function openrouterChat(messages: ChatMsg[], opts: ChatOpts = {}): 
         const data = line.slice(5).trim();
         if (data === "[DONE]") continue;
         let j: any; try { j = JSON.parse(data); } catch { continue; /* keep-alive comments */ }
-        if (j.error) throw new Error(`openrouter: ${String(j.error.message ?? "stream error").slice(0, 200)}`);
+        if (j.error) throw new Error(`${who}: ${String(j.error.message ?? "stream error").slice(0, 200)}`);
         const d = j.choices?.[0]?.delta?.content;
+        for (const c of j.choices?.[0]?.delta?.tool_calls ?? []) {
+          // Pieces of one call share an index. Some services send each call whole, without one.
+          const i = c.index ?? calls.length, x = calls[i] ??= { id: c.id ?? `call_${i}`, name: "", args: "" }; clearTimeout(wait);
+          if (c.id) x.id = c.id; if (c.function?.name) x.name = c.function.name; x.args += typeof c.function?.arguments === "string" ? c.function.arguments : c.function?.arguments ? JSON.stringify(c.function.arguments) : "";
+        }
         if (d && !opts.stop?.aborted) { if (!first) { first = performance.now() - t0; clearTimeout(wait); } text += d; opts.onDelta?.(d); }
         if (j.usage) { input = j.usage.prompt_tokens ?? 0; output = j.usage.completion_tokens ?? 0; }
       }

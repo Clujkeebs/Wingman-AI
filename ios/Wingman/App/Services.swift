@@ -69,13 +69,9 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         }
     }
 
-    /// By voice: Wingman is just coming to the front, and iOS shows a sign-in page only there.
+    /// By voice, once Wingman is in front.
     func link(_ id: String) async {
-        if list.isEmpty { await load() }
-        for _ in 0..<40 {
-            if UIApplication.shared.applicationState == .active { break }
-            try? await Task.sleep(for: .milliseconds(200))
-        }
+        await load()
         try? await Task.sleep(for: .milliseconds(600)) // the page it opens over is still moving
         if let s = list.first(where: { $0.id == id }), s.state != "connected" { connect(s) }
     }
@@ -153,7 +149,7 @@ struct ServicesView: View {
             if !rows("available").isEmpty {
                 Section {
                     ForEach(rows("available")) { s in row(s) { connect(s, "Connect") } }
-                } header: { Text("Sign in to add") } footer: { Footnote("You sign in on the service’s own page. Wingman never sees your password, and asks before anything that spends, sends or deletes.") }
+                } header: { Text("Sign in to add") } footer: { Footnote("You sign in on the service’s own page. Wingman never sees your password. Spending, sharing access and posting in public always need your yes.") }
             }
             if !rows("blocked").isEmpty {
                 Section("Can’t be added") { ForEach(rows("blocked")) { s in row(s) { EmptyView() } } }

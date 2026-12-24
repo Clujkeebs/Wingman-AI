@@ -30,6 +30,7 @@ struct HomeView: View {
     @EnvironmentObject var voice: Voice
     @EnvironmentObject var relay: Relay
     @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var today = TodayFeed.shared
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
@@ -60,11 +61,12 @@ struct HomeView: View {
     @State private var dockHeight: CGFloat = 72
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @FocusState private var editing: Bool
 
     enum Panel: Hashable, Identifiable {
-        case settings, connections, device, review, activity, notices
+        case settings, connections, device, review, activity, notices, lock
         case agent(String)
         var id: Self { self }
     }
@@ -131,14 +133,9 @@ struct HomeView: View {
         .onChange(of: feed.wanted, initial: true) { _, slug in
             guard let slug else { return }
             feed.wanted = nil
-            showTalk = false; editing = false; sheet = .agent(slug)
+            showTalk = false; editing = false; sheet = slug.isEmpty ? nil : .agent(slug)
         }
-        .onChange(of: feed.linking, initial: true) { _, id in
-            guard let id else { return }
-            feed.linking = nil
-            showTalk = false; editing = false; sheet = .connections
-            Task { await services.link(id) }
-        }
+        .onChange(of: feed.linking, initial: true) { _, _ in openLink() }
         .onChange(of: brain.connected) { _, on in if on { Task { await loadLinks(refresh: false) } } }
     }
 
@@ -176,14 +173,16 @@ struct HomeView: View {
     private func work(_ page: Page) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
+                if feed.lock.on { LockCard(lock: feed.lock) { editing = false; sheet = .lock } }
                 if let hero {
                     JobView(request: hero, page: page, aim: hero.id == running.first?.id ? spot : nil, resting: brain.aim == nil, waiting: !brain.pressing.isEmpty) { edit(hero, $0) }
                         .id(hero.id).transition(.opacity)
                 } else {
-                    let rest = older.isEmpty && running.isEmpty && feed.work.isEmpty && feed.agents.isEmpty && feed.open.isEmpty && missing.isEmpty
+                    let rest = older.isEmpty && running.isEmpty && feed.work.isEmpty && feed.agents.isEmpty && feed.open.isEmpty && missing.isEmpty && today.items.isEmpty
                     welcome(page, calm: rest).frame(minHeight: rest ? max(0, page.height - Page.header - dockHeight - 48) : 0)
                 }
                 ForEach(running.filter { $0.id != hero?.id }) { r in JobView(request: r, page: page, waiting: false) { edit(r, $0) } }
+                TodayRows(today: today) { i in LockWork.send("start", minutes: 50, goal: i.title); editing = false; sheet = .lock }
                 offers
                 if !missing.isEmpty { ConnectCard(services: services, missing: missing, connect: connect) { withAnimation(Spring.snappy) { connectLater = true } } }
                 agents("Agents", feed.team)
@@ -224,7 +223,7 @@ struct HomeView: View {
         if !feed.open.isEmpty {
             Rows(title: "For you", items: feed.open) { n in
                 NoticeRow(notice: n, yes: { Haptics.tick(); withAnimation(Spring.snappy) { feed.accept(n) } },
-                          open: n.agent.isEmpty ? nil : { sheet = .agent(n.agent) }, clear: { withAnimation(Spring.snappy) { feed.dismiss([n]) } })
+                          open: feed.has(n.agent) ? { sheet = .agent(n.agent) } : nil, clear: { withAnimation(Spring.snappy) { feed.dismiss([n]) } })
             }
         }
     }
@@ -248,17 +247,18 @@ struct HomeView: View {
         await services.load()
     }
 
-    private struct Starter: Hashable { let text: String; var fill = "" }
+    private struct Starter: Hashable { let text: String; var fill = ""; var panel: Panel? }
     /// One of each kind: right now, an agent that keeps going, a coding session, and making Wingman better.
     private var starters: [Starter] {
         [Starter(text: relay.connected && relay.runnerUp ? "What’s on my screen?" : "What can you do?"),
+         Starter(text: "Lock in…", panel: .lock),
          Starter(text: "Make an agent that…", fill: "Make an agent that "),
          Starter(text: "Start a coding session to…", fill: "Start a coding session to "),
          Starter(text: "Improve Wingman…", fill: "Improve yourself: ")]
     }
     private func start(_ s: Starter) {
         Haptics.tick()
-        if s.fill.isEmpty { brain.say(s.text) } else { flowMode = false; typed = s.fill; editing = true }
+        if let panel = s.panel { editing = false; sheet = panel } else if s.fill.isEmpty { brain.say(s.text) } else { flowMode = false; typed = s.fill; editing = true }
     }
 
     private func welcome(_ page: Page, calm: Bool) -> some View {
@@ -283,7 +283,9 @@ struct HomeView: View {
 
     private func dock(_ page: Page) -> some View {
         VStack(spacing: 8) {
-            if AttentionStrip.needed(brain) { AttentionStrip(brain: brain, page: page) } else { quietStrip }
+            // An update that opens by itself is always announced where you can stop it.
+            if updates.countdown != nil { UpdateBanner() }
+            if AttentionStrip.needed(brain) { AttentionStrip(brain: brain, page: page) } else if updates.countdown == nil { quietStrip(page) }
             // No room for both, also with very large text: your OK comes first.
             if brain.pressing.isEmpty || !(page.tight || page.short && textSize.isAccessibilitySize) { composer(page) }
         }
@@ -297,12 +299,13 @@ struct HomeView: View {
         .animation(Spring.snappy, value: running.isEmpty)
     }
 
-    /// Nothing is running and nothing waits for your OK: a problem, then an update, then app control.
-    @ViewBuilder private var quietStrip: some View {
+    /// Nothing is running and nothing is held up: a problem, then an update, an agent's question, then app control.
+    @ViewBuilder private func quietStrip(_ page: Page) -> some View {
         if !brain.notice.isEmpty { NoteStrip(text: brain.notice, button: "OK") { brain.notice = "" } }
         else if !voice.problem.isEmpty { NoteStrip(text: voice.problem) }
         else if !voice.speechProblem.isEmpty { NoteStrip(text: voice.speechProblem, button: "OK") { voice.speechProblem = "" } }
         else if updates.available != nil { UpdateBanner() }
+        else if !brain.confirms.isEmpty { AttentionStrip(brain: brain, page: page) }
         else if !control.busy.isEmpty { NoteStrip(text: control.busy, detail: control.progress.map { "\(Int(($0 * 100).rounded())) percent" } ?? "", button: "Details") { sheet = .device } }
         else if !relay.runnerUp, !control.problem.isEmpty { NoteStrip(text: control.problem, button: "Fix") { sheet = .device } }
         else if !relay.runnerUp, control.paired || control.mounted || control.wantsOn { NoteStrip(text: "Wingman can’t use your apps yet", button: "Turn on") { control.startHelper() } }
@@ -318,7 +321,7 @@ struct HomeView: View {
 
     private func composer(_ page: Page) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if codex || flowMode { modes }
+            if codex || flowMode || here { modes }
             HStack(alignment: .bottom, spacing: 4) {
                 if listening {
                     disc("xmark", "Cancel") { voice.cancelCommand() }
@@ -359,6 +362,7 @@ struct HomeView: View {
                     Button("Turn off ChatGPT answers", systemImage: "xmark") { codex = false; picture = nil; jpeg = nil }
                 } label: { ModeChip(title: "ChatGPT answers", icon: "sparkles") }
             }
+            if here, !codex { Button { here = false } label: { ModeChip(title: "Private, on this device", icon: "lock.fill") }.buttonStyle(.plain).accessibilityHint("Turns it off") }
             if flowMode { Button { flowMode = false } label: { ModeChip(title: "Dictation", icon: "text.cursor") }.buttonStyle(.plain).accessibilityHint("Turns it off") }
             if codex, let jpeg, let preview = UIImage(data: jpeg) {
                 Button { picture = nil; self.jpeg = nil } label: {
@@ -384,6 +388,7 @@ struct HomeView: View {
             switch p {
             case .settings: SetupView(close: { sheet = nil }, onDone: { Wiring.start() })
             case .connections: closable { ServicesView() }
+            case .lock: LockView { sheet = nil }
             case .notices: closable { NoticesView { sheet = .agent($0) } }
             case .agent(let slug): NavigationStack { AgentView(slug: slug) { sheet = nil } }.id(slug)
             case .activity: NavigationStack { RunsView(close: { sheet = nil }) }
@@ -428,11 +433,19 @@ struct HomeView: View {
         settled = last.id
     }
     private var atRest: Bool {
-        UIApplication.shared.applicationState == .active && control.busy.isEmpty && !busy && !listening && !voice.speaking && brain.pressing.isEmpty
+        UIApplication.shared.applicationState == .active && control.busy.isEmpty && services.busy.isEmpty && !busy && !listening && !voice.speaking && brain.pressing.isEmpty
             && clean.isEmpty && jpeg == nil && !editing && sheet == nil && !showTalk
+    }
+    /// A sign-in you asked for by voice. iOS shows its page only with Wingman in front, so it waits for that.
+    private func openLink() {
+        guard phase == .active, let id = feed.linking else { return }
+        feed.linking = nil
+        showTalk = false; editing = false; sheet = .connections
+        Task { await services.link(id) }
     }
     private func poll() async {
         guard phase == .active, !Fixture.on else { return }
+        openLink()
         settle()
         muted = !(await Notify.shared.allowed())
         await Pairing.shared.check()
@@ -442,6 +455,7 @@ struct HomeView: View {
             await updates.check()
             updates.offer { atRest }
             await feed.load()
+            await today.load()
             do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
         }
     }
@@ -449,11 +463,12 @@ struct HomeView: View {
         switch Fixture.scene {
         case "talk": showTalk = true
         case "device", "pair": sheet = .device
-        case "settings", "connections": sheet = .settings
+        case "settings", "connections", "ais": sheet = .settings
         case "review": sheet = .review
         case "agent": sheet = .agent("scout")
         case "code": sheet = .agent("shop-page")
         case "notices": sheet = .notices
+        case "locked": sheet = .lock
         default: break
         }
     }
@@ -731,7 +746,16 @@ enum Fixture {
                          WorkItem(id: 8, title: "Write the product page for the walnut desk shelf", status: "queued", step: "Queued")]
             return
         }
-        if ["team", "agent", "code", "notices", "hud"].contains(scene) { seedTeam(feed, brain); return }
+        if scene == "ais" { seedAis() }
+        if ["team", "agent", "code", "notices", "hud", "lock", "locked"].contains(scene) {
+            seedTeam(feed, brain)
+            if ["lock", "locked"].contains(scene) {
+                let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
+                feed.lock = LockState(["on": true, "goal": "Finish my essay", "started": now - 18 * minute, "until": now + 32 * minute, "rest": 0, "slips": 1, "today": 75 * minute, "streak": 4, "watching": true]) ?? LockState()
+                brain.confirms = []
+            }
+            return
+        }
         guard ["full", "talk", "answer", "long", "listen"].contains(scene) else { return }
         let t = Fixture.now ?? Date()
         func at(_ s: Double, _ text: String) -> StepLine { StepLine(text: text, at: t.addingTimeInterval(s)) }
@@ -782,10 +806,22 @@ enum Fixture {
             ["id": 7, "kind": "problem", "title": "The shop page was down for 4 minutes", "body": "It is back since 08:52.", "ts": now - 49 * minute, "seen": 1],
         ]
         feed.notices = news.compactMap(NoticeItem.init)
+        let t = Fixture.now ?? Date()
+        TodayFeed.shared.items = [TodayItem(id: "e", title: "Dentist", at: t.addingTimeInterval(95 * 60), event: true), TodayItem(id: "r", title: "Send the invoice to Lena", at: t.addingTimeInterval(4 * 3600), event: false)]
         let soon: [String: Any] = ["id": 3, "at": now + 200 * minute, "text": "Call the dentist", "kind": "reminder"]
         feed.reminders = [ReminderItem(soon)].compactMap { $0 }
-        if scene == "team" || scene == "code" { brain.confirms = [PendingConfirm(id: "a5", text: "Shop page: Put the new product page live", because: [])] }
+        if scene == "team" || scene == "code" { brain.confirms = [PendingConfirm(["id": "a5", "text": "Shop page: Put the new product page live", "agent": "shop-page", "from": "Shop page"])].compactMap { $0 } }
         brain.jobSteps[41] = ["Read the last prices", "Opened the first store", "Comparing prices in 3 stores"].compactMap { Brain.JobStep(["qid": 41, "text": $0]) }
+    }
+
+    /// Two services of your own.
+    @MainActor private static func seedAis() {
+        let names = [["id": "openrouter", "name": "OpenRouter", "agents": true], ["id": "groq", "name": "Groq", "agents": false]]
+        let list: [[String: Any]] = [
+            ["id": 1, "preset": "openrouter", "name": "OpenRouter", "model": "a-large-model", "key": "…4f2c", "ok": true, "agents": true],
+            ["id": 2, "preset": "groq", "name": "Groq", "model": "a-quick-model", "key": "…91aa", "ok": true, "agents": false],
+        ]
+        OwnAis.shared.take(["presets": names, "list": list, "roles": ["answers": 1, "screen": 2]])
     }
 
     /// The conversation of a sample agent.

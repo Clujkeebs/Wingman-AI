@@ -72,4 +72,67 @@ final class TeamTests: XCTestCase {
         XCTAssertEqual(Prefs.night("22-8"), "10 PM to 8 AM"); XCTAssertEqual(Prefs.night("0-9"), "Midnight to 9 AM"); XCTAssertEqual(Prefs.night("off"), "Off")
         XCTAssertEqual(Prefs.nights("23-6").last, "23-6")
     }
+
+    func testAnAgentsQuestionIsFoundByWhoAsksAndSaidWithoutItsName() {
+        let q = PendingConfirm(["id": "a3", "text": "Scout: Send it to Dana", "agent": "scout", "from": "Scout"])!
+        XCTAssertEqual(q.agent, "scout"); XCTAssertEqual(q.plain, "Send it to Dana")
+        XCTAssertEqual(PendingConfirm(["id": "c1", "text": "Note: ok"])?.plain, "Note: ok")
+    }
+
+    func testQuestionsOnTheServerJoinAndLeaveTheOnesHere() {
+        let held = PendingConfirm(id: "c1", text: "Buy", because: []), old = PendingConfirm(id: "a1", text: "Old", because: []), new = PendingConfirm(id: "a2", text: "New", because: [])
+        XCTAssertEqual(PendingConfirm.merged([held, old], server: [new]).map(\.id), ["c1", "a2"])
+        XCTAssertEqual(PendingConfirm.merged([held], server: [held, new]).map(\.id), ["c1", "a2"])
+    }
+
+    func testOnlyWhatRangAndWasNotShownHereRingsLater() {
+        let at = Date().timeIntervalSince1970 * 1000
+        let list = [notice(["id": 1, "ts": at, "sent": 1]), notice(["id": 2, "ts": at, "sent": 0]), notice(["id": 3, "ts": at, "sent": 1, "approval": "a9", "kind": "needs"]), notice(["id": 4, "ts": at, "sent": 1, "seen": 1]), notice(["id": 5, "ts": at, "sent": 1])]
+        XCTAssertEqual(Notify.missed(list, shown: ["1"]).map(\.id), [3, 5])
+        XCTAssertEqual(Notify.missed(list, shown: ["1", "a9"]).map(\.id), [5], "that question has rung already")
+        XCTAssertEqual(Notify.remember(["2", "1"], in: ["1"]), ["1", "2"])
+    }
+
+    func testASessionKnowsItsTimeAndItsBreak() {
+        let start = Date(timeIntervalSince1970: 1_000_000), ms = 1_000_000_000.0, minute = 60_000.0
+        let row: [String: Any] = ["on": true, "goal": "Essay", "started": ms, "until": ms + 50 * minute, "rest": 0, "today": 75 * minute, "streak": 3, "watching": true]
+        let lock = LockState(row)!
+        XCTAssertEqual(lock.done(start.addingTimeInterval(25 * 60)), 0.5, accuracy: 0.001); XCTAssertEqual(lock.done(start.addingTimeInterval(9999)), 1)
+        XCTAssertFalse(lock.resting(start)); XCTAssertEqual(lock.record, "1 h 15 min today, 3 days in a row")
+        XCTAssertTrue(LockState(row.merging(["rest": ms + 5 * minute]) { _, new in new })!.resting(start)); XCTAssertNil(LockState(nil))
+        XCTAssertEqual(LockState.words(45 * 60), "45 min"); XCTAssertEqual(LockState().record, "")
+        XCTAssertEqual(ReminderItem(["id": 1, "at": ms, "text": "Essay", "kind": "lock"])?.title, "Session done")
+    }
+
+    func testAMixedVoiceIsWrittenAndReadBack() {
+        var mix = VoiceMix(); mix.share = 45; mix.speed = 110
+        XCTAssertEqual(mix.id, "mix:am_puck+af_heart:45:110"); XCTAssertEqual(VoiceMix(mix.id), mix); XCTAssertNil(VoiceMix("am_puck"))
+        XCTAssertEqual(VoiceNames.title("am_puck"), "Puck"); XCTAssertEqual(VoiceNames.title(mix.id), "Your mix")
+    }
+
+    func testOwnAisAreReadWithoutTheirKeys() {
+        let ai = OwnAi(["id": 1, "preset": "openai", "name": "OpenAI", "model": "m", "key": "…abcd", "ok": false, "why": "OpenAI didn’t accept the key.", "agents": false])
+        XCTAssertEqual(ai?.key, "…abcd"); XCTAssertEqual(ai?.ok, false); XCTAssertEqual(ai?.speaks, true); XCTAssertNil(OwnAi(["id": 1]))
+        XCTAssertEqual(AiPreset(["id": "groq", "name": "Groq", "keys": "https://console.groq.com/keys"])?.keys?.host(), "console.groq.com"); XCTAssertNil(AiPreset(["id": "other", "name": "Your own server", "keys": ""])?.keys)
+    }
+
+    func testAnAnswerAtHomeKnowsWhatWasSaid() {
+        let before = [(asked: "second", answer: "b"), (asked: "failed", answer: ""), (asked: "first", answer: "a")]
+        let turns = LocalAnswer.turns(rules: "r", before: before, now: "third")
+        XCTAssertEqual(turns.map(\.text), ["r", "first", "a", "second", "b", "third"]); XCTAssertEqual(turns.map(\.who), [.system, .owner, .wingman, .owner, .wingman, .owner])
+    }
+
+    func testATapInTheBrowserIsAPlaceOnThePage() {
+        XCTAssertEqual(BrowserView.place(CGPoint(x: 50, y: 25), in: CGSize(width: 200, height: 100)), [0.25, 0.25]); XCTAssertEqual(BrowserView.place(CGPoint(x: -5, y: 400), in: CGSize(width: 200, height: 100)), [0, 1]); XCTAssertNil(BrowserView.place(.zero, in: .zero))
+        XCTAssertEqual(agent(["browser": ["url": "https://example.com/a", "title": "A page"]]).browserTitle, "A page"); XCTAssertNil(agent(["browser": NSNull()]).browserURL)
+    }
+
+    func testTodayShowsWhatIsNextAndNothingElse() {
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_800_014_400), h = 3600.0 // noon
+        func item(_ id: String, _ hours: Double?, event: Bool = false) -> TodayItem { TodayItem(id: id, title: id, at: hours.map { now.addingTimeInterval($0 * h) }, event: event) }
+        let all = [item("tonight", 8), item("no time", nil), item("over", -1, event: true), item("tomorrow", 13), item("late", -20), item("soon", 1, event: true), item("months ago", -900), item("later", 9)]
+        XCTAssertEqual(TodayItem.pick(all, now: now, calendar: utc).map(\.id), ["late", "soon", "tonight"])
+        XCTAssertTrue(item("late", -20).late(now)); XCTAssertFalse(item("over", -1, event: true).late(now)); XCTAssertEqual(DeviceTools.date("2027-01-15T12:00:00Z"), Date(timeIntervalSince1970: 1_800_014_400)); XCTAssertNil(DeviceTools.date("tomorrow"))
+    }
 }

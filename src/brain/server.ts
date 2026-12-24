@@ -12,7 +12,7 @@
 import { TACT_ENDPOINT } from "../core/tact.js";
 import { redactPrivate } from "../core/redact.js";
 import { transcribe, SttError } from "./transcribe.js";
-import { speak } from "./speech.js";
+import { DEFAULT_VOICE, VOICES, speak } from "./speech.js";
 import { startedInApp } from "../core/oauth.js";
 import { requestFrom, type Kind } from "../core/review.js";
 import { signInUrl } from "./connectors.js";
@@ -234,13 +234,62 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), fresh: w.freshId });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), fresh: w.freshId });
+      // The owner's own AIs. A key goes in here and never comes out again.
+      if (p === "/v1/ais") {
+        if (req.method === "POST") {
+          const b = z.object({ preset: z.string().max(40), key: z.string().max(400), url: z.string().max(300).optional(), name: z.string().max(40).optional() }).strict().safeParse(JSON.parse(await body(req)));
+          if (!b.success) return json(res, 400, { error: "Pick a service and paste its key." });
+          try { const r = await w.ais.add(b.data); w.audit.log("owner", "ai.add", b.data.preset); w.emit({ type: "ais" }); return json(res, 200, { ...w.ais.view(), added: r.id, models: r.models }); } catch (e: any) { return json(res, 400, { error: e.message }); }
+        }
+        return json(res, 200, w.ais.view());
+      }
+      if (p === "/v1/ais/roles" && req.method === "POST") {
+        const b = z.object({ role: z.enum(["answers", "screen", "agents"]), id: z.number().int().nullable() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Pick what it is for." });
+        try { w.ais.setRole(b.data.role, b.data.id); w.emit({ type: "ais" }); return json(res, 200, w.ais.view()); } catch (e: any) { return json(res, 400, { error: e.message }); }
+      }
+      { const m = p.match(/^\/v1\/ais\/(\d+)(?:\/(models|test))?$/); if (m) {
+        const a = w.ais.get(Number(m[1])); if (!a) return json(res, 404, { error: "That AI is gone." });
+        try {
+          if (m[2] === "models") return json(res, 200, { models: await w.ais.models(a) });
+          if (m[2] === "test" && req.method === "POST") { const t0 = Date.now(), r = await w.ais.chat(a, [{ role: "user", content: "Say hello in three words." }], { maxTokens: 300, totalMs: 30_000 }); return json(res, 200, { ok: !!r.text.trim(), text: r.text.trim().slice(0, 200), ms: Date.now() - t0 }); }
+          if (!m[2] && req.method === "DELETE") { w.ais.remove(a.id); w.audit.log("owner", "ai.remove", a.preset); w.emit({ type: "ais" }); return json(res, 200, w.ais.view()); }
+          if (!m[2] && req.method === "POST") { const b = z.object({ model: z.string().max(200).optional(), name: z.string().max(40).optional() }).strict().parse(JSON.parse(await body(req))); w.ais.set(a.id, b); w.emit({ type: "ais" }); return json(res, 200, w.ais.view()); }
+        } catch (e: any) { return json(res, 400, { error: String(e.message).slice(0, 200) }); }
+      } }
+      // What he taught: Wingman itself is "wingman-self", an agent goes by its own name.
+      { const m = p.match(/^\/v1\/lessons\/([a-z0-9-]+)(?:\/(\d+|export))?$/); if (m) {
+        const a = m[1] === "wingman-self" ? null : w.agents.get(m[1]!), id = a?.id ?? 0; if (!a && m[1] !== "wingman-self") return json(res, 404, { error: "That agent is gone." });
+        if (m[2] === "export" && req.method === "GET") { res.writeHead(200, { "content-type": "application/jsonl", "content-disposition": `attachment; filename="${m[1]}-training.jsonl"`, "cache-control": "no-store" }); return void res.end(w.lessons.jsonl(id, a ? `You are ${a.name}. Your job: ${a.role}` : "You are Wingman, a personal assistant that answers in a few plain words.")); }
+        if (m[2] && req.method === "DELETE") { w.lessons.remove(Number(m[2]), id); w.emit({ type: "agents" }); }
+        else if (!m[2] && req.method === "POST") { const b = z.object({ good: z.string().trim().min(1).max(4000), ask: z.string().max(2000).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Write how it should be." }); w.lessons.add(id, b.data.good, b.data.ask ?? ""); w.emit({ type: "agents" }); }
+        return json(res, 200, { list: w.lessons.list(id).map(l => ({ id: l.id, ts: l.ts, ask: l.ask, good: l.good })) });
+      } }
+      if (p === "/v1/lock") {
+        if (req.method === "POST") {
+          const b = z.object({ do: z.enum(["start", "end", "more", "break", "apps"]), goal: z.string().trim().max(120).optional(), minutes: z.number().positive().max(720).optional(), watch: z.array(z.string().max(80)).max(60).optional(), fine: z.array(z.string().max(80)).max(60).optional() }).strict().safeParse(JSON.parse(await body(req)));
+          if (!b.success) return json(res, 400, { error: "That isn't a session Wingman can start." });
+          const a = b.data; if (a.do === "apps") w.lock.setMine(a); else w.locking(a.do === "start" ? { op: "start", goal: a.goal ?? "", ms: a.minutes ? a.minutes * 60_000 : null, until: null } : a.do === "end" ? { op: "end" } : { op: a.do, ms: (a.minutes ?? 5) * 60_000 });
+        }
+        return json(res, 200, { ...w.lockView(), apps: w.lock.mine });
+      }
       if (p === "/v1/agents" && req.method === "GET") return json(res, 200, w.agentList());
       if (p === "/v1/agents" && req.method === "POST") {
         const b = z.object({ name: z.string().trim().min(1).max(40), role: z.string().trim().min(1).max(4000), kind: z.enum(["agent", "code"]).optional(), repo: z.string().max(200).optional(), schedule: z.string().max(200).optional(), start: z.boolean().optional() }).safeParse(JSON.parse(await body(req)));
         if (!b.success) return json(res, 400, { error: "An agent needs a name and a job." });
         try { const a = w.makeAgent({ ...b.data, repo: b.data.repo || undefined, schedule: b.data.schedule || undefined }, b.data.start === false ? undefined : b.data.role); return json(res, 200, w.agentView(a)); } catch (e: any) { return json(res, 400, { error: e.message }); }
       }
+      // An agent's browser: what it shows, and the owner's own hand in it. What he types there is never logged.
+      { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/browser(\.jpg)?$/); if (m) {
+        const a = w.agents.get(m[1]!), scope = a && `agent-${a.slug}`; if (!scope || !w.web.has(scope)) return json(res, 404, { error: "Its browser is closed." });
+        if (m[2]) { const jpg = await w.web.shot(scope); if (!jpg) return json(res, 503, { error: "The page is busy." }); res.writeHead(200, { "content-type": "image/jpeg", "content-length": jpg.length, "cache-control": "no-store" }); return void res.end(jpg); }
+        if (req.method === "POST") {
+          const b = z.object({ tap: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]).optional(), text: z.string().max(2000).optional(), key: z.enum(["Enter", "Backspace", "Tab", "Escape"]).optional(), scroll: z.number().min(-2).max(2).optional() }).strict().safeParse(JSON.parse(await body(req)));
+          if (!b.success) return json(res, 400, { error: "That can't be done there." });
+          try { await w.web.hand(scope, b.data as any); return json(res, 200, { ok: true, ...w.web.where(scope) }); } catch (e: any) { return json(res, 400, { error: String(e.message).split("\n")[0]!.slice(0, 160) }); }
+        }
+        return json(res, 200, w.web.where(scope));
+      } }
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen))?$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); w.tellAgent(a, t); return json(res, 200, { ok: true }); }
@@ -248,10 +297,10 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.text })) });
         if (!m[2] && req.method === "DELETE") { w.removeAgent(a); return json(res, 200, { ok: true }); }
         if (!m[2] && req.method === "POST") {
-          const b = z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional() }).strict().safeParse(JSON.parse(await body(req)));
+          const b = z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Check what you changed." });
-          const { paused, schedule, ...rest } = b.data;
-          try { if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
+          const { paused, schedule, ai, ...rest } = b.data;
+          try { if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
           w.agents.set(a.id, rest); if (paused !== undefined) w.pauseAgent(a, paused); w.emit({ type: "agents" });
           w.audit.log("owner", "agent.change", a.slug, Object.keys(b.data).join(", "));
           return json(res, 200, w.agentView(w.agents.byId(a.id)!));
@@ -352,7 +401,11 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         catch (e: any) { w.log(`transcribe failed: ${e.message}`); return json(res, e instanceof SttError ? e.status : 500, { error: e.message }); }
       }
       // The voice: one sentence in, a WAV out (made on this server; the text is not logged)
-      if (p === "/v1/speech" && req.method === "POST") return speak(res, await body(req, 16_000), m => w.log(m));
+      if (p === "/v1/speech" && req.method === "POST") return speak(res, await body(req, 16_000), m => w.log(m), (v, text, s) => { const m = v.match(/^own:(\d+):(.+)$/), a = m && w.ais.get(Number(m[1])); return a ? w.ais.speak(a, m![2]!, text, s) : null; });
+      if (p === "/v1/voices" && req.method === "GET") {
+        const own = await Promise.all(w.ais.all().filter(a => a.preset === "openai" || a.preset === "elevenlabs").map(async a => ({ ai: a.id, name: a.name, voices: await w.ais.voices(a).catch(() => []) })));
+        return json(res, 200, { voices: VOICES.map(v => ({ id: v, name: v.slice(3, 4).toUpperCase() + v.slice(4), about: `${v[0] === "a" ? "American" : "British"}, ${v[1] === "f" ? "higher" : "deeper"}` })), usual: DEFAULT_VOICE, own });
+      }
       if (p === "/v1/products" && req.method === "GET") return json(res, 200, await w.productHealth());
       if (p === "/v1/products" && req.method === "POST") { const b = JSON.parse(await body(req)); if (!Array.isArray(b)) return json(res, 400, { error: "array required" }); w.setProducts(b.map((x: any) => ({ name: String(x.name ?? "").slice(0, 80), url: /^https:\/\//.test(String(x.url ?? "")) ? String(x.url) : undefined, what: String(x.what ?? "").slice(0, 200), group: x.group ? String(x.group).slice(0, 40) : undefined })).filter((x: any) => x.name)); w.audit.log("owner", "products.set", `${b.length}`); return json(res, 200, { ok: true }); }
       { const m = p.match(/^\/v1\/projects\/([a-z0-9-]+)$/); if (m && req.method === "DELETE") { w.db.prepare("delete from projects where slug=?").run(m[1]); w.db.prepare("delete from jobs where project=?").run(m[1]); w.audit.log("owner", "project.delete", m[1]); return json(res, 200, { ok: true }); } }
@@ -418,13 +471,14 @@ function onRelay(w: Wingman, ws: WebSocket, device: string) {
 function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
   const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
   // The app shows notifications itself while it is connected. A browser page does not.
-  let hears = app, knows = false; if (hears) w.audience++;
+  let hears = app, knows = false; if (app) { w.audience++; w.apps++; }
   ws.send(JSON.stringify({ type: "status", state: "idle", text: w.statusLine() }));
   ws.send(JSON.stringify({ type: "approvals", items: w.pendingApprovals() }));
   ws.on("message", async raw => {
     let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
-    if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } return; }
+    if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } if (Array.isArray(m.can)) w.canDo(ws, from, m.can.filter((x: unknown) => typeof x === "string").slice(0, 20), o => ws.send(JSON.stringify(o))); return; }
+    if (m.type === "answer") return w.answered(String(m.id), m.ok === true, m.ok === true ? m.value : String(m.error ?? "it failed").slice(0, 300));
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
     if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
@@ -439,7 +493,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));
   });
-  ws.on("close", () => { off(); if (hears) w.audience--; if (knows) w.knowing--; });
+  ws.on("close", () => { off(); if (hears) w.audience--; if (knows) w.knowing--; if (app) w.apps--; w.cantDo(ws); });
 }
 
 // ---------- Slack (owner-only) ----------

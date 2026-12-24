@@ -7,12 +7,26 @@ import UIKit
 struct PendingConfirm: Identifiable, Equatable {
     let id: String; let text: String; let because: [String]
     var expiresAt: Date?
+    /// The agent that asks, and its name.
+    var agent = "", from = ""
+    /// The question without the name in front, for the agent's own page.
+    var plain: String {
+        guard !from.isEmpty, text.hasPrefix(from + ":") else { return text }
+        return String(text.dropFirst(from.count + 1)).trimmingCharacters(in: .whitespaces)
+    }
     /// An agent asks and goes on with other work: this waits for days and holds nothing up.
     var lasting: Bool { id.wholeMatch(of: /a\d+/) != nil }
     init(id: String, text: String, because: [String], expiresAt: Date? = nil) { self.id = id; self.text = text; self.because = because; self.expiresAt = expiresAt }
     init?(_ e: [String: Any]) {
         guard let id = e["id"] as? String, let text = e["text"] as? String else { return nil }
         self.init(id: id, text: text, because: e["because"] as? [String] ?? [], expiresAt: (e["expiresAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) })
+        agent = e["agent"] as? String ?? ""; from = e["from"] as? String ?? ""
+    }
+    /// What waits on the server for days joins what is here, and what was answered elsewhere goes. The rest lives in the socket alone.
+    static func merged(_ now: [PendingConfirm], server: [PendingConfirm]) -> [PendingConfirm] {
+        let there = server.filter(\.lasting)
+        let kept = now.filter { c in !c.lasting || there.contains { $0.id == c.id } }
+        return kept + there.filter { c in !now.contains { $0.id == c.id } }
     }
 }
 struct ProposedRule: Identifiable, Equatable { let id: Int; let text: String; let effect: String }
@@ -105,6 +119,8 @@ final class Brain: ObservableObject {
         var progress = "Sending"
         /// What was recognised, when a name in it was put right.
         var heard: String?
+        /// The model at home that answers this one. Empty when your server does.
+        var here = ""
         var reply = ""
         var finished = false
         var failed = false
@@ -259,7 +275,7 @@ final class Brain: ObservableObject {
                     if !self.connected {
                         Task { await self.recover(); await self.restore(); await HomeFeed.shared.load() }
                         // Notifications are this app's job while it is connected, if iOS lets it.
-                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed()]) }
+                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed(), "can": DeviceTools.can]) }
                     }
                     self.connected = true; self.backoff = 0.5
                     if case .string(let s) = msg, let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(obj) }
@@ -364,7 +380,8 @@ final class Brain: ObservableObject {
                 if let i = requests.firstIndex(where: { !$0.finished }) { requests[i].speech.alreadySaid(t) }
                 let mine = talking
                 onSpeak?(t, mine || e["always"] as? Bool == true) // a timer you set is said out loud
-                if mine, !confirms.isEmpty { Voice.shared.invite(10) } // yes or no, from wherever you are
+                // Yes or no, from wherever you are: to what holds the job up, or to a question just read out.
+                if mine, !pressing.isEmpty || t.hasSuffix("Yes or no?") || t.hasSuffix("Yes?") { Voice.shared.invite(10) }
             }
         case "approvals":
             let items = e["items"] as? [[String: Any]] ?? []
@@ -373,15 +390,28 @@ final class Brain: ObservableObject {
         case "confirm-closed":
             if let id = e["id"] as? String { confirms.removeAll { $0.id == id }; Notify.shared.closed(id) }
         case "confirm":
-            guard let c = PendingConfirm(e), !confirms.contains(where: { $0.id == c.id }) else { return }
-            confirms.append(c)
-            Notify.shared.approval(c.id, c.text)
+            guard let c = PendingConfirm(e) else { return }
+            let known = confirms.contains { $0.id == c.id }
+            if !known { confirms.append(c) }
+            // Home may have shown it already. It still has to ring, once.
+            Notify.shared.approval(c.id, c.text, quiet: e["quiet"] as? Bool ?? false)
+            if known { return }
             // The question itself is read out by the server's "speak" that follows.
             if !c.lasting { setState("needs-you", c.text) }
         case "notice":
             HomeFeed.shared.soon()
-            if let n = NoticeItem(e) { Notify.shared.notice(n, job: e["job"] as? Int, several: (e["more"] as? Int ?? 0) > 0) }
+            if let n = NoticeItem(e) { Notify.shared.notice(n, job: e["job"] as? Int, several: (e["more"] as? Int ?? 0) > 0, ids: e["ids"] as? [Int] ?? [n.id]) }
         case "agents", "reminders": HomeFeed.shared.soon()
+        case "ask": // the server wants something from this device's own calendar, reminders or contacts
+            guard let id = e["id"] as? String, let what = e["do"] as? String else { return }
+            let args = e["args"] as? [String: Any] ?? [:], window = CommandWindow()
+            Task {
+                defer { window.finish() }
+                do { send(["type": "answer", "id": id, "ok": true, "value": try await DeviceTools.run(what, args)]) }
+                catch { send(["type": "answer", "id": id, "ok": false, "error": error.localizedDescription]) }
+            }
+        case "lock": if let now = LockState(e["lock"] as? [String: Any]) { withAnimation(Spring.soft) { HomeFeed.shared.lock = now } }
+        case "ais": Task { await OwnAis.shared.load() }
         case "connect": HomeFeed.shared.linking = e["service"] as? String // you asked for it out loud
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
@@ -440,6 +470,8 @@ final class Brain: ObservableObject {
         requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken, heard: heard), at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT" : "Working")
+        // Turned on by you, or your server is away and a model is at hand. Turned on, nothing goes to the server, ever.
+        if !codex, LocalAnswer.on || (offline && !connected && LocalAnswer.ready) { answerHere(id, t); return }
         // One POST owns delivery. The socket supplies progress, never a second attempt.
         let window = codex ? nil : CommandWindow()
         Task {
@@ -481,7 +513,7 @@ final class Brain: ObservableObject {
 
     func recover() async {
         guard requests.contains(where: { !$0.finished }), let items = await get("/v1/tasks?n=100") as? [[String: Any]] else { return }
-        for r in requests where !r.finished {
+        for r in requests where !r.finished && r.here.isEmpty {
             guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
                   let ok = row["ok"] as? Int else { continue }
             complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Activity, History."], speak: false)
@@ -517,7 +549,9 @@ final class Brain: ObservableObject {
     func forgetAll() {
         requests.removeAll(where: \.finished)
         jobSteps = [:]
+        confirms.removeAll(where: \.lasting)
         lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
+        Notify.shared.forget()
         clearedAt = Date().timeIntervalSince1970 * 1000
         if !requests.contains(where: \.running) { setState("idle", "Ready") }
     }
@@ -584,6 +618,30 @@ final class Brain: ObservableObject {
             } catch { notice = error.localizedDescription }
         }
     }
+    private var hereTask: Task<Void, Never>?
+    private func answerHere(_ id: String, _ text: String) {
+        guard LocalAnswer.ready else {
+            complete(id, ["ok": false, "say": "No model is on this device yet. Get one in Settings, AIs and models, or turn off answering here."])
+            return
+        }
+        let before = requests.filter { $0.finished && !$0.failed && $0.id != id }.map { (asked: $0.text, answer: $0.reply) }
+        let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
+        if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name; requests[i].progress = "Thinking on this device" }
+        hereTask?.cancel()
+        hereTask = Task {
+            do {
+                let said = try await LocalAnswer.ask(turns) { [weak self] piece in
+                    guard let self, let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
+                    self.requests[i].reply += piece
+                }
+                complete(id, ["ok": true, "say": said])
+            } catch {
+                let stopped = error is CancellationError || Task.isCancelled
+                complete(id, ["ok": false, "say": stopped ? "Stopped." : error.localizedDescription])
+            }
+        }
+    }
+
     /// Stop the task in hand. Other work and Autopilot are left alone.
     func stop() { cancelCurrent() }
 
@@ -591,6 +649,8 @@ final class Brain: ObservableObject {
     func cancelCurrent() {
         let running = requests.filter { !$0.finished && !$0.uncertain }
         quieten(all: true)
+        // An answer made here is stopped here; the server never heard of it.
+        if running.contains(where: { !$0.here.isEmpty }) { hereTask?.cancel(); if running.allSatisfy({ !$0.here.isEmpty }) { return } }
         // The brain cannot stop a ChatGPT mode answer by itself, so do not claim it did.
         if running.contains(where: \.codex) { notice = "ChatGPT mode finishes its answer, but it won’t be read out." }
         if !running.isEmpty, running.allSatisfy(\.codex) { return }

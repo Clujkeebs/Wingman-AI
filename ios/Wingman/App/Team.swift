@@ -248,6 +248,10 @@ struct AgentView: View {
     @State private var removing = false
     @State private var editing = false
     @State private var steps = false
+    @State private var teaching: AgentMessage?
+    @State private var learned = false
+    @State private var browsing = false
+    @ObservedObject private var ais = OwnAis.shared
 
     init(slug: String, close: @escaping () -> Void) {
         self.close = close
@@ -256,7 +260,7 @@ struct AgentView: View {
 
     private var name: String { chat.agent?.name ?? "" }
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var question: PendingConfirm? { name.isEmpty ? nil : brain.confirms.first { $0.lasting && $0.text.hasPrefix(name + ":") } }
+    private var question: PendingConfirm? { brain.confirms.first { $0.lasting && $0.agent == chat.slug } }
     private var live: [StepLine] {
         guard let run = chat.agent?.run else { return [] }
         return OwnerStep.shown((brain.jobSteps[run] ?? []).map { StepLine(text: Speech.plain($0.text), at: $0.at) })
@@ -269,8 +273,10 @@ struct AgentView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if let agent = chat.agent { about(agent) }
                     ForEach(chat.messages) { bubble($0) }
+                    if let agent = chat.agent, let url = agent.browserURL { BrowserCard(slug: agent.slug, title: agent.browserTitle, url: url) { browsing = true } }
                     if let agent = chat.agent, agent.working {
-                        StepList(steps: live, live: OwnerStep.shown(agent.step) ?? "Working", keep: 3, expanded: $steps)
+                        let now = OwnerStep.shown(agent.step) ?? "Working"
+                        StepList(steps: live.last?.text == now ? Array(live.dropLast()) : live, live: now, keep: 3, expanded: $steps)
                     }
                     if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
                 }
@@ -286,6 +292,10 @@ struct AgentView: View {
             ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) }
         }
         .sheet(isPresented: $editing) { AgentEditor(chat: chat) }
+        .sheet(item: $teaching) { m in TeachView(who: chat.slug, name: name, ask: asked(before: m), answer: m.text) }
+        .sheet(isPresented: $learned) { NavigationStack { LessonsView(who: chat.slug, name: name).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { learned = false } } } }.tint(Palette.signal) }
+        .sheet(isPresented: $browsing) { BrowserView(slug: chat.slug, name: name) { browsing = false } }
+        .task { if ais.presets.isEmpty { await ais.load() } }
         .confirmationDialog("Remove \(name)?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await chat.remove() } }
         } message: { Text(chat.agent?.code == true ? "It stops working. What it already saved on GitHub stays there." : "It stops working and leaves your list.") }
@@ -296,6 +306,8 @@ struct AgentView: View {
         .onDisappear { feed.reading = "" }
     }
 
+    /// What you said last before that answer.
+    private func asked(before m: AgentMessage) -> String { chat.messages.last { $0.mine && $0.id < m.id }?.text ?? "" }
     private func follow() async {
         while !Task.isCancelled {
             await chat.load()
@@ -311,6 +323,7 @@ struct AgentView: View {
                 if let next = agent.next, !agent.paused {
                     Text("Next check \(next.formatted(.dateTime.weekday(.wide).hour().minute()))").font(.footnote).foregroundStyle(Palette.ink2)
                 }
+                if !agent.ai.isEmpty { Text("Runs on \(agent.ai)").font(.footnote).foregroundStyle(Palette.ink2) }
                 if let page = agent.page { Link(agent.repo, destination: page).font(.footnote.weight(.semibold)) }
             }
         }
@@ -327,14 +340,28 @@ struct AgentView: View {
                 Formatted(source: m.text)
                 Text(m.at.formatted(date: Calendar.current.isDateInToday(m.at) ? .omitted : .abbreviated, time: .shortened)).font(.caption).foregroundStyle(Palette.ink2)
             }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("Teach", systemImage: "graduationcap") { teaching = m }
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
+            }
         }
     }
 
+    private func runOn(_ id: Int?) { Task { _ = await chat.change(["ai": id.map { $0 as Any } ?? NSNull()]) } }
     private var menu: some View {
         Menu {
             let paused = chat.agent?.paused == true
             Button(paused ? "Resume" : "Pause", systemImage: paused ? "play" : "pause") { Task { _ = await chat.change(["paused": !paused]) } }
-            Button("Change name or job", systemImage: "pencil") { editing = true }
+            if chat.agent?.own != true { Button("Change name or job", systemImage: "pencil") { editing = true } }
+            Button("What it learned", systemImage: "graduationcap") { learned = true }
+            let able = ais.list.filter(\.agents)
+            if chat.agent?.own != true, !able.isEmpty {
+                Menu("Runs on", systemImage: "cpu") {
+                    Button("Wingman’s own") { runOn(nil) }
+                    ForEach(able) { ai in Button(ai.name) { runOn(ai.id) } }
+                }
+            }
             Divider()
             Button("Remove", systemImage: "trash", role: .destructive) { removing = true }
         } label: { Image(systemName: "ellipsis.circle") }
@@ -344,7 +371,7 @@ struct AgentView: View {
     private func dock(_ page: Page) -> some View {
         VStack(spacing: 8) {
             if let q = question {
-                DecisionCard(kind: "Approve this?", text: String(q.text.dropFirst(name.count + 1)).trimmingCharacters(in: .whitespaces), detail: "", yes: "Approve", no: "Decline", limit: page.decision,
+                DecisionCard(kind: "Approve this?", text: q.plain, detail: "", yes: "Approve", no: "Decline", limit: page.decision,
                              approve: { brain.answer(q, true) }, decline: { brain.answer(q, false) })
             }
             HStack(alignment: .bottom, spacing: 4) {
@@ -419,7 +446,7 @@ struct NoticesView: View {
             } else {
                 Section(feed.reminders.isEmpty ? "" : "Earlier") {
                     ForEach(feed.notices) { n in
-                        NoticeRow(notice: n, yes: n.idea && !n.seen ? { feed.accept(n) } : nil, open: n.agent.isEmpty ? nil : { open(n.agent) })
+                        NoticeRow(notice: n, yes: n.idea && !n.seen ? { feed.accept(n) } : nil, open: feed.has(n.agent) ? { open(n.agent) } : nil)
                     }
                 }
             }

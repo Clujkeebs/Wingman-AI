@@ -8,6 +8,12 @@ private func words(_ v: Any?) -> String { v as? String ?? "" }
 struct AgentItem: Identifiable, Equatable {
     let slug: String, name: String, job: String, repo: String, branch: String, status: String, step: String, last: String
     let code: Bool, lastMine: Bool, paused: Bool
+    /// Wingman's own, like the session that improves it: its name and job are fixed.
+    let own: Bool
+    /// The AI of yours it runs on. Empty is Wingman's usual one.
+    let ai: String
+    /// The page its own browser is on. Nil while it is closed.
+    let browserURL: String?, browserTitle: String
     let unseen: Int
     /// The number of the run in hand: its live steps carry it.
     let run: Int?
@@ -21,7 +27,9 @@ struct AgentItem: Identifiable, Equatable {
         self.slug = slug; self.name = name; self.status = status
         job = words(row["role"]); repo = words(row["repo"]); branch = words(row["branch"]); step = words(row["step"])
         code = row["kind"] as? String == "code"
-        paused = status == "paused"
+        paused = status == "paused"; own = row["own"] as? Bool ?? false; ai = words(row["ai"])
+        let web = row["browser"] as? [String: Any]
+        browserURL = web?["url"] as? String; browserTitle = words(web?["title"])
         unseen = row["unseen"] as? Int ?? 0
         run = row["run"] as? Int
         let said = row["last"] as? [String: Any]
@@ -49,6 +57,8 @@ struct AgentMessage: Identifiable, Equatable {
 
 struct NoticeItem: Identifiable, Equatable {
     let id: Int, kind: String, title: String, body: String, agent: String, approval: String, seen: Bool, at: Date
+    /// It has rung. One that is held back for a better moment has not.
+    let sent: Bool
     /// Wingman offers to do something: yes starts it.
     let idea: Bool
     init?(_ row: [String: Any]) {
@@ -56,7 +66,7 @@ struct NoticeItem: Identifiable, Equatable {
         self.id = id; self.title = title
         kind = words(row["kind"]); body = words(row["body"]); agent = words(row["agent"]); approval = words(row["approval"])
         idea = row["idea"] as? Bool ?? (kind == "idea")
-        seen = (row["seen"] as? Int ?? 0) != 0
+        seen = (row["seen"] as? Int ?? 0) != 0; sent = (row["sent"] as? Int ?? 1) != 0
         at = when(row["ts"]) ?? Date()
     }
     /// What Home shows: not what the agent's own row or the question above the input already says.
@@ -74,8 +84,8 @@ struct ReminderItem: Identifiable, Equatable {
         text = words(row["text"]); kind = words(row["kind"])
         repeats = !words(row["schedule"]).isEmpty
     }
-    var title: String { kind == "timer" ? "Time’s up" : text.isEmpty ? (kind == "alarm" ? "Alarm" : "Reminder") : text }
-    var body: String { kind == "timer" ? text : "" }
+    var title: String { kind == "timer" ? "Time’s up" : kind == "lock" ? "Session done" : text.isEmpty ? (kind == "alarm" ? "Alarm" : "Reminder") : text }
+    var body: String { kind == "timer" || kind == "lock" ? text : "" }
     /// The same moment always has the same name, so a notice is never shown twice.
     var key: String { Self.prefix(id) + String(Int(at.timeIntervalSince1970)) }
     static func prefix(_ id: Int) -> String { "remind-\(id)-" }

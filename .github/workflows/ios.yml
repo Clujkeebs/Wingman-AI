@@ -112,7 +112,7 @@ jobs:
     runs-on: ${{ matrix.look == 'dark' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 40
     env:
-      ALL: empty team agent code notices hud busy full answer long talk listen setup device pair settings connections bubble
+      ALL: empty team agent code notices lock locked ais hud busy full answer long talk listen setup device pair settings connections bubble
     strategy:
       fail-fast: false
       matrix:
@@ -185,7 +185,7 @@ jobs:
               xcrun simctl io "$UDID" screenshot "$shot"
               if [ "$(stat -f %z "$shot")" -gt 30000 ]; then
                 # Home draws first; a sheet opens over it a moment later.
-                case "$scene" in setup|device|settings|connections|review|agent|code|notices) sleep 6; xcrun simctl io "$UDID" screenshot "$shot";; esac
+                case "$scene" in setup|device|settings|connections|review|agent|code|notices|locked|ais) sleep 6; xcrun simctl io "$UDID" screenshot "$shot";; esac
                 break
               fi
               [ "$try" = 12 ] && { echo "::error::$TAG $item $LOOK never drew"; exit 1; }

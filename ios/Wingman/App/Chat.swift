@@ -127,49 +127,6 @@ enum Speech {
     }
 }
 
-struct VoicePicker: View {
-    @AppStorage("voiceId") private var chosen = ""
-    @AppStorage("speechVoice") private var source = "puck"
-    private var all: [AVSpeechSynthesisVoice] { Speech.voices }
-    var body: some View {
-        Listing {
-            Section { row("Puck", detail: "Default", id: Self.puck) } footer: { Footnote("Made by your Wingman server. If it is slow or away, the iPad voice speaks instead.") }
-            Section {
-                row("Best available", detail: Speech.voice()?.name ?? "", id: "")
-                ForEach(all, id: \.identifier) { voice in
-                    row(voice.name, detail: voice.quality == .premium ? "Premium" : voice.quality == .enhanced ? "Enhanced" : "Basic", id: voice.identifier)
-                }
-            } header: { Text("On this device") } footer: {
-                Footnote("For a natural voice, download a Premium or Enhanced one in the Settings app: Accessibility, Read & Speak (or Spoken Content), Voices.")
-            }
-        }
-        .navigationTitle("Voice").navigationBarTitleDisplayMode(.inline)
-    }
-    private static let puck = "puck"
-    private var current: String { source == "device" ? chosen : Self.puck }
-    private func pick(_ id: String) {
-        source = id == Self.puck ? "puck" : "device"
-        if id == Self.puck { return }
-        chosen = id
-        if id.isEmpty { UserDefaults.standard.removeObject(forKey: "voiceId") }
-    }
-    private func row(_ name: String, detail: String, id: String) -> some View {
-        Button {
-            pick(id)
-            Voice.shared.stopSpeaking()
-            Voice.shared.say("Hi, I’m Wingman. What do you need?")
-        } label: {
-            HStack {
-                Text(name)
-                Spacer()
-                Text(detail).font(.footnote).foregroundStyle(Palette.ink2)
-                if current == id { Image(systemName: "checkmark").foregroundStyle(Palette.signal) }
-            }
-        }
-        .foregroundStyle(.primary)
-    }
-}
-
 // MARK: - Talk mode
 
 /// Hands-free: say it, hear the answer, keep going. It listens again after each answer until you go quiet.
@@ -236,7 +193,7 @@ struct TalkView: View {
                 .modifier(Column(page: page)).background(Palette.page)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if AttentionStrip.needed(brain) { AttentionStrip(brain: brain, page: page).padding(.top, 8).padding(.bottom, 12).modifier(Column(page: page)).background(Palette.page) }
+                if AttentionStrip.needed(brain) || !brain.confirms.isEmpty { AttentionStrip(brain: brain, page: page).padding(.top, 8).padding(.bottom, 12).modifier(Column(page: page)).background(Palette.page) }
             }
         }
         .foregroundStyle(Palette.ink).background { Palette.page.ignoresSafeArea() }.tint(Palette.signal)

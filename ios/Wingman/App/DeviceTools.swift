@@ -1,0 +1,153 @@
+// Your calendar, Reminders and contacts, read and changed through Apple's own interfaces when Wingman's server asks. Nothing
+// opens and nothing moves on your screen, so it works while you do something else. iOS asks you once for each of them.
+import Contacts
+import EventKit
+import UIKit
+
+@MainActor
+enum DeviceTools {
+    static let can = ["calendar", "reminders", "contacts", "copy"]
+    struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
+    private static let store = EKEventStore()
+
+    static func run(_ what: String, _ a: [String: Any]) async throws -> Any {
+        func text(_ key: String) -> String { (a[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        switch what {
+        case "events":
+            try await allow(.event)
+            let from = date(text("from")) ?? Date(), to = date(text("to")) ?? from.addingTimeInterval(7 * 86_400)
+            guard to > from else { throw Problem("The end has to be after the start.") }
+            let found = store.events(matching: store.predicateForEvents(withStart: from, end: min(to, from.addingTimeInterval(370 * 86_400)), calendars: nil))
+            return found.sorted { $0.startDate < $1.startDate }.prefix(120).map(row)
+        case "add_event":
+            try await allow(.event)
+            guard let start = date(text("start")), !text("title").isEmpty else { throw Problem("An event needs a title and a start.") }
+            guard let home = store.defaultCalendarForNewEvents else { throw Problem("There is no calendar on this device that new events can go into.") }
+            let e = EKEvent(eventStore: store)
+            e.calendar = home
+            try fill(e, a, start: start)
+            try store.save(e, span: .thisEvent, commit: true)
+            return row(e)
+        case "change_event":
+            try await allow(.event)
+            guard let e = store.event(withIdentifier: text("id")) else { throw Problem("That event is gone.") }
+            try fill(e, a, start: date(text("start")) ?? e.startDate)
+            try store.save(e, span: .thisEvent, commit: true)
+            return row(e)
+        case "remove_event":
+            try await allow(.event)
+            guard let e = store.event(withIdentifier: text("id")) else { throw Problem("That event is gone.") }
+            try store.remove(e, span: .thisEvent, commit: true)
+            return "removed"
+        case "todos":
+            try await allow(.reminder)
+            return await open()
+        case "add_todo":
+            try await allow(.reminder)
+            guard !text("title").isEmpty else { throw Problem("It needs a title.") }
+            guard let list = store.defaultCalendarForNewReminders() else { throw Problem("There is no list in Reminders yet. Make one there first.") }
+            let r = EKReminder(eventStore: store)
+            r.calendar = list; r.title = text("title")
+            if !text("notes").isEmpty { r.notes = text("notes") }
+            if let due = date(text("due")) {
+                r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due)
+                r.addAlarm(EKAlarm(absoluteDate: due))
+            }
+            try store.save(r, commit: true)
+            return ["id": r.calendarItemIdentifier, "title": r.title ?? ""]
+        case "finish_todo":
+            try await allow(.reminder)
+            guard let r = store.calendarItem(withIdentifier: text("id")) as? EKReminder else { throw Problem("That one is gone.") }
+            r.isCompleted = true
+            try store.save(r, commit: true)
+            return "done"
+        case "contacts": return try await people(text("name"))
+        case "copy":
+            UIPasteboard.general.string = text("text")
+            return "copied"
+        default: throw Problem("This version of Wingman can’t do that yet.")
+        }
+    }
+
+    // MARK: Today on Home. It never asks by itself.
+
+    static func day() async -> [TodayItem] {
+        var out: [TodayItem] = []
+        if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+            let now = Date(), found = store.events(matching: store.predicateForEvents(withStart: now.addingTimeInterval(-3600), end: now.addingTimeInterval(86_400), calendars: nil))
+            out += found.filter { !$0.isAllDay }.map { TodayItem(id: $0.eventIdentifier ?? UUID().uuidString, title: $0.title ?? "", at: $0.startDate, event: true) }
+        }
+        if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess {
+            for r in await open() { if let id = r["id"], let due = date(r["due"] ?? "") { out.append(TodayItem(id: id, title: r["title"] ?? "", at: due, event: false)) } }
+        }
+        return out
+    }
+    static func askForDay() async { try? await allow(.event); try? await allow(.reminder) }
+
+    // MARK: Permission
+
+    /// iOS shows its question only while Wingman is in front.
+    private static func allow(_ kind: EKEntityType) async throws {
+        let name = kind == .event ? "calendar" : "Reminders"
+        switch EKEventStore.authorizationStatus(for: kind) {
+        case .fullAccess: return
+        case .notDetermined:
+            guard UIApplication.shared.applicationState == .active else { throw Problem("Wingman has to ask for the \(name) once. Open Wingman and ask again.") }
+            let yes = kind == .event ? try await store.requestFullAccessToEvents() : try await store.requestFullAccessToReminders()
+            guard yes else { throw Problem("You said no to the \(name). You can change that in the Settings app, under Wingman.") }
+        default: throw Problem("Wingman may not use the \(name). You can change that in the Settings app, under Wingman.")
+        }
+    }
+
+    // MARK: What it reads and writes
+
+    nonisolated static func date(_ s: String) -> Date? {
+        guard !s.isEmpty else { return nil }
+        if let d = try? Date(s, strategy: .iso8601) { return d }
+        return try? Date(s, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+    private static func fill(_ e: EKEvent, _ a: [String: Any], start: Date) throws {
+        let long = e.startDate == nil || e.endDate == nil ? 3600 : e.endDate.timeIntervalSince(e.startDate)
+        if let t = a["title"] as? String, !t.isEmpty { e.title = t }
+        if let whole = a["all_day"] as? Bool { e.isAllDay = whole }
+        e.startDate = start
+        e.endDate = (a["end"] as? String).flatMap(date) ?? start.addingTimeInterval(long)
+        guard e.endDate >= start else { throw Problem("The end has to be after the start.") }
+        if let place = a["place"] as? String { e.location = place }
+        if let notes = a["notes"] as? String { e.notes = notes }
+        if let minutes = a["remind_minutes"] as? Double, minutes >= 0 { e.alarms = [EKAlarm(relativeOffset: -minutes * 60)] }
+    }
+    private static func row(_ e: EKEvent) -> [String: Any] {
+        var r: [String: Any] = ["id": e.eventIdentifier ?? "", "title": e.title ?? "", "start": e.startDate.formatted(.iso8601), "end": e.endDate.formatted(.iso8601), "all_day": e.isAllDay, "calendar": e.calendar?.title ?? ""]
+        if let place = e.location, !place.isEmpty { r["place"] = place }
+        return r
+    }
+    /// What is still open in Reminders, the soonest first.
+    private static func open() async -> [[String: String]] {
+        await withCheckedContinuation { done in
+            store.fetchReminders(matching: store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)) { found in
+                let rows = (found ?? []).map { r -> (Date, [String: String]) in
+                    let due = r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+                    var row = ["id": r.calendarItemIdentifier, "title": r.title ?? "", "list": r.calendar?.title ?? ""]
+                    if let due { row["due"] = due.formatted(.iso8601) }
+                    return (due ?? .distantFuture, row)
+                }
+                done.resume(returning: rows.sorted { $0.0 < $1.0 }.prefix(100).map(\.1))
+            }
+        }
+    }
+    private static func people(_ name: String) async throws -> [[String: Any]] {
+        guard name.count > 1 else { throw Problem("Say who.") }
+        let book = CNContactStore()
+        switch CNContactStore.authorizationStatus(for: .contacts) {
+        case .authorized, .limited: break
+        case .notDetermined:
+            guard UIApplication.shared.applicationState == .active, (try? await book.requestAccess(for: .contacts)) == true else { throw Problem("Wingman has to ask for your contacts once. Open Wingman and ask again.") }
+        default: throw Problem("Wingman may not use your contacts. You can change that in the Settings app, under Wingman.")
+        }
+        let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactPhoneNumbersKey, CNContactEmailAddressesKey] as [CNKeyDescriptor]
+        return try book.unifiedContacts(matching: CNContact.predicateForContacts(matchingName: name), keysToFetch: keys).prefix(8).map { c in
+            ["name": c.givenName + (c.familyName.isEmpty ? "" : " " + c.familyName), "phones": c.phoneNumbers.map(\.value.stringValue), "emails": c.emailAddresses.map { $0.value as String }]
+        }
+    }
+}

@@ -10,6 +10,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 RUN npm ci --no-audit --no-fund
+# The agents' own browser (brain/hands/browser.ts): Chromium without a window, and the libraries it needs.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
+RUN npx playwright-core install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY tsconfig.json ./
 COPY src ./src
 COPY evals ./evals

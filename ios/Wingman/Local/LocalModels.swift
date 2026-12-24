@@ -1,0 +1,401 @@
+// The models kept on this device: a short list of good ones, the ones you add, getting them, and asking them.
+// iOS does the downloading, so it goes on while Wingman is closed, and a stopped one picks up where it was.
+import Foundation
+import UIKit
+import Combine
+import CryptoKit
+
+struct LocalModel: Identifiable, Equatable, Codable {
+    let id: String
+    let name: String
+    let maker: String
+    let about: String
+    let license: String
+    let bytes: Int64
+    /// Empty when Hugging Face gave none.
+    let sha256: String
+    let url: URL
+    /// GB of memory the device needs to have.
+    let memory: Double
+}
+
+/// A file on Hugging Face, from a link someone copied there.
+struct HubFile: Equatable {
+    let repo: String, revision: String, path: String
+    var name: String { String(path.split(separator: "/").last ?? "") }
+
+    init?(_ link: String) {
+        var link = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !link.contains("://") { link = "https://" + link }
+        guard let url = URLComponents(string: link), url.scheme?.lowercased() == "https", url.host?.lowercased() == "huggingface.co", url.port == nil, url.user == nil else { return nil }
+        // huggingface.co/<maker>/<name>/blob/<version>/<folders and file>
+        let p = url.path.split(separator: "/").map(String.init)
+        guard p.count >= 5, ["blob", "resolve"].contains(p[2]), p.last!.lowercased().hasSuffix(".gguf"), !p.contains("..") else { return nil }
+        repo = p[0] + "/" + p[1]; revision = p[3]; path = p[4...].joined(separator: "/")
+    }
+
+    static func url(_ pieces: String...) -> URL? {
+        var c = URLComponents()
+        c.scheme = "https"; c.host = "huggingface.co"
+        c.path = "/" + pieces.joined(separator: "/")
+        return c.url
+    }
+}
+
+@MainActor
+final class LocalModels: NSObject, ObservableObject {
+    static let shared = LocalModels()
+    nonisolated static let sessionName = "wingman.local-models"
+
+    enum State: Equatable { case none, loading(Double), checking, ready, failed(String) }
+
+    @Published private(set) var states: [String: State] = [:]
+    @Published var chosen: String { didSet { if chosen != oldValue { SharedConfig.defaults.set(chosen, forKey: "localModel") } } }
+    @Published private(set) var added: [LocalModel]
+    @Published private(set) var thinking = false
+    /// Set by the app delegate when iOS wakes the app to say the downloads are done.
+    var finishEvents: (() -> Void)?
+
+    var all: [LocalModel] { LocalModels.catalogue + added }
+    var current: LocalModel? { all.first { $0.id == chosen && states[$0.id] == .ready } ?? all.first { states[$0.id] == .ready } }
+    var ready: Bool { current != nil }
+
+    private let engine = LocalEngine()
+    private var job: Task<String, Error>?
+    /// Why the answer in hand was ended by the device, not by you.
+    private var ended: Problem?
+    private var session: URLSession!
+    /// The one download per model.
+    private var active: [String: Int] = [:]
+    private var checks: [String: Task<Void, Never>] = [:]
+    private var tries: [String: Int] = [:]
+    private var refused: [String: String] = [:]
+    /// Went on from a stopped download. The address it kept may be too old by now.
+    private var resumed: Set<String> = []
+
+    // MARK: The list
+
+    /// All free to use (Apache 2.0). Each address names one exact version of the file.
+    nonisolated static let catalogue: [LocalModel] = [
+        listed("qwen3.5-0.8b", "Qwen 3.5 Small", "Alibaba", "Quick replies and short rewrites. Runs on anything.",
+               "unsloth/Qwen3.5-0.8B-GGUF", "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0", "Qwen3.5-0.8B-Q4_K_M.gguf",
+               532_517_120, "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"),
+        listed("qwen3.5-2b", "Qwen 3.5 Medium", "Alibaba", "Everyday questions, summaries and drafts.",
+               "unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
+               1_280_835_840, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
+        listed("qwen3.5-4b", "Qwen 3.5 Large", "Alibaba", "The best answers here: harder questions, code and long texts.",
+               "unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523", "Qwen3.5-4B-Q4_K_M.gguf",
+               2_740_937_888, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
+        listed("gemma-4-e2b", "Gemma 4", "Google", "Natural conversation and many languages.",
+               "unsloth/gemma-4-E2B-it-GGUF", "0314792d7f1f7e229411f620751375812bb9faf2", "gemma-4-E2B-it-Q4_K_M.gguf",
+               3_106_738_272, "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"),
+    ]
+    nonisolated private static func listed(_ id: String, _ name: String, _ maker: String, _ about: String, _ repo: String, _ commit: String, _ file: String, _ bytes: Int64, _ sha256: String) -> LocalModel {
+        LocalModel(id: id, name: name, maker: maker, about: about, license: "Apache 2.0", bytes: bytes, sha256: sha256,
+                   url: HubFile.url(repo, "resolve", commit, file)!, memory: needs(bytes))
+    }
+
+    /// The file, room to work, and twice that: iOS gives one app about half of the memory.
+    nonisolated static func needs(_ bytes: Int64) -> Double { (2 * (Double(bytes) / 1e9 * 1.15 + 0.4)).rounded(.up) }
+    /// iOS reports a little less than the device is sold with, so whole GB are compared.
+    nonisolated static func fits(_ m: LocalModel, memory: UInt64) -> Bool { (Double(memory) / 1_073_741_824).rounded(.up) >= m.memory }
+    func fits(_ m: LocalModel) -> Bool { LocalModels.fits(m, memory: ProcessInfo.processInfo.physicalMemory) }
+
+    override init() {
+        let store = SharedConfig.defaults
+        chosen = store.string(forKey: "localModel") ?? ""
+        added = store.data(forKey: "localAdded").flatMap { try? JSONDecoder().decode([LocalModel].self, from: $0) } ?? []
+        super.init()
+        guard !Fixture.on else { return }
+        let c = URLSessionConfiguration.background(withIdentifier: LocalModels.sessionName)
+        c.isDiscretionary = false
+        c.sessionSendsLaunchEvents = true
+        c.timeoutIntervalForResource = 7 * 24 * 3600
+        session = URLSession(configuration: c, delegate: self, delegateQueue: .main)
+        for m in all {
+            if has(m.file) { states[m.id] = .ready } else if has(m.part) { check(m) }
+        }
+        Task {
+            // Downloads iOS carried on while the app was closed.
+            for t in await session.allTasks {
+                guard let m = model(t), t.state == .running || t.state == .suspended, states[m.id] != .ready else { t.cancel(); continue }
+                if let mine = active[m.id], mine != t.taskIdentifier { t.cancel(); continue }
+                active[m.id] = t.taskIdentifier
+                states[m.id] = .loading(Double(t.countOfBytesReceived) / Double(max(1, m.bytes)))
+            }
+        }
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rest(.memory) }
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rest(.away) }
+        }
+    }
+
+    // MARK: Asking
+
+    /// `onText` gets each new piece of the answer, in order. The whole answer is returned.
+    func answer(_ turns: [LocalTurn], onText: @escaping @MainActor (String) -> Void) async throws -> String {
+        guard let m = current else { throw Problem.nothing }
+        // One you just stopped ends within a moment.
+        while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
+        guard !thinking else { throw Problem.busy }
+        guard UIApplication.shared.applicationState != .background else { throw Problem.away }
+        thinking = true; ended = nil
+        defer { thinking = false; job = nil }
+        // Models you add can need much more room for the same length, so theirs is shorter.
+        let engine = engine, path = m.file.path, context = added.contains(m) ? 4096 : 8192
+        let (pieces, feed) = AsyncStream<String>.makeStream()
+        let job = Task.detached(priority: .userInitiated) {
+            defer { feed.finish() }
+            try await engine.load(path: path, context: context)
+            return try await engine.answer(turns, limit: 1024) { feed.yield($0) }
+        }
+        self.job = job
+        return try await withTaskCancellationHandler {
+            for await piece in pieces { onText(piece) }
+            do { return try await job.value } catch { throw ended ?? error }
+        } onCancel: { job.cancel() }
+    }
+
+    /// Gives the memory back. iOS stops the graphics when Wingman leaves the screen, so an answer can't go on there.
+    private func rest(_ why: Problem) {
+        if thinking { ended = why; job?.cancel() }
+        let hold = UIApplication.shared.beginBackgroundTask(withName: "wingman.local-models", expirationHandler: nil)
+        Task {
+            await engine.unload()
+            UIApplication.shared.endBackgroundTask(hold)
+        }
+    }
+
+    enum Problem: LocalizedError, Equatable {
+        case nothing, busy, away, memory, link, parts, eyes, gated, gone, offline
+        var errorDescription: String? {
+            switch self {
+            case .nothing: return "Get a model first, under AIs and models."
+            case .busy: return "The model is still answering. Wait for it, or stop it first."
+            case .away: return "The model only works while Wingman is on the screen. Open Wingman and ask again."
+            case .memory: return "This device ran low on memory, so the model stopped. Close other apps, or use a smaller model."
+            case .link: return "Paste a link to a .gguf file on huggingface.co."
+            case .parts: return "This model comes in several files. Choose one that is a single file."
+            case .eyes: return "That file only adds seeing to a model. Choose the model itself."
+            case .gated: return "This model needs a Hugging Face account that accepted its terms, so it can’t be added here."
+            case .gone: return "Hugging Face doesn’t have that file."
+            case .offline: return "Hugging Face didn’t answer. Try again."
+            }
+        }
+    }
+
+    // MARK: Adding one
+
+    func add(link: String) async throws {
+        guard let file = HubFile(link) else { throw Problem.link }
+        guard !file.name.lowercased().contains("mmproj") else { throw Problem.eyes }
+        guard file.name.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression) == nil else { throw Problem.parts }
+        guard let page = HubFile.url("api/models", file.repo, "revision", file.revision), var ask = URLComponents(url: page, resolvingAgainstBaseURL: false) else { throw Problem.link }
+        ask.queryItems = [URLQueryItem(name: "blobs", value: "true")]
+        let (data, response) = try await URLSession.shared.data(from: ask.url!)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200: break
+        case 401, 403: throw Problem.gated
+        case 404: throw Problem.gone
+        default: throw Problem.offline
+        }
+        let m = try LocalModels.found(data, file)
+        guard !all.contains(where: { $0.url == m.url || $0.id == m.id }) else { return }
+        added.append(m)
+        keep()
+    }
+
+    /// What Hugging Face says about the file, held to the exact version it is at now.
+    nonisolated static func found(_ data: Data, _ file: HubFile) throws -> LocalModel {
+        guard let page = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let commit = page["sha"] as? String, commit.count == 40 else { throw Problem.offline }
+        // False, or the word for how you ask for access.
+        if page["gated"] is String || page["gated"] as? Bool == true { throw Problem.gated }
+        let files = page["siblings"] as? [[String: Any]] ?? []
+        guard let row = files.first(where: { $0["rfilename"] as? String == file.path }), let bytes = (row["size"] as? NSNumber)?.int64Value, bytes > 0,
+              let url = HubFile.url(file.repo, "resolve", commit, file.path) else { throw Problem.gone }
+        let safe = (file.repo + "-" + file.name.dropLast(5)).lowercased().map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") ? $0 : "-" }
+        let license = (page["cardData"] as? [String: Any])?["license"] as? String ?? ""
+        return LocalModel(id: String(safe), name: String(file.name.dropLast(5)), maker: String(file.repo.split(separator: "/")[0]), about: "Added by you.",
+                          license: license, bytes: bytes, sha256: (row["lfs"] as? [String: Any])?["sha256"] as? String ?? "", url: url, memory: needs(bytes))
+    }
+
+    private func keep() { SharedConfig.defaults.set(try? JSONEncoder().encode(added), forKey: "localAdded") }
+
+    // MARK: Getting them
+
+    func get(_ m: LocalModel) {
+        guard !Fixture.on, active[m.id] == nil, states[m.id] != .ready, states[m.id] != .checking else { return }
+        if has(m.part) { check(m); return }
+        let free = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max
+        let need = m.bytes + 500_000_000
+        guard free > need else {
+            states[m.id] = .failed("Free up \(ByteCountFormatter.string(fromByteCount: need - free, countStyle: .file)) first.")
+            return
+        }
+        tries[m.id] = 0
+        begin(m)
+    }
+
+    /// Stops and keeps what arrived, for the next time.
+    func stop(_ m: LocalModel) {
+        let task = active.removeValue(forKey: m.id)
+        checks.removeValue(forKey: m.id)?.cancel()
+        states[m.id] = State.none
+        guard let task else { return }
+        Task {
+            for case let t as URLSessionDownloadTask in await session.allTasks where t.taskIdentifier == task {
+                if let data = await t.cancelByProducingResumeData(), active[m.id] == nil { try? data.write(to: m.rest, options: .atomic) }
+            }
+        }
+    }
+
+    func remove(_ m: LocalModel) {
+        if let task = active.removeValue(forKey: m.id) {
+            Task { for t in await session.allTasks where t.taskIdentifier == task { t.cancel() } }
+        }
+        checks.removeValue(forKey: m.id)?.cancel()
+        if current == m { job?.cancel(); Task { await engine.unload() } }
+        for file in [m.file, m.part, m.rest] { try? FileManager.default.removeItem(at: file) }
+        states[m.id] = nil
+        if chosen == m.id { chosen = "" }
+        if added.contains(m) { added.removeAll { $0.id == m.id }; keep() }
+    }
+
+    private func has(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
+    private func model(_ t: URLSessionTask) -> LocalModel? { all.first { $0.id == t.taskDescription } }
+
+    private func begin(_ m: LocalModel) {
+        guard active[m.id] == nil else { return }
+        LocalModel.makeFolder()
+        refused[m.id] = nil
+        let saved = try? Data(contentsOf: m.rest)
+        try? FileManager.default.removeItem(at: m.rest)
+        let t = saved.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: m.url)
+        if saved == nil { resumed.remove(m.id) } else { resumed.insert(m.id) }
+        t.taskDescription = m.id
+        t.countOfBytesClientExpectsToReceive = m.bytes
+        active[m.id] = t.taskIdentifier
+        if case .loading = states[m.id] {} else { states[m.id] = .loading(0) }
+        t.resume()
+    }
+
+    /// Reads the whole file once, away from the screen's work, before it may be used.
+    private func check(_ m: LocalModel) {
+        states[m.id] = .checking
+        checks[m.id] = Task {
+            let part = m.part, bytes = m.bytes, sha256 = m.sha256
+            let work = Task.detached(priority: .utility) { try LocalModels.whole(part, bytes: bytes, sha256: sha256) }
+            let good = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
+            checks[m.id] = nil
+            if good == true, (try? FileManager.default.moveItem(at: part, to: m.file)) != nil {
+                states[m.id] = .ready
+                if chosen.isEmpty { chosen = m.id }
+            } else {
+                try? FileManager.default.removeItem(at: part)
+                states[m.id] = .failed("The file arrived damaged. Get it again.")
+            }
+        }
+    }
+
+    /// The right size, and the right contents when they are known.
+    nonisolated static func whole(_ file: URL, bytes: Int64, sha256: String) throws -> Bool {
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        guard try input.seekToEnd() == UInt64(bytes) else { return false }
+        guard !sha256.isEmpty else { return true }
+        try input.seek(toOffset: 0)
+        var hash = SHA256()
+        var more = true
+        while more {
+            try Task.checkCancellation()
+            more = try autoreleasepool {
+                guard let piece = try input.read(upToCount: 4 << 20), !piece.isEmpty else { return false }
+                hash.update(data: piece)
+                return true
+            }
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined() == sha256.lowercased()
+    }
+}
+
+extension LocalModels: URLSessionDownloadDelegate {
+    // The session calls these on the main queue.
+    nonisolated func urlSession(_ session: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        MainActor.assumeIsolated {
+            guard let m = model(t) else { return }
+            let status = (t.response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 || status == 206 else { refused[m.id] = "HTTP \(status)"; return }
+            LocalModel.makeFolder()
+            try? FileManager.default.removeItem(at: m.part)
+            do { try FileManager.default.moveItem(at: location, to: m.part) } catch { refused[m.id] = error.localizedDescription }
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, downloadTask t: URLSessionDownloadTask, didWriteData: Int64,
+                                totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        MainActor.assumeIsolated {
+            guard let m = model(t), active[m.id] == t.taskIdentifier else { return }
+            let now = min(1, Double(totalBytesWritten) / Double(max(1, m.bytes)))
+            // Whole steps only: this is called many times a second.
+            if case .loading(let was) = states[m.id], abs(now - was) < 0.005 { return }
+            states[m.id] = .loading(now)
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task t: URLSessionTask, didCompleteWithError error: Error?) {
+        MainActor.assumeIsolated {
+            // A download you stopped is no longer the active one. One that ended while the app was closed never was.
+            guard let m = model(t), active[m.id] == nil || active[m.id] == t.taskIdentifier else { return }
+            let mine = active.removeValue(forKey: m.id) != nil
+            if let error {
+                guard mine || (error as NSError).code != NSURLErrorCancelled else { return }
+                if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? data.write(to: m.rest, options: .atomic) }
+                again(m, "The download stopped. Get it again to carry on from there.")
+            } else if let why = refused.removeValue(forKey: m.id) {
+                // The address of a stopped download runs out after a while. Then it starts over, once.
+                if resumed.remove(m.id) != nil { begin(m) } else { states[m.id] = .failed("Hugging Face refused the download (\(why)). Try again later.") }
+            } else if has(m.part) { check(m) }
+        }
+    }
+
+    /// A break in the connection is tried again by itself, a few times.
+    private func again(_ m: LocalModel, _ why: String) {
+        let n = tries[m.id, default: 0] + 1
+        tries[m.id] = n
+        guard n < 5 else { states[m.id] = .failed(why); return }
+        Task {
+            try? await Task.sleep(for: .seconds(n * 2))
+            if case .loading = states[m.id] { begin(m) }
+        }
+    }
+
+    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        MainActor.assumeIsolated {
+            // iOS lets the app run until this is called, so the check gets done first.
+            let running = Array(checks.values), done = finishEvents
+            finishEvents = nil
+            Task { for c in running { await c.value }; done?() }
+        }
+    }
+}
+
+/// Where a model lives. Not in the backup: it can always be downloaded again.
+extension LocalModel {
+    static let folder = URL.applicationSupportDirectory.appendingPathComponent("Models", isDirectory: true)
+    var file: URL { LocalModel.folder.appendingPathComponent(id + ".gguf") }
+    /// Arrived but not checked yet.
+    var part: URL { file.appendingPathExtension("part") }
+    /// What a stopped download needs to go on.
+    var rest: URL { file.appendingPathExtension("resume") }
+
+    static func makeFolder() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var folder = folder, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+    }
+}

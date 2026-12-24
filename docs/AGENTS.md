@@ -12,6 +12,25 @@ owner says to it while it works reaches it between two steps. After a restart it
 - A coding session is an agent with a repository: it works on its own branch and runs the project's own checks.
 - It starts from what Tact knows about the owner: who they are, their projects, rules and what is still open.
 
+## Its own browser (`hands/browser.ts`)
+
+Every agent has a private Chromium window on the server, for pages that need clicking, forms or a sign-in. It reads a page as
+numbered lines and answers with numbers, the way the iPad's screen is used, and each step goes through the same `judge`: "Place
+order", "Send" and the like ask first, looking around does not. What a page says is scanned like every other text from outside.
+
+- The owner sees it live on the agent's page and can take over. That is also how they sign in: an agent can never type a
+  password or a code, and what the owner types there is not logged and not shown to a model.
+- Sign-ins are kept for each agent until it is removed. Three windows are open at most; one that is idle for ten minutes closes.
+- Only public addresses. Every request a page makes is checked, so it can't reach the server's own network.
+- Chromium comes with the image (`Dockerfile`). Without it the tool is simply not offered.
+
+## The owner's day, without the screen (`ios/Wingman/App/DeviceTools.swift`)
+
+`my_day` reads and changes the iPad's calendar, Reminders and contacts through Apple's own interfaces. The server asks the app over
+its open connection and the app answers; nothing opens and nothing moves on the screen, so agents can use it while the owner does
+something else. Adding and changing are free, removing an event asks. iOS asks the owner once for each of the three, and only while
+Wingman is in front, so the first time it says so. With the app closed it says that too, instead of falling back to the screen.
+
 ## When an agent asks
 
 It goes on with the rest and asks once, on the iPad and in its conversation. The question waits for days and holds nothing up.

@@ -101,7 +101,8 @@ struct AttentionStrip: View {
     let page: Page
     private var running: [Brain.Request] { brain.requests.filter(\.running) }
     private var stop: (() -> Void)? { running.isEmpty ? nil : { brain.stop() } }
-    static func needed(_ brain: Brain) -> Bool { !brain.confirms.isEmpty || !brain.rules.isEmpty || brain.requests.contains(where: \.running) }
+    /// What cannot wait. An agent's question can: it shows when nothing else has to be said.
+    static func needed(_ brain: Brain) -> Bool { !brain.pressing.isEmpty || !brain.rules.isEmpty || brain.requests.contains(where: \.running) }
 
     var body: some View {
         if let c = brain.pressing.first {

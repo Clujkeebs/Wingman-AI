@@ -61,8 +61,9 @@ struct HUDView: View {
 
 /// Gives an external display (non-interactive role) the HUD instead of a mirror.
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    /// iOS finished Apple's files while Wingman was closed.
+    /// iOS finished a download while Wingman was closed: a model, or Apple's files.
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        if identifier == LocalModels.sessionName { MainActor.assumeIsolated { LocalModels.shared.finishEvents = completionHandler }; return }
         DeveloperFiles.shared.wakeDone = completionHandler
     }
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {

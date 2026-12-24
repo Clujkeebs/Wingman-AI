@@ -1,0 +1,166 @@
+// Your own AIs: add a service with its key, pick a model, and say what each is for. Keys go to your server and never come back.
+import SwiftUI
+
+struct OwnAi: Identifiable, Equatable {
+    let id: Int, preset: String, name: String, model: String, key: String, ok: Bool, why: String, agents: Bool
+    init?(_ r: [String: Any]) {
+        guard let id = r["id"] as? Int, let name = r["name"] as? String else { return nil }
+        self.id = id; self.name = name; preset = r["preset"] as? String ?? ""; model = r["model"] as? String ?? ""; key = r["key"] as? String ?? ""
+        ok = r["ok"] as? Bool ?? true; why = r["why"] as? String ?? ""; agents = r["agents"] as? Bool ?? false
+    }
+    var speaks: Bool { preset == "openai" || preset == "elevenlabs" }
+}
+struct AiPreset: Identifiable, Equatable {
+    let id: String, name: String, keys: URL?, agents: Bool
+    init?(_ r: [String: Any]) {
+        guard let id = r["id"] as? String, let name = r["name"] as? String else { return nil }
+        self.id = id; self.name = name; keys = (r["keys"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }; agents = r["agents"] as? Bool ?? false
+    }
+}
+
+@MainActor
+final class OwnAis: ObservableObject {
+    static let shared = OwnAis()
+    @Published private(set) var list: [OwnAi] = []
+    @Published private(set) var presets: [AiPreset] = []
+    @Published private(set) var roles: [String: Int] = [:]
+    @Published private(set) var problem = ""
+    @Published private(set) var busy = false
+
+    func load() async { guard !Fixture.on else { return }; await run { try await SharedConfig.get("/v1/ais") as? [String: Any] } }
+    func take(_ r: [String: Any]) {
+        list = (r["list"] as? [[String: Any]] ?? []).compactMap(OwnAi.init)
+        presets = (r["presets"] as? [[String: Any]] ?? []).compactMap(AiPreset.init)
+        roles = (r["roles"] as? [String: Any] ?? [:]).compactMapValues { $0 as? Int }
+    }
+    /// True when it was added.
+    func add(_ preset: String, key: String, url: String, name: String) async -> Bool {
+        var body: [String: Any] = ["preset": preset, "key": key]
+        if !url.isEmpty { body["url"] = url }
+        if !name.isEmpty { body["name"] = name }
+        return await run { try await SharedConfig.post("/v1/ais", body, timeout: 40) }
+    }
+    func use(_ role: String, _ id: Int?) { Task { await run { try await SharedConfig.post("/v1/ais/roles", ["role": role, "id": id.map { $0 as Any } ?? NSNull()]) } } }
+    func change(_ ai: OwnAi, model: String) { Task { await run { try await SharedConfig.post("/v1/ais/\(ai.id)", ["model": model]) } } }
+    func remove(_ ai: OwnAi) { Task { do { try await SharedConfig.delete("/v1/ais/\(ai.id)"); await load() } catch { problem = error.localizedDescription } } }
+    func models(_ ai: OwnAi) async -> [String] { (try? await SharedConfig.get("/v1/ais/\(ai.id)/models", timeout: 30) as? [String: Any])?["models"] as? [String] ?? [] }
+    /// What it answers to a hello, or why it does not.
+    func test(_ ai: OwnAi) async -> String {
+        do {
+            let r = try await SharedConfig.post("/v1/ais/\(ai.id)/test", timeout: 45)
+            return "“\(r["text"] as? String ?? "")” in \(String(format: "%.1f", (r["ms"] as? Double ?? 0) / 1000)) s"
+        } catch { return error.localizedDescription }
+    }
+    @discardableResult private func run(_ ask: () async throws -> [String: Any]?) async -> Bool {
+        busy = true
+        defer { busy = false }
+        do { guard let r = try await ask() else { throw SharedConfig.APIError.invalid }; take(r); problem = ""; return true }
+        catch { if !Task.isCancelled { problem = error.localizedDescription }; return false }
+    }
+}
+
+/// AIs and models: what does what, your own services, and the ones on this device.
+struct AisView: View {
+    @ObservedObject private var ais = OwnAis.shared
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
+    var body: some View {
+        Listing {
+            Section {
+                role("Answers questions", "answers", ais.list.filter { $0.preset != "elevenlabs" })
+                role("Works in my apps", "screen", ais.list.filter { $0.preset != "elevenlabs" })
+                role("Runs my agents", "agents", ais.list.filter(\.agents))
+            } header: { Text("Who does what") } footer: { Footnote("Or say it: “use Gemini for questions”, “run Scout on DeepSeek”. If one of yours fails, Wingman’s own model answers and tells you.") }
+            Section {
+                ForEach(ais.list) { ai in
+                    NavigationLink { AiPage(ai: ai) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(ai.name)
+                            Text(ai.ok ? ai.model : ai.why).font(.footnote).foregroundStyle(ai.ok ? Palette.ink2 : Palette.bad).lineLimit(2)
+                        }
+                    }
+                    .swipeActions { Button("Remove", role: .destructive) { ais.remove(ai) } }
+                }
+                NavigationLink("Add an AI") { AddAi() }
+            } header: { Text("Your AIs") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does.") }
+            Section {
+                NavigationLink("On this \(device) and my computer") { LocalModelsView() }
+                Toggle("Keep everything private", isOn: $here)
+            } header: { Text("At home") } footer: { Footnote("Models that run right here answer without the internet, also by themselves when your server can’t be reached. Private means that nothing you ask leaves the device; Wingman can then talk, but not work in your apps.") }
+            if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
+        }
+        .navigationTitle("AIs and models").navigationBarTitleDisplayMode(.inline)
+        .task { await ais.load() }
+        .refreshable { await ais.load() }
+    }
+    private var device: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
+    private func role(_ title: String, _ id: String, _ list: [OwnAi]) -> some View {
+        Picker(title, selection: Binding(get: { ais.roles[id] ?? 0 }, set: { ais.use(id, $0 == 0 ? nil : $0) })) {
+            Text("Wingman’s own").tag(0)
+            ForEach(list) { Text($0.name).tag($0.id) }
+        }
+        .disabled(list.isEmpty)
+    }
+}
+
+private struct AiPage: View {
+    let ai: OwnAi
+    @ObservedObject private var ais = OwnAis.shared
+    @State private var models: [String] = []
+    @State private var search = ""
+    @State private var said = ""
+    @State private var asking = false
+    @Environment(\.dismiss) private var dismiss
+    private var now: OwnAi { ais.list.first { $0.id == ai.id } ?? ai }
+    private var shown: [String] { let all = models.isEmpty ? [now.model] : models; return search.isEmpty ? all : all.filter { $0.localizedCaseInsensitiveContains(search) } }
+    var body: some View {
+        Listing {
+            Section {
+                LabeledContent("Key", value: now.key)
+                Button(asking ? "Asking" : "Say hello") { asking = true; Task { said = await ais.test(now); asking = false } }.disabled(asking)
+                if !said.isEmpty { Text(said).font(.callout) }
+            } footer: { if !now.agents, now.preset != "elevenlabs" { Footnote("\(now.name) can answer and work in your apps. To run agents, add it through OpenRouter.") } }
+            Section("Model") {
+                ForEach(shown, id: \.self) { m in
+                    Button { ais.change(now, model: m) } label: {
+                        HStack { Text(m); Spacer(); if now.model == m { Image(systemName: "checkmark").foregroundStyle(Palette.signal) } }
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            Section { Button("Remove", role: .destructive) { ais.remove(now); dismiss() } }
+        }
+        .searchable(text: $search, prompt: "Search models")
+        .navigationTitle(now.name).navigationBarTitleDisplayMode(.inline)
+        .task { models = await ais.models(ai) }
+    }
+}
+
+private struct AddAi: View {
+    @ObservedObject private var ais = OwnAis.shared
+    @State private var preset = "openrouter"
+    @State private var key = ""
+    @State private var url = ""
+    @State private var name = ""
+    @Environment(\.dismiss) private var dismiss
+    private var chosen: AiPreset? { ais.presets.first { $0.id == preset } }
+    private var ready: Bool { !ais.busy && (preset == "other" ? !url.isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+    var body: some View {
+        Listing {
+            Section {
+                Picker("Service", selection: $preset) { ForEach(ais.presets) { Text($0.name).tag($0.id) } }
+                if preset == "other" {
+                    TextField("https://my-server.com/v1", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    TextField("Name", text: $name)
+                }
+                SecureField("Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if let link = chosen?.keys { Link("Get a key", destination: link) }
+            } footer: { Footnote(preset == "elevenlabs" ? "Its voices show up under Voice. Every spoken answer then uses your ElevenLabs credits." : "The key is checked and kept on your server. It is never shown again or given to a model.") }
+            Section {
+                Button(ais.busy ? "Checking" : "Add") { Task { if await ais.add(preset, key: key, url: url, name: name) { key = ""; dismiss() } } }.disabled(!ready)
+                if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
+            }
+        }
+        .navigationTitle("Add an AI").navigationBarTitleDisplayMode(.inline)
+        .onDisappear { key = "" }
+    }
+}
