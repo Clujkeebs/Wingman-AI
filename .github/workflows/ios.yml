@@ -102,7 +102,8 @@ jobs:
           import sys, json
           devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
           print([x for x in devs if x['name'].startswith('iPad')][-1]['udid'])")
-          xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" 2>&1 | grep -vE "^\s*$" | tail -120
+          xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
+            || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; exit 1; }
 
   screens:
     # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network).

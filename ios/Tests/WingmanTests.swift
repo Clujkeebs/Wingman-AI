@@ -221,9 +221,15 @@ final class LayoutTests: XCTestCase {
         let host = UIHostingController(rootView: card)
         let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map(UIWindow.init(windowScene:)))
         window.rootViewController = host; window.isHidden = false
-        try? await Task.sleep(for: .milliseconds(500))
-        let height = host.sizeThatFits(in: CGSize(width: 348, height: 2000)).height
-        XCTAssertGreaterThan(height, 200); XCTAssertLessThanOrEqual(height, 480 - Page.header - 80)
+        // The words are measured on the first layout and the card grows on the next; a busy simulator takes its time.
+        var height: CGFloat = 0
+        for _ in 0..<50 {
+            window.layoutIfNeeded()
+            height = host.sizeThatFits(in: CGSize(width: 348, height: 2000)).height
+            if height > 200 { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertGreaterThan(height, 200, "the words never got their room"); XCTAssertLessThanOrEqual(height, 480 - Page.header - 80, "no room left for the input")
         window.isHidden = true
     }
 }
