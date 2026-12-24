@@ -33,7 +33,7 @@ struct RunsView: View {
                 Section {
                     if !assistant.data.isEmpty {
                         HStack {
-                            Label(assistant.paused ? "Autopilot paused" : "Autopilot on", systemImage: assistant.paused ? "pause.circle" : "play.circle.fill")
+                            Label(assistant.paused ? "Agents are paused" : "Agents are on", systemImage: assistant.paused ? "pause.circle" : "play.circle.fill")
                             Spacer()
                             Button(assistant.paused ? "Resume" : "Pause") {
                                 let command = assistant.paused ? "resume autopilot" : "pause autopilot"
@@ -50,7 +50,6 @@ struct RunsView: View {
                     }
                     NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
                     NavigationLink { HistoryView() } label: { Label("History", systemImage: "clock") }
-                    NavigationLink { ReportsView() } label: { Label("Reports", systemImage: "checklist") }
                 } footer: {
                     Text("Pause holds new background jobs. Stop an active one below.")
                 }
@@ -204,6 +203,7 @@ private struct NewRunView: View {
     @State private var when = Date.now
     @State private var sending = false
     @State private var note = ""
+    @State private var devices: [String] = []
 
     private var clean: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var recurring: Bool { cadence != "once" }
@@ -227,15 +227,11 @@ private struct NewRunView: View {
                         DatePicker("At", selection: $when, displayedComponents: .hourAndMinute)
                         Text(TimeZone.current.identifier).foregroundStyle(.secondary)
                     }
-                    Picker("Target device", selection: $device) {
-                        Text("iPad").tag("ipad")
-                        Text("iPhone").tag("iphone")
+                    if devices.count > 1 {
+                        Picker("On", selection: $device) { ForEach(devices, id: \.self) { Text($0 == "iphone" ? "iPhone" : $0 == "ipad" ? "iPad" : $0).tag($0) } }
                     }
-                } footer: {
-                    Text("For screen tasks, pair the selected device and enable background access in Setup. Writing and planning can run with the device offline.")
-                }
-                if assistant.paused { Text("Autopilot is paused. Resume in Runs when you’re ready.").foregroundStyle(.orange) }
-                if !assistant.active { Text("ChatGPT is inactive. Connect in Setup to use your plan. Other configured providers may process this job.") }
+                } footer: { Text("Research and writing run even when your devices are off. Work inside other apps waits until the device is connected.") }
+                if assistant.paused { Text("Agents are paused, so this waits until you tap Resume in Activity.").foregroundStyle(.orange) }
                 if !note.isEmpty { Text(note).foregroundStyle(.orange) }
             }
             .disabled(sending)
@@ -248,6 +244,10 @@ private struct NewRunView: View {
                 }
             }
             .interactiveDismissDisabled(sending)
+            .task {
+                devices = (await Brain.shared.get("/v1/devices") as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+                if !devices.isEmpty, !devices.contains(device) { device = devices[0] }
+            }
         }
     }
 
@@ -265,7 +265,7 @@ private struct NewRunView: View {
                 let response = try await SharedConfig.post(recurring ? "/v1/routines" : "/v1/queue", data)
                 guard response["id"] is Int else { throw SharedConfig.APIError.invalid }
                 dismiss()
-            } catch { note = "Check Runs before resubmitting. " + error.localizedDescription }
+            } catch { note = "Check Activity before trying again. " + error.localizedDescription }
         }
     }
 }

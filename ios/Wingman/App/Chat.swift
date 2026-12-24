@@ -107,8 +107,9 @@ struct Exchange: View {
     private var actions: some View {
         HStack(spacing: 18) {
             if request.failed {
-                Button("Try again", systemImage: "arrow.clockwise", action: edit).labelStyle(.titleAndIcon).foregroundStyle(.orange)
+                Button("Try again", systemImage: "arrow.clockwise") { Brain.shared.say(request.text, codex: request.codex) }.labelStyle(.titleAndIcon).foregroundStyle(.orange)
             }
+            Button("Edit and ask again", systemImage: "pencil", action: edit)
             Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
                 UIPasteboard.general.string = request.reply
                 copied = true

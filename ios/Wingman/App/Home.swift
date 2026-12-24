@@ -142,6 +142,7 @@ struct HomeView: View {
     @State private var picture: PhotosPickerItem?
     @State private var jpeg: Data?
     @State private var preparing = false
+    @State private var resuming = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
@@ -164,14 +165,24 @@ struct HomeView: View {
         return .idle
     }
 
+    /// Never "Ready" while something is held back or out of date.
+    private var word: String {
+        guard mood == .idle || mood == .done else { return mood.word }
+        return assistant.paused ? "Paused" : feed.problem.isEmpty ? mood.word : "Out of date"
+    }
+
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
                 let roomy = geo.size.width >= 700
                 VStack(spacing: 0) {
-                    Companion(mood: mood, level: voice.level, size: roomy ? 84 : 54)
-                        .padding(.vertical, roomy ? 34 : 20).frame(maxWidth: .infinity).contentShape(Rectangle())
-                        .onTapGesture { startTalking() }
+                    HStack(spacing: roomy ? 28 : 18) {
+                        Button { startTalking() } label: { Companion(mood: mood, level: voice.level, size: roomy ? 84 : 54).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).accessibilityLabel("Talk to Wingman")
+                        // The floating bubble grows out of this tile. iOS only starts it from something you can really see.
+                        BubbleLayerView().frame(width: 240, height: 68).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)).accessibilityHidden(true)
+                    }
+                    .padding(.vertical, roomy ? 34 : 18).frame(maxWidth: .infinity)
                     panel
                         .frame(maxWidth: roomy ? 680 : .infinity, maxHeight: .infinity, alignment: .top)
                         .background(Palette.page)
@@ -183,7 +194,6 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .background { Sky() }
-            .background { BubbleLayerView().frame(width: 240, height: 68).opacity(0.01) }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSettings) { SetupView(close: { showSettings = false }, onDone: { Wiring.start() }) }
             .fullScreenCover(isPresented: $showTalk) { TalkView() }
@@ -229,6 +239,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     notices
+                    held
                     now
                     background
                     if !quiet { reminders; finished }
@@ -251,8 +262,8 @@ struct HomeView: View {
             Text("Wingman").font(.title3.weight(.semibold))
             Spacer(minLength: 8)
             HStack(spacing: 7) {
-                Circle().fill(mood.dot).frame(width: 9, height: 9)
-                Text(mood.word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1)
+                Circle().fill(word == mood.word ? mood.dot : Palette.hold).frame(width: 9, height: 9)
+                Text(word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1)
             }
             .padding(.trailing, 6).accessibilityElement(children: .combine)
             if !brain.requests.isEmpty { icon("square.and.pencil", "Start over") { withAnimation(Spring.snappy) { brain.startOver() } } }
@@ -267,6 +278,31 @@ struct HomeView: View {
     private func icon(_ name: String, _ label: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) { Image(systemName: name).font(.body).foregroundStyle(Palette.ink2).frame(width: 40, height: 44).contentShape(Rectangle()) }
             .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
+    @ViewBuilder private var held: some View {
+        if assistant.paused {
+            strip("Agents are paused", "Background work waits. What you ask here still gets done.", resuming ? "Resuming…" : "Resume") {
+                resuming = true
+                Task {
+                    defer { resuming = false }
+                    do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "resume autopilot"]); await assistant.refresh(); await feed.load() }
+                    catch { brain.notice = "Couldn’t resume. " + error.localizedDescription }
+                }
+            }
+        }
+        if !feed.problem.isEmpty { strip("Couldn’t refresh", feed.problem, "Retry") { Task { await feed.load(); await assistant.refresh() } } }
+    }
+    private func strip(_ title: String, _ detail: String, _ button: String, _ act: @escaping () -> Void) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.body.weight(.semibold))
+                Text(detail).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(button, action: act).buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold)).disabled(resuming)
+        }
+        .padding(16).plate()
     }
 
     /// The task in hand, with whatever needs your OK inside it.
@@ -559,13 +595,17 @@ struct Decision: View {
 struct NeedRow: View {
     let need: NeedItem
     let dismiss: () -> Void
+    /// An approval nobody answered in time. Nothing was done, and dismissing it approves nothing.
+    private var expired: Bool { need.text.hasPrefix("Approve: ") }
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Text(Rich.text(need.text)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                if expired { Text("Not done: needed your OK").font(.subheadline.weight(.semibold)) }
+                Text(Rich.text(expired ? String(need.text.dropFirst(9)) : need.text)).font(.subheadline)
+            }.frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(action: dismiss) { Image(systemName: "checkmark").font(.footnote.weight(.bold)) }
-                .buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.small)
-                .accessibilityLabel("Mark done")
+            Button("Dismiss", action: dismiss).font(.footnote.weight(.semibold))
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
         }
         .padding(14)
     }
