@@ -16,13 +16,21 @@ owner says to it while it works reaches it between two steps. After a restart it
 
 On a server that runs as root, which the Docker image does, every agent of the owner works as a system user of its own, 10001
 and up. It owns its folder, with its home in `.home`, and can read nothing else of the owner's: not the database, sign-ins or
-backups, not another agent's folder, not what the server was started with. `test/apart.test.ts` tries all of that with the real
+backups, not another agent's folder, not what the server was started with. `test/apart.test.ts` and `test/apart-keys.test.ts` try all of that with the real
 Claude Code. Git commands of the server in such a folder run as the agent too, since a repository can bring programs along.
 
-- It can't install system packages. `npm i -g` and `pip install` go into its home.
+- It can't install system packages. `npm i -g`, `pip install` and `playwright install` go into places of its own.
+- Its home holds its conversations and sign-ins, so git ignores it and `publish_site` leaves it out. What goes online is read with
+  the agent's own rights, and so is everything else Wingman does in its folder: a link in there leads nowhere it can't go itself.
+- GitHub: no agent is started with the owner's sign-in. One with a repository reaches that repository through a small server on
+  this machine (`GitRelay`), which adds the sign-in and lets a push through only to the agent's own branch. `gh` is not signed in;
+  pull requests and checks go through the GitHub connection, and so does putting a file straight into a repository, which asks.
+- What pays for it stays here too, the plan's sign-in and every key (docs/AIS.md).
 - Wingman's own coding session is the exception: it stays with Wingman's user, and its commits go through `ship.ts`.
-- When the disk or the machine can't do this, the agent runs as before, and the log and the audit say so (`agent.shared`).
-  `WINGMAN_AGENT_USERS=off` turns it off.
+- When the disk or the machine can't do this, the agent does not run. It says why, and so do the log and the audit
+  (`agent.refused`). `WINGMAN_AGENT_USERS=off` is the only way to run agents without it, as Wingman's own user.
+- Files from before, or from a time with it off, become the agent's at its next start, and its conversation goes on.
+- Tests use system users of their own (30001 and up), because Wingman runs them on the server where the real ones live.
 
 ## Its own browser (`hands/browser.ts`)
 

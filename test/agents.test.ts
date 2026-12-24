@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -16,7 +16,7 @@ import { Wingman } from "../src/brain/wingman.ts";
 import { buildServers } from "../src/brain/agent.ts";
 import { freshOnce } from "../src/brain/main.ts";
 import { subscribe } from "../src/brain/push.ts";
-import { evidence, guarded, releaseApp, shipSelf, undoSelf } from "../src/brain/ship.ts";
+import { checks, evidence, guarded, releaseApp, shipSelf, undoSelf } from "../src/brain/ship.ts";
 import { gitEnv, strange, tidy, wroteItself } from "../src/brain/team.ts";
 import { FakeRunner } from "../src/ictrl/fake-runner.ts";
 import { HttpTransport } from "../src/ictrl/client.ts";
@@ -252,6 +252,21 @@ test("a change to what protects the owner waits for a yes; a key in it never goe
   r.change("src/core/router.ts", `const k = "ghp_${"a1B2".repeat(9)}";\n`); const k = await shipSelf(w, w.agents.byId(r.a.id)!, { check: pass }); assert.equal(k.ok, false); assert.match(k.say, /key or a password/);
 });
 
+test("what keeps agents, guests and the owner's keys apart is among the files that need his yes", () => {
+  const safe = ["src/brain/apart.ts", "src/brain/people.ts", "src/brain/sites.ts", "src/core/ais.ts", "src/hands/gate.ts", "src/hands/browser.ts", "railway.toml", "test/apart.test.ts", "test/apart-keys.test.ts", "test/fixtures/agent.ts", "test/people.test.ts", "test/strangers.test.ts", "test/browser-gate.test.ts"];
+  assert.deepEqual(guarded([...safe, "src/brain/wingman.ts", "ios/Wingman/App/Look.swift"]), safe); for (const f of safe) assert.ok(existsSync(join(import.meta.dirname, "..", f)), `${f} is there under that name`);
+});
+
+test("the copy that is checked can be read by the other users its own tests start programs as", { skip: process.getuid?.() === 0 ? false : "needs root" }, async () => {
+  const { w } = rig(), r = repo(w), was = process.umask(0o077), path = process.env.PATH!, bin = mkdtempSync(join(tmpdir(), "wm-bin-")); let mode = 0;
+  // The tools are stand-ins; "npm test" reads the copy as somebody else, as the tests about agents and guests do.
+  writeFileSync(join(bin, "npm"), `#!/bin/sh\n[ "$1" = test ] || exit 0\nsetpriv --reuid=40000 --regid=40000 --clear-groups cat src/core/router.ts\n`, { mode: 0o755 }); writeFileSync(join(bin, "npx"), "#!/bin/sh\n", { mode: 0o755 });
+  try {
+    process.env.PATH = `${bin}:${path}`; r.change("src/core/router.ts", "two\n");
+    const done = await shipSelf(w, r.a, { check: async (d, s) => { const x = await checks(d, s); mode = statSync(join(d, "..")).mode & 0o777; assert.match(x.log, /two/); return x; } }); assert.ok(done.ok, done.log); assert.equal(mode, 0o711, "the folder around it only lets through");
+  } finally { process.umask(was); process.env.PATH = path; }
+});
+
 test("a complaint starts a session with what really happened; failed checks go back to it, three times at most", async () => {
   process.env.WINGMAN_SELF_REPO = "o/r"; process.env.WINGMAN_SELF_BRANCH = "live"; let n = 0, r!: ReturnType<typeof repo>;
   const { w, given, idle } = rig((_w, _f, on) => { r.change("src/core/router.ts", `try ${++n}\n`); on.answer("Fixed the slow part."); }); r = repo(w);
@@ -390,4 +405,9 @@ test("the closed-app notification goes only to real push services, and only when
   const { w } = rig(); const sent: any[] = []; w.pushOut = n => sent.push(n);
   assert.equal(subscribe(w, { endpoint: "https://evil.example/x", keys: { p256dh: "a", auth: "b" } }), false); assert.equal(subscribe(w, { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: "a", auth: "b" } }), true);
   w.audience = 1; w.notices.add({ kind: "problem", title: "One", urgent: true }); assert.equal(sent.length, 0); w.audience = 0; w.notices.add({ kind: "problem", title: "Two", urgent: true }); assert.equal(sent[0].title, "Two");
+});
+
+test("the number of an agent, and so its system user, is never given to another", () => {
+  const { w } = rig(), a = w.makeAgent({ name: "First", role: "x" }), b = w.makeAgent({ name: "Second", role: "x" }); w.removeAgent(b); const c = w.makeAgent({ name: "Third", role: "x" }); assert.ok(c.id > b.id, "not after it was removed");
+  w.wipe(); const d = w.makeAgent({ name: "Fourth", role: "x" }); assert.ok(d.id > c.id && d.id > a.id, "and not after a fresh start");
 });

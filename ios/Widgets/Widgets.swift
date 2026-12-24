@@ -78,25 +78,67 @@ private func title(_ s: String) -> String {
     switch s { case "listening": "Listening"; case "working": "Working"; case "needs-you": "Needs you"; case "done": "Done"; default: "Wingman" }
 }
 
+/// A question with its two buttons, answered where it stands.
+private struct AskRow: View {
+    let ask: WingmanActivityAttributes.Ask
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(ask.text).font(.headline).lineLimit(3)
+            HStack(spacing: 10) {
+                Button(intent: AnswerIntent(question: ask.id, yes: true)) { Text(ask.yes).fontWeight(.semibold).frame(maxWidth: .infinity) }.tint(button)
+                Button(intent: AnswerIntent(question: ask.id, yes: false)) { Text("Not yet").fontWeight(.semibold).frame(maxWidth: .infinity) }.tint(.gray)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+/// Who is at work and on what, one line each.
+private struct HelperRows: View {
+    let list: [WingmanActivityAttributes.Helper]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(list, id: \.name) { h in
+                HStack(spacing: 8) {
+                    Circle().fill(h.asks ? hex(0xFFC53F) : hex(0x4D67EE)).frame(width: 8, height: 8)
+                    Text(h.name).fontWeight(.semibold)
+                    Text(h.line).foregroundStyle(.secondary)
+                }
+                .font(.subheadline).lineLimit(1)
+            }
+        }
+    }
+}
+
 struct WingmanLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WingmanActivityAttributes.self) { ctx in
-            HStack(spacing: 12) {
-                WidgetWing(state: shown(ctx).state, size: 38)
-                VStack(alignment: .leading) {
-                    Text(shown(ctx).title).font(.headline)
-                    if !shown(ctx).text.isEmpty { Text(shown(ctx).text).font(.subheadline).lineLimit(2) }
+            let now = shown(ctx), ask = ctx.isStale ? nil : ctx.state.ask, helpers = ctx.isStale ? [] : ctx.state.helpers ?? []
+            VStack(alignment: .leading, spacing: 12) {
+                if let ask { AskRow(ask: ask) } else {
+                    HStack(spacing: 12) {
+                        WidgetWing(state: now.state, size: 38)
+                        VStack(alignment: .leading) {
+                            Text(now.title).font(.headline)
+                            if !now.text.isEmpty { Text(now.text).font(.subheadline).lineLimit(2) }
+                        }
+                        Spacer()
+                        ActivityButton(working: now.state == "working")
+                    }
                 }
-                Spacer()
-                ActivityButton(working: shown(ctx).state == "working")
-            }.padding()
+                if !helpers.isEmpty { HelperRows(list: ask == nil ? helpers : Array(helpers.prefix(1))) }
+            }
+            .padding()
         } dynamicIsland: { ctx in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { WidgetWing(state: shown(ctx).state, size: 32) }
                 DynamicIslandExpandedRegion(.center) { VStack { Text(shown(ctx).title).font(.headline); Text(shown(ctx).text).font(.subheadline).lineLimit(2) } }
                 DynamicIslandExpandedRegion(.trailing) { ActivityButton(working: shown(ctx).state == "working") }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if let ask = ctx.state.ask, !ctx.isStale { AskRow(ask: ask) } else if let list = ctx.state.helpers, !list.isEmpty { HelperRows(list: list) }
+                }
             } compactLeading: { WidgetWing(state: shown(ctx).state, size: 20) }
-              compactTrailing: { Text(shown(ctx).state == "working" ? "…" : "") }
+              compactTrailing: { Text(shown(ctx).state == "working" ? "…" : ctx.state.helpers.map { $0.isEmpty ? "" : String($0.count) } ?? "") }
               minimal: { WidgetWing(state: shown(ctx).state, size: 20) }
         }
     }

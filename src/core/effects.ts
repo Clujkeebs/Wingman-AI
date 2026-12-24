@@ -256,6 +256,10 @@ export function toolEffects(name: string, input?: any): Effect[] {
   if (/^(?:mark|label|archive|star|update|list|count|orders?|message|role)$/.test(p[0] ?? "") && p.some(x => /^(?:get|list|read|status|note|settings|label|message|filters)$/.test(x))) return [];
   const out: Effect[] = [];
   for (const [re, kind] of VERB) if (p.some(x => re.test(x))) out.push({ kind, why });
+  // "delete message": the message is what goes, nothing is sent.
+  if (out.some(e => e.kind === "delete") && !p.some(x => /^(?:send|reply|forward|post|notify|invite|unsend)$/.test(x))) for (let i = out.length - 1; i >= 0; i--) if (out[i]!.kind === "send") out.splice(i, 1);
+  // A file put straight into a repository can be live a minute later, wherever that repository is deployed from.
+  if (!out.length && /^git(?:hub|lab)\b/.test(service) && p.some(x => /^(?:files?|contents?|commits?|push)$/.test(x)) && !/^wingman\//.test(String(input?.branch ?? ""))) out.push({ kind: "post", why });
   if (input?.attendees?.length || input?.invitees?.length) out.push({ kind: "send", why: `it invites people (${service})` });
   return out.length || KEEPS.test(p[0] ?? "") ? out : [{ kind: "unclear", why }];
 }
@@ -314,6 +318,16 @@ export function askedFor(e: Effect, said: string[], screen?: OnScreen | null, co
   const to = whom(cmd);
   // The name he said must be on the page (its title, the To line, the button), and not only in what is being written.
   return !to || [control, ...(screen?.elements ?? []).filter(x => !isField(x.kind) || /^(?:to|recipients?|cc)\b/i.test(x.text)).map(x => x.text)].some(t => (clean(t).toLowerCase().match(/[\p{L}']+/gu) ?? []).some(w => w.slice(0, Math.min(4, to.length)) === to.slice(0, 4)));
+}
+
+/** What a command does, and things that stand for much more than themselves: each of these is asked about. */
+const LASTS = /\b(?:command|projects?|services?|volumes?|databases?|tables?|schemas?|buckets?|repos?(?:itor(?:y|ies))?|branch(?:es)?|sites?|domains?|dns|records?|deployments?|environments?|variables?|secrets?|keys?|tokens?|users?|members?|teams?|workspaces?|accounts?|customers?|subscriptions?|invoices?|products?|pages?|bases?|boards?|channels?|forever|permanently|empty)\b/i;
+/** "Delete all of these", "clear out the newsletters": the owner wants the same small thing done to many. One yes is then a yes
+ *  for the rest of this request. Never for what is gone for good or large: an account, a history, an app, "forever". */
+export function wantsMany(effects: Effect[], said: string[]): boolean {
+  if (!effects.length || !effects.every(e => e.kind === "delete" && e.size !== "big" && !LASTS.test(e.why))) return false;
+  const last = clean(said.at(-1)), use = FOLLOWS.test(last) ? said.at(-2) ?? "" : last, cmd = commands(use).find(c => ASKS_FOR.delete!.test(c)); if (!cmd) return false;
+  return /\b(?:all|every|each|both|these|those|them|the rest|\d+|two|three|four|five|six|seven|eight|nine|ten|\w+(?:letters|mails|messages|photos|notes|events|files|reminders|tabs|entries|items|ads))\b/.test(cmd) && !/\b(?:account|empty|forever|permanently|whole|entire|history|app|apps|everything|everyone|projects?|services?|backups?|databases?|repos?|repositor(?:y|ies))\b/.test(cmd);
 }
 
 const WANTS: Record<EffectKind, RegExp> = {

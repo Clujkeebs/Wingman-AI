@@ -10,7 +10,13 @@ struct WingmanActivityAttributes: ActivityAttributes {
         var state: String      // listening | working | done | needs-you | idle
         var text: String       // transcript or status line
         var ackMs: Int?
+        /// Who is at work or waits for you, three at most.
+        var helpers: [Helper]?
+        /// A question that can be answered right there: its number, its words, and what yes says.
+        var ask: Ask?
     }
+    struct Helper: Codable, Hashable { var name: String, line: String, asks: Bool }
+    struct Ask: Codable, Hashable { var id: String, text: String, yes: String }
     var startedAt: Date
 }
 
@@ -23,6 +29,8 @@ enum InApp {
     /// Checks the links to the server and replaces dead ones.
     static var revive: (() -> Void)?
     static var stopFailed: ((String) -> Void)?
+    /// A question was answered outside the app.
+    static var answered: ((String) -> Void)?
 }
 
 /// A failure Siri and Shortcuts can say in plain words.
@@ -70,6 +78,25 @@ struct StopTaskIntent: LiveActivityIntent {
     static var description = IntentDescription("Stops what Wingman is doing now. Autopilot keeps running.")
     func perform() async throws -> some IntentResult {
         try await StopRequest.send(everything: false)
+        return .result()
+    }
+}
+
+/// Yes or no to the question on the Lock Screen. iOS asks for Face ID, Touch ID or the passcode first when the device is locked.
+struct AnswerIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Answer Wingman"
+    static var isDiscoverable = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    @Parameter(title: "Question") var question: String
+    @Parameter(title: "Yes") var yes: Bool
+    init() {}
+    init(question: String, yes: Bool) { self.question = question; self.yes = yes }
+    func perform() async throws -> some IntentResult {
+        do {
+            let r = try await SharedConfig.post("/v1/confirm", ["id": question, "ok": yes], timeout: 12)
+            await MainActor.run { InApp.answered?(question) }
+            if r["ok"] as? Bool != true { throw IntentProblem(text: "That question was answered already.") }
+        } catch let e as IntentProblem { throw e } catch { throw IntentProblem(text: "Your answer didn’t reach Wingman. " + error.localizedDescription) }
         return .result()
     }
 }

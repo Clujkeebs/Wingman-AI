@@ -179,7 +179,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
         }
         // Wingman may read everything here, and an agent may not: it puts online what is in its own folder.
         if (a.dir && scope.startsWith("agent-")) { const own = resolve(w.workdir(scope)), at = resolve(own, existsSync(join(own, "repo", ".git")) ? "repo" : ".", a.dir); if (at !== own && !inOwnFolder(w, scope, at)) throw new Error("Only a folder of your own can go online."); a = { ...a, dir: at }; }
-        const n = publishSite(w.dataDir, a.name, { html: a.html, dir: a.dir });
+        const n = await publishSite(w.dataDir, a.name, { html: a.html, dir: a.dir });
         const url = `${w.publicUrl}/s/${siteName(a.name)}/`;
         w.audit.log(scope === "me" ? "owner" : "autopilot", "site.publish", siteName(a.name), `${n} files`);
         return txt(`live at ${url} (${n} files)`);

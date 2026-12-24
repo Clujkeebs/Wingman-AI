@@ -10,6 +10,7 @@ import { startServer } from "./server.js";
 import { startTelegram } from "./telegram.js";
 import { startPush } from "./push.js";
 import { lockDown, People } from "./people.js";
+import { rehearse } from "./apart.js";
 
 /** The 7 projects an old build seeded from config/projects.json. Removed once; projects now exist
  *  only when the owner creates them. */
@@ -86,6 +87,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const guest = process.env.WINGMAN_GUEST === "1", people = guest ? null : new People(w.db, w.dataDir, { publicUrl: w.publicUrl, command: [process.execPath, ...process.execArgv, process.argv[1]!], log: s => w.log(s) });
   if (guest) { process.umask(0o077); process.on("disconnect", () => process.exit(0)); } else lockDown(w.dataDir);
   startServer(w, undefined, people); people?.wake();
+  if (!guest) void rehearse(w).then(s => w.log(s));
   if (!guest) startTelegram(w);
   startPush(w);
   if (process.env.WINGMAN_WARM !== "0") {

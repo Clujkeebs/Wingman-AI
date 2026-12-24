@@ -27,13 +27,16 @@ the old one, and gets its last messages as text.
 ### Who can read a key on the server
 
 Keys are in the database, which is closed to every system user but the one Wingman runs as. The owner's agents have a user each
-(docs/AGENTS.md), so their shells can't read it. Two things are not covered:
+(docs/AGENTS.md), so their shells can't read it. An agent on the owner's plan, or on a key set on the server, doesn't get that
+either: it goes through the same `Relay`, with a word that works for one run. `WINGMAN_PLAN_RELAY=off` hands it the sign-in again,
+for the case that the service ever refuses to be reached this way. One thing is not covered:
 
 - A Wingman of someone who was invited is one ordinary user, and a server only root can run agents under others. Its agents
   can read that person's own database, with that person's own keys in it. They reach nobody else's: not the owner's, not
   another guest's. Whoever adds a key there should know that an agent of theirs could be tricked into reading it.
-- An agent on the owner's Claude plan is started with the plan's sign-in, because Claude Code needs it. Claude Code takes it out
-  of what its shell commands see, but a command can still read it from the running process.
+
+The sign-ins of linked accounts are in the memory of the Claude Code that runs an agent. The image lets agents start that program
+but not read it, and Linux then keeps its memory from their shells. Outside the image nothing does.
 
 ## At home
 

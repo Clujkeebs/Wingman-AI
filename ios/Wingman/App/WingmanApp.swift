@@ -27,6 +27,7 @@ struct WingmanApp: App {
                 .task { await Wiring.boot() }
                 .onOpenURL { url in
                     if LinkRouter.shared.open(url) { return }
+                    if MiniApps.shared.offer(url) { return } // a small app from somebody
                     if url.isFileURL { // "Open in Wingman" from the share sheet of any app: it waits for your words
                         let stage = Stage.shared
                         if case .agent = stage.at {} else { stage.go(.wingman) }
@@ -86,6 +87,7 @@ enum Wiring {
         InApp.quiet = { quiet() }
         InApp.revive = { Relay.shared.revive(); Brain.shared.revive() }
         InApp.stopFailed = { Brain.shared.notice = $0 }
+        InApp.answered = { id in Brain.shared.confirms.removeAll { $0.id == id }; Notify.shared.closed(id); HomeFeed.shared.soon() }
     }
 
     /// A widget was tapped: it opens the page it is about. It can only show something.
@@ -147,6 +149,8 @@ enum Wiring {
             .throttle(for: .milliseconds(50), scheduler: DispatchQueue.main, latest: true)
             .sink { Task { @MainActor in refresh() } }
             .store(in: &watches)
+        // Who is at work shows on the Lock Screen too.
+        HomeFeed.shared.$agents.map { _ in () }.receive(on: DispatchQueue.main).sink { Task { @MainActor in refresh() } }.store(in: &watches)
         Notify.shared.watch(false) // a notice left from before Wingman was closed
         guard SharedConfig.configured else { waitToTalk(); return }
         start()

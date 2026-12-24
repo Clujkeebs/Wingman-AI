@@ -9,7 +9,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 WORKDIR /app
 COPY package.json package-lock.json ./
 ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
-RUN npm ci --no-audit --no-fund
+# Agents may start Claude Code but not read it. Linux then keeps what it was started with and holds in memory, such as the sign-ins
+# of linked accounts, from their shells, which run as the same user.
+RUN npm ci --no-audit --no-fund && chmod 711 node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude
 # The agents' own browser (brain/hands/browser.ts): Chromium without a window, and the libraries it needs.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 RUN npx playwright-core install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
@@ -19,6 +21,8 @@ COPY evals ./evals
 RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx \
  && rm -rf node_modules/onnxruntime-node/bin/napi-v*/darwin node_modules/onnxruntime-node/bin/napi-v*/win32 \
  && test "$(find node_modules -type d -name onnxruntime-node | wc -l)" = 1
+# The build ends here if an agent's user can't start Claude Code, or can read it.
+RUN setpriv --reuid=10001 --regid=10001 --clear-groups sh -c 'c=node_modules/@anthropic-ai/claude-agent-sdk-linux-$(node -p process.arch)/claude; "$c" --version && ! test -r "$c"'
 # Dictation and the voice share that one ONNX Runtime (see "overrides" in package.json).
 # Official account/device-code protocol and read-only Codex requests from the native app.
 RUN npm i -g @openai/codex@0.179.0 --no-audit --no-fund && codex --version

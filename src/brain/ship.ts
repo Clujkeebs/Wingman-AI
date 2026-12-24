@@ -4,7 +4,7 @@
 // untouched unless he says yes. A bad change is taken back with one sentence.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,7 @@ import { agentEnv } from "../core/agent-env.js";
 import { kvGet, kvSet } from "../core/db.js";
 import { redact } from "../core/redact.js";
 import { scan } from "../core/firewall.js";
+import { cacheOf } from "./apart.js";
 import { git, workspace } from "./team.js";
 import type { Agent } from "../core/agents.js";
 import type { Wingman } from "./wingman.js";
@@ -22,7 +23,7 @@ export const selfRepo = () => process.env.WINGMAN_SELF_REPO || (process.env.RAIL
 export const selfBranch = () => process.env.WINGMAN_SELF_BRANCH || process.env.RAILWAY_GIT_BRANCH || "main";
 
 /** What keeps him safe, and what decides about this very step. Changing any of it needs his yes. */
-export const GUARDED = /^(?:src\/core\/(?:effects|firewall|rules|redact|agent-env|oauth|github)\.ts|src\/brain\/(?:ship|team|connectors|server|telegram)\.ts|test\/(?:approvals|firewall|review|wipe|conversation|ship|reach)\.test\.ts|src\/evals\/(?:cases|run|seal)\.ts|evals\/.*|\.github\/.*|Dockerfile|railway\.json|package(?:-lock)?\.json|CLAUDE\.md|release\/.*|ios\/(?:Config|Scripts|Runner)\/.*|ios\/project\.yml|.*\.entitlements)$/;
+export const GUARDED = /^(?:src\/core\/(?:effects|firewall|rules|redact|agent-env|oauth|github|ais)\.ts|src\/brain\/(?:ship|team|connectors|server|telegram|apart|people|sites)\.ts|src\/hands\/(?:gate|browser)\.ts|test\/(?:approvals|firewall|review|wipe|conversation|ship|reach|apart(?:-keys)?|people|strangers|browser-gate)\.test\.ts|test\/fixtures\/agent\.ts|src\/evals\/(?:cases|run|seal)\.ts|evals\/.*|\.github\/.*|Dockerfile|railway\.(?:json|toml)|package(?:-lock)?\.json|CLAUDE\.md|release\/.*|ios\/(?:Config|Scripts|Runner)\/.*|ios\/project\.yml|.*\.entitlements)$/;
 export const guarded = (files: string[]) => files.filter(f => GUARDED.test(f));
 
 /** nothing: no new commits. again: the session has to do something first. needs: his yes. github: ready, only the sign-in is
@@ -31,9 +32,10 @@ export interface Shipped { how: "nothing" | "again" | "needs" | "github" | "stop
 /** Runs the checks of a copy, apart from the session that wrote the change. Replaceable in tests. */
 export type Check = (dir: string, signal?: AbortSignal) => Promise<{ ok: boolean; log: string }>;
 export const checks: Check = async (dir, signal) => {
-  const env = { ...agentEnv(), NODE_ENV: "test", npm_config_cache: join(tmpdir(), "npm-cache"), WINGMAN_DATA: join(dir, ".evaldata"), WINGMAN_QUIET: "1" }; for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]) delete (env as any)[k];
+  const env = { ...agentEnv(), NODE_ENV: "test", npm_config_cache: join(cacheOf(process.getuid?.() ?? 0), "npm"), WINGMAN_DATA: join(dir, ".evaldata"), WINGMAN_QUIET: "1" }; for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]) delete (env as any)[k];
   let log = "";
-  for (const [cmd, args] of [["npm", ["ci", "--include=dev", "--no-audit", "--no-fund"]], ["npx", ["tsc", "--noEmit", "-p", "."]], ["npm", ["test"]], ["npx", ["tsx", "src/evals/run.ts", "--gate"]]] as [string, string[]][]) {
+  // The tests start programs of this copy as other users, which have to be able to read it.
+  for (const [cmd, args] of [["npm", ["ci", "--include=dev", "--no-audit", "--no-fund"]], ["chmod", ["-R", "go+rX", dir]], ["npx", ["tsc", "--noEmit", "-p", "."]], ["npm", ["test"]], ["npx", ["tsx", "src/evals/run.ts", "--gate"]]] as [string, string[]][]) {
     // Behind the voice and the hands: he may be talking to it right now. That can make a test about time miss, so the
     // tests get a second go; a change that is really wrong fails both.
     for (let left = args[0] === "test" ? 1 : 0; ; left--) {
@@ -87,6 +89,7 @@ async function goLive(w: Wingman, dir: string, base: string, live: string, sha: 
   const home = mkdtempSync(join(tmpdir(), "wm-check-")), copy = join(home, "repo"), stopped = (): Shipped => ({ how: "stopped", ok: false, sha, files, say: "Stopped before it went live. It goes on when you say resume." }); // not on the disk that holds the owner's data
   let r: { ok: boolean; log: string };
   try {
+    chmodSync(home, 0o711); // the way through to the copy, which checks() opens
     await git(w, home, "clone", "--quiet", "--no-hardlinks", dir, "repo");
     await git(w, copy, "checkout", "--quiet", "--detach", sha);
     if (o.signal?.aborted) return stopped();

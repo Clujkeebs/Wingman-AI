@@ -300,6 +300,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/owed\/(\d+)\/(keep|done|drop)$/); if (m && req.method === "POST") { try { w.mail.settle(Number(m[1]), m[2] as "keep"); return json(res, 200, w.mail.view()); } catch (e: any) { return json(res, 409, { error: e.message }); } } }
       // ---------- the owner's small apps ----------
       if (p === "/v1/minis" && req.method === "GET") return json(res, 200, w.minis.list().map(a => w.minis.view(a, false)));
+      // One that somebody sent: only what it is made of, checked like any other. It comes without entries and can do nothing.
+      if (p === "/v1/minis" && req.method === "POST") try { const b = z.object({ wingman: z.literal(1), app: z.unknown() }).parse(JSON.parse(await body(req))), m = w.minis.bring(b.app); w.audit.log("owner", "app.import", m.slug); w.emit({ type: "minis" }); return json(res, 200, w.minis.view(m)); } catch (e: any) { return json(res, 400, { error: e instanceof z.ZodError || e instanceof SyntaxError ? "That isn't a Wingman app." : e.message }); }
+      { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})\/seed$/); if (m && req.method === "GET") { const a = w.minis.get(m[1]!); return a ? json(res, 200, { wingman: 1, app: a.spec }) : json(res, 404, { error: "That app is gone." }); } }
       { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})(?:\/(rows|undo)(?:\/(\d+))?)?$/); if (m) {
         const a = w.minis.get(m[1]!); if (!a) return json(res, 404, { error: "That app is gone." }); const now = () => { w.emit({ type: "minis" }); return json(res, 200, w.minis.view(w.minis.get(a.slug)!)); };
         try {

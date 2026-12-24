@@ -24,6 +24,9 @@ how to list it. No code is made or run.
 A widget shows one of them on the Home Screen or Lock Screen, and entries can be ticked off there. The idea is from Kestrel's
 App Forge.
 
+"Send this app to someone" makes a `.wingman` file of it, without your entries. Whoever opens it in their Wingman is asked, and
+has the same app. It is only the description, checked again on arrival, so it can't do anything or see anything.
+
 ## Cards
 
 An answer can bring things to pick, a checklist, a table, numbers, a chart, a file, a mail or a small app. The brain sends a
@@ -47,3 +50,9 @@ done. `src/brain/brief.ts`.
 500, make me a poster." It waits for a mail that fits your words, an entry in your calendar, a number in a small app, or an
 agent that is done, and then tells you or gives it to a helper. All of them are in Settings, When something happens, to pause
 or remove. One that goes off twenty times in a day pauses itself. `src/brain/whens.ts`.
+
+## One yes for many
+
+"Delete all of these" asks once, for the first one and "the others the same way", and then does the rest of that request. Only
+for small things of one kind: mails, events, notes, photos. What goes to people, projects, databases, accounts, anything
+"forever", and anything after suspicious text was read are still asked about one by one.

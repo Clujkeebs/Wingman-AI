@@ -3,18 +3,20 @@
 // and the owner's files are closed to its user. This server only checks who is asking and passes the request on.
 // Nobody can join until the owner makes an invitation.
 import { createHash, randomBytes } from "node:crypto";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, chownSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import type { DB } from "../core/db.js";
-import { closeWork, shut } from "./apart.js";
+import { closeWork, endUser, makeCache, shut, TESTS } from "./apart.js";
 
 export interface Person { id: number; name: string; made: number; joined: number | null; last: number | null; blocked: number }
 interface Running { child: ChildProcess; port: number; key: string; ready: Promise<void>; at: number }
-const DAY = 86_400_000, INVITE = 14 * DAY, MOST = 25, AWAKE = 8, UID = 20_000;
+const DAY = 86_400_000, INVITE = 14 * DAY, MOST = 25, AWAKE = 8;
+/** Their system users: 20001 and up. */
+export const UID = 20_000 + TESTS;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 /** What a person's process may know of this machine. Everything else, above all the owner's secrets, stays out. */
 const KEEP = ["WINGMAN_TACT", "TACT_MCP_URL", "PATH", "LANG", "LC_ALL", "TMPDIR", "NODE_ENV", "PLAYWRIGHT_BROWSERS_PATH", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"];
@@ -22,7 +24,7 @@ const KEEP = ["WINGMAN_TACT", "TACT_MCP_URL", "PATH", "LANG", "LC_ALL", "TMPDIR"
 /** The owner's own files, closed to every other user of this machine. Each person's folder is opened to that person alone. */
 export function lockDown(dir: string) {
   if (process.getuid?.() !== 0) return;
-  process.umask(0o077);
+  process.umask(0o077); try { makeCache(0); } catch { /* then nobody else starts, see run() and apart() */ }
   for (const d of readdirSync(dir, { withFileTypes: true })) { if (d.isSymbolicLink() || d.name === "people" || d.name === "work" || d.name === "lost+found") continue; try { chmodSync(join(dir, d.name), d.isDirectory() ? 0o700 : 0o600); } catch { /* gone meanwhile */ } }
   try { closeWork(dir); chmodSync(dir, 0o711); } catch { /* a disk without such rights: then nobody can come in either, see closed() */ }
 }
@@ -69,7 +71,7 @@ export class People {
     const c = this.awake.get(id)?.child; this.stop(id);
     if (c && c.exitCode === null && c.signalCode === null) await new Promise<void>(r => { const t = setTimeout(r, 9000); c.once("exit", () => { clearTimeout(t); r(); }); });
     // What their agents started may still run and write. As their own user this reaches only what is theirs; never without that user.
-    if (process.getuid?.() === 0) spawnSync("sh", ["-c", "kill -9 -1"], { uid: UID + id, gid: UID + id, cwd: "/", stdio: "ignore" });
+    endUser(UID + id);
     rmSync(this.home(id), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
     if (existsSync(this.home(id))) throw new Error("Some of their files could not be deleted. Try again.");
     this.db.prepare("delete from people where id=?").run(id);
@@ -101,7 +103,7 @@ export class People {
     if (this.awake.has(id)) return this.run(id); // someone else started it while a port was looked for
     mkdirSync(join(this.dir, "people"), { recursive: true }); if (root) chmodSync(join(this.dir, "people"), 0o711);
     const fresh = !existsSync(home); mkdirSync(join(home, "home"), { recursive: true });
-    if (root && fresh) { chownSync(home, uid, uid); chownSync(join(home, "home"), uid, uid); } if (root) chmodSync(home, 0o700);
+    if (root && fresh) { chownSync(home, uid, uid); chownSync(join(home, "home"), uid, uid); } if (root) { chmodSync(home, 0o700); makeCache(uid); }
     const env: Record<string, string> = { ...Object.fromEntries(KEEP.flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])), HOME: join(home, "home"), PORT: String(port), WINGMAN_GUEST: "1", WINGMAN_DATA: home, WINGMAN_TOKEN: key, WINGMAN_PUBLIC_URL: `${this.o.publicUrl}/p/${id}`,
       // The voice and the ears are this server's: one model in memory for everybody.
       WINGMAN_TTS: "off", WINGMAN_STT: "off", WINGMAN_NIGHTLY: "off", WINGMAN_WEEKLY: "off", NODE_OPTIONS: "--max-old-space-size=384" };

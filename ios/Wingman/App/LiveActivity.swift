@@ -15,11 +15,21 @@ enum LiveStatus {
 
     /// `ackMs` is no longer shown: it was not the wait you feel.
     static func update(state: String, text: String, ackMs: Double?) {
-        let next = WingmanActivityAttributes.ContentState(state: state, text: String(text.prefix(120)), ackMs: nil)
+        let next = WingmanActivityAttributes.ContentState(state: state, text: String(text.prefix(120)), ackMs: nil, helpers: helpers, ask: ask)
         guard next != shown else { return } // cameToFront() starts a new one
         shown = next
         changedAt = Date()
         push()
+    }
+
+    private static var helpers: [WingmanActivityAttributes.Helper] {
+        HomeFeed.shared.agents.filter { $0.waiting || $0.working }.sorted { $0.waiting && !$1.waiting }.prefix(3).map { .init(name: $0.name, line: String($0.line.prefix(60)), asks: $0.waiting) }
+    }
+    /// What holds the job in hand up comes first, then a helper's question. One line and two buttons is all there is room for.
+    private static var ask: WingmanActivityAttributes.Ask? {
+        let brain = Brain.shared
+        guard let c = brain.pressing.first ?? brain.confirms.first else { return nil }
+        return .init(id: c.id, text: String(((c.from.isEmpty ? "" : c.from + ": ") + Answer.asked(c.plain)).prefix(140)), yes: Answer.yes(c.plain))
     }
 
     /// iOS ends an activity after some hours, and you can swipe it away. A new one can only start in front.
@@ -53,7 +63,7 @@ enum LiveStatus {
                 guard activity != nil else { pulse = nil; return }
                 // An old answer should not sit on the Lock Screen all day.
                 if shown.state == "done", Date().timeIntervalSince(changedAt) > 240 {
-                    shown = WingmanActivityAttributes.ContentState(state: "idle", text: "", ackMs: nil)
+                    shown = WingmanActivityAttributes.ContentState(state: "idle", text: "", ackMs: nil, helpers: helpers, ask: ask)
                 }
                 push()
             }

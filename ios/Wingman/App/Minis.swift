@@ -132,6 +132,39 @@ final class MiniApps: ObservableObject {
         Task { if !(await save(m, row.id, [m.done: on])) { await load(m.slug) } }
     }
     func drop(_ m: Mini, _ row: Int) { Task { do { try await SharedConfig.delete("/v1/minis/\(m.slug)/rows/\(row)") } catch { problem = error.localizedDescription }; await load(m.slug) } }
+    /// The app without its entries, as a file to send. Whoever opens it in their Wingman gets the same app, empty.
+    func seed(_ m: Mini) async -> URL? {
+        do {
+            let data = Fixture.on ? Data("{}".utf8) : try await SharedConfig.bytes("/v1/minis/\(m.slug)/seed")
+            let name = m.title.filter { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }
+            let to = URL.temporaryDirectory.appending(path: (name.isEmpty ? "App" : name) + ".wingman")
+            try data.write(to: to, options: .atomic)
+            return to
+        } catch { problem = error.localizedDescription; return nil }
+    }
+    /// One that somebody sent you. You are asked before it is added.
+    @Published var offered: Offer?
+    struct Offer: Identifiable { let id = UUID(); let title: String; let data: [String: Any] }
+    func offer(_ url: URL) -> Bool {
+        guard url.isFileURL, url.pathExtension.lowercased() == "wingman" else { return false }
+        let open = url.startAccessingSecurityScopedResource()
+        defer { if open { url.stopAccessingSecurityScopedResource() } }
+        guard let raw = try? Data(contentsOf: url), raw.count < 200_000, let all = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], all["wingman"] != nil, let app = all["app"] as? [String: Any] else {
+            Brain.shared.notice = "That file isn’t a Wingman app."
+            return true
+        }
+        offered = Offer(title: app["title"] as? String ?? "App", data: all)
+        return true
+    }
+    func add(_ o: Offer) {
+        Task {
+            do {
+                guard let m = Mini(try await SharedConfig.post("/v1/minis", o.data)) else { throw SharedConfig.APIError.invalid }
+                put(m); await HomeFeed.shared.load(); Stage.shared.show(.mini(m.slug))
+            } catch { Brain.shared.notice = "I couldn’t add it. " + error.localizedDescription }
+        }
+    }
+
     func undo(_ m: Mini) { Task { do { if let now = Mini(try await SharedConfig.post("/v1/minis/\(m.slug)/undo")) { withAnimation(Spring.answer) { put(now) } } } catch { problem = error.localizedDescription } } }
     func remove(_ m: Mini) {
         Task {
@@ -188,6 +221,7 @@ struct MiniRoom: View {
     /// The entry being written. 0 is a new one.
     @State private var writing: Int?
     @State private var removing = false
+    @State private var file: URL?
 
     var body: some View {
         if let m = apps.of(slug) {
@@ -207,7 +241,7 @@ struct MiniRoom: View {
                     }
                 }
             }
-            .task(id: slug) { await apps.load(slug) }
+            .task(id: slug) { await apps.load(slug); file = await apps.seed(m) }
             .confirmationDialog("Remove \(m.title) and everything in it?", isPresented: $removing, titleVisibility: .visible) { Button("Remove", role: .destructive) { apps.remove(m) } }
         } else { CornerPage(title: "Gone", page: page) { EmptyView() } content: { Text("That app isn’t there any more.").foregroundStyle(Palette.ink2) } }
     }
@@ -244,6 +278,7 @@ struct MiniRoom: View {
     private func menu(_ m: Mini) -> some View {
         Menu {
             Button("Change how it works", systemImage: "wand.and.stars") { Stage.shared.edit("Change my app \(m.title): ") }
+            if let file { ShareLink(item: file, preview: SharePreview(m.title)) { Label("Send this app to someone", systemImage: "square.and.arrow.up") } }
             if m.undo { Button("Undo the last change", systemImage: "arrow.uturn.backward") { apps.undo(m) } }
             Divider()
             Button("Remove", systemImage: "trash", role: .destructive) { removing = true }

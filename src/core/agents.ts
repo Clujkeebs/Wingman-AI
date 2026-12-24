@@ -1,7 +1,7 @@
 // The owner's agents: named workers that keep running when nobody is looking. Each has one job, its own memory, folder and
 // conversation, and carries on where it stopped. A coding session is an agent with a repository. The owner makes, tells and
 // stops them by talking to Wingman; this file only keeps what they are and what was said. team.ts runs them.
-import { DB } from "./db.js";
+import { DB, kvGet, kvSet } from "./db.js";
 import type { EffectKind } from "./effects.js";
 import { redactPrivate } from "./redact.js";
 
@@ -28,8 +28,10 @@ export class Agents {
   create(a: { name: string; role: string; kind?: AgentKind; repo?: string; branch?: string; base?: string; schedule?: string; task?: string; may?: EffectKind[]; origin?: string }): Agent {
     let slug = slugOf(a.name);
     for (let i = 2; this.get(slug); i++) slug = `${slugOf(a.name).slice(0, 28)}-${i}`;
-    this.db.prepare("insert into agents(slug,name,kind,role,repo,branch,base,schedule,task,may,created,origin) values(?,?,?,?,?,?,?,?,?,?,?,?)")
-      .run(slug, a.name.trim().slice(0, 40), a.kind ?? "agent", a.role.trim().slice(0, 4000), a.repo ?? null, a.branch ?? null, a.base ?? null, a.schedule ?? null, a.task ?? null, JSON.stringify(a.may ?? []), Date.now(), a.origin ?? "owner");
+    // A number is never given twice, also not after a fresh start: it is the agent's system user, and an old folder may still belong to it.
+    const id = Math.max(Number((this.db.prepare("select coalesce(max(id),0) n from agents").get() as any).n), Number(kvGet(this.db, "agents:last") ?? 0)) + 1; kvSet(this.db, "agents:last", String(id));
+    this.db.prepare("insert into agents(id,slug,name,kind,role,repo,branch,base,schedule,task,may,created,origin) values(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(id, slug, a.name.trim().slice(0, 40), a.kind ?? "agent", a.role.trim().slice(0, 4000), a.repo ?? null, a.branch ?? null, a.base ?? null, a.schedule ?? null, a.task ?? null, JSON.stringify(a.may ?? []), Date.now(), a.origin ?? "owner");
     return this.get(slug)!;
   }
   get(slug: string): Agent | null { return this.row(this.db.prepare("select * from agents where slug=? and active=1").get(slug)); }

@@ -12,7 +12,7 @@ import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
-import { askedFor, callsFor, effectsOf, ownerNamed, payingScreen, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
+import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
 import { Recipes, intentKey, repeatable } from "../core/recipes.js";
 import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
@@ -26,7 +26,7 @@ import { LockIn, spell, USUAL, type Ask } from "../core/lockin.js";
 import { Ais, ROLES, type Ai, type Role } from "../core/ais.js";
 import { Lessons } from "../core/lessons.js";
 import { askOwn } from "./own.js";
-import { endAll, Relay } from "./apart.js";
+import { endAll, GitRelay, Relay } from "./apart.js";
 import { Browsers, type Seen, type Told } from "../hands/browser.js";
 import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg, fastChat as fastTurn, type Provider } from "../core/models.js";
 import { route, certainApp, Lane, Step, CORRECTS } from "../core/router.js";
@@ -443,18 +443,25 @@ export class Wingman {
     return waits;
   }
 
-  private async decide(f: Facts & { key?: string; leaves?: boolean }, scope: string, card: Card, opts: { needsReview?: boolean; device?: boolean } = {}): Promise<Decision> {
+  /** Requests in which one yes was for all of them, by the kind of action. */
+  private forAll = new Map<number, Set<string>>();
+  private async decide(f: Facts & { key?: string; leaves?: boolean; /** The owner asked for the same thing on many. */ many?: boolean }, scope: string, card: Card, opts: { needsReview?: boolean; device?: boolean } = {}): Promise<Decision> {
     const job = opts.device && scope === "me" ? this.jobId : null, before = job == null ? undefined : this.refused.get(job);
     if (before) return { allow: false, reason: before };
+    const all = f.many && !f.tainted && scope === "me" ? this.jobId : null, sort = opts.device ? "screen" : f.action;
     const d = this.rules.decide(f);
+    if (all != null && d.effect === "confirm" && !opts.needsReview && this.forAll.get(all)?.has(sort)) return { allow: true };
     if (d.effect === "allow" && !opts.needsReview) return { allow: true };
     if (opts.needsReview) d.because.push("Review this sensitive or unverified action.");
     if (d.effect === "block") { this.audit.log("rules", `block ${f.action}`, d.because.join("; "), f.text?.slice(0, 120)); return { allow: false, reason: `blocked by rule: ${d.because[0]}` }; }
     const agent = scope.startsWith("agent-") ? this.agents.get(scope.slice(6)) : null;
     if (agent) return this.askForAgent(agent, f, card);
-    const answer = await this.askConfirm(card.text, d.because, f.source !== "owner", scope === "me" ? undefined : scope, f.effects);
+    const answer = await this.askConfirm(all != null ? `${card.text.replace(/[?.]$/, "")}, and the others the same way?` : card.text, d.because, f.source !== "owner", scope === "me" ? undefined : scope, f.effects);
     this.audit.log("rules", `confirm ${f.action}`, d.because.join("; "), answer);
-    if (answer === "approved") return { allow: true, asked: true };
+    if (answer === "approved") {
+      if (all != null) { this.forAll.set(all, (this.forAll.get(all) ?? new Set()).add(sort)); if (this.forAll.size > 50) this.forAll.delete(this.forAll.keys().next().value!); }
+      return { allow: true, asked: true };
+    }
     const reason = answer === "declined" ? `You said no, so I stopped before ${card.doing}.`
       : answer === "timeout" ? `I stopped before ${card.doing}. Nobody approved it in ${job == null ? "time" : "a minute"}.`
       : answer === "stopped" ? "Stopped." : "the owner did not approve";
@@ -492,7 +499,7 @@ export class Wingman {
     const wanted = does.length > 0 && !tainted && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), at.screen, text)) && this.firstOf(scope, does.map(d => d.kind));
     const mutates = !looks && (tainted || op === "tap" || op === "type" || op === "enter" || op === "shortcut" || does.length > 0);
     const card = effectCard(does.map(d => d.kind), text, called, at.screen) ?? cardWords(action, text, called, more.submit), key = more.place === undefined ? undefined : createHash("sha256").update(`${more.place}\n${action}\n${text ?? ""}\n${card.text}`).digest("hex").slice(0, 32);
-    return this.decide({ action, app, text, mutates, tainted, named, asked: wanted, effects: does.map(d => d.kind), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: more.leaves, key }, scope, card, { device: true }).then(d => does.length ? { ...d, lasts: true } : d);
+    return this.decide({ action, app, text, mutates, tainted, named, asked: wanted, effects: does.map(d => d.kind), many: !tainted && wantsMany(does, this.saidLately(scope)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: more.leaves, key }, scope, card, { device: true }).then(d => does.length ? { ...d, lasts: true } : d);
   }
   /** One sentence is a yes for one message or one thing gone. A second one in the same request is asked about. */
   private firstOf(scope: string, kinds: string[]): boolean {
@@ -538,7 +545,7 @@ export class Wingman {
     const does = mutates ? toolEffects(name, input) : [];
     // After a warning the owner answered with "go on", work that stays on the server goes on. Everything that leaves it asks, whatever rights the agent has.
     const doubt = taint.on && (does.length > 0 || leaves(name, input) || !this.trusts(scope));
-    const r = mutates || (taint.on && leaves(name, input)) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || leaves(name, input), tainted: doubt, effects: does.map(e => e.kind), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: leaves(name, input), key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, toolCard(name, input)) : { allow: true };
+    const r = mutates || (taint.on && leaves(name, input)) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || leaves(name, input), tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: leaves(name, input), key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, toolCard(name, input)) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
   }
@@ -2197,6 +2204,8 @@ export class Wingman {
   }
   /** Agents on his own AIs reach them through here, without the key. */
   readonly aiRelay = new Relay((...a) => this.ais.fetcher(...a));
+  /** Agents with a repository reach that one on GitHub through here, without the sign-in. */
+  readonly gitRelay = new GitRelay(id => this.agents.byId(id), () => process.env.GITHUB_TOKEN || this.github.token);
   /** Each agent's own browser on this server. */
   readonly web: Browsers;
   /** One step in it. It is judged as the same step on the iPad would be, with the page as the screen. */
@@ -2651,7 +2660,7 @@ export class Wingman {
 
 /** The part that looks ahead is Wingman itself, so it is not in the list of his agents. */
 export const LOOKOUT = "looking-ahead";
-const KEEP_KV = ["oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
+const KEEP_KV = ["agents:last", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
 const LOOKOUT_ROLE = `You are the part of Wingman that looks ahead for the owner. A few times a day you check what is going on in their world and decide whether anything is worth telling them now. Look at what they work on and what is still open (Tact), then at whatever services are linked: mail that needs an answer, today's calendar, orders, builds and sites that broke, money coming in, their agents.
 Reading is free; change nothing on your own. When something could be prepared, prepare it first (find the number, write the draft, check the page) so that all they have to say is yes. Then call suggest, at most twice, only for things they would thank you for: something that breaks, runs out or earns money today; an answer they are waiting for; a thing they asked for that you can finish now. Not general advice, not reminders to "check" something, nothing you told them before.
 End with NOTHING NEW, unless they said yes to something and you did it: then say the result.`;

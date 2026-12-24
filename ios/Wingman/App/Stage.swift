@@ -123,6 +123,7 @@ struct ShellView: View {
     @ObservedObject private var control = DeviceControl.shared
     @ObservedObject private var services = Services.shared
     @ObservedObject private var tact = TactDesk.shared
+    @ObservedObject private var apps = MiniApps.shared
     @Environment(\.scenePhase) private var phase
     /// The window without the keyboard: typing never changes the shape of the app.
     @State private var window = CGSize.zero
@@ -146,6 +147,10 @@ struct ShellView: View {
         .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.ink).tint(Palette.signal)
         .connectPrompt(links) { Wiring.start() }
+        .alert("Add \(apps.offered?.title ?? "")?", isPresented: Binding(get: { apps.offered != nil }, set: { if !$0 { apps.offered = nil } }), presenting: apps.offered) { o in
+            Button("Add it") { apps.add(o) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
         .sheet(isPresented: Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } })) { CodeSheet() }
         .task(id: phase) { await poll() }
         .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }

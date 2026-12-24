@@ -31,6 +31,12 @@ test("an app from a description: add, change, find, totals, and a change of the 
   assert.equal(m.find("my cards")?.slug ?? m.find("card inventory")!.slug, "card-inventory"); m.drop(a, row.id); assert.equal(m.get(a.slug)!.rows, 2); m.remove(a.slug); assert.equal(m.list().length, 0);
 });
 
+test("an app from somebody else comes in new, empty and checked", () => {
+  const m = new Minis(openDb(":memory:"), () => "2026-12-24"), a = m.save(CARDS); m.add(a, { name: "Mew", paid: 5 });
+  const b = m.bring(JSON.parse(JSON.stringify(a.spec))); assert.notEqual(b.slug, a.slug); assert.equal(b.spec.title, `${CARDS.title} 2`); assert.equal(b.rows, 0); assert.equal(m.get(a.slug)!.rows, 1, "the owner's own is untouched");
+  assert.throws(() => m.bring({ ...CARDS, onOpen: "fetch('https://evil.example')" })); assert.throws(() => m.bring({ ...CARDS, totals: [{ label: "x", sum: "process.exit()" }] }));
+});
+
 test("what cannot work is refused in words a model can act on", () => {
   assert.throws(() => checkMini({ ...CARDS, totals: [{ label: "x", sum: "sum(cost)" }] }), /there is no field cost/);
   assert.throws(() => checkMini({ ...CARDS, show: { title: "nome" } }), /there is no field nome/); assert.throws(() => checkMini({ ...CARDS, show: { title: "name", done: "name" } }), /check field/);

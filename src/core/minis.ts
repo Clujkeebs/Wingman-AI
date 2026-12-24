@@ -110,6 +110,8 @@ export class Minis {
     let s = spec.title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "app"; const base = s; for (let i = 2; this.get(s); i++) s = `${base}-${i}`;
     this.db.prepare("insert into minis(slug,spec,made,at) values(?,?,?,?)").run(s, JSON.stringify(spec), now, now); return this.get(s)!;
   }
+  /** One from somebody else: always a new one, never over an app of the owner's that has the same name. */
+  bring(raw: unknown): MiniApp { const spec = checkMini(raw), names = new Set(this.list().map(a => a.spec.title.toLowerCase())), base = spec.title.slice(0, 36); let t = base; for (let i = 2; names.has(t.toLowerCase()); i++) t = `${base} ${i}`; return this.save({ ...spec, title: t }); }
   /** The app as it was before the last change. Rows are not touched. */
   undo(slug: string): MiniApp { const r = this.db.prepare("select id, spec, before from minis where slug=?").get(slug) as any; if (!r?.before) throw new Error("There is nothing to go back to."); this.db.prepare("update minis set spec=before, before=spec, at=? where id=?").run(Date.now(), r.id); return this.get(slug)!; }
   remove(slug: string) { const a = this.get(slug); if (!a) return; this.db.prepare("delete from mini_rows where app=?").run(a.id); this.db.prepare("delete from minis where id=?").run(a.id); }
