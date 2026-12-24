@@ -9,6 +9,7 @@ import { Wingman } from "./wingman.js";
 import { startServer } from "./server.js";
 import { startTelegram } from "./telegram.js";
 import { startPush } from "./push.js";
+import { lockDown, People } from "./people.js";
 
 /** The 7 projects an old build seeded from config/projects.json. Removed once; projects now exist
  *  only when the owner creates them. */
@@ -77,8 +78,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   await w.github.refresh();
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
   bootBanner(w);
-  startServer(w);
-  startTelegram(w);
+  // Someone the owner invited runs in a process like this one, without the rest. It ends with the server that started it.
+  const guest = process.env.WINGMAN_GUEST === "1", people = guest ? null : new People(w.db, w.dataDir, { publicUrl: w.publicUrl, command: [process.execPath, ...process.execArgv, process.argv[1]!], log: s => w.log(s) });
+  if (guest) { process.umask(0o077); process.on("disconnect", () => process.exit(0)); } else lockDown(w.dataDir);
+  startServer(w, undefined, people); people?.wake();
+  if (!guest) startTelegram(w);
   startPush(w);
   if (process.env.WINGMAN_WARM !== "0") {
     w.ensureWarm(); w.warmUp();
@@ -88,5 +92,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const beat = () => w.tick().catch(e => w.log("tick: " + e.message));
   setInterval(beat, Number(process.env.WINGMAN_TICK_MS ?? 30_000));
   setTimeout(beat, 2_000);
-  for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => { w.log(`${s}: checkpointed, exiting`); process.exit(0); });
+  for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => { people?.stopAll(); w.log(`${s}: checkpointed, exiting`); process.exit(0); });
 }

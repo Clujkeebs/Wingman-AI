@@ -29,6 +29,7 @@ import { randomBytes } from "node:crypto";
 import { APP_HTML, MANIFEST, ICON, CSP } from "./web.js";
 import { ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
+import { JOIN_CSP, joinPage, type People } from "./people.js";
 import { pushCount, pushKey, SERVICE_WORKER, subscribe } from "./push.js";
 
 export function ownerToken(w: Wingman): string {
@@ -80,12 +81,14 @@ async function serveMcp(make: () => McpServer, req: IncomingMessage, res: Server
   await transport.handleRequest(req as any, res, raw ? JSON.parse(raw) : undefined);
 }
 
-export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787)) {
+export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787), people: People | null = null) {
   const token = ownerToken(w);
   const authed = (req: IncomingMessage, url: URL) => {
     const h = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "";
     return !!h && eq(h, token);
   };
+  /** Someone the owner invited: their key opens their own Wingman and nothing here. */
+  const guest = (req: IncomingMessage, url: URL) => people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null;
   const started = Date.now();
   const connector = connectorPath(w);
 
@@ -125,7 +128,35 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
           res.writeHead(302, { location: `/app#signedin=${encodeURIComponent(name)}` }); return res.end();
         } catch (e: any) { w.log(`oauth callback: ${e.message}`); return inApp ? back("error=" + encodeURIComponent("The sign-in didn't finish. Try again.")) : page(e.message); }
       }
+      if (people) {
+        const j = p.match(/^\/join\/([\w-]{20,40})$/);
+        if (j) {
+          if (!people.mayTry(String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",").at(-1)!.trim())) return json(res, 429, { error: "Too many tries. Wait ten minutes." });
+          if (req.method === "POST") { const r = people.join(j[1]!); if (!r) return json(res, 410, { error: "This invitation is over. Ask for a new one." }); w.audit.log("owner", "person.joined", r.name); res.setHeader("cache-control", "no-store"); return json(res, 200, { token: r.token }); }
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": JOIN_CSP, "referrer-policy": "no-referrer", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return void res.end(joinPage(people.invited(j[1]!)?.name ?? null, w.publicUrl));
+        }
+        // Sign-ins that come back, pages they published and their webhooks: their own process checks each of them itself.
+        const own = p.match(/^\/p\/(\d+)(\/(?:oauth\/callback|s\/|hooks\/|mcp\/wingman\/).*)$/);
+        if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); return people.pass(q, req, res, own[2]! + url.search); }
+        const g = authed(req, url) ? null : guest(req, url);
+        if (g) {
+          if (p === "/v1/me" && req.method === "DELETE") { await people.remove(g.id); w.audit.log("owner", "person.left", g.name); return json(res, 200, { ok: true }); }
+          if (p === "/v1/me") return json(res, 200, { name: g.name, guest: true });
+          if (p === "/v1/speech" && req.method === "POST") { const raw = await body(req, 16_000); let v = ""; try { v = String(JSON.parse(raw).voice ?? ""); } catch { /* speak says so */ } return v.startsWith("own:") ? people.pass(g, req, res, req.url, Buffer.from(raw)) : speak(res, raw, () => {}); }
+          if (p === "/v1/transcribe" && req.method === "POST") { try { return json(res, 200, await transcribe(await rawBody(req), String(req.headers["content-type"] ?? "audio/webm"))); } catch (e: any) { return json(res, 503, { error: e.message }); } }
+          return people.pass(g, req, res);
+        }
+      }
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
+      if (people && p === "/v1/people") {
+        if (req.method === "POST") { const b = z.object({ name: z.string().trim().min(1).max(40) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Who is it for?" }); try { const r = people.invite(b.data.name); w.audit.log("owner", "person.invite", b.data.name); return json(res, 200, { ...r, list: people.list() }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
+        return json(res, 200, { list: people.list() });
+      }
+      if (people) { const m = p.match(/^\/v1\/people\/(\d+)$/); if (m) {
+        const id = Number(m[1]); if (req.method === "DELETE") { await people.remove(id); w.audit.log("owner", "person.remove", String(id)); }
+        else if (req.method === "POST") { const b = z.object({ blocked: z.boolean() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "That can't be changed." }); people.block(id, b.data.blocked); w.audit.log("owner", "person.block", String(id), String(b.data.blocked)); }
+        return json(res, 200, { list: people.list() });
+      } }
       if (/^\/v1\/(assistant|context|tact|drafts|routines)(\/|$)/.test(p)) {
         res.setHeader("Cache-Control", "no-store");
         if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
@@ -234,7 +265,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), fresh: w.freshId });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), fresh: w.freshId, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
       // The owner's own AIs. A key goes in here and never comes out again.
       if (p === "/v1/ais") {
         if (req.method === "POST") {
@@ -447,14 +478,15 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
 
   const wss = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://x");
+    const url = new URL(req.url ?? "/", "http://x"), g = authed(req, url) ? null : guest(req, url);
+    if (g && ["/v1/dot", "/v1/relay"].includes(url.pathname)) return void people!.tunnel(g, req, socket, head);
     if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
     const device = devName(url.searchParams.get("device") ?? "ipad");
     if (!device) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
     wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws, device) : onDot(w, ws, device, /CFNetwork|Darwin/i.test(String(req.headers["user-agent"] ?? ""))));
   });
 
-  server.once("close", () => w.chatgpt.close());
+  server.once("close", () => { w.chatgpt.close(); people?.stopAll(); });
   server.listen(port, () => w.log(`brain listening on :${port}; connector ${w.publicUrl}${connector.slice(0, 20)}…`));
   return server;
 }

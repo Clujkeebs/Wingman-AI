@@ -12,12 +12,18 @@ final class HomeFeed: ObservableObject {
     @Published var reminders: [ReminderItem] = []
     @Published var work: [WorkItem] = []
     @Published var lock = LockState()
+    /// Someone else's server: no pages about running it.
+    @Published var guest = false
+    /// Nothing can answer yet.
+    @Published var needsAi = false
     @Published var problem = ""
     @Published var busy: Set<Int> = []
     /// An agent to open, asked for from a notification. Empty is Home itself.
     @Published var wanted: String?
     /// An account to sign in to, asked for by voice.
     @Published var linking: String?
+    /// The page Settings opens on, once.
+    var opening: [String]?
     /// The conversation on screen: it needs no notification.
     var reading = ""
     var frozen = false
@@ -40,6 +46,9 @@ final class HomeFeed: ObservableObject {
             startOver(home["fresh"] as? String ?? "")
             agents = rows("agents").compactMap(AgentItem.init)
             notices = rows("notices").compactMap(NoticeItem.init)
+            let invited = home["guest"] as? Bool ?? false, bare = home["needsAi"] as? Bool ?? false
+            if guest != invited { guest = invited }
+            if needsAi != bare { needsAi = bare }
             if let now = LockState(home["lock"] as? [String: Any]), now != lock { lock = now }
             reminders = rows("reminders").compactMap(ReminderItem.init)
             // An agent's question is here too when it was asked while the link was down.

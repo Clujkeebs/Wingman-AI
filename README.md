@@ -12,7 +12,7 @@ Around that: **lock in** (a stretch of time for one thing, with small news held 
 AIs** (any service with a key, for answers, for apps or for agents), **models on the iPad itself** or on your computer at home,
 **voices** you mix yourself, and **teaching**: correct an answer once and it stays corrected.
 
-It is for its owner only. How they fit together: [conversation](docs/CONVERSATION.md), [agents](docs/AGENTS.md) and
+It belongs to its owner, who can [invite people](docs/PEOPLE.md): each gets a separate Wingman with their own AI. How it fits together: [conversation](docs/CONVERSATION.md), [agents](docs/AGENTS.md) and
 [AIs, voices and locking in](docs/AIS.md).
 
 - **Brain** (`src/`, TypeScript, Node 22): Claude Agent SDK, a router with an instant lane, a screen loop,

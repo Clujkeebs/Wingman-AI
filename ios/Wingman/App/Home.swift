@@ -182,6 +182,7 @@ struct HomeView: View {
                     welcome(page, calm: rest).frame(minHeight: rest ? max(0, page.height - Page.header - dockHeight - 48) : 0)
                 }
                 ForEach(running.filter { $0.id != hero?.id }) { r in JobView(request: r, page: page, waiting: false) { edit(r, $0) } }
+                if feed.needsAi, !LocalModels.shared.ready { FirstAiCard { editing = false; feed.opening = ["ais"]; sheet = .settings } }
                 TodayRows(today: today) { i in LockWork.send("start", minutes: 50, goal: i.title); editing = false; sheet = .lock }
                 offers
                 if !missing.isEmpty { ConnectCard(services: services, missing: missing, connect: connect) { withAnimation(Spring.snappy) { connectLater = true } } }

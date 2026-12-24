@@ -135,4 +135,10 @@ final class TeamTests: XCTestCase {
         XCTAssertEqual(TodayItem.pick(all, now: now, calendar: utc).map(\.id), ["late", "soon", "tonight"])
         XCTAssertTrue(item("late", -20).late(now)); XCTAssertFalse(item("over", -1, event: true).late(now)); XCTAssertEqual(DeviceTools.date("2027-01-15T12:00:00Z"), Date(timeIntervalSince1970: 1_800_014_400)); XCTAssertNil(DeviceTools.date("tomorrow"))
     }
+
+    func testAGuestIsInvitedHereOrPaused() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), ms = 1_800_000_000_000.0
+        XCTAssertEqual(Guest(["id": 1, "name": "Dana"])?.state(now), "Invited"); XCTAssertEqual(Guest(["id": 1, "name": "Dana", "joined": ms, "last": ms - 5000])?.state(now), "Here now")
+        XCTAssertEqual(Guest(["id": 1, "name": "Dana", "joined": ms, "blocked": 1])?.state(now), "Paused"); XCTAssertNil(Guest(["name": "x"]))
+    }
 }

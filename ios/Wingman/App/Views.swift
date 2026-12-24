@@ -51,9 +51,10 @@ struct SetupView: View {
     @ObservedObject private var services = Services.shared
     @ObservedObject private var pairing = Pairing.shared
     @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var feed = HomeFeed.shared
     @State private var check = ""
     @State private var copied = false
-    @State private var path: [String] = ["connections", "ais"].filter { $0 == Fixture.scene }
+    @State private var path: [String] = HomeFeed.shared.opening ?? ["connections", "ais"].filter { $0 == Fixture.scene }
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiWindow
 
@@ -85,13 +86,17 @@ struct SetupView: View {
                     go("memory", "Memory", "")
                     go("rules", "Rules", "")
                 }
-                Section { go("advanced", "Advanced", "Keyboard, second screen, updates and server") }
+                Section {
+                    if feed.guest { go("me", "My account", "") } else { go("people", "People", "Invite someone to a Wingman of their own") }
+                    go("advanced", "Advanced", "Keyboard, second screen, updates and server")
+                }
             }
             .navigationDestination(for: String.self) { page($0) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
             .task { await assistant.refresh(); await pairing.check() }
             .task { await prefs.load() }
+            .onAppear { feed.opening = nil }
             .task { if SharedConfig.configured, services.list.isEmpty { await services.load() } }
         }
         .tint(Palette.signal)
@@ -150,6 +155,8 @@ struct SetupView: View {
         case "ais": AisView()
         case "learned": LessonsView(who: "wingman-self", name: "Wingman")
         case "lock": LockApps()
+        case "people": PeopleView()
+        case "me": MyAccountView()
         case "memory": MemoryView()
         case "rules": RulesView()
         case "review": ReviewView(groups: Fixture.review)

@@ -2081,6 +2081,7 @@ export class Wingman {
   /** "The app isn't working like this": a session on Wingman's own code starts with what he said and what really happened. */
   improve(problem: string): string {
     const repo = selfRepo();
+    if (process.env.WINGMAN_GUEST) return "Only the person who runs this server can change Wingman itself. If it's about how I should answer or work for you, tell me and I'll remember it.";
     if (!repo) return "I don't know where my own code is on this server, so I can't change myself here.";
     const a = this.agents.get(SELF) ?? this.makeAgent({ name: "Wingman", role: IMPROVE_ROLE, kind: "code", repo, origin: "wingman" });
     if (a.role !== IMPROVE_ROLE || a.base !== selfBranch()) this.agents.set(a.id, { role: IMPROVE_ROLE, base: selfBranch() });
