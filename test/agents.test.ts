@@ -254,8 +254,8 @@ test("what comes of a yes to an offer reaches the owner; with nothing known it d
 test("an app from before notices still rings for a timer and an offer, as a question; a newer one gets only the notice", async () => {
   const { w, events, given, idle } = rig(); const asked = () => events.filter(e => e.type === "confirm" && /^n/.test(e.id)); w.audience = 1;
   w.agents.create({ name: "Looking ahead", role: "x", origin: "wingman" }); w.addReminder("tea", Date.now() + 20, "timer"); await until(() => asked().length); assert.equal(asked()[0].text, "Time's up: tea"); assert.ok(w.answerConfirm(asked()[0].id, true)); assert.equal(w.notices.unseen(), 0);
-  w.notices.add({ kind: "idea", title: "Renew it?", run: "renew it", agent: "looking-ahead", urgent: true }); w.answerConfirm(asked()[1].id, true); await idle(); assert.match(given.at(-1)!, /renew it/);
-  w.knowing = 1; w.notices.add({ kind: "problem", title: "Down", urgent: true }); assert.equal(asked().length, 2);
+  w.notices.add({ kind: "idea", title: "Renew it?", run: "renew it", agent: "looking-ahead", urgent: true }); w.answerConfirm(asked()[1].id, true); await idle(); assert.match(given.at(-1)!, /renew it/); assert.match(asked()[2].text, /Renew it\?: Done\./, "and what came of it");
+  w.knowing = 1; w.notices.add({ kind: "problem", title: "Down", urgent: true }); assert.equal(asked().length, 3);
 });
 
 test("a change that only missed GitHub goes live by itself once it is connected", async () => {
