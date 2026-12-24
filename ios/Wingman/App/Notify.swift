@@ -13,6 +13,8 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         center.setNotificationCategories([UNNotificationCategory(identifier: "approval", actions: [
             UNNotificationAction(identifier: "approve", title: "Approve", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "decline", title: "Decline", options: [.destructive]),
+        ], intentIdentifiers: []), UNNotificationCategory(identifier: "runner", actions: [
+            UNNotificationAction(identifier: "start", title: "Start", options: [.foreground]),
         ], intentIdentifiers: [])])
     }
 
@@ -20,6 +22,17 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
 
     @MainActor func approval(_ id: String, _ text: String) { post("approval-" + id, "Needs your OK", text, category: "approval", info: ["confirm": id]) }
     @MainActor func finished(_ title: String, _ text: String) { post(UUID().uuidString, title, text) }
+    /// Only a tap can start the helper: iOS lets Wingman open it from the front alone. False when Wingman is on
+    /// screen, which already shows it.
+    @MainActor func helperStopped() -> Bool {
+        guard UIApplication.shared.applicationState != .active else { return false }
+        post("runner-down", "Wingman’s helper stopped", "Tap to start it.", category: "runner")
+        return true
+    }
+    func helperBack() {
+        center.removePendingNotificationRequests(withIdentifiers: ["runner-down"])
+        center.removeDeliveredNotifications(withIdentifiers: ["runner-down"])
+    }
     func closed(_ id: String) {
         center.removePendingNotificationRequests(withIdentifiers: ["approval-" + id])
         center.removeDeliveredNotifications(withIdentifiers: ["approval-" + id])
@@ -39,6 +52,13 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         let action = response.actionIdentifier
+        if response.notification.request.content.categoryIdentifier == "runner" {
+            Task { @MainActor in
+                if action != UNNotificationDismissActionIdentifier { DeviceControl.shared.startWhenOpen() }
+                done()
+            }
+            return
+        }
         guard let id = response.notification.request.content.userInfo["confirm"] as? String, ["approve", "decline"].contains(action) else { return done() }
         Task { @MainActor in
             do {

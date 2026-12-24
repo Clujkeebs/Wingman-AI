@@ -180,24 +180,33 @@ enum Speech {
 
 struct VoicePicker: View {
     @AppStorage("voiceId") private var chosen = ""
+    @AppStorage("speechVoice") private var source = "puck"
     private var all: [AVSpeechSynthesisVoice] { Speech.voices }
     var body: some View {
         List {
+            Section { row("Puck", detail: "Default", id: Self.puck) } footer: { Text("Made by your Wingman server. If it is slow or away, the iPad voice speaks instead.") }
             Section {
                 row("Best available", detail: Speech.voice()?.name ?? "", id: "")
                 ForEach(all, id: \.identifier) { voice in
                     row(voice.name, detail: voice.quality == .premium ? "Premium" : voice.quality == .enhanced ? "Enhanced" : "Basic", id: voice.identifier)
                 }
-            } footer: {
+            } header: { Text("On this device") } footer: {
                 Text("For a natural voice, download a Premium or Enhanced one in the Settings app: Accessibility, Read & Speak (or Spoken Content), Voices.")
             }
         }
         .navigationTitle("Voice").navigationBarTitleDisplayMode(.inline)
     }
+    private static let puck = "puck"
+    private var current: String { source == "device" ? chosen : Self.puck }
+    private func pick(_ id: String) {
+        source = id == Self.puck ? "puck" : "device"
+        if id == Self.puck { return }
+        chosen = id
+        if id.isEmpty { UserDefaults.standard.removeObject(forKey: "voiceId") }
+    }
     private func row(_ name: String, detail: String, id: String) -> some View {
         Button {
-            chosen = id
-            if id.isEmpty { UserDefaults.standard.removeObject(forKey: "voiceId") }
+            pick(id)
             Voice.shared.stopSpeaking()
             Voice.shared.say("Hi, I’m Wingman. What do you need?")
         } label: {
@@ -205,7 +214,7 @@ struct VoicePicker: View {
                 Text(name)
                 Spacer()
                 Text(detail).font(.footnote).foregroundStyle(.secondary)
-                if chosen == id { Image(systemName: "checkmark").foregroundStyle(Palette.signal) }
+                if current == id { Image(systemName: "checkmark").foregroundStyle(Palette.signal) }
             }
         }
         .foregroundStyle(.primary)

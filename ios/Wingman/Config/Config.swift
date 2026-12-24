@@ -3,23 +3,92 @@
 import Foundation
 import UIKit
 
+/// Finds the App Group this install really has. SideStore renames it when it signs (it adds the team ID)
+/// and writes the real names to ALTAppGroups in each Info.plist. Builds before this one had no group at
+/// all, so the saved connection sat in a private file inside the app; it is copied over, never deleted.
+enum GroupStore {
+    static let configured = (Bundle.main.object(forInfoDictionaryKey: "WingmanAppGroup") as? String) ?? "group.wingman"
+    static let isApp = Bundle.main.bundleURL.pathExtension == "app"
+
+    /// The real group, or nil when this install was given none.
+    static let resolved: String? = resolve(listed: Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? [], configured: configured) {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+    }
+
+    static let store: UserDefaults = {
+        let store = UserDefaults(suiteName: resolved ?? configured) ?? .standard
+        guard isApp else { return store }
+        let own = UserDefaults.standard
+        let mine = own.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]
+        // What earlier builds read: the same private file, asked for by name.
+        let earlier = UserDefaults(suiteName: configured)
+        var named: [String: Any] = [:]
+        for key in pair { if let value = earlier?.string(forKey: key) { named[key] = value } }
+        recover(into: store, from: [mine, privateFile(configured), named])
+        // A copy in the app itself, in case a later signing takes the group away again.
+        for key in pair { if let value = store.string(forKey: key), own.string(forKey: key) != value { own.set(value, forKey: key) } }
+        return store
+    }()
+
+    static let pair = ["brainURL", "token"]
+
+    static func resolve(listed: [String], configured: String, reachable: (String) -> Bool) -> String? {
+        let ours = listed.filter { $0 == configured || $0.hasPrefix(configured + ".") }.sorted()
+        return (ours + [configured]).first(where: reachable)
+    }
+
+    static func privateFile(_ name: String, home: String = NSHomeDirectory()) -> [String: Any] {
+        guard let data = FileManager.default.contents(atPath: home + "/Library/Preferences/" + name + ".plist"),
+              let found = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else { return [:] }
+        return found
+    }
+
+    /// Fills a store that has no complete connection. The address and key always come from the same
+    /// place, so a key is never sent to a server it does not belong to. Returns whether it is connected.
+    @discardableResult
+    static func recover(into store: UserDefaults, from sources: [[String: Any]]) -> Bool {
+        func complete(_ value: (String) -> Any?) -> Bool { pair.allSatisfy { !((value($0) as? String) ?? "").isEmpty } }
+        if complete({ store.object(forKey: $0) }) { return true }
+        // Both were saved and one is empty: you disconnected on purpose. Never bring that back.
+        if pair.allSatisfy({ store.object(forKey: $0) != nil }) { return false }
+        let saved = sources.first { source in complete({ source[$0] }) }
+        if let saved { for key in pair { store.set(saved[key], forKey: key) } }
+        for source in sources {
+            for (key, value) in source where !pair.contains(key) && store.object(forKey: key) == nil { store.set(value, forKey: key) }
+        }
+        return saved != nil
+    }
+}
+
 enum SharedConfig {
-    static var group: String { (Bundle.main.object(forInfoDictionaryKey: "WingmanAppGroup") as? String) ?? "group.wingman" }
-    static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
+    static var group: String { GroupStore.resolved ?? GroupStore.configured }
+    static var defaults: UserDefaults { GroupStore.store }
+    /// False when this install has no shared group: the widget and keyboard then can't see the connection.
+    static var sharesGroup: Bool { GroupStore.resolved != nil }
+    private static func save(_ value: String, _ key: String) {
+        defaults.set(value, forKey: key)
+        if GroupStore.isApp { UserDefaults.standard.set(value, forKey: key) }
+    }
     static var brainURL: String {
         get { defaults.string(forKey: "brainURL") ?? "" }
-        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/")), forKey: "brainURL") }
+        set { save(newValue.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/")), "brainURL") }
     }
-    /// The owner token. Kept in the shared keychain-less App Group container so the widget's Stop works;
+    /// The owner token. Kept in the shared App Group container, not the keychain, so the widget's Stop works;
     /// it only grants access to your own brain.
     static var token: String {
         get { defaults.string(forKey: "token") ?? "" }
-        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "token") }
+        set { save(newValue.trimmingCharacters(in: .whitespacesAndNewlines), "token") }
     }
     static var lastStatus: String {
         get { defaults.string(forKey: "lastStatus") ?? "Idle" }
         set { defaults.set(newValue, forKey: "lastStatus") }
     }
+    /// idle | listening | working | needs-you | done, next to lastStatus so the widget shows the real state.
+    static var lastState: String {
+        get { defaults.string(forKey: "lastState") ?? "idle" }
+        set { defaults.set(newValue, forKey: "lastState"); defaults.set(Date().timeIntervalSince1970, forKey: "lastStateAt") }
+    }
+    static var lastStateAt: Date { Date(timeIntervalSince1970: defaults.double(forKey: "lastStateAt")) }
     static var configured: Bool { !brainURL.isEmpty && !token.isEmpty }
     /// This device's name on the brain: "ipad" or "iphone". Commands say "on my phone" to pick one.
     static var deviceName: String { UIDevice.current.userInterfaceIdiom == .phone ? "iphone" : "ipad" }
@@ -65,17 +134,17 @@ enum SharedConfig {
         return base
     }
 
-    static func get(_ path: String) async throws -> Any {
+    static func get(_ path: String, timeout: TimeInterval = 20) async throws -> Any {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 20)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: req)
         return try checked(data, response)
     }
 
-    static func post(_ path: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
+    static func post(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 330) async throws -> [String: Any] {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 330)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

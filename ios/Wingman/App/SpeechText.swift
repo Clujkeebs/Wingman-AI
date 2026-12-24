@@ -1,0 +1,168 @@
+// The words side of speech, with no audio in it so it can be tested: cutting an answer into sentences
+// while it streams, keeping track of what was already said, and deciding when you have finished talking.
+import Foundation
+
+/// Collects streamed text and hands back each sentence once it is certain the sentence has ended.
+struct SentenceFeed {
+    private var buffer = ""
+    private static let shortForms: Set<String> = ["mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "eg", "ie", "approx"]
+
+    /// Adds a piece and returns the sentences it completed, as they were written.
+    mutating func add(_ piece: String) -> [String] {
+        buffer += piece
+        let chars = Array(buffer)
+        var out: [String] = [], start = 0, i = 0, inCode = false
+        while i < chars.count {
+            if i + 2 < chars.count, chars[i] == "`", chars[i + 1] == "`", chars[i + 2] == "`" {
+                inCode.toggle()
+                i += 3
+                continue
+            }
+            if !inCode, SentenceFeed.ends(chars, at: i, from: start) {
+                let sentence = String(chars[start...i]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !sentence.isEmpty { out.append(sentence) }
+                start = i + 1
+            }
+            i += 1
+        }
+        buffer = String(chars[start...])
+        return out
+    }
+
+    /// Whatever is left when the text is over.
+    mutating func rest() -> String {
+        let left = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        buffer = ""
+        return left
+    }
+
+    mutating func clear() { buffer = "" }
+
+    private static func ends(_ c: [Character], at i: Int, from start: Int) -> Bool {
+        if c[i].isNewline { return true }
+        // A mark counts only once a space follows it, so "3.5" and "example.com" stay whole.
+        guard i + 1 < c.count, c[i + 1].isWhitespace else { return false }
+        var mark = i
+        while mark > start, "\"”’')*_".contains(c[mark]) { mark -= 1 }
+        guard ".!?…".contains(c[mark]) else { return false }
+        guard c[mark] == "." else { return true }
+        var word = ""
+        var j = mark - 1
+        while j >= start, !c[j].isWhitespace { word.insert(c[j], at: word.startIndex); j -= 1 }
+        let plain = word.lowercased().filter { $0.isLetter || $0.isNumber }
+        if shortForms.contains(plain) { return false }
+        // "1." opens a list line, and "J." is an initial.
+        let opens = c[start..<max(start, j + 1)].allSatisfy { $0.isWhitespace }
+        if opens, !plain.isEmpty, plain.allSatisfy({ $0.isNumber }) { return false }
+        return !(word.count == 1 && plain != "i" && word.first?.isLetter == true && word.first?.isUppercase == true)
+    }
+}
+
+enum SpeechText {
+    static func sentences(_ text: String) -> [String] {
+        var feed = SentenceFeed()
+        let whole = feed.add(text)
+        let rest = feed.rest()
+        return rest.isEmpty ? whole : whole + [rest]
+    }
+
+    /// Sentences short enough to send one at a time (the brain takes at most 600 characters). A very long one is cut between words.
+    static func chunks(_ text: String, limit: Int = 400) -> [String] {
+        sentences(text).flatMap { sentence -> [String] in
+            guard sentence.count > limit else { return [sentence] }
+            var out: [String] = [], line = ""
+            for word in sentence.split(whereSeparator: \.isWhitespace) {
+                var left = String(word)
+                while left.count > limit {
+                    if !line.isEmpty { out.append(line); line = "" }
+                    out.append(String(left.prefix(limit)))
+                    left = String(left.dropFirst(limit))
+                }
+                if !line.isEmpty, line.count + left.count + 1 > limit { out.append(line); line = "" }
+                line += line.isEmpty ? left : " " + left
+            }
+            if !line.isEmpty { out.append(line) }
+            return out
+        }
+    }
+}
+
+/// What has been read out of one answer, so the finished answer never repeats it.
+struct AnswerSpeech {
+    static let limit = 420
+    static let more = "The rest is on your screen."
+    private var feed = SentenceFeed()
+    private var said: Set<String> = []
+    private var count = 0
+    private var full = false
+
+    private static func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    /// Text known to be the answer, as it arrives. Returns what to say now.
+    mutating func stream(_ piece: String) -> [String] { feed.add(piece).flatMap { take($0) } }
+
+    /// The brain went back to work: text it was in the middle of was not the answer.
+    mutating func workStarted() { feed.clear() }
+
+    /// A line the brain asked to be spoken by itself.
+    mutating func alreadySaid(_ line: String) { for s in SpeechText.sentences(line) { said.insert(AnswerSpeech.key(s)) } }
+
+    /// The finished answer. Returns only what has not been said yet.
+    mutating func finish(_ say: String) -> [String] {
+        feed.clear()
+        if said.isEmpty, !full { return Speech.reply(say).map { [$0] } ?? [] }
+        guard Speech.reply(say) != nil else { return [] }
+        return SpeechText.sentences(say).flatMap { take($0) }
+    }
+
+    private mutating func take(_ sentence: String) -> [String] {
+        let line = Speech.plain(sentence), key = AnswerSpeech.key(line)
+        guard !full, !key.isEmpty, !said.contains(key) else { return [] }
+        if count > 0, count + line.count > AnswerSpeech.limit { full = true; return [AnswerSpeech.more] }
+        said.insert(key)
+        count += line.count
+        return [line]
+    }
+}
+
+/// Decides when you have finished a command: a short quiet moment after your voice, longer when the
+/// words so far clearly go on. The quiet level follows the room.
+struct Endpointer {
+    static let joining: Set<String> = ["and", "or", "but", "to", "the", "a", "an", "of", "in", "on", "at", "for", "with", "my", "your",
+                                       "from", "that", "then", "so", "because", "if", "is", "by", "about", "into", "um", "uh"]
+    private(set) var floor: Float = 0.02
+    private var voicedAt: Date?
+    private var changedAt: Date?
+    private var words = ""
+
+    mutating func begin(_ text: String = "", at now: Date = Date()) {
+        words = text
+        voicedAt = text.isEmpty ? nil : now
+        changedAt = text.isEmpty ? nil : now
+    }
+
+    /// One slice of microphone loudness, 0...1. Heard all the time, so the room level is known before you speak.
+    mutating func hear(_ loud: Float, at now: Date = Date()) {
+        if loud > max(0.06, floor * 2 + 0.03) { voicedAt = now }
+        floor += (loud - floor) * (loud < floor ? 0.3 : 0.005)
+    }
+
+    /// The words so far. False when nothing changed.
+    mutating func heard(_ text: String, at now: Date = Date()) -> Bool {
+        guard text != words else { return false }
+        words = text
+        changedAt = now
+        return true
+    }
+
+    static func goesOn(_ text: String) -> Bool {
+        guard let last = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }).last else { return false }
+        return joining.contains(String(last))
+    }
+
+    func finished(at now: Date = Date()) -> Bool {
+        guard !words.isEmpty, let voicedAt, let changedAt else { return false }
+        // The recogniser runs a little behind your voice, so its words must have settled too.
+        return now.timeIntervalSince(voicedAt) >= (Endpointer.goesOn(words) ? 1.2 : 0.6) && now.timeIntervalSince(changedAt) >= 0.3
+    }
+}

@@ -16,7 +16,7 @@ export async function runTool(hands: Hands, t: ToolSpec, args: any, gate?: Gate)
     if (!g.allow) return { content: [{ type: "text" as const, text: `blocked: ${g.reason ?? "rule card"}` }], isError: true };
   }
   try { return toMcpContent(await t.run(hands, args)); }
-  catch (e: any) { return { content: [{ type: "text" as const, text: e instanceof DeviceOffline ? `${e.message} (queued steps resume when the iPad is back)` : `error: ${e.message}` }], isError: true }; }
+  catch (e: any) { return { content: [{ type: "text" as const, text: e instanceof DeviceOffline ? `${e.message} ${e.sent ? "The step was sent and may have run. Do not repeat it; read the screen or tell the owner to check." : "Nothing was done."}` : `error: ${e.message}` }], isError: true }; }
 }
 
 export function buildHandsMcp(hands: () => Hands, gate?: Gate): McpServer {

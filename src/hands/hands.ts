@@ -5,7 +5,16 @@ import { parsePageSource, compactElements, renderElements, diffElements, screenF
 import { KeyRecord } from "../ictrl/crypto.js";
 import { redact } from "../core/redact.js";
 
-export class DeviceOffline extends Error { constructor(why: string) { super(`iPad not reachable: ${why}`); } }
+/** The device did not answer. `sent`: an action left the brain and may have run, so it must never be repeated blindly. */
+export class DeviceOffline extends Error {
+  constructor(readonly code: string, readonly sent = false) {
+    super(code === "RUNNER_DOWN" ? "The iPad helper stopped. Open Wingman and tap Start." : `iPad not reachable: ${code}`);
+  }
+}
+/** Failures that happen before anything reaches the device. */
+const NOT_SENT = /^(IPAD_AWAY|RUNNER_DOWN|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH)$/;
+/** Reading twice does no harm. */
+const READS = new Set(["page_source", "screenshot", "resolve_app", "device_info"]);
 
 export interface Screen { app: string; elements: Element[]; text: string; fingerprint: string; keyboard: boolean; at: number }
 
@@ -15,6 +24,8 @@ export class Hands {
   client: IctrlClient;
   last: Screen | null = null;
   stats: HandsStats = { calls: 0, ms: 0, lastLatencyMs: 0 };
+  /** Actions that ran or may have run. Compare before and after to know if a goal already touched the screen. */
+  acts = 0;
   onAction?: (method: string, params: object, ms: number) => void;
   constructor(transport: Transport, record: KeyRecord | null) { this.client = new IctrlClient(transport, record); }
 
@@ -25,13 +36,25 @@ export class Hands {
     try {
       const r = await this.client.call<T>(method, params, timeoutMs);
       const ms = performance.now() - t0;
+      if (!READS.has(method)) this.acts++;
       this.stats.calls++; this.stats.ms += ms; this.stats.lastLatencyMs = ms;
       this.onAction?.(method, params, ms);
       return r;
     } catch (e: any) {
       if (e instanceof RunnerError) throw e;
       // A relayed failure is a plain Error: its message is the only thing that says what broke.
-      throw new DeviceOffline(e?.cause?.code ?? (e?.name === "Error" ? redact(String(e.message)).slice(0, 200) : e?.name) ?? String(e));
+      const code = String(e?.cause?.code ?? (e?.name === "Error" ? redact(String(e.message)).slice(0, 200) : e?.name) ?? e);
+      const sent = !READS.has(method) && !NOT_SENT.test(code);
+      if (sent) this.acts++;
+      throw new DeviceOffline(code, sent);
+    }
+  }
+
+  /** Several requests that make one action: once the first ran, a later failure means it half happened. */
+  private async rest(calls: (() => Promise<unknown>)[]) {
+    for (const [i, call] of calls.entries()) {
+      try { await call(); }
+      catch (e) { throw e instanceof DeviceOffline && i > 0 ? new DeviceOffline(e.code, true) : e; }
     }
   }
 
@@ -66,13 +89,12 @@ export class Hands {
     const pts = targets.map(t => (typeof t === "number" ? this.elementPoint(t) : t));
     if (pts.length === 1) { const r = await this.rpc<any>("tap", { ...pts[0], settle: false }); return r?.hit ? `tapped ${r.hit}` : "tapped"; }
     try { await this.rpc("tap_points", { points: pts.map(p => [p.x, p.y]) }); }
-    catch (e) { if (!(e instanceof RunnerError)) throw e; for (const p of pts) await this.rpc("tap", { ...p, settle: false }); }
+    catch (e) { if (!(e instanceof RunnerError)) throw e; await this.rest(pts.map(p => () => this.rpc("tap", { ...p, settle: false }))); }
     return `tapped ${pts.length} points`;
   }
 
   async type(text: string, submit = false) {
-    await this.rpc("type", { text, settle: false });
-    if (submit) await this.rpc("type", { text: "", submit: true, settle: false });
+    await this.rest([() => this.rpc("type", { text, settle: false }), ...(submit ? [() => this.rpc("type", { text: "", submit: true, settle: false })] : [])]);
     return `typed ${text.length} chars${submit ? " + return" : ""}`;
   }
 

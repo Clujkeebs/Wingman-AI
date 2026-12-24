@@ -1,6 +1,6 @@
 // Self-improvement, nightly:
 //  1. distill: proven recipes (>=3 runs, 0 recent fails) become Claude Code skills in the brain's
-//     working folder (.claude/skills), so every session reuses them; failures already left a lesson
+//     own skills folder (never a work folder), so every session reuses them; failures already left a lesson
 //     and an eval case (wingman.ts lessonFromFailure).
 //  2. evals: run the suite; record numbers.
 //  3. PR: if failing cases exist and GITHUB_TOKEN + WINGMAN_SELF_REPO are set, a Claude Code session in
@@ -16,12 +16,15 @@ import { Wingman } from "../brain/wingman.js";
 import { runProject } from "../brain/agent.js";
 import { describe } from "../core/screenloop.js";
 import { redactPrivate } from "../core/redact.js";
+import { agentEnv } from "../core/agent-env.js";
 
 const sh = promisify(execFile);
 
 export function distillSkills(w: Wingman): string[] {
   const made: string[] = [];
-  const dir = join(w.workdir("me"), ".claude", "skills");
+  const dir = join(w.skillsDir, "skills");
+  mkdirSync(join(w.skillsDir, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(w.skillsDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "wingman-learned", version: "1.0.0", description: "Routines Wingman learned on the owner's devices" }));
   for (const r of w.recipes.list() as any[]) {
     if (r.runs < 3 || r.fails / Math.max(1, r.runs) > 0.1) continue;
     const full = w.recipes.get(r.name)!;
@@ -48,7 +51,7 @@ export function exportTrajectories(w: Wingman, out = join(w.dataDir, "export", `
 
 export async function runEvals(cwd: string, extra: string[] = []): Promise<{ ok: boolean; result: any; log: string }> {
   try {
-    const { stdout } = await sh("npx", ["tsx", "src/evals/run.ts", ...extra], { cwd, timeout: 600_000, env: { ...process.env, WINGMAN_DATA: join(cwd, ".evaldata") } });
+    const { stdout } = await sh("npx", ["tsx", "src/evals/run.ts", ...extra], { cwd, timeout: 600_000, env: { ...agentEnv(), WINGMAN_DATA: join(cwd, ".evaldata") } });
     return { ok: true, result: JSON.parse(readFileSync(join(cwd, "evals/latest.json"), "utf8")), log: stdout };
   } catch (e: any) {
     const result = existsSync(join(cwd, "evals/latest.json")) ? JSON.parse(readFileSync(join(cwd, "evals/latest.json"), "utf8")) : null;
@@ -107,11 +110,11 @@ async function improvePr(w: Wingman, prompt: (cwd: string) => string, title: str
   await sh("git", ["clone", "--depth", "20", "--branch", base, url, join(dir, "repo")]);
   const cwd = join(dir, "repo");
   await sh("git", ["checkout", "-b", branch], { cwd });
-  await sh("npm", ["ci", "--no-audit", "--no-fund"], { cwd, timeout: 600_000 });
+  await sh("npm", ["ci", "--no-audit", "--no-fund"], { cwd, timeout: 600_000, env: agentEnv() });
   const before = await runEvals(cwd);
   const r = await runProject(w, "self", prompt(cwd), null, new AbortController().signal, 60);
   const after = await runEvals(cwd, ["--gate"]);
-  let tests = true; try { await sh("npm", ["test"], { cwd, timeout: 600_000 }); } catch { tests = false; }
+  let tests = true; try { await sh("npm", ["test"], { cwd, timeout: 600_000, env: agentEnv() }); } catch { tests = false; }
   if (!after.ok || !tests) { await sh("git", ["checkout", "."], { cwd }); return `change rejected: ${!after.ok ? `eval gate failed (${after.result?.pass_rate ?? "?"} vs ${before.result?.pass_rate ?? "?"})` : "npm test failed"}`; }
   await sh("git", ["add", "-A"], { cwd });
   const { stdout: diff } = await sh("git", ["diff", "--cached", "--stat"], { cwd });

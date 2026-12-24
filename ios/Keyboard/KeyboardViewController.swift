@@ -1,4 +1,4 @@
-// The Wingman keyboard: Flow in any text field without the runner. Dictate to Wingman in Flow mode
+// The Wingman keyboard: dictation in any text field without the runner. Dictate to Wingman with Dictation on
 // (the dot, "Hey Wingman", AirPods, the web dot); while this keyboard is up, the cleaned text is inserted
 // at the cursor. Recent dictations stay one tap away. Needs Full Access only to reach your own brain.
 import UIKit
@@ -9,8 +9,14 @@ struct FlowItem: Identifiable, Equatable { let id: Int; let ts: Double; let text
 @MainActor
 final class KeyboardModel: ObservableObject {
     @Published var items: [FlowItem] = []
-    @Published var status = "Dictate to Wingman in Flow mode"
-    @Published var autoInsert = true
+    enum Link { case waiting, ready, broken }
+    @Published var status = "Connecting"
+    /// From the last real answer, never assumed.
+    @Published var link = Link.waiting
+    @Published var autoInsert = UserDefaults.standard.object(forKey: "keyboardAuto") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoInsert, forKey: "keyboardAuto") }
+    }
+    private static let ready = "Ready. Turn on Dictation in Wingman and speak"
     var insert: (String) -> Void = { _ in }
     private var seen = Set<Int>()
     private var since = Date().timeIntervalSince1970 * 1000
@@ -21,8 +27,13 @@ final class KeyboardModel: ObservableObject {
 
     func start(hasFullAccess: Bool) {
         stop()
-        guard hasFullAccess else { status = "Turn on Allow Full Access for Wingman in Settings"; return }
-        guard SharedConfig.configured else { status = "Open Wingman once to connect it to your brain"; return }
+        guard hasFullAccess else { link = .broken; status = "Turn on Allow Full Access for Wingman in Settings"; return }
+        guard SharedConfig.configured else {
+            link = .broken
+            status = SharedConfig.sharesGroup ? "Open Wingman once to connect" : "This install can’t share the connection. Update Wingman in SideStore"
+            return
+        }
+        link = .waiting; status = "Connecting"
         since = Date().timeIntervalSince1970 * 1000
         initialized = false
         seen.removeAll()
@@ -40,16 +51,20 @@ final class KeyboardModel: ObservableObject {
         let current = session
         loading = true
         let device = SharedConfig.deviceName
-        let result = try? await SharedConfig.get("/v1/flow/history?n=8&device=" + device)
+        var rows: [[String: Any]]?
+        var why = "The server gave an answer Wingman can’t read"
+        do { rows = try await SharedConfig.get("/v1/flow/history?n=8&device=" + device, timeout: 10) as? [[String: Any]] }
+        catch { why = error.localizedDescription }
         guard current == session else { return }
         loading = false
-        guard let rows = result as? [[String: Any]] else { status = "Can't reach your brain"; return }
+        guard let rows else { link = .broken; status = why; return }
+        if link != .ready { link = .ready; status = Self.ready }
         let list = rows.compactMap { r -> FlowItem? in
             guard r["device"] as? String == device, let id = r["id"] as? Int, let text = r["text"] as? String else { return nil }
             return FlowItem(id: id, ts: r["ts"] as? Double ?? 0, text: text, typed: (r["inserted"] as? Int ?? 0) == 1)
         }
         items = list
-        if !initialized { initialized = true; list.forEach { seen.insert($0.id) }; status = "Ready. Dictate to Wingman in Flow mode"; return }
+        if !initialized { initialized = true; list.forEach { seen.insert($0.id) }; return }
         // New dictation since the keyboard came up that the runner didn't already type: put it at the cursor.
         for it in list.reversed() where !seen.contains(it.id) {
             seen.insert(it.id)
@@ -65,10 +80,10 @@ struct KeyboardView: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack {
-                Circle().fill(.green).frame(width: 10, height: 10)
+                Circle().fill(model.link == .ready ? Color.green : model.link == .broken ? Color.orange : Color.gray).frame(width: 10, height: 10)
                 Text(model.status).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                Toggle("Auto", isOn: $model.autoInsert).toggleStyle(.button).font(.footnote)
+                Toggle("Auto", isOn: $model.autoInsert).toggleStyle(.button).font(.footnote).accessibilityLabel("Insert new dictation by itself")
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {

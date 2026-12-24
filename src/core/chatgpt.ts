@@ -144,14 +144,14 @@ export class ChatGPT {
 
   async agent(job: CodexTurn, signal: AbortSignal) {
     const combined = AbortSignal.any([signal, this.active.signal, AbortSignal.timeout(job.timeout ?? 180_000)]);
-    if (!(await this.account()).connected) throw new Error("Connect ChatGPT in Wingman → Setup first.");
+    if (!(await this.account()).connected) throw new Error("Connect ChatGPT in Settings first.");
     combined.throwIfAborted();
     return isolatedTurn(this.launch(["app-server"]), job, combined);
   }
 
   async ask(prompt: string, signal: AbortSignal, onText: (text: string) => void, image?: Buffer): Promise<string> {
     const cancelled = AbortSignal.any([signal, this.active.signal, AbortSignal.timeout(150_000)]);
-    if (!(await this.account()).connected) throw new Error("Connect ChatGPT in Wingman → Setup first.");
+    if (!(await this.account()).connected) throw new Error("Connect ChatGPT in Settings first.");
     if (cancelled.aborted) throw new Error("Cancelled.");
     if (!image) return this.run(prompt, cancelled, onText);
     const path = resolve(tmpdir(), "wingman-" + randomUUID() + ".jpg");
@@ -189,7 +189,7 @@ export class ChatGPT {
         cancelled.removeEventListener("abort", interrupt);
         if (cancelled.aborted) return reject(new Error(cancelled.reason?.name === "TimeoutError" ? "ChatGPT timed out." : "Cancelled."));
         if (code === 0 && reply.trim()) return resolve(reply.trim());
-        reject(new Error(limited ? "Codex usage limit reached. Check your ChatGPT plan." : "Codex could not reply. Check your ChatGPT connection in Setup."));
+        reject(new Error(limited ? "Codex usage limit reached. Check your ChatGPT plan." : "Codex could not reply. Check your ChatGPT connection in Settings."));
       });
       child.stdin.end(prompt);
     });

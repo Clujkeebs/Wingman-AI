@@ -3,6 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { connectorInfo } from "./connectors.js";
 import { transcribeProvider, localAsr } from "./transcribe.js";
+import { speechEnabled, warmSpeech } from "./speech.js";
 import { Wingman } from "./wingman.js";
 import { startServer } from "./server.js";
 import { startTelegram } from "./telegram.js";
@@ -42,7 +43,7 @@ export function cleanTestData(w: Wingman) {
 export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
   const off: string[] = [];
-  if (!w.meter.choose("reason").length) off.push("No model connected. Connect ChatGPT in Setup.");
+  if (!w.meter.choose("reason").length) off.push("No model connected. Sign Claude in on the server, or connect ChatGPT in Settings and choose it.");
   for (const c of connectorInfo()) if (c.name in w.connectors) continue; else if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
   if (!transcribeProvider()) off.push("DICTATION: turned off (WINGMAN_STT=off)");
   w.log(line);
@@ -59,13 +60,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
   cleanTestData(w);
   await w.github.refresh();
-  await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Setup."));
+  await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
   bootBanner(w);
   startServer(w);
   startTelegram(w);
   if (process.env.WINGMAN_WARM !== "0") {
     w.ensureWarm();
     if (transcribeProvider() === "local") { const t0 = Date.now(); localAsr().then(() => w.log(`speech model ready in ${Date.now() - t0}ms`), e => w.log(`speech model failed to load: ${e.message}`)); }
+    if (speechEnabled()) warmSpeech(m => w.log(m));
   }
   const beat = () => w.tick().catch(e => w.log("tick: " + e.message));
   setInterval(beat, Number(process.env.WINGMAN_TICK_MS ?? 30_000));

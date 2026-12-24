@@ -93,6 +93,9 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
   t.after(async () => { w.chatgpt.close(); await runner.close(); });
   if (pair) await w.hands.client.pair("test");
   assert.equal((await w.gptAccount()).connected,true);
+  // Connecting is not choosing: Claude stays the default until the owner switches.
+  assert.equal(w.settings().active,false);
+  assert.equal(w.configureGPT({use:true}).active,true);
   return {w,runner};
 }
 

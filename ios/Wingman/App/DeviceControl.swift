@@ -1,7 +1,24 @@
 // Everything Wingman needs to use your other apps, in order, with one button to repeat after a restart.
 // One model for the whole app: leaving the screen, the app or the iPad never starts it over.
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
+
+/// Asks iOS for a little more time after you switch apps. Never guaranteed.
+@MainActor
+final class BackgroundHold {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in self?.end() }
+        }
+    }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
 
 @MainActor
 final class DeviceControl: ObservableObject {
@@ -12,11 +29,38 @@ final class DeviceControl: ObservableObject {
     @Published var busy = ""
     @Published var problem = ""
     @Published var progress: Double?
+    /// What to do next, when it is not a problem.
+    @Published var note = ""
     private var checking = false
-    /// You asked for control and it is not on yet: carry on by itself next time the app is open.
-    private var wanted: Bool {
+    /// You want Wingman to be able to use your apps. This one answer decides about the outage notification and
+    /// about carrying on by itself. Tapping Start says yes, Turn off says no.
+    var wantsOn: Bool {
+        get { UserDefaults.standard.object(forKey: "controlOn") as? Bool ?? (unfinished || Pairing.shared.paired) }
+        set {
+            guard UserDefaults.standard.object(forKey: "controlOn") as? Bool != newValue else { return }
+            objectWillChange.send()
+            UserDefaults.standard.set(newValue, forKey: "controlOn")
+        }
+    }
+    /// Setting up was cut short: carry on by itself next time the app is open.
+    private var unfinished: Bool {
         get { UserDefaults.standard.bool(forKey: "controlWanted") }
         set { UserDefaults.standard.set(newValue, forKey: "controlWanted") }
+    }
+    /// You asked for a start while Wingman was behind another app.
+    private var startNext = false
+    private var alerted = false
+    private var outage: Task<Void, Never>?
+
+    /// The runner answers with its own callback, which is only a hint: any page can open that link.
+    static let startLink = URL(string: "ictrl://start?callback=wingman%3A%2F%2Frunner")!
+    static let stopLink = URL(string: "ictrl://stop?callback=wingman%3A%2F%2Frunner")!
+
+    /// Apple's files bring XCTest with them, so its folder shows whether they are mounted (the check iCTRL uses).
+    /// Asked each time, because a restart takes them away.
+    static var filesMounted: Bool {
+        ["/private/preboot/Cryptexes/OS/System/Developer", "/System/Developer", "/Developer"]
+            .contains { FileManager.default.fileExists(atPath: $0 + "/Library/Frameworks/XCTest.framework") }
     }
     #if WINGMAN_DDI
     private let mounter = DDIMounter()
@@ -43,6 +87,7 @@ final class DeviceControl: ObservableObject {
         checking = true
         defer { checking = false }
         paired = PairingFileStore.exists
+        if !mounted && Self.filesMounted { mounted = true }
         Loopback.shared.start() // false means SideStore or siboot already answers, which works too
         let result = await LocalDevVPN.probeTunnel()
         tunnel = result == .reachable
@@ -63,41 +108,137 @@ final class DeviceControl: ObservableObject {
     func resume() async {
         #if WINGMAN_DDI
         paired = PairingFileStore.exists
+        if !mounted && Self.filesMounted { mounted = true }
         await files.attach()
-        if wanted, busy.isEmpty { await turnOn() }
         #endif
+        guard busy.isEmpty else { return }
+        if startNext { startNext = false; await turnOn() }
+        else if unfinished && wantsOn { await turnOn() }
     }
 
-    /// One tap: Apple's files if missing, tunnel, mount. Every finished part is kept.
-    func turnOn() async {
+    /// The one Start button. Mounts Apple's files if a restart took them away, opens the helper and waits until
+    /// it really answers.
+    func startHelper() { Task { await turnOn() } }
+
+    /// From a notification: iOS opens Wingman first, and only then may it open the helper.
+    func startWhenOpen() {
+        startNext = true
+        if UIApplication.shared.applicationState == .active { Task { await resume() } }
+    }
+
+    func turnOn(remount: Bool = false) async {
+        guard busy.isEmpty, !Fixture.on else { return }
+        busy = "Starting the helper"
+        problem = ""; note = ""
+        wantsOn = true
+        defer { busy = ""; progress = nil }
+        await Relay.shared.checkRunner()
+        guard !Relay.shared.runnerUp else { unfinished = false; return }
         #if WINGMAN_DDI
-        guard busy.isEmpty, !mounted else { return }
-        problem = ""
-        wanted = true
-        defer { busy = ""; progress = nil; Loopback.shared.stop() }
+        if Self.filesMounted { mounted = true }
+        if remount || !mounted { guard await prepare() else { return } }
+        #endif
+        // Opening the helper is one try per tap. Left set, every return to Wingman would open it again.
+        unfinished = false
+        await launch()
+    }
+
+    /// Apple's files if missing, tunnel, mount. Every finished part is kept.
+    private func prepare() async -> Bool {
+        #if WINGMAN_DDI
+        unfinished = true
+        defer { progress = nil; Loopback.shared.stop() }
         let ticker = Task { while !Task.isCancelled { follow(); try? await Task.sleep(for: .milliseconds(300)) } }
         defer { ticker.cancel() }
         if !files.complete {
             busy = "Downloading Apple’s files"
-            do { try await files.download() } catch { problem = error.localizedDescription; return }
+            do { try await files.download() } catch { problem = error.localizedDescription; return false }
         }
         busy = "Checking the tunnel"
+        tunnel = false
         for _ in 0..<10 where !tunnel { await check(); if !tunnel { try? await Task.sleep(for: .seconds(1)) } }
-        guard PairingFileStore.exists else { problem = "Apple’s files are saved. Now choose your pairing file below."; wanted = false; return }
-        guard tunnel else { problem = "Apple’s files are saved, but the tunnel isn’t answering. Turn on Loopback in WireGuard, on Wi-Fi, close SideStore and try again."; wanted = false; return }
+        guard PairingFileStore.exists else { problem = "Apple’s files are saved. Now choose your pairing file below."; unfinished = false; return false }
+        guard tunnel else { problem = "Apple’s files are saved, but the tunnel isn’t answering. Turn on Loopback in WireGuard, on Wi-Fi, close SideStore and try again."; unfinished = false; return false }
         busy = "Turning on control"
         // A quick look at another app must not cut this short.
-        var hold = UIBackgroundTaskIdentifier.invalid
-        hold = UIApplication.shared.beginBackgroundTask(withName: "Turn on control") { UIApplication.shared.endBackgroundTask(hold); hold = .invalid }
+        let hold = BackgroundHold("Turn on control")
         await mounter.mount()
-        if hold != .invalid { UIApplication.shared.endBackgroundTask(hold) }
-        wanted = false
+        hold.end()
+        unfinished = false
         switch mounter.phase {
-        case .mounted: mounted = true
+        case .mounted: mounted = true; return true
         case .failed(let why): problem = plain(why)
         default: problem = "That didn’t finish. Try again."
         }
+        return false
+        #else
+        return true
         #endif
+    }
+
+    private func launch() async {
+        busy = "Starting the helper"
+        guard UIApplication.shared.applicationState == .active else {
+            startNext = true
+            problem = "Open Wingman to start the helper."
+            return
+        }
+        let hold = BackgroundHold("Start the helper")
+        defer { hold.end() }
+        guard await UIApplication.shared.open(Self.startLink) else {
+            problem = "The helper isn’t installed. In SideStore, install iCTRL Runner from the Wingman source, then tap Start."
+            return
+        }
+        Relay.shared.hurry()
+        for _ in 0..<30 {
+            await Relay.shared.checkRunner()
+            if Relay.shared.runnerUp { return }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        problem = "The helper did not start. Tap Start again, and if the iPad asks for your passcode, enter it before you leave that screen."
+    }
+
+    /// Stops the notifications and asks the runner to end. The runner always checks with you first.
+    func turnOff() {
+        wantsOn = false
+        unfinished = false; startNext = false
+        outage?.cancel(); outage = nil
+        Notify.shared.helperBack()
+        problem = ""
+        guard Relay.shared.runnerUp else { return }
+        note = "Touch and hold the iCTRL notification, then choose Stop. Or hold both volume buttons."
+        UIApplication.shared.open(Self.stopLink)
+    }
+
+    // MARK: When it stops by itself
+
+    func runnerChanged(_ up: Bool) {
+        outage?.cancel(); outage = nil
+        if up {
+            alerted = false
+            startNext = false
+            problem = ""; note = ""
+            if UserDefaults.standard.object(forKey: "controlOn") == nil { wantsOn = true }
+            Notify.shared.helperBack()
+        } else {
+            if !wantsOn { note = "" }
+            alertSoon()
+        }
+    }
+
+    /// The server asked for something and nothing was there to do it.
+    func commandMissed() { alertSoon() }
+
+    /// One notification per outage, and only after a second look.
+    private func alertSoon() {
+        guard wantsOn, !alerted, busy.isEmpty, outage == nil else { return }
+        outage = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            outage = nil
+            guard !Relay.shared.runnerUp, wantsOn, busy.isEmpty, !alerted else { return }
+            alerted = Notify.shared.helperStopped()
+        }
     }
 
     /// The mounting code was written for another tunnel app. Name the one you have.
@@ -125,19 +266,23 @@ struct DeviceControlView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(relay.runnerUp ? "Wingman can use your apps" : control.mounted ? "Now open iCTRL Runner" : "Let Wingman use your apps")
-                        .font(.title2.weight(.semibold))
-                    Text(relay.runnerUp ? "Try “Open Notes and start a shopping list.”"
-                         : control.mounted ? "Control is on. Tap iCTRL Runner on your Home Screen and allow what it asks."
-                         : "After a restart, come back here, tap the button, then open iCTRL Runner.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    if !relay.runnerUp && !control.mounted {
-                        if control.busy.isEmpty {
-                            Button { Task { await control.turnOn() } } label: { Text("Turn on control").frame(maxWidth: .infinity) }
-                                .buttonStyle(.borderedProminent).controlSize(.large)
-                        } else { ControlProgress() }
-                        if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(.orange) }
+                    Text(title).font(.title2.weight(.semibold))
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    // While the helper is down there is always something to tap.
+                    if !control.busy.isEmpty { ControlProgress() }
+                    else if !relay.runnerUp {
+                        Button { control.startHelper() } label: { Text("Start").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                        if control.available && control.mounted && !control.problem.isEmpty {
+                            Button("Turn on control again") { Task { await control.turnOn(remount: true) } }.buttonStyle(.bordered)
+                        }
+                    } else if control.note.isEmpty {
+                        Button("Turn off") { control.turnOff() }.buttonStyle(.bordered)
                     }
+                    if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(.orange) }
+                    if !control.note.isEmpty { Text(control.note).font(.footnote) }
+                    Text("While control is on, iPadOS shows “Automation Running” and may dim the screen. That is Apple’s safety notice. To stop control at any time, hold both volume buttons.")
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 4)
             }
@@ -171,6 +316,19 @@ struct DeviceControlView: View {
         .onDisappear { if control.busy.isEmpty { Loopback.shared.stop() } }
     }
 
+    /// Ready only when the helper answers, it is paired and the server can reach this device.
+    private var ready: Bool { relay.runnerUp && relay.connected && pairing.paired }
+    private var title: String {
+        if ready { return "Wingman can use your apps" }
+        if relay.runnerUp { return pairing.paired ? "Reconnecting" : "Pair it to finish" }
+        return control.wantsOn ? "The helper isn’t running" : "Let Wingman use your apps"
+    }
+    private var detail: String {
+        if ready { return "Try “Open Notes and start a shopping list.”" }
+        if relay.runnerUp { return pairing.paired ? "The helper is running. Wingman is connecting to your server." : "The helper is running. Pair it once below." }
+        return "Tap Start. The helper opens for a moment and brings you back. If the iPad asks for your passcode, enter it first. After a restart, do this again."
+    }
+
     private func step<Actions: View>(done: Bool, _ title: String, _ detail: String, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(done ? Color.green : Palette.signal)
@@ -195,7 +353,8 @@ struct ControlProgress: View {
                 if let p = control.progress { Text(p, format: .percent.precision(.fractionLength(0))).font(.subheadline).monospacedDigit() }
             }
             if let p = control.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
-            Text("You can leave this screen or the app. It carries on from here.").font(.footnote).foregroundStyle(.secondary)
+            Text(control.busy.hasPrefix("Downloading") ? "You can leave this screen or the app. It carries on from here."
+                 : control.busy.hasPrefix("Starting") ? "Wait here until it answers. This can take half a minute." : "Keep Wingman open while it turns on.").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -214,13 +373,11 @@ struct PairSection: View {
             state("Paired", pairing.paired)
             if let until = pairing.until { allow(until) }
             else if !relay.runnerUp {
-                Text("The runner has stopped. Open iCTRLUITests-Runner on your Home Screen, then come back.").font(.callout)
+                Text("The helper has stopped. Tap Start above.").font(.callout)
             } else if !pairing.paired {
                 Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).disabled(!brain.connected)
             }
             if !pairing.note.isEmpty { Text(pairing.note).font(.callout) }
-        } footer: {
-            Text("While Wingman uses other apps, iPadOS may show its own “Automation Running” notice. That is Apple’s safety notice, not ours.")
         }
         .task { while !Task.isCancelled { await pairing.check(); try? await Task.sleep(for: .seconds(5)) } }
     }
@@ -282,7 +439,7 @@ final class Pairing: ObservableObject {
                 guard result["fingerprint"] is String else { throw SharedConfig.APIError.invalid }
                 paired = true
                 await Relay.shared.checkRunner()
-                note = Relay.shared.runnerUp ? "Ready. Say “Open Notes.”" : "Paired, but the runner has stopped. Open it again. You don’t need to pair again."
+                note = Relay.shared.runnerUp ? "Ready. Say “Open Notes.”" : "Paired, but the helper has stopped. Tap Start. You don’t need to pair again."
             } catch { note = error.localizedDescription }
         }
     }

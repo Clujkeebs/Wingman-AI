@@ -59,3 +59,15 @@ Speech to text on the brain
   Copyright OpenAI, MIT License. Downloaded at runtime, not redistributed in this repository.
 - FFmpeg, installed from Debian packages in the container image, LGPL 2.1+ / GPL 2+; called as a
   separate program to decode audio.
+
+Text to speech on the brain
+- kokoro-js 1.2.1, Copyright hexgrad and contributors, Apache License 2.0. Installed from npm, includes the voice files.
+  An npm override makes it use the same Transformers.js and ONNX Runtime as speech to text.
+- Kokoro-82M voice model weights (onnx-community/Kokoro-82M-v1.0-ONNX, converted from hexgrad/Kokoro-82M),
+  Apache License 2.0. Downloaded at runtime, not redistributed in this repository.
+- phonemizer 1.2.1 (https://github.com/xenova/phonemizer.js), Apache License 2.0 for its own code. Its JavaScript file
+  contains a compiled WebAssembly build of eSpeak NG and its data (https://github.com/espeak-ng/espeak-ng),
+  Copyright Jonathan Duddington, Reece H. Dunn and the eSpeak NG contributors, GNU General Public License version 3
+  or later. phonemizer's own package does not state this. It is installed from npm and is not in this repository, but
+  a built container image contains it: anyone who gives that image to others must meet the GPL's terms for it,
+  including offering the eSpeak NG source. It runs only on the server and is not part of the iPad app.

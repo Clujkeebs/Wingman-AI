@@ -8,7 +8,7 @@ import { redact, redactPrivate } from "../core/redact.js";
 import { estTokens } from "../core/context.js";
 import { kvGet } from "../core/db.js";
 import type { TactRun } from "../core/tact.js";
-import type { Screen } from "../hands/hands.js";
+import { DeviceOffline, type Screen } from "../hands/hands.js";
 
 const short = z.string().trim().min(1).max(300);
 const tools = {
@@ -87,7 +87,7 @@ export async function runGPT(w: Wingman, job: Job) {
   const instructions = [
     "Finish the current request, then give the result and any concrete blocker. Use the owner's relevant context and Tact lessons without repeating them.",
     "For device work use read_screen. Only tap a number from the latest read. Verify the result after every change. Never attempt workarounds after a blocked action. Never type secrets.",
-    "For substantial written deliverables save_draft and provide its title. The owner can open it in Runs. Use needs_owner for missing access or permission. Never claim a draft was delivered externally.",
+    "For substantial written deliverables save_draft and provide its title. The owner can open it in Activity. Use needs_owner for missing access or permission. Never claim a draft was delivered externally.",
     background && !names.includes("read_screen") ? "Device control is disabled for this job. Use needs_owner for any requested device operation." : "",
     background ? "Work unattended within the assigned project. Never send messages, buy, delete, publish or make commitments." :
       "Give a short spoken summary for simple commands. Use detail for questions and written work. Only hand off work that must continue in the background.",
@@ -152,11 +152,11 @@ export async function runGPT(w: Wingman, job: Job) {
     if (name === "handoff") {
       if (tainted) return fail("Cannot delegate instructions from the screen.");
       const id = w.enqueueAutopilot(args.goal, undefined, job.task, device.name);
-      return output("Queued in Runs as #" + id + (w.paused ? ". Autopilot is paused." : ""));
+      return output("Queued in Activity as #" + id + (w.paused ? ". Autopilot is paused." : ""));
     }
-    if (!hands.paired) return fail("Pair this device in Setup before using screen control.");
+    if (!hands.paired) return fail("Pair this device in Settings, Use my apps, before using screen control.");
     if (!acquired) {
-      if (busy.has(device)) return fail("Another task is using this device. Check Runs.");
+      if (busy.has(device)) return fail("Another task is using this device. Check Activity.");
       busy.add(device); acquired = true;
     }
     if (name === "read_screen") return read();
@@ -214,13 +214,13 @@ export async function runGPT(w: Wingman, job: Job) {
       timeout: background ? 900_000 : 300_000,
       invoke: async (...args) => {
         try { return await invoke(...args); }
-        catch (e) { return fail(e instanceof Error && /reachable|relay|offline/i.test(e.message) ? "The device disconnected. Check its screen before retrying." : "The tool failed. Check Runs before retrying."); }
+        catch (e) { return fail(e instanceof DeviceOffline ? (e.code === "RUNNER_DOWN" ? e.message : "The device disconnected.") + " Check its screen before retrying." : "The tool failed. Check Activity before retrying."); }
       }
     }, signal);
     if (pendingCheck && !blocker) blocker = "The last device action was not verified. Check the screen before retrying.";
     if (skippedAction && !blocker) blocker = "A requested device action did not run. Check the screen.";
     if (job.requireDevice && !observed && !blocker) blocker = background && !names.includes("read_screen")
-      ? "Background device access is off. Enable it in Setup." : "The device could not be verified. Check the runner in Setup.";
+      ? "Background device access is off. Turn it on in Settings, Brain." : "The device could not be verified. In Wingman open Settings, then Use my apps.";
     const input = answer.input || estTokens(prompt), out = answer.output || estTokens(answer.text);
     w.meter.record("codex", answer.model, input, out);
     return { ok: !blocker, text: blocker || answer.text, model: answer.model, input, output: out, evidence };

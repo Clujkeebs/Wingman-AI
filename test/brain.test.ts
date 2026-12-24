@@ -241,7 +241,7 @@ test("self-improvement plumbing: proven recipes become Claude Code skills; traje
   for (let i = 0; i < 3; i++) w.recipes.stat("r-open-grades", true, 900);
   const made = distillSkills(w);
   assert.deepEqual(made, ["r-open-grades"]);
-  assert.match(readFileSync(join(w.workdir("me"), ".claude/skills/r-open-grades/SKILL.md"), "utf8"), /tap Grades/);
+  assert.match(readFileSync(join(w.skillsDir, "skills/r-open-grades/SKILL.md"), "utf8"), /tap Grades/);
   await w.handle("remember that my password is hunter2");
   const { out, tasks } = exportTrajectories(w, join(f.dataDir, "t.jsonl"));
   await wait(50);

@@ -1,5 +1,6 @@
 // HTTP + WebSocket surface of the brain. Every route but /health and the static web dot (/app) needs the owner token.
 //   POST /v1/say            {text}            -> SSE: ack, delta, done (or JSON with ?json=1)
+//   POST /v1/speech         {text, voice?}    -> audio/wav, one sentence (503 while the voice loads)
 //   POST /v1/prefetch       {partial}         speculative prefetch while the owner is still talking
 //   WS   /v1/dot                              the dot/bubble/Live Activity channel (say, partial, confirm in; events out)
 //   WS   /v1/relay                            the iPad app's tunnel to the local iCTRL runner
@@ -11,6 +12,7 @@
 import { TACT_ENDPOINT } from "../core/tact.js";
 import { redactPrivate } from "../core/redact.js";
 import { transcribe, SttError } from "./transcribe.js";
+import { speak } from "./speech.js";
 import { startedInApp } from "../core/oauth.js";
 import { requestFrom, type Kind } from "../core/review.js";
 import { signInUrl } from "./connectors.js";
@@ -232,20 +234,36 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
       if (p === "/v1/say" && req.method === "POST") {
         const b = JSON.parse(await body(req));
+        const text = String(b.text ?? "");
+        const tz = typeof b.tz === "string" ? b.tz : undefined;
+        if (b.ack === true) {
+          // Answer as soon as the task exists. The work goes on; the result arrives on the socket and in /v1/tasks.
+          if (!text.trim()) return json(res, 400, { error: "Say what to do." });
+          let sent = false;
+          const accept = (id: number) => { if (!sent) { sent = true; json(res, 200, { id, ack: true }); } };
+          try {
+            accept((await w.handle(text, {
+              ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
+              source: b.source === "shortcut" ? "shortcut" : "chat",
+              device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
+              test: b.test === true, tz, onAccept: accept,
+            })).task);
+          } catch (e: any) { if (!sent) throw e; w.log("say: " + e.message); }
+          return;
+        }
         if (url.searchParams.get("json")) {
-          const text = String(b.text ?? "");
           return json(res, 200, await w.handle(text, {
             ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
             source: b.source === "shortcut" ? "shortcut" : "chat",
             device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
-            test: b.test === true,
+            test: b.test === true, tz,
           }));
         }
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         let task = -1;
         const off = w.on(e => { if (("task" in e && (e as any).task === task) || e.type === "confirm" || e.type === "speak") res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); });
         const origAck = w.on(e => { if (e.type === "ack" && task < 0) { task = e.task; res.write(`event: ack\ndata: ${JSON.stringify(e)}\n\n`); } });
-        const r = await w.handle(String(b.text ?? ""), { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) });
+        const r = await w.handle(text, { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device), tz });
         off(); origAck();
         res.write(`event: result\ndata: ${JSON.stringify(r)}\n\n`);
         return res.end();
@@ -286,6 +304,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         try { const r = await transcribe(await rawBody(req), String(req.headers["content-type"] ?? "audio/webm"), Object.values(w.flowSettings().dictionary).join(", ")); w.audit.log("owner", "dictation.transcribed", r.provider, `${r.text.length} chars in ${r.ms}ms`); return json(res, 200, r); }
         catch (e: any) { w.log(`transcribe failed: ${e.message}`); return json(res, e instanceof SttError ? e.status : 500, { error: e.message }); }
       }
+      // The voice: one sentence in, a WAV out (made on this server; the text is not logged)
+      if (p === "/v1/speech" && req.method === "POST") return speak(res, await body(req, 16_000), m => w.log(m));
       if (p === "/v1/products" && req.method === "GET") return json(res, 200, await w.productHealth());
       if (p === "/v1/products" && req.method === "POST") { const b = JSON.parse(await body(req)); if (!Array.isArray(b)) return json(res, 400, { error: "array required" }); w.setProducts(b.map((x: any) => ({ name: String(x.name ?? "").slice(0, 80), url: /^https:\/\//.test(String(x.url ?? "")) ? String(x.url) : undefined, what: String(x.what ?? "").slice(0, 200), group: x.group ? String(x.group).slice(0, 40) : undefined })).filter((x: any) => x.name)); w.audit.log("owner", "products.set", `${b.length}`); return json(res, 200, { ok: true }); }
       { const m = p.match(/^\/v1\/projects\/([a-z0-9-]+)$/); if (m && req.method === "DELETE") { w.db.prepare("delete from projects where slug=?").run(m[1]); w.db.prepare("delete from jobs where project=?").run(m[1]); w.audit.log("owner", "project.delete", m[1]); return json(res, 200, { ok: true }); } }
@@ -342,10 +362,10 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
 const devName = (v: unknown): string | undefined => { const n = typeof v === "string" ? v.toLowerCase().trim() : ""; return n && DEVICE_NAME.test(n) ? n : undefined; };
 
 function onRelay(w: Wingman, ws: WebSocket, device: string) {
-  w.log(`${device} relay connected`);
-  w.audit.log(device, "relay.connect");
-  w.deviceFor(device).relay.attach(ws);
-  ws.on("close", () => { w.log(`${device} relay closed`); w.audit.log(device, "relay.close"); });
+  const id = w.deviceFor(device).relay.attach(ws); // its close is logged by the device (socket, age, code)
+  w.log(`${device} relay socket ${id} connected`);
+  w.audit.log(device, "relay.connect", `socket ${id}`);
+  ws.on("close", () => w.audit.log(device, "relay.close", `socket ${id}`));
 }
 
 function onDot(w: Wingman, ws: WebSocket, from: string) {
@@ -363,7 +383,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string) {
       return ws.send(JSON.stringify({ type: "flow", ...r, ref: m.ref }));
     }
     if (m.type === "say") {
-      const r = await w.handle(String(m.text ?? ""), { source: "voice", ref: typeof m.ref === "string" ? m.ref.slice(0, 80) : undefined, device: devName(m.device) }).catch(e => ({ error: e.message }));
+      const r = await w.handle(String(m.text ?? ""), { source: "voice", ref: typeof m.ref === "string" ? m.ref.slice(0, 80) : undefined, device: devName(m.device), tz: typeof m.tz === "string" ? m.tz : undefined }).catch(e => ({ error: e.message }));
       ws.send(JSON.stringify({ type: "result", ...r, ref: m.ref }));
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));

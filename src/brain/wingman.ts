@@ -5,7 +5,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DB, openDb, kvGet, kvSet } from "../core/db.js";
 import { accessToken, finishSignIn, refreshDue, signedIn, signOut, startSignIn } from "../core/oauth.js";
 import { ChatGPT } from "../core/chatgpt.js";
@@ -20,11 +20,12 @@ import { Tact, TACT_ENDPOINT, type TactRun } from "../core/tact.js";
 import { GitHubSignIn } from "../core/github.js";
 import { clear, expireCleared, purgeTests, review, undo, type Kind } from "../core/review.js";
 import { listSites } from "./sites.js";
-import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg } from "../core/models.js";
+import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg, type Provider } from "../core/models.js";
 import { route, Lane, Step } from "../core/router.js";
 import { screenLoop, LoopResult, Action, describe } from "../core/screenloop.js";
 import { buildContext, Turn, estTokens } from "../core/context.js";
 import { redactPrivate } from "../core/redact.js";
+import { scan } from "../core/firewall.js";
 import { nextRun } from "../core/schedule.js";
 import { Hands, DeviceOffline } from "../hands/hands.js";
 import { RelayTransport } from "../hands/relay.js";
@@ -35,7 +36,7 @@ import { Transport } from "../ictrl/client.js";
 import { TeachSession, distill } from "../core/teach.js";
 import { flowClean, flowPolish, styleFor, Style } from "../core/flow.js";
 import { KeyRecord } from "../ictrl/crypto.js";
-import { WarmSession, runProject, AgentResult } from "./agent.js";
+import { WarmSession, runProject, AgentResult, type Taint } from "./agent.js";
 import { buildConnectors, connectorInfo, serviceList, SIGN_IN, testConnector, type Checked } from "./connectors.js";
 import { transcribeProvider } from "./transcribe.js";
 
@@ -51,7 +52,11 @@ export function deviceFromText(text: string): string | undefined {
   if (/\bon (my|the) ipad\b/.test(t)) return "ipad";
   return undefined;
 }
-export const NO_MODEL_NEEDS = "Autopilot is waiting for a model. Open Setup → Connect ChatGPT or enable a server provider.";
+export const NO_MODEL_NEEDS = "Autopilot is waiting for a model. Sign Claude in on the server, or connect ChatGPT in Settings and choose it.";
+const OLD_NO_MODEL_NEEDS = "Autopilot is waiting for a model. Open Setup → Connect ChatGPT or enable a server provider.";
+/** Steps that only make sense on the screen the owner is looking at now, so they are never queued. */
+const NOW_ONLY = new Set(["swipe", "scroll_end", "go_back"]);
+export type StepKind = "tool" | "text" | "result" | "status";
 
 export type Source = "voice" | "chat" | "telegram" | "slack" | "mcp" | "shortcut" | "autopilot" | "standing-job";
 export type Event =
@@ -63,11 +68,13 @@ export type Event =
   | { type: "confirm-closed"; id: string }
   | { type: "confirm"; id: string; text: string; because: string[] }
   | { type: "rule-proposed"; id: number; text: string; effect: Effect }
-  | { type: "step"; task?: number; text: string; qid?: number }
+  | { type: "step"; task?: number; qid?: number; kind: StepKind; text: string; ts: number }
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
-export interface HandleResult { task: number; lane: string; say: string; ok: boolean; ackMs: number; doneMs: number; tokens: number }
+export interface HandleResult { task: number; lane: string; say: string; ok: boolean; ackMs: number; doneMs: number; tokens: number; duplicate?: boolean }
+/** Options for one owner request. `onAccept` fires as soon as the task has a number, before any work. */
+export interface HandleOptions { ref?: string; source?: Source; onText?: (t: string) => void; device?: string; test?: boolean; tz?: string; onAccept?: (task: number) => void }
 
 const OWNER_SOURCES: Source[] = ["voice", "chat", "telegram", "slack", "mcp", "shortcut"];
 const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say|recent_tasks)|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
@@ -112,19 +119,21 @@ export class Wingman {
   resetContext() {
     kvSet(this.db, "context:since", String(Date.now() + 1));
     this.history = []; this.lastGoal = undefined; this.prefetched = null;
-    this.warm?.close(); this.warm = null;
+    this.refreshWarm();
   }
   async gptAccount(action: "status" | "login" | "cancel" | "logout" = "status") {
     const account = await this.chatgpt.account(action);
     this.accountConnected = account.connected;
-    this.meter.subscription = account.connected && kvGet(this.db, "gpt:use") !== "0";
-    if (this.meter.subscription && this.warm) { this.warm.close(); this.warm = null; }
+    this.meter.subscription = account.connected && this.gptChosen;
+    if (this.meter.subscription) this.refreshWarm();
     return account;
   }
+  /** Claude is the default. Connecting ChatGPT is not choosing it: only the owner's switch does that. */
+  private get gptChosen() { return kvGet(this.db, "gpt:use") === "1"; }
   settings() {
     return {
       connected: this.accountConnected, active: this.meter.subscription,
-      use: kvGet(this.db, "gpt:use") !== "0",
+      use: this.gptChosen,
       vision: kvGet(this.db, "gpt:vision") === "1",
       unattended: kvGet(this.db, "gpt:autopilot-device") === "1",
       paused: this.paused, provider: this.meter.choose("reason")[0] ?? "none",
@@ -136,7 +145,8 @@ export class Wingman {
     for (const [key, pref] of Object.entries({ use: "use", vision: "vision", unattended: "autopilot-device" })) {
       if (typeof opts[key] === "boolean") kvSet(this.db, "gpt:" + pref, opts[key] ? "1" : "0");
     }
-    this.meter.subscription = this.accountConnected && kvGet(this.db, "gpt:use") !== "0";
+    this.meter.subscription = this.accountConnected && this.gptChosen;
+    if (this.meter.subscription) this.refreshWarm(); else if (opts.use === false) this.warmSoon();
     return this.settings();
   }
 
@@ -147,9 +157,18 @@ export class Wingman {
   private parentTask = new AsyncLocalStorage<number>();
   private workers = new Map<number, AbortController>();
   private fg = new AbortController();
+  /** Every request in progress, so a stop reaches all of them and not only the newest. */
+  private fgs = new Set<AbortController>();
+  /** Runs work free of the request that caused it (its device, task and stop signal). */
+  readonly outside = AsyncLocalStorage.snapshot();
   private confirms = new Map<string, { text: string; because: string[]; resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>();
   private running = new Map<number, { lane: string; text: string; started: number }>();
   private warm: WarmSession | null = null;
+  /** Replaced sessions that are still finishing an answer. */
+  private retiring = new Set<WarmSession>();
+  private rewarm?: NodeJS.Timeout;
+  /** Requests in progress by the sender's own id, so a resend never runs twice. */
+  private byRef = new Map<string, Promise<HandleResult>>();
   private prefetched: { key: string; at: number; mem: Promise<unknown> } | null = null;
   private autopilotActive = 0;
   teaching: TeachSession | null = null;
@@ -178,6 +197,13 @@ export class Wingman {
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
     this.secret = kvGet(this.db, "secret") ?? (() => { const s = randomBytes(32).toString("hex"); kvSet(this.db, "secret", s); return s; })();
+    // Device work cut off by a restart may have half run, so it is never repeated on its own.
+    for (const q of this.db.prepare("select id, task from queue where status='running' and needs_device=1").all() as any[]) {
+      const why = "Wingman restarted while this was running. Check the screen before you ask again.";
+      this.db.prepare("update queue set status='failed', result=? where id=?").run(why, q.id);
+      const t = safeJson(q.task) ?? {};
+      this.autopilot.report("needs", `${String(t.goal ?? t.title ?? "Queued step").slice(0, 80)}: ${why}`);
+    }
     // Crash recovery: anything left running restarts from its checkpoint (session id) on the next tick.
     this.db.prepare("update queue set status='queued' where status='running'").run();
     this.bootReport();
@@ -203,6 +229,8 @@ export class Wingman {
   log(s: string) { if (process.env.WINGMAN_QUIET !== "1") console.log(`[wingman] ${s}`); }
   hookKey(id: number | string) { return createHmac("sha256", this.secret).update(`hook:${id}`).digest("hex").slice(0, 24); }
   derivedSecret(label: string) { return createHmac("sha256", this.secret).update(label).digest("hex"); }
+  /** Wingman's own learned skills. Kept outside every work folder, so a cloned repo cannot add to them. */
+  get skillsDir() { return resolve(this.dataDir, "learned"); }
   workdir(scope: string) { const d = join(this.dataDir, "work", scope.replace(/[^a-z0-9-_]/gi, "_")); mkdirSync(d, { recursive: true }); return d; }
   aboutMe(): string {
     const facts = this.memory.list("me", "semantic").slice(0, 40).map(m => `- ${m.body}`);
@@ -219,12 +247,16 @@ export class Wingman {
       this.autopilot.report("needs", `Approve: ${text}`, { project });
       return Promise.resolve(false);
     }
+    // A stopped request must not act on a yes that comes later. The owner's session is not inside the request, so it uses the newest one.
+    const stopped = this.focus.getStore()?.signal ?? (this.warmTask != null ? this.fg.signal : undefined);
+    if (stopped?.aborted) return Promise.resolve(false);
     const id = randomBytes(6).toString("hex");
     this.emit({ type: "confirm", id, text, because });
     this.emit({ type: "status", state: "needs-you", text });
     return new Promise(resolve => {
       const timer = setTimeout(() => { this.confirms.delete(id); this.emit({ type: "confirm-closed", id }); this.autopilot.report("needs", `Approve: ${text}`); resolve(false); }, Number(process.env.WINGMAN_CONFIRM_TIMEOUT_MS ?? 120_000));
       this.confirms.set(id, { text, because, resolve, timer });
+      stopped?.addEventListener("abort", () => this.answerConfirm(id, false), { once: true });
     });
   }
   pendingApprovals() {
@@ -251,7 +283,8 @@ export class Wingman {
   }
 
   private currentSource: Facts["source"] = "owner";
-  private tainted = false;
+  /** The owner's own session: turns on when it read content that looks like instructions. Rules then ask. */
+  readonly taint: Taint = { on: false };
 
   async allowGPTAction(action: string, target: string, scope: string, background: boolean, needsReview: boolean, device: Device) {
     const result = await this.decide({ action: action === "type_text" ? "type" : action, app: action === "open_app" ? target : device.hands.last?.app,
@@ -260,18 +293,18 @@ export class Wingman {
     return result;
   }
 
-  async gateHand(name: string, args: any, scope: string) {
+  async gateHand(name: string, args: any, scope: string, taint: Taint = this.taint) {
     const target = name === "tap" ? (args.targets ?? []).map((t: any) => typeof t === "number" ? this.hands.last?.elements.find(e => e.n === t)?.text ?? `#${t}` : `${t.x},${t.y}`).join(", ") : name === "type" ? args.text : name === "run_shortcut" ? args.name : name === "open_url" ? args.url : undefined;
-    const r = await this.decide({ action: name, app: this.hands.last?.app, text: target, mutates: !!handTool(name)?.mutates, tainted: this.tainted, source: scope === "me" ? this.currentSource : "autopilot" }, scope);
+    const r = await this.decide({ action: name, app: this.hands.last?.app, text: target, mutates: !!handTool(name)?.mutates, tainted: taint.on, source: scope === "me" ? this.currentSource : "autopilot" }, scope);
     this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `hands.${name}`, undefined, r.allow ? "allowed" : r.reason);
     return r;
   }
 
-  async gateTool(name: string, input: any, scope: string) {
+  async gateTool(name: string, input: any, scope: string, taint: Taint = this.taint) {
     if (name.startsWith("mcp__hands__")) return { allow: true }; // gated inside the hands server per action
     const mutates = !READONLY_TOOLS.test(name);
     const text = typeof input === "object" ? JSON.stringify(input).slice(0, 400) : String(input);
-    const r = mutates ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates, tainted: this.tainted, source: scope === "me" ? this.currentSource : "autopilot" }, scope) : { allow: true };
+    const r = mutates ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates, tainted: taint.on, source: scope === "me" ? this.currentSource : "autopilot" }, scope) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
   }
@@ -298,20 +331,61 @@ export class Wingman {
     }
   }
 
-  get warmTask() { return this.warm?.currentTask ?? null; }
+  private get answering() { return this.warm?.busy ? this.warm : [...this.retiring].find(s => s.busy); }
+  get warmTask() { return this.answering?.currentTask ?? null; }
+  get warmDevice() { return this.answering?.currentDevice; }
 
-  ensureWarm() {
-    if (this.meter.subscription) return null;
-    if (this.warm?.alive) return this.warm;
-    if (!this.meter.available()["claude-plan"] && !this.meter.available()["anthropic-api"]) return null;
-    this.warm = new WarmSession(this, () => buildSystem(this));
+  /** Which Claude sign-in to use: the plan while it is available, else the API key. */
+  claudeProvider(): Provider { const a = this.meter.available(); return !a["claude-plan"] && a["anthropic-api"] ? "anthropic-api" : "claude-plan"; }
+  ensureWarm(provider = this.claudeProvider()) {
+    if (this.meter.subscription || !this.meter.available()[provider]) return null;
+    if (this.warm?.alive && this.warm.provider === provider) return this.warm;
+    this.retireWarm();
+    this.warm = new WarmSession(this, () => buildSystem(this), provider);
     this.warm.start();
     return this.warm;
+  }
+  private retireWarm() {
+    const old = this.warm; this.warm = null;
+    if (!old) return false;
+    this.retiring.add(old);
+    old.retire(() => this.retiring.delete(old));
+    return true;
+  }
+  /** The session is out of date (new sign-in, servers or memory). An answer in progress finishes on the old one. */
+  private refreshWarm() { if (this.retireWarm()) this.warmSoon(); }
+  /** Start the next session shortly, so the owner's next request does not wait for it. Several changes make one start. */
+  private warmSoon() {
+    clearTimeout(this.rewarm);
+    if (process.env.WINGMAN_WARM === "0") return;
+    this.rewarm = setTimeout(() => { try { this.ensureWarm(); } catch (e: any) { this.log("warm: " + e.message); } }, 1_500);
+    this.rewarm.unref();
+  }
+
+  /** Run a request once. The same ref again returns the first one's task and answer. */
+  private once(ref: string | undefined, onAccept: ((task: number) => void) | undefined, go: () => Promise<HandleResult>): Promise<HandleResult> {
+    if (!ref) return go();
+    const row = this.db.prepare("select * from tasks where client_ref=? order by id limit 1").get(ref) as any;
+    const live = this.byRef.get(ref);
+    if (row) {
+      onAccept?.(row.id);
+      if (live) return live.then(r => ({ ...r, duplicate: true }));
+      const done = row.done_ms != null;
+      return Promise.resolve({ task: row.id, lane: row.lane, say: done ? row.reply ?? "" : "This was cut off before it finished. Check what already ran before you ask again.",
+        ok: done && !!row.ok, ackMs: row.ack_ms ?? 0, doneMs: row.done_ms ?? 0, tokens: (row.tokens_in ?? 0) + (row.tokens_out ?? 0), duplicate: true });
+    }
+    const p = go(), drop = () => { this.byRef.delete(ref); };
+    this.byRef.set(ref, p);
+    p.then(drop, drop);
+    return p;
   }
 
   /** ChatGPT is an explicit, separate conversation. Never interpret a question as
    * a device command or pass it to other model providers or Autopilot. */
-  async askChatGPT(text: string, ref?: string, previous?: number, image?: Buffer): Promise<HandleResult> {
+  askChatGPT(text: string, ref?: string, previous?: number, image?: Buffer): Promise<HandleResult> {
+    return this.once(ref, undefined, () => this.askChatGPTOnce(text, ref, previous, image));
+  }
+  private async askChatGPTOnce(text: string, ref?: string, previous?: number, image?: Buffer): Promise<HandleResult> {
     const t0 = performance.now(), lane = "codex", stop = this.kill.signal;
     const context = [];
     let parent = previous;
@@ -352,7 +426,7 @@ export class Wingman {
   }
 
   /** Handle one owner utterance. Acks in well under a second, then does the work. */
-  async handle(text: string, opts: { ref?: string; source?: Source; onText?: (t: string) => void; device?: string; test?: boolean } = {}): Promise<HandleResult> {
+  async handle(text: string, opts: HandleOptions = {}): Promise<HandleResult> {
     if (opts.test && !this.testRun.getStore()) {
       // An acceptance check, not the owner: label it and leave the owner's conversation as it was.
       const history = [...this.history], goal = this.lastGoal;
@@ -360,59 +434,94 @@ export class Wingman {
       finally { this.history = history; this.lastGoal = goal; }
     }
     const device = opts.device ?? deviceFromText(text);
-    return this.onDevice(device, () => this.handleOn(text, opts));
+    return this.once(opts.ref, opts.onAccept, () => this.onDevice(device, () => this.handleOn(text, opts)));
   }
 
-  private async handleOn(text: string, opts: { ref?: string; source?: Source; onText?: (t: string) => void } = {}): Promise<HandleResult> {
+  private async handleOn(text: string, opts: HandleOptions = {}): Promise<HandleResult> {
     const source = opts.source ?? "chat";
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
     const t0 = performance.now();
     let lane: Lane = route(text, { lastGoal: this.lastGoal, recipes: this.recipes.list(), teaching: !!this.teaching });
+    if (opts.tz && validZone(opts.tz) && !this.testing) kvSet(this.db, "owner:tz", opts.tz);
+    let answer: string | null = null;
+    if (lane.lane === "local") {
+      answer = this.localAnswer(lane.op, opts.tz);
+      if (!answer) lane = { lane: "quick", goal: lane.goal, say: "" }; // no time zone known: let the model handle it
+    }
     // The legacy router treats "like", "follow" and "text" as device commands.
     // Let the tool-capable model answer ambiguous questions without requiring a runner.
     if (this.meter.subscription && lane.lane === "screen" && !/\b(tap|swipe|scroll|my screen|the screen|on (?:my|the) (?:ipad|iphone|phone)|open (?:my |the )?\w+ and|in the app)\b/i.test(text)) {
       lane = { lane: "quick", goal: text.trim(), say: "" };
     }
     const task = Number(this.db.prepare("insert into tasks(ts,lane,text,route,client_ref,origin) values(?,?,?,?,?,?)").run(Date.now(), lane.lane, redactPrivate(text, false).slice(0, 500), JSON.stringify(lane).slice(0, 500), opts.ref ?? null, this.testing ? "test" : "owner").lastInsertRowid);
-    const ack = lane.say || (lane.lane === "quick" ? "" : "On it.");
+    const ack = lane.say || (lane.lane === "quick" || answer ? "" : "On it.");
     const ackMs = performance.now() - t0;
     this.db.prepare("update tasks set ack_ms=? where id=?").run(ackMs, task);
+    opts.onAccept?.(task);
     this.emit({ type: "ack", ref: opts.ref, task, say: ack, ms: ackMs, lane: lane.lane });
     this.audit.log(this.testing ? "test" : "owner", `say.${source}`, lane.lane, redactPrivate(text, false).slice(0, 200));
     this.history.push({ role: "user", text, ts: Date.now() });
+    const othersRunning = [...this.running.values()].some(r => r.lane !== "control");
     this.running.set(task, { lane: lane.lane, text, started: Date.now() });
-    if (lane.lane !== "control") { this.fg = new AbortController(); this.emit({ type: "status", task, state: "working", text: ack || "Thinking." }); }
-    this.currentSource = "owner"; this.tainted = false;
+    const own = this.fg = lane.lane === "control" ? this.fg : new AbortController();
+    if (lane.lane !== "control") { this.fgs.add(own); this.emit({ type: "status", task, state: "working", text: ack || "Thinking." }); }
+    this.currentSource = "owner";
+    if (lane.lane !== "control" && !othersRunning) this.taint.on = false; // a new request, and nothing else is still acting
 
     let say = ack, ok = true, tokens = 0, model = "none", error: string | undefined;
     const tact = ["screen", "quick", "autopilot"].includes(lane.lane) ? this.tact.start(text, "wingman", lane.lane === "autopilot" ? "build" : "general") : null;
     try {
-      const signal = AbortSignal.any([this.fg.signal, this.kill.signal]);
+      const signal = AbortSignal.any([own.signal, this.kill.signal]);
       const brief = this.meter.subscription ? await tact : undefined;
       if (lane.lane !== "control") signal.throwIfAborted();
-      const r = await this.focus.run({ signal, tact: brief ?? undefined }, () => this.parentTask.run(task, () => this.runLane(lane, task, opts.onText)));
+      const r = answer ? { say: answer, ok: true, tokens: 0, model: "none" } : await this.focus.run({ signal, tact: brief ?? undefined }, () => this.parentTask.run(task, () => this.runLane(lane, task, opts.onText)));
       say = r.say; ok = r.ok; tokens = r.tokens; model = r.model;
     } catch (e: any) {
       ok = false; error = e.message;
-      say = e instanceof DeviceOffline ? `The ${this.device.name === "iphone" ? "iPhone" : "iPad"} is away; I queued it for when it's back.` : `That failed: ${e.message.slice(0, 120)}`;
+      say = e instanceof DeviceOffline ? this.away(e, e.sent, false) : `That failed: ${e.message.slice(0, 120)}`;
     }
     const doneMs = performance.now() - t0;
     this.running.delete(task);
+    if (lane.lane !== "control") this.fgs.delete(own);
     this.db.prepare("update tasks set done_ms=?, ok=?, tokens_in=?, model=?, error=?, reply=? where id=?").run(doneMs, ok ? 1 : 0, tokens, model, error ?? null, redactPrivate(say ?? "", false).slice(0, 4000), task);
     this.log(`task #${task} ${lane.lane} ${ok ? "ok" : "FAILED"} via ${model} in ${doneMs.toFixed(0)}ms${ok ? "" : `: ${(error ?? say).slice(0, 200)}`}`);
     this.history.push({ role: "assistant", text: say, ts: Date.now() });
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (lane.lane !== "control" && lane.lane !== "memory") this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
+  }
+
+  /** What to tell the owner when the device stopped answering. `acted`: something may already have run there. */
+  private away(e: DeviceOffline, acted: boolean, queued: boolean): string {
+    const name = this.device.name === "iphone" ? "iPhone" : "iPad";
+    if (acted) return `The ${name} stopped answering partway. I can't tell if the last step ran, so I won't repeat it. Check the screen.`;
+    const why = e.code === "RUNNER_DOWN" ? `The ${name} helper stopped. Open Wingman and tap Start.` : `The ${name} is away.`;
+    return queued ? `${why} I queued it in Activity.` : why;
+  }
+
+  /** Small talk, the time and the date need no model. Null when the owner's time zone is not known. */
+  private localAnswer(op: "hello" | "thanks" | "time" | "date", sent?: string): string | null {
+    if (op === "hello") return "Hi. What do you need?";
+    if (op === "thanks") return "You're welcome.";
+    const timeZone = this.ownerZone(sent);
+    if (!timeZone) return null;
+    return op === "time" ? `It's ${new Date().toLocaleTimeString("en-US", { timeZone, hour: "numeric", minute: "2-digit" })}.`
+      : `It's ${new Date().toLocaleDateString("en-US", { timeZone, weekday: "long", month: "long", day: "numeric" })}.`;
+  }
+  /** Sent with the request, else the last one the app sent, else the newest routine's, else the server setting. */
+  private ownerZone(sent?: string): string | null {
+    const routine = this.db.prepare("select json_extract(spec,'$.timezone') tz from jobs where kind='routine' order by id desc limit 1").get() as any;
+    return [sent, kvGet(this.db, "owner:tz"), routine?.tz, process.env.WINGMAN_TZ].find(z => z && validZone(z)) ?? null;
   }
 
   private async runLane(lane: Lane, task: number, onText?: (t: string) => void): Promise<{ say: string; ok: boolean; tokens: number; model: string }> {
     const none = { tokens: 0, model: "none" };
     switch (lane.lane) {
+      case "local": return this.quick(lane.goal, task, onText); // answered in handleOn
       case "control": return { ...none, ok: true, say: this.control(lane.op) || lane.say };
       case "flow": {
         if (lane.op !== "type") { this.setFlowEntry(lane.op === "dictionary" ? "dictionary" : "snippets", lane.key, lane.value); return { ...none, ok: true, say: lane.say }; }
@@ -438,7 +547,7 @@ export class Wingman {
         const p = this.findProject(lane.name);
         if (!p) { const all = this.autopilot.list(); return { ...none, ok: false, say: all.length ? `No project called ${lane.name}. You have: ${all.map(x => x.name).join(", ")}.` : `You have no projects yet. Say "new project ${lane.name}: what it should achieve" to make one.` }; }
         const qid = this.runProjectNow(p.slug)!;
-        return { ...none, ok: true, say: `Working on ${p.name} now (background task #${qid}). Follow it under Runs.` };
+        return { ...none, ok: true, say: `Working on ${p.name} now (background task #${qid}). Follow it in Activity.` };
       }
       case "rule": {
         const { match, effect } = ruleFromWords(lane.text);
@@ -447,13 +556,18 @@ export class Wingman {
       }
       case "direct": {
         const name = this.device.name === "iphone" ? "iPhone" : "iPad";
-        if (!this.hands.paired) return { ...none, ok: false, say: `Open Setup on the ${name} and tap Pair this device first.` };
+        if (!this.hands.paired) return { ...none, ok: false, say: `Pair this ${name} first. In Wingman open Settings, then Use my apps.` };
         for (const [index, step] of lane.steps.entries()) {
-          try { await this.runStep(step, "me"); }
-          catch (e) {
+          const before = this.hands.acts;
+          try {
+            const r = await this.runStep(step, "me");
+            if (r.stop) return { ...none, ok: false, say: r.stop };
+          } catch (e) {
             if (!(e instanceof DeviceOffline)) throw e;
-            this.queueDevice({ steps: lane.steps.slice(index), title: textForStep(step) });
-            return { ...none, ok: false, say: `The ${name} is away. I queued the remaining work in Runs.` };
+            // Only a step that never reached the device may be tried again later.
+            const acted = e.sent || this.hands.acts !== before, queue = !acted && !NOW_ONLY.has(step.tool);
+            if (queue) this.queueDevice({ steps: lane.steps.slice(index), title: textForStep(step) });
+            return { ...none, ok: false, say: this.away(e, acted, queue) };
           }
         }
         return { ...none, ok: true, say: lane.say };
@@ -461,7 +575,14 @@ export class Wingman {
       case "replay": {
         const r = this.recipes.get(lane.recipe);
         if (r) {
-          const out = await this.recipes.replay(r, this.hands, async (a, target) => (await this.decide({ action: a.op, text: target ?? (a.op === "type" ? a.text : undefined), app: this.hands.last?.app, mutates: true, source: "owner" }, "me")).allow);
+          const before = this.hands.acts;
+          const out = await this.recipes.replay(r, this.hands, async (a, target) => (await this.decide({ action: a.op, text: target ?? (a.op === "type" ? a.text : undefined), app: this.hands.last?.app, mutates: true, source: "owner" }, "me")).allow)
+            .catch(e => { if (e instanceof DeviceOffline) return e; throw e; });
+          if (out instanceof DeviceOffline) {
+            const acted = out.sent || this.hands.acts !== before;
+            if (!acted) this.queueDevice({ goal: r.intent, scope: "me" });
+            return { ...none, ok: false, say: this.away(out, acted, !acted) };
+          }
           if (out.ok) return { ...none, ok: true, say: "Done." };
           if (!out.diverged) return { ...none, ok: false, say: "Stopped: needs your OK." };
         }
@@ -473,7 +594,7 @@ export class Wingman {
       }
       case "autopilot": {
         const id = this.enqueueAutopilot(lane.goal);
-        return { ...none, ok: true, say: "Queued run #" + id + (this.paused ? ". Autopilot is paused. Resume it in Runs." : ". Check Runs for progress.") };
+        return { ...none, ok: true, say: "Queued run #" + id + (this.paused ? ". Autopilot is paused. Resume it in Activity." : ". Check Activity for progress.") };
       }
       case "quick": return this.quick(lane.goal, task, onText);
       case "teach": {
@@ -490,12 +611,38 @@ export class Wingman {
     }
   }
 
-  private async runStep(s: Step, scope: string) {
+  private async runStep(s: Step, scope: string, taint: Taint = this.taint): Promise<{ stop?: string }> {
+    if (s.tool === "scroll_end") return this.scrollEnd(s.args.edge === "top" ? "top" : "bottom");
+    if (s.tool === "go_back") return this.goBack(scope, taint);
     const spec = handTool(s.tool);
     if (!spec) throw new Error(`unknown step ${s.tool}`);
-    const gate = this.gateHand(spec.name, s.args, scope).then(g => g);
+    const gate = this.gateHand(spec.name, s.args, scope, taint).then(g => g);
     if (spec.mutates && !(await gate).allow) throw new Error((await gate).reason ?? "blocked");
-    return spec.run(this.hands, s.args);
+    await spec.run(this.hands, s.args);
+    return {};
+  }
+  /** Page until the screen stops changing. */
+  private async scrollEnd(edge: "top" | "bottom"): Promise<{ stop?: string }> {
+    const signal = this.focus.getStore()?.signal;
+    let last = (await this.hands.read()).screen.fingerprint;
+    for (let i = 0; i < 15; i++) {
+      signal?.throwIfAborted();
+      await this.hands.swipe(edge === "bottom" ? "up" : "down");
+      const now = (await this.hands.read()).screen.fingerprint;
+      if (now === last) return {};
+      last = now;
+    }
+    return { stop: `I scrolled a long way but there is still more. Say it again to keep going.` };
+  }
+  /** Tap the Back button if the screen shows one. There is no system-wide back on iPhone or iPad. */
+  private async goBack(scope: string, taint: Taint): Promise<{ stop?: string }> {
+    const { screen } = await this.hands.read();
+    const back = screen.elements.find(e => e.kind === "Button" && /^(go )?back$|^BackButton$/i.test(e.text));
+    if (!back) return { stop: "I don't see a Back button on this screen." };
+    const args = { targets: [back.n] }, gate = await this.gateHand("tap", args, scope, taint);
+    if (!gate.allow) throw new Error(gate.reason ?? "blocked");
+    await this.hands.tap(args.targets);
+    return {};
   }
 
   /** Work a stopped request had just handed to the background goes too: stop means the whole request. */
@@ -505,16 +652,19 @@ export class Wingman {
     const n = this.db.prepare(`update queue set status='cancelled' where status='queued' and json_extract(task,'$.parentTask') in (${ids.map(() => "?").join(",")})`).run(...ids).changes;
     if (n) this.audit.log("owner", "stop.handoffs", `${n} cancelled`);
   }
+  private stopRequests() { this.fg.abort(); for (const c of this.fgs) c.abort(); }
+  private interruptWarm() { this.warm?.interrupt(); for (const s of this.retiring) s.interrupt(); }
   private control(op: "stop" | "kill" | "pause" | "resume" | "status"): string {
     switch (op) {
-      case "stop": this.dropHandoffs(); this.fg.abort(); this.warm?.interrupt(); return "Cancelled.";
+      case "stop": this.dropHandoffs(); this.stopRequests(); this.interruptWarm(); return "Cancelled.";
       case "kill":
         this.dropHandoffs();
-        this.fg.abort(); this.kill.abort(); this.kill = new AbortController();
-        this.warm?.interrupt();
+        this.stopRequests(); this.kill.abort(); this.kill = new AbortController();
+        this.interruptWarm();
         for (const [id] of this.confirms) this.answerConfirm(id, false);
         kvSet(this.db, "paused", "1");
-        this.db.prepare("update queue set status='queued' where status='running'").run();
+        // Device work may be half done, so it ends here. Other work resumes from its checkpoint.
+        this.db.prepare("update queue set status=case when needs_device=1 then 'cancelled' else 'queued' end where status='running'").run();
         this.audit.log("owner", "kill-switch", "stopped everything");
         return "Stopped everything. Autopilot is paused until you say resume.";
       case "pause": kvSet(this.db, "paused", "1"); return "Paused new runs. Active runs can finish.";
@@ -541,7 +691,7 @@ export class Wingman {
     const signal = this.focus.getStore()?.signal ?? AbortSignal.any([this.fg.signal, this.kill.signal]);
     if (this.meter.subscription) {
       const answer = await runGPT(this, { goal, device: this.device, scope: "me", signal, task, tact: this.focus.getStore()?.tact,
-        step: text => this.emit({ type: "step", task, text }),
+        step: text => this.liveStep(task, text),
         onText: text => { this.emit({ type: "delta", task, text }); onText?.(text); } });
       return { say: answer.text, ok: answer.ok, tokens: answer.input + answer.output, model: answer.model };
     }
@@ -556,15 +706,17 @@ export class Wingman {
       tried.push(p);
       try {
         if (p === "claude-plan" || p === "anthropic-api") {
-          const warm = this.ensureWarm();
+          const warm = this.ensureWarm(p);
           if (!warm) continue;
           const about = this.aboutMe(); // profile changed since the session started: send the current one
-          const r: AgentResult = await raceAbort(warm.ask(about && about !== warm.about ? `${about}\n\n${ctx.prompt}` : ctx.prompt, emit, task), signal);
+          const r: AgentResult = await raceAbort(warm.ask(about && about !== warm.about ? `${about}\n\n${ctx.prompt}` : ctx.prompt, emit, task, this.scope.getStore()?.device), signal);
           if (r.ok) return { say: r.text.trim(), ok: true, tokens: r.tokensIn + r.tokensOut, model: p };
           lastErr = `${p}: ${r.error ?? "error result"}`;
           this.log(`quick via ${p} failed: ${r.error ?? "error result"}${r.rateLimited ? " (rate limited)" : ""}`);
           // A dead session must not stay cached: the next request starts a fresh one.
-          this.warm?.close(); this.warm = null;
+          if (this.warm === warm) this.refreshWarm();
+          // Tools already ran, so another provider would repeat them.
+          if (r.acted) return { say: "I stopped partway and some steps already ran. Check before you ask again.", ok: false, tokens: r.tokensIn + r.tokensOut, model: p };
           continue;
         } else if (p === "codex") {
           const text = await codexExec(`${ctx.system}\n\n${ctx.prompt}\n\nAnswer in one or two short spoken sentences.`, 120_000);
@@ -589,16 +741,16 @@ export class Wingman {
   }
 
   /** Multi-step device work with isolated ChatGPT tools or the legacy screen loop. */
-  async screenTask(goal: string, scope: string, signal?: AbortSignal, onStatus?: (s: string) => void, queueWhenOffline = true): Promise<LoopResult> {
+  async screenTask(goal: string, scope: string, signal?: AbortSignal, onStatus?: (s: string) => void, queueWhenOffline = true, taint: Taint = this.taint): Promise<LoopResult> {
     const sig = anySignal([signal, this.kill.signal]);
     if (this.meter.subscription) {
       const start = performance.now(), device = this.device;
       const empty = { steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false };
-      if (!device.hands.paired) return { ...empty, ok: false, summary: "Open Setup and pair this device first." };
+      if (!device.hands.paired) return { ...empty, ok: false, summary: "Pair this device first. In Wingman open Settings, then Use my apps." };
       if (!await device.hands.online()) {
-        if (!queueWhenOffline) throw new DeviceOffline("runner offline");
+        if (!queueWhenOffline) throw new DeviceOffline("RUNNER_DOWN");
         this.queueDevice({ goal, scope, device: device.name });
-        return { ...empty, ok: false, summary: "Runner offline. Queued in Runs for " + device.name + "." };
+        return { ...empty, ok: false, summary: this.away(new DeviceOffline("RUNNER_DOWN"), false, true) };
       }
       const answer = await runGPT(this, { goal, scope, device, signal: sig, requireDevice: true, background: scope !== "me",
         task: this.parentTask.getStore(), tact: this.focus.getStore()?.tact, step: s => onStatus?.(s) });
@@ -616,18 +768,23 @@ export class Wingman {
         const o = await openrouterChat(messages, { model, maxTokens: 200, onDelta, signal: sig }); this.meter.record("openrouter", o.model, o.input, o.output); return o;
       }
     };
+    const before = this.hands.acts;
     try {
       const r = await screenLoop(goal, {
         hands: this.hands, chat, signal: sig, onStatus,
-        gate: async (a: Action, target, tainted) => this.decide({ action: a.op, app: this.hands.last?.app, text: target, mutates: true, tainted, source }, scope),
+        gate: async (a: Action, target, tainted) => this.decide({ action: a.op, app: this.hands.last?.app, text: target, mutates: true, tainted: tainted || taint.on, source }, scope),
       }, recall.map(m => m.body).join(" | "));
+      if (r.tainted) taint.on = true; // its summary goes back to the session that asked
       this.audit.log(scope === "me" ? "wingman" : `autopilot:${scope}`, "screen_task", goal.slice(0, 120), `${r.ok ? "ok" : "not done"}: ${r.summary.slice(0, 120)} (${r.steps.length} steps, ${r.modelCalls} calls)`);
       if (r.ok && r.steps.length && !r.tainted) this.recipes.save(`r-${intentKey(goal).slice(0, 48).replace(/ /g, "-")}`, goal, r.steps);
       if (!r.ok && !r.question) await this.lessonFromFailure(goal, r);
       return r;
     } catch (e) {
-      if (e instanceof DeviceOffline && queueWhenOffline) { this.queueDevice({ goal, scope }); return { ok: false, summary: `The ${this.device.name === "iphone" ? "iPhone" : "iPad"} is away. I queued this in Runs.`, steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false }; }
-      throw e;
+      if (!(e instanceof DeviceOffline)) throw e;
+      const acted = e.sent || this.hands.acts !== before;
+      if (!queueWhenOffline) throw new DeviceOffline(e.code, acted);
+      if (!acted) this.queueDevice({ goal, scope, tainted: taint.on || undefined });
+      return { ok: false, summary: this.away(e, acted, !acted), steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false };
     }
   }
 
@@ -657,6 +814,7 @@ export class Wingman {
     const hands = new Hands(name === "ipad" && this.defaultTransport ? this.defaultTransport : relay, key);
     hands.onAction = (m, p, ms) => { if (m !== "page_source" && m !== "screenshot") this.audit.log("wingman", `hands.${m}`, name, `${JSON.stringify(redactPrivate(JSON.stringify(p), false)).slice(0, 200)} ${ms.toFixed(0)}ms`); };
     relay.onUp = () => { this.emit({ type: "status", state: "idle", text: `${name === "iphone" ? "iPhone" : name === "ipad" ? "iPad" : name} connected.` }); this.onDevice(name, () => this.drainDeviceQueue(name)).catch(e => this.log("drain: " + e.message)); };
+    relay.onClosed = c => this.log(`${name} relay socket ${c.id} closed after ${Math.round(c.ageMs / 1000)}s, code ${c.code}, ${c.current ? "current" : "already replaced"}`);
     const d = { name, relay, hands };
     this.devices.set(name, d);
     return d;
@@ -692,7 +850,7 @@ export class Wingman {
   }
   listDevices() {
     const def = kvGet(this.db, "default_device") ?? "ipad";
-    return [...this.devices.values()].map(d => ({ name: d.name, connected: d.relay.connected, paired: d.hands.paired, last_seen: d.relay.lastSeen || null, default: d.name === def }));
+    return [...this.devices.values()].map(d => ({ name: d.name, connected: d.relay.connected, runner: d.relay.runner, paired: d.hands.paired, last_seen: d.relay.lastSeen || null, default: d.name === def }));
   }
 
   // ---------- Flow (dictation) ----------
@@ -726,7 +884,7 @@ export class Wingman {
       }
       if (wantInsert && hands.paired) {
         try { await hands.type(text, !!opts.submit); inserted = true; }
-        catch (e: any) { error = e instanceof DeviceOffline ? "device away" : e.message; }
+        catch (e: any) { error = !(e instanceof DeviceOffline) ? e.message : e.sent ? "the device stopped answering, so it may already be typed; check the screen" : e.code === "RUNNER_DOWN" ? "the helper stopped; open Wingman and tap Start" : "device away"; }
       }
       const ms = performance.now() - t0;
       this.db.prepare("insert into flow_history(ts,raw,text,app,device,inserted,ms) values(?,?,?,?,?,?,?)").run(Date.now(), redactPrivate(raw, false).slice(0, 4000), text.slice(0, 4000), app ?? null, this.device.name, inserted ? 1 : 0, ms);
@@ -741,16 +899,16 @@ export class Wingman {
   }
 
   // ---------- device queue ----------
-  queueDevice(task: { title?: string; steps?: Step[]; goal?: string; scope?: string; device?: string }) {
+  queueDevice(task: { title?: string; steps?: Step[]; goal?: string; scope?: string; device?: string; tainted?: boolean }) {
     task.device ??= this.device.name;
-    this.db.prepare("insert into queue(ts,lane,task,needs_device) values(?,?,?,1)").run(Date.now(), task.steps ? "direct" : "screen", JSON.stringify({ ...task, parentTask: this.parentTask.getStore() }));
+    this.db.prepare("insert into queue(ts,lane,task,needs_device) values(?,?,?,1)").run(Date.now(), task.steps ? "direct" : "screen", JSON.stringify({ ...task, parentTask: this.parentTask.getStore() ?? (task.scope === "me" ? this.warmTask : undefined) ?? undefined }));
     this.audit.log("wingman", "queue.device", task.goal ?? task.steps?.map(s => s.tool).join(","));
   }
   private draining = new Set<string>();
   async drainDeviceQueue(device = "ipad") {
     if (this.draining.has(device) || !this.deviceFor(device).hands.paired || this.paused) return;
     this.draining.add(device);
-    try { await this.onDevice(device, () => this.drainConnected(device)); }
+    try { await this.outside(() => this.onDevice(device, () => this.focus.run({ signal: this.kill.signal }, () => this.drainConnected(device)))); }
     finally { this.draining.delete(device); }
   }
   private async drainConnected(device: string) {
@@ -768,21 +926,26 @@ export class Wingman {
         if (t.steps) for (const [index, s] of t.steps.entries()) {
           ac.throwIfAborted();
           this.step(it.id, textForStep(s));
-          await this.runStep(s, t.scope ?? "me");
+          const r = await this.runStep(s, t.scope ?? "me", { on: !!t.tainted });
+          if (r.stop) throw new Error(r.stop);
           if (index + 1 < t.steps.length) {
             this.db.prepare("update queue set task=? where id=?").run(JSON.stringify({ ...t, steps: t.steps.slice(index + 1) }), it.id);
           }
         } else {
-          const result = await this.screenTask(t.goal, t.scope ?? "me", ac, text => this.step(it.id, text), false);
+          const result = await this.screenTask(t.goal, t.scope ?? "me", ac, text => this.step(it.id, text), false, { on: !!t.tainted });
           if (!result.ok) throw new Error(result.summary);
         }
         ac.throwIfAborted();
         this.db.prepare("update queue set status='done' where id=?").run(it.id);
+        this.liveRun(it.id, "result", "Done.");
         this.autopilot.report("done", `Ran queued ${device} step: ${t.goal ?? t.steps.map((s: Step) => s.tool).join(", ")}`, { proof: `queue #${it.id}` });
       } catch (e: any) {
         if (ac.aborted) continue;
-        this.db.prepare("update queue set status=?,result=? where id=?").run(e instanceof DeviceOffline ? "queued" : "failed",
-          e instanceof DeviceOffline ? null : redactPrivate(String(e.message ?? "Device action failed"), false).slice(0, 300), it.id);
+        const again = e instanceof DeviceOffline && !e.sent; // nothing reached the device, so trying later is safe
+        const why = again ? null : e instanceof DeviceOffline ? this.away(e, true, false) : redactPrivate(String(e.message ?? "Device action failed"), false).slice(0, 300);
+        this.db.prepare("update queue set status=?,result=? where id=?").run(again ? "queued" : "failed", why, it.id);
+        if (why) this.liveRun(it.id, "result", why);
+        if (why && e instanceof DeviceOffline) this.autopilot.report("needs", `${String(t.goal ?? t.title ?? "Queued step").slice(0, 80)}: ${why}`);
         if (e instanceof DeviceOffline) return;
       } finally { this.workers.delete(it.id); }
     }
@@ -791,8 +954,17 @@ export class Wingman {
   // ---------- Autopilot ----------
   /** Record and broadcast one step of a background task. */
   step(qid: number, text: string) {
-    this.db.prepare("insert into steps(ts,qid,text) values(?,?,?)").run(Date.now(), qid, text.slice(0, 300));
-    this.emit({ type: "step", qid, text });
+    const ts = Date.now(), clean = redactPrivate(text, false).slice(0, 300);
+    this.db.prepare("insert into steps(ts,qid,text) values(?,?,?)").run(ts, qid, clean);
+    this.emit({ type: "step", qid, kind: "tool", text: clean, ts });
+  }
+  /** Broadcast what a background task says or how it stands. Not part of its saved step log. */
+  liveRun(qid: number, kind: Exclude<StepKind, "tool">, text: string) {
+    this.emit({ type: "step", qid, kind, text: redactPrivate(text, false).slice(0, 2000), ts: Date.now() });
+  }
+  /** One step of the request the owner is waiting on. */
+  liveStep(task: number | undefined, text: string) {
+    this.emit({ type: "step", task, kind: "tool", text: redactPrivate(text, false).slice(0, 300), ts: Date.now() });
   }
   /** Background tasks, newest first, with a title and their latest step. */
   queueList(n = 30, includeActive = false) {
@@ -946,7 +1118,7 @@ export class Wingman {
   oauthChanged(names: string[]) {
     if (!names.length) return;
     if (names.includes("tact")) this.tact.reset();
-    this.warm?.close(); this.warm = null;
+    this.refreshWarm();
   }
   mcpList() {
     const all = this.mcpAll(), added = this.mcpAdded();
@@ -955,7 +1127,7 @@ export class Wingman {
   mcpSet(name: string, cfg: any | null) {
     const m = this.mcpAdded(); if (cfg) m[name] = cfg; else delete m[name];
     kvSet(this.db, "mcp:servers", JSON.stringify(m));
-    this.warm?.close(); this.warm = null; // next message starts a session that sees the new servers
+    this.refreshWarm(); // the next session sees the new servers
     this.audit.log("owner", cfg ? "mcp.connect" : "mcp.remove", name);
   }
   async mcpTest(name: string) {
@@ -974,8 +1146,8 @@ export class Wingman {
     finally { client.close().catch(() => {}); }
   }
 
-  enqueueAutopilot(goal: string, project?: string, parentTask: number | null | undefined = this.parentTask.getStore(), device = deviceFromText(goal) ?? this.device.name) {
-    const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "autopilot", JSON.stringify({ goal, device, parentTask, project: project ?? null, source: this.currentSource })).lastInsertRowid);
+  enqueueAutopilot(goal: string, project?: string, parentTask: number | null | undefined = this.parentTask.getStore(), device = deviceFromText(goal) ?? this.device.name, taint: Taint = { on: false }) {
+    const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "autopilot", JSON.stringify({ goal, device, parentTask, project: project ?? null, source: this.currentSource, tainted: taint.on || undefined })).lastInsertRowid);
     this.labelRun(id);
     this.audit.log("wingman", "autopilot.queued", goal.slice(0, 200), `#${id}`);
     setImmediate(() => this.tick().catch(e => this.log("tick: " + e.message)));
@@ -998,11 +1170,11 @@ export class Wingman {
   clearItems(items: { kind: Kind; id: string }[]) {
     const r = clear(this.src, items);
     this.audit.log("owner", "review.clear", `${r.cleared} items`, r.batch);
-    this.warm?.close(); this.warm = null; // the session was told about the old items
+    this.refreshWarm(); // the session was told about the old items
     return r;
   }
   undoClear(batch: string) { const n = undo(this.src, batch); this.audit.log("owner", "review.undo", `${n} items`, batch); return n; }
-  purgeTests(before?: number) { const n = purgeTests(this.src, before); if (n) { this.audit.log("test", "cleanup", `${n} rows`); this.warm?.close(); this.warm = null; } return n; }
+  purgeTests(before?: number) { const n = purgeTests(this.src, before); if (n) { this.audit.log("test", "cleanup", `${n} rows`); this.refreshWarm(); } return n; }
 
   /** Scheduler heartbeat: briefs, project days, standing jobs, experiment verdicts, queued Autopilot work. */
   async tick(now = Date.now()) {
@@ -1070,7 +1242,7 @@ export class Wingman {
       if (waiting) this.autopilot.report("needs", NO_MODEL_NEEDS);
       return;
     }
-    this.db.prepare("update reports set status='done' where status='open' and text=?").run(NO_MODEL_NEEDS); // a model is here now
+    this.db.prepare("update reports set status='done' where status='open' and text in (?,?)").run(NO_MODEL_NEEDS, OLD_NO_MODEL_NEEDS); // a model is here now
     while (this.autopilotActive < max && !this.paused) {
       const it = this.db.prepare("select * from queue where needs_device=0 and status='queued' and lane in ('autopilot','project-day') order by id limit 1").get() as any;
       if (!it) return;
@@ -1103,6 +1275,10 @@ export class Wingman {
     const resume = it.checkpoint ?? (it.lane === "project-day" ? p?.session_id ?? null : null);
     this.emit({ type: "status", state: "working", text: `Autopilot: ${p?.name ?? t.goal.slice(0, 60)}` });
 
+    this.liveRun(it.id, "status", "Started.");
+    // Watched content that looks like instructions keeps its mark through the whole run.
+    const taint: Taint = { on: !!t.tainted || (t.source === "standing-job" && scan(String(t.goal ?? "")).flagged) };
+
     let r: AgentResult | null = null, error: string | undefined;
     const providers = this.meter.choose("reason");
     for (const prov of providers) {
@@ -1122,9 +1298,13 @@ export class Wingman {
             ms: performance.now() - started, ok: answer.ok, rateLimited: false, model: answer.model, error: answer.ok ? undefined : answer.text };
           if (r.ok) this.autopilot.report("done", answer.text, { project: p?.slug, proof: answer.evidence || "Run #" + it.id });
         } else if (prov === "claude-plan" || prov === "anthropic-api") {
-          r = await runProject(this, scope, (tact.brief ? `Tact brief: ${tact.brief}\n\n` : "") + prompt, resume, ac, 40, s => this.step(it.id, s));
+          r = await runProject(this, scope, (tact.brief ? `Tact brief: ${tact.brief}\n\n` : "") + prompt, resume, ac, 40, (s, kind) => kind === "text" ? this.liveRun(it.id, kind, s) : this.step(it.id, s), prov, taint);
           if (r.sessionId) { this.db.prepare("update queue set checkpoint=? where id=?").run(r.sessionId, it.id); if (p) this.autopilot.setSession(p.slug, r.sessionId); }
-          if (r.rateLimited && !r.ok) { r = null; continue; }
+          if (r.rateLimited && !r.ok) {
+            // Once tools ran, another provider would repeat them.
+            if (r.acted) { error = "the model hit its limit partway, and some steps already ran"; break; }
+            r = null; continue;
+          }
         } else if (prov === "codex") {
           const text = await codexExec(`${this.aboutMe()}\n\n${prompt}\n\n${TEXT_ONLY_TAIL}`, 1_800_000);
           this.textReports(text, p?.slug);
@@ -1142,7 +1322,8 @@ export class Wingman {
     const ok = !!r?.ok && !ac.aborted;
     if (!ok && r?.error) error = error ?? r.error;
     this.log(`autopilot #${it.id} ${it.lane} ${p?.slug ?? "inbox"} ${ok ? "ok" : "FAILED"} via ${r?.model ?? "none"}${ok ? "" : `: ${(error ?? "no provider available").slice(0, 200)}`}`);
-    this.db.prepare("update queue set status=?, result=? where id=? and status='running'").run(ac.aborted ? "queued" : ok ? "done" : "failed", (r?.text ?? error ?? "no provider available").slice(0, 16000), it.id);
+    this.db.prepare("update queue set status=?, result=? where id=? and status='running'").run(ac.aborted ? "queued" : ok ? "done" : "failed", (r?.text || error || "no provider available").slice(0, 16000), it.id);
+    this.liveRun(it.id, "result", ac.aborted ? "Stopped." : r?.text || error || "No model available.");
     if (!ok && !ac.aborted) this.autopilot.report("needs", `Autopilot couldn't finish "${(p?.name ?? t.goal).slice(0, 80)}": ${(error ?? (r ? "model error" : "no model available")).slice(0, 120)}`, { project: p?.slug });
     if (p && r) this.db.prepare("update projects set spent_usd=spent_usd+? where slug=?").run(r.costUsd && process.env.WINGMAN_COUNT_PLAN_COST === "1" ? r.costUsd : 0, p.slug);
     this.db.prepare("insert into tasks(ts,lane,text,route,done_ms,ok,tokens_in,tokens_out,model,error,origin) values(?,?,?,?,?,?,?,?,?,?,?)").run(Date.now(), it.lane, (p?.name ?? t.goal).slice(0, 200), "autopilot", r?.ms ?? 0, ok ? 1 : 0, r?.tokensIn ?? 0, r?.tokensOut ?? 0, r?.model ?? "none", error ?? null, this.testing ? "test" : "wingman");
@@ -1223,6 +1404,7 @@ export function ruleFromWords(text: string): { match: Match; effect: Effect } {
   return { match, effect };
 }
 
+function validZone(tz: string) { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return tz.length <= 100; } catch { return false; } }
 function safeJson(s?: string) { try { return s ? JSON.parse(s) : null; } catch { return null; } }
 function anySignal(signals: (AbortSignal | undefined)[]): AbortSignal { return AbortSignal.any(signals.filter(Boolean) as AbortSignal[]); }
 function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {

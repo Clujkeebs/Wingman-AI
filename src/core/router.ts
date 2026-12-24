@@ -3,6 +3,7 @@
 // hand steps; only real reasoning reaches a big model.
 export type Lane =
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
+  | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status"; say: string }
   | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
   | { lane: "screen"; goal: string; say: string }            // cheap fast model drives the screen
@@ -57,6 +58,10 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
   if ((m = u.match(/^(watch me|teach( you)?|learn( this)?|i'll show you)( how( to)?)?[: ]*(.*)$/))) return { lane: "teach", op: "start", name: m[6] || "untitled", say: "Watching. Do it, then say done." };
   if (/^(done|that's it|stop watching|done teaching|got it\?)$/.test(u) && ctx.teaching) return { lane: "teach", op: "stop", name: "", say: "Learned it." };
   if (/^(go )?home( screen)?$/.test(u)) return { lane: "direct", steps: [{ tool: "home", args: {} }], say: "Home." };
+  if ((m = u.match(/^(?:scroll|page) (down|up)(?: a (?:bit|little))?$/))) return { lane: "direct", steps: [{ tool: "swipe", args: { direction: m[1] === "down" ? "up" : "down" } }], say: "Scrolled." };
+  if ((m = u.match(/^(?:scroll|go|jump) (?:all the way )?(?:to )?(?:the )?(top|bottom)(?: of (?:the|this) (?:page|screen))?$/)) || (m = u.match(/^scroll all the way (up|down)$/)))
+    return { lane: "direct", steps: [{ tool: "scroll_end", args: { edge: /top|up/.test(m[1]) ? "top" : "bottom" } }], say: /top|up/.test(m[1]) ? "Top." : "Bottom." };
+  if (/^(go )?back( (a|one) (page|screen))?$/.test(u)) return { lane: "direct", steps: [{ tool: "go_back", args: {} }], say: "Back." };
   if ((m = u.match(/^(open|launch|start|go to|pull up) (the )?(.+?)( app)?$/))) {
     const target = m[3];
     if (SITE[target]) return { lane: "direct", steps: [{ tool: "open_url", args: { url: SITE[target] } }], say: `Opening ${target}.` };
@@ -84,6 +89,12 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
 
   const recipe = ctx.recipes?.find(r => r.intent === u);
   if (recipe) return { lane: "replay", recipe: recipe.name, params: {}, say: "On it." };
+
+  const small = u.replace(/,? (?:wingman|please)$/, ""), op = /^(hi|hello|hey|hi there|hello there|hey there|good (morning|afternoon|evening))$/.test(small) ? "hello"
+    : /^(thanks|thank you|thanks a lot|thank you (so|very) much|thx)$/.test(small) ? "thanks"
+    : /^(what time is it|what's the time|what is the time|tell me the time)( now| right now)?$/.test(small) ? "time"
+    : /^(what day is it|what's the date|what is the date|what's today's date|what is today's date|today's date)( today)?$/.test(small) ? "date" : null;
+  if (op) return { lane: "local", op, goal: utterance.trim(), say: "" };
 
   if ((m = utterance.trim().replace(/^(?:(?:hey |ok |okay )?wingman[, ]*)/i, "").match(/^(?:put (?:it|this) on autopilot|autopilot)\b[: ,]*([\s\S]*)$/i))) return { lane: "autopilot", goal: m[1].trim() || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
   // Big requests are not routed by keyword: the main Claude session decides whether to do it now or hand it off.

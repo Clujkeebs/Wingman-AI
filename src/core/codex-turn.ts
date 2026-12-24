@@ -40,7 +40,7 @@ export function isolatedTurn(child: ChildProcessWithoutNullStreams, job: CodexTu
       if (error) reject(new Error(error));
       else resolve({ text: text || streamed.trim(), model, input, output });
     };
-    const cancel = () => finish(signal.reason?.name === "TimeoutError" ? "ChatGPT timed out. Check Runs before repeating an action." : "Cancelled.");
+    const cancel = () => finish(signal.reason?.name === "TimeoutError" ? "ChatGPT timed out. Check Activity before repeating an action." : "Cancelled.");
     if (signal.aborted) { cancel(); return; }
     signal.addEventListener("abort", cancel, { once: true });
     child.once("error", () => finish("Could not start Codex."));
@@ -49,8 +49,8 @@ export function isolatedTurn(child: ChildProcessWithoutNullStreams, job: CodexTu
     const failed = (e: any) => {
       const msg = String(e?.message ?? "");
       if (/usage limit|rate.limit|quota|429|too many requests/i.test(msg)) finish("Codex usage limit reached. Check the plan in ChatGPT.");
-      else if (/unauthori[sz]ed|authentication|login|401/i.test(msg)) finish("Reconnect ChatGPT in Setup.");
-      else finish("Codex could not complete this turn. Check the ChatGPT connection in Setup.");
+      else if (/unauthori[sz]ed|authentication|login|401/i.test(msg)) finish("Reconnect ChatGPT in Settings.");
+      else finish("Codex could not complete this turn. Check the ChatGPT connection in Settings.");
     };
     const tool = async (id: number | string, p: any) => {
       if (closed) return;

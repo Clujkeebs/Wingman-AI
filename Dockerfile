@@ -14,7 +14,9 @@ COPY tsconfig.json ./
 COPY src ./src
 COPY evals ./evals
 RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx \
- && rm -rf node_modules/onnxruntime-node/bin/napi-v*/darwin node_modules/onnxruntime-node/bin/napi-v*/win32
+ && rm -rf node_modules/onnxruntime-node/bin/napi-v*/darwin node_modules/onnxruntime-node/bin/napi-v*/win32 \
+ && test "$(find node_modules -type d -name onnxruntime-node | wc -l)" = 1
+# Dictation and the voice share that one ONNX Runtime (see "overrides" in package.json).
 # Official account/device-code protocol and read-only Codex requests from the native app.
 RUN npm i -g @openai/codex@0.179.0 --no-audit --no-fund && codex --version
 ENV NODE_ENV=production WINGMAN_DATA=/data PORT=8787 HOME=/data/home

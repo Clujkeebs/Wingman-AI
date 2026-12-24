@@ -28,6 +28,7 @@ struct SetupView: View {
     @AppStorage("alwaysListen") private var alwaysListen = true
     @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
+    @AppStorage("speechVoice") private var voiceSource = "puck"
     @ObservedObject private var assistant = AssistantState.shared
     @State private var wiping = false
     @State private var wiped = ""
@@ -57,7 +58,7 @@ struct SetupView: View {
                     Picker("Speak answers", selection: $speak) { ForEach(Speech.When.allCases) { Text($0.title).tag($0) } }
                         .onChange(of: speak) { _, now in if now == .never { voice.stopSpeaking() } }
                     if speak != .never {
-                        NavigationLink { VoicePicker() } label: { LabeledContent("Voice", value: Speech.voice()?.name ?? "") }
+                        NavigationLink { VoicePicker() } label: { LabeledContent("Voice", value: voiceSource == "device" ? Speech.voice()?.name ?? "" : "Puck") }
                         Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
                         if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(.orange) }
                     }
@@ -79,7 +80,7 @@ struct SetupView: View {
                 Section {
                     go("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
                     go("typing", "Dictation and keyboard", flowMode ? "Dictation is on" : "")
-                    go("screens", "Bubble and second screen", bubble.active ? "Bubble is on" : "")
+                    go("screens", "Bubble and second screen", bubble.bubbleEnabled ? "Bubble is on" : "")
                     go("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
                 }
             }
@@ -95,7 +96,7 @@ struct SetupView: View {
     private var apps: String {
         if !control.busy.isEmpty { return control.busy }
         if relay.runnerUp { return !pairing.paired ? "Pair it to finish" : relay.connected ? "On" : "Reconnecting" }
-        return pairing.paired || control.mounted ? "The runner has stopped. Open it." : "Not set up"
+        return pairing.paired || control.mounted ? "The helper isn’t running" : "Not set up"
     }
 
     private func wipe() {
@@ -138,7 +139,7 @@ struct SetupView: View {
             }.navigationTitle("Dictation and keyboard")
         case "screens":
             Form {
-                Section { Toggle("Floating bubble", isOn: Binding(get: { bubble.active }, set: { $0 ? bubble.start() : bubble.stop() })) } footer: { Text("Shows what Wingman is doing on top of other apps.") }
+                Section { Toggle("Floating bubble", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() })) } footer: { Text(bubble.problem.isEmpty ? "Shows what Wingman is doing on top of other apps." : bubble.problem) }
                 Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Text("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
                 Section("Second screen") {
                     if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }

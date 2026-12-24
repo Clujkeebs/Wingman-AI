@@ -7,6 +7,7 @@
 // reasoning work down the chain automatically until the window resets.
 import { spawn } from "node:child_process";
 import { DB } from "./db.js";
+import { agentEnv } from "./agent-env.js";
 
 export type Provider = "claude-plan" | "anthropic-api" | "codex" | "openrouter";
 export type Need = "reason" | "fast";
@@ -91,7 +92,7 @@ export async function openrouterChat(messages: ChatMsg[], opts: { model?: string
 /** Codex CLI failover: `codex exec` signed in with a ChatGPT plan. */
 export function codexExec(prompt: string, timeoutMs = 300_000): Promise<string> {
   return new Promise((resolve, reject) => {
-    const p = spawn(process.env.CODEX_BIN ?? "codex", ["exec", "--skip-git-repo-check", "--sandbox", "read-only", prompt], { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(process.env.CODEX_BIN ?? "codex", ["exec", "--skip-git-repo-check", "--sandbox", "read-only", prompt], { env: agentEnv("codex"), stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     const t = setTimeout(() => p.kill("SIGTERM"), timeoutMs);
     p.stdout.on("data", d => (out += d)); p.stderr.on("data", d => (err += d));

@@ -6,52 +6,110 @@ import type { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
 import { Transport, HttpTransport } from "../ictrl/client.js";
 
+/** What happened to a relay socket when it closed, for the log. */
+export interface RelayClosed { id: number; ageMs: number; code: number; current: boolean }
+/** Times in ms. `graceMs`: how long a new socket may stay silent about its runner before we treat it as an old app build. */
+export interface RelayTimes { pingMs: number; graceMs: number }
+
+const fail = (message: string, code: string) => Object.assign(new Error(message), { cause: { code } });
+/** The app reached for the runner and nothing was listening, so the request never ran. */
+const REFUSED = /could not connect|ECONNREFUSED|connection refused|-1004/i;
+let sockets = 0;
+
 export class RelayTransport implements Transport {
   private ws: WebSocket | null = null;
   private pending = new Map<string, { socket: WebSocket; resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  private grace?: NodeJS.Timeout;
+  private legacy = false;
   lastSeen = 0;
+  /** Is the helper on the device running? null: the app has not said (old builds never say "down"). */
+  runner: boolean | null = null;
   onUp?: () => void;
-  constructor(private direct: HttpTransport | null = process.env.WINGMAN_RUNNER ? new HttpTransport(process.env.WINGMAN_RUNNER) : null) {}
+  onClosed?: (c: RelayClosed) => void;
+  constructor(private direct: HttpTransport | null = process.env.WINGMAN_RUNNER ? new HttpTransport(process.env.WINGMAN_RUNNER) : null, private times: RelayTimes = { pingMs: 15_000, graceMs: 4_000 }) {}
   get label() { return this.ws ? "relay(ipad-app)" : this.direct ? this.direct.label : "none"; }
   get connected() { return !!this.ws; }
 
-  attach(ws: WebSocket) {
-    this.ws?.close();
-    this.ws = ws; this.lastSeen = Date.now();
+  attach(ws: WebSocket): number {
+    const id = ++sockets, since = Date.now(), old = this.ws;
+    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false;
+    // The old socket may be half dead: a polite close would wait for an answer that never comes.
+    if (old) { this.dropPending(old); old.terminate(); }
+    clearTimeout(this.grace);
+    this.grace = setTimeout(() => { if (this.ws === ws && this.runner === null) this.onUp?.(); }, this.times.graceMs);
+    this.grace.unref();
+    let missed = 0;
+    const beat = setInterval(() => {
+      if (missed >= 2) return ws.terminate();
+      missed++;
+      if (ws.readyState === ws.OPEN) ws.ping();
+    }, this.times.pingMs);
+    beat.unref();
+    ws.on("pong", () => { missed = 0; if (ws === this.ws) this.lastSeen = Date.now(); });
+    ws.on("error", () => {}); // "close" always follows
     ws.on("message", raw => {
+      missed = 0;
       if (ws !== this.ws) return;
       this.lastSeen = Date.now();
       let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
-      if (m.type === "runner-ready") { this.onUp?.(); return; }
+      if (m.type === "runner" && typeof m.up === "boolean") { this.legacy = false; return this.setRunner(m.up); }
+      if (m.type === "runner-ready") { this.legacy = true; this.runner = null; return this.setRunner(true); }
       if (m.type === "ping") return ws.send(JSON.stringify({ type: "pong" }));
       const p = this.pending.get(m.id);
       if (!p) return;
       this.pending.delete(m.id); clearTimeout(p.timer);
-      m.error ? p.reject(new Error(m.error)) : p.resolve({ status: m.status, body: m.body, device: m.device });
+      if (!m.error) return p.resolve({ status: m.status, body: m.body, device: m.device });
+      if (!REFUSED.test(String(m.error))) return p.reject(new Error(String(m.error)));
+      if (this.legacy) this.runner = null; // an old build said "ready" once and never says "stopped"
+      p.reject(fail(String(m.error), "RUNNER_DOWN"));
     });
-    ws.on("close", () => {
-      if (this.ws === ws) this.ws = null;
-      for (const [id, p] of this.pending) {
-        if (p.socket !== ws) continue;
-        clearTimeout(p.timer);
-        p.reject(new Error("relay closed"));
-        this.pending.delete(id);
-      }
+    ws.on("close", code => {
+      clearInterval(beat);
+      const current = this.ws === ws;
+      if (current) { this.ws = null; this.runner = null; clearTimeout(this.grace); }
+      this.dropPending(ws);
+      this.onClosed?.({ id, ageMs: Date.now() - since, code, current });
     });
-    this.onUp?.();
+    return id;
   }
 
-  private send(method: "GET" | "POST", path: string, body: unknown, timeoutMs: number): Promise<{ status: number; body: any; device?: string }> {
-    if (!this.ws) {
+  private setRunner(up: boolean) {
+    clearTimeout(this.grace);
+    const was = this.runner;
+    this.runner = up;
+    if (up && was !== true) this.onUp?.();
+  }
+
+  private dropPending(ws: WebSocket) {
+    for (const [id, p] of this.pending) {
+      if (p.socket !== ws) continue;
+      clearTimeout(p.timer);
+      p.reject(fail("relay closed", "RELAY_CLOSED"));
+      this.pending.delete(id);
+    }
+  }
+
+  private async send(method: "GET" | "POST", path: string, body: unknown, timeoutMs: number): Promise<{ status: number; body: any; device?: string }> {
+    const ws = this.ws;
+    if (!ws) {
       if (this.direct) return method === "GET" ? this.direct.get(path, timeoutMs) : this.direct.post(path, body, timeoutMs);
-      return Promise.reject(Object.assign(new Error("no relay"), { cause: { code: "IPAD_AWAY" } }));
+      throw fail("no relay", "IPAD_AWAY");
+    }
+    if (ws.readyState !== ws.OPEN) throw fail("relay closing", "IPAD_AWAY"); // nothing was sent
+    // The app looks every few seconds, so "down" can be out of date. Ask the runner itself before refusing.
+    // Health checks (GET /whoami) always go through; an answer marks it as up again.
+    if (this.runner === false && method === "POST") {
+      const up = await this.send("GET", "/whoami", undefined, 2000).then(r => r.status === 200, () => false);
+      if (!up || this.ws !== ws || ws.readyState !== ws.OPEN) throw fail("runner stopped", "RUNNER_DOWN");
     }
     const id = randomUUID();
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(Object.assign(new Error("relay timeout"), { cause: { code: "RELAY_TIMEOUT" } })); }, timeoutMs);
-      this.pending.set(id, { socket: this.ws!, resolve, reject, timer });
-      this.ws!.send(JSON.stringify({ id, method, path, body }));
+    const r = await new Promise<{ status: number; body: any; device?: string }>((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(fail("relay timeout", "RELAY_TIMEOUT")); }, timeoutMs);
+      this.pending.set(id, { socket: ws, resolve, reject, timer });
+      ws.send(JSON.stringify({ id, method, path, body }));
     });
+    if (r.status === 200 && this.runner === false && this.ws === ws) this.setRunner(true); // it just answered
+    return r;
   }
   post(path: string, body: unknown, timeoutMs: number) { return this.send("POST", path, body, timeoutMs); }
   get(path: string, timeoutMs: number) { return this.send("GET", path, undefined, timeoutMs); }

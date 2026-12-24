@@ -3,12 +3,16 @@
 //   - Instant lane: one warm streaming-input session, pre-connected, so there is no cold start.
 //   - Autopilot: one session per project (resumed by id) so projects never pollute each other.
 // On rate limits or the daily cap, reasoning falls over to Codex CLI / API credits / OpenRouter.
-import { query, createSdkMcpServer, tool, type SDKMessage, type SDKUserMessage, type Options, type CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import { query, createSdkMcpServer, tool, type SDKMessage, type SDKUserMessage, type Options, type CanUseTool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { Hands } from "../hands/hands.js";
 import { HAND_TOOLS } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
+import type { Provider } from "../core/models.js";
+import { scan } from "../core/firewall.js";
+import { agentEnv } from "../core/agent-env.js";
+import { existsSync } from "node:fs";
 import type { Wingman } from "./wingman.js";
 import { publishSite, siteName, listSites } from "./sites.js";
 
@@ -33,18 +37,44 @@ export function describeTool(name: string, input: any): string {
   const label = (srv === "wingman" || srv === "hands" ? "" : srv + " ") + tool.replace(/[_-]+/g, " ");
   return (label.trim()[0].toUpperCase() + label.trim().slice(1) + (arg ? ": " + one(arg, 80) : "")).trim();
 }
-function toolSteps(m: SDKMessage, onStep?: (t: string) => void) {
-  if (!onStep || m.type !== "assistant") return;
-  for (const b of ((m as any).message?.content ?? [])) if (b?.type === "tool_use") onStep(describeTool(b.name, b.input));
+export type OnStep = (t: string, kind: "tool" | "text") => void;
+/** Report each tool call in a message; returns whether there was one. */
+function toolSteps(m: SDKMessage, onStep?: OnStep): boolean {
+  if (m.type !== "assistant") return false;
+  const calls = ((m as any).message?.content ?? []).filter((b: any) => b?.type === "tool_use");
+  for (const b of calls) onStep?.(describeTool(b.name, b.input), "tool");
+  return !!calls.length;
 }
 
-export interface AgentResult { error?: string; text: string; sessionId: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number; ok: boolean; rateLimited: boolean; model: string }
+/** Whether one agent session has read content that may carry instructions. Rules then ask before it acts. */
+export interface Taint { on: boolean }
+/** Mark the session when a tool result (screen, web, message, file) looks like instructions. Images cannot be
+ *  scanned, so any image counts. Same test as the screen loop and the ChatGPT tools; it only ever turns on. */
+export function noteContent(taint: Taint, content: unknown) {
+  const text: string[] = [];
+  const walk = (v: any, depth = 0) => {
+    if (typeof v === "string") text.push(v);
+    else if (v && typeof v === "object" && depth < 12) {
+      if (!Array.isArray(v) && v.type === "image") { taint.on = true; return; }
+      for (const x of Object.values(v)) walk(x, depth + 1);
+    }
+  };
+  walk(content);
+  if (!taint.on && scan(text.join("\n")).flagged) taint.on = true;
+}
+/** These only echo what the agent itself wrote. */
+const OWN_WORDS = /^(Write|Edit|MultiEdit|TodoWrite)$/;
+
+/** `acted`: a tool ran, so the same request must not be replayed on another provider. */
+export interface AgentResult { acted?: boolean; error?: string; text: string; sessionId: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number; ok: boolean; rateLimited: boolean; model: string }
 
 /** Build the in-process MCP servers the agent sees: hands (the iPad) and wingman (memory, autopilot, rules). */
-export function buildServers(w: Wingman, scope: string) {
+export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint) {
+  // The owner's session outlives each request, so its tools act on the device of the request being answered.
+  const onTaskDevice = <T>(fn: () => Promise<T>) => w.onDevice(scope === "me" ? w.warmDevice : undefined, fn);
   const handsServer = createSdkMcpServer({
     name: "hands", version: "0.1.0",
-    tools: HAND_TOOLS.map(t => tool(t.name, t.description, t.shape, async (args: any) => runTool(w.hands, t, args, async (spec, a) => w.gateHand(spec.name, a, scope)) as any)),
+    tools: HAND_TOOLS.map(t => tool(t.name, t.description, t.shape, async (args: any) => onTaskDevice(() => runTool(w.hands, t, args, async (spec, a) => w.gateHand(spec.name, a, scope, taint))) as any)),
   });
   const txt = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const wingmanServer = createSdkMcpServer({
@@ -54,8 +84,8 @@ export function buildServers(w: Wingman, scope: string) {
       tool("remember", "Store a durable fact/preference about the owner (semantic) or how to do something (procedural).", { text: z.string(), layer: z.enum(["semantic", "procedural", "episodic"]).optional() }, async a => { await w.memory.add(a.layer ?? "semantic", a.text, { scope: a.layer === "episodic" ? scope : "me" }); return txt("stored"); }),
       tool("say", "Speak a short line to the owner now (status or result). One sentence.", { text: z.string() }, async a => { w.emit({ type: "speak", text: a.text }); return txt("said"); }),
       tool("needs_you", "Add a one-line item to the owner's Needs-you list (finishable with one tap or word).", { text: z.string(), project: z.string().optional() }, async a => txt(`needs-you #${w.autopilot.report("needs", a.text, { project: a.project ?? (scope === "me" ? undefined : scope) })}`)),
-      tool("screen_task", "Do a multi-step task on the iPad screen with the fast cheap screen model (not Claude). Give a concrete goal.", { goal: z.string() }, async a => { const r = await w.screenTask(a.goal, scope); return txt(`${r.ok ? "done" : "not done"}: ${r.summary} (${r.steps.length} steps)`); }),
-      tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project, scope === "me" ? w.warmTask : null); return txt("queued on autopilot"); }),
+      tool("screen_task", "Do a multi-step task on the iPad screen with the fast cheap screen model (not Claude). Give a concrete goal.", { goal: z.string() }, async a => { const r = await onTaskDevice(() => w.screenTask(a.goal, scope, undefined, undefined, true, taint)); return txt(`${r.ok ? "done" : "not done"}: ${r.summary} (${r.steps.length} steps)`); }),
+      tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project, scope === "me" ? w.warmTask : null, undefined, taint); return txt("queued on autopilot"); }),
       tool("project_list", "List Autopilot projects with goal, number and budget.", {}, async () => txt(w.autopilot.list().map(p => `${p.slug}: ${p.goal} | ${p.metric}=${p.metric_value ?? "?"} | budget $${p.budget_usd - p.spent_usd}`).join("\n") || "none")),
       tool("project_upsert", "Create or update a project.", { slug: z.string(), name: z.string(), goal: z.string(), metric: z.string(), budget_usd: z.number().optional(), resources: z.array(z.string()).optional(), schedule: z.string().optional(), priority: z.number().optional() }, async a => {
         const known = !!w.autopilot.get(a.slug);
@@ -99,14 +129,19 @@ export function buildServers(w: Wingman, scope: string) {
   return { hands: handsServer, wingman: wingmanServer };
 }
 
-export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> = {}): Options {
-  const servers = buildServers(w, scope);
+export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> = {}, provider: Provider = "claude-plan", taint: Taint = w.taint): Options {
+  const servers = buildServers(w, scope, taint);
+  const saw: HookCallback = async input => {
+    if (input.hook_event_name === "PostToolUse" && !OWN_WORDS.test(input.tool_name)) noteContent(taint, input.tool_response);
+    if (input.hook_event_name === "PostToolUseFailure") noteContent(taint, input.error);
+    return {};
+  };
   const mcpServers: Options["mcpServers"] = { hands: servers.hands, wingman: servers.wingman };
   const tact = w.tact.mcpConfig();
   if (tact) (mcpServers as any).tact = tact;
   for (const [name, cfg] of Object.entries(w.mcpAll())) (mcpServers as any)[name] = cfg;
   const canUseTool: CanUseTool = async (name, input) => {
-    const d = await w.gateTool(name, input, scope);
+    const d = await w.gateTool(name, input, scope, taint);
     return d.allow ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: d.reason ?? "needs the owner" };
   };
   return {
@@ -116,9 +151,12 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
     mcpServers,
     canUseTool,
     permissionMode: "default",
-    settingSources: ["user", "project"],
+    // Never "project": a cloned repo's settings could run its own hooks here without asking.
+    settingSources: ["user"],
+    plugins: existsSync(w.skillsDir) ? [{ type: "local", path: w.skillsDir, skipMcpDiscovery: true }] : [],
+    hooks: { PostToolUse: [{ hooks: [saw] }], PostToolUseFailure: [{ hooks: [saw] }] },
     includePartialMessages: true,
-    env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "" } as any,
+    env: agentEnv(provider),
     ...extra,
   };
 }
@@ -127,14 +165,15 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
 export class WarmSession {
   private queue: SDKUserMessage[] = [];
   private wake: (() => void) | null = null;
-  private waiting: { task?: number; resolve: (r: AgentResult) => void; t0: number; onText?: (t: string) => void }[] = [];
+  private waiting: { task?: number; device?: string; acted?: boolean; resolve: (r: AgentResult) => void; t0: number; onText?: (t: string) => void }[] = [];
   private q: ReturnType<typeof query> | null = null;
   sessionId = "";
   lastError = "";
   /** The owner profile this session's system prompt was built with. */
   about = "";
   started = 0;
-  constructor(private w: Wingman, private system: () => string) {}
+  private retired?: () => void;
+  constructor(private w: Wingman, private system: () => string, readonly provider: Provider = "claude-plan") {}
 
   private async *input(): AsyncGenerator<SDKUserMessage> {
     while (true) {
@@ -143,42 +182,49 @@ export class WarmSession {
     }
   }
 
-  start() {
-    if (this.q) return;
+  /** The session must not inherit the request that happened to start it: that one's device, task and stop signal would stick. */
+  start() { if (!this.q) this.w.outside(() => this.open()); }
+  private open() {
     this.started = Date.now();
     this.about = this.w.aboutMe();
-    this.q = query({ prompt: this.input(), options: baseOptions(this.w, "me", { systemPrompt: { type: "preset", preset: "claude_code", append: this.system() } }) });
+    this.q = query({ prompt: this.input(), options: baseOptions(this.w, "me", { systemPrompt: { type: "preset", preset: "claude_code", append: this.system() } }, this.provider) });
     (async () => {
       try { for await (const m of this.q!) this.onMessage(m); }
       catch (e: any) { this.lastError = e.message; this.w.log("warm session ended: " + e.message); }
-      finally { this.q = null; for (const p of this.waiting.splice(0)) p.resolve({ error: this.lastError || "Claude Code session ended", text: "", sessionId: this.sessionId, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: "claude-plan" }); }
+      finally { this.q = null; for (const p of this.waiting.splice(0)) p.resolve({ acted: p.acted, error: this.lastError || "Claude Code session ended", text: "", sessionId: this.sessionId, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: this.provider }); this.settle(); }
     })();
   }
 
   private onMessage(m: SDKMessage) {
     if ((m as any).session_id) this.sessionId = (m as any).session_id;
-    if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") this.w.meter.markLimited("claude-plan", (m.rate_limit_info as any).resetsAt ? Number((m.rate_limit_info as any).resetsAt) * 1000 : Date.now() + 3_600_000);
+    if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") this.w.meter.markLimited(this.provider, (m.rate_limit_info as any).resetsAt ? Number((m.rate_limit_info as any).resetsAt) * 1000 : Date.now() + 3_600_000);
     if (m.type === "stream_event") {
       const ev: any = (m as any).event;
       if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta") this.waiting[0]?.onText?.(ev.delta.text);
     }
-    toolSteps(m, t => this.w.emit({ type: "step", task: this.currentTask, text: t }));
+    if (toolSteps(m, t => this.w.liveStep(this.currentTask, t)) && this.waiting[0]) this.waiting[0].acted = true;
     if (m.type === "system" && (m as any).subtype === "init") this.w.sessionMcp = ((m as any).mcp_servers ?? []).map((x: any) => ({ name: x.name, status: x.status }));
     if (m.type === "result") {
       const p = this.waiting.shift();
       const u: any = (m as any).usage ?? {};
-      const r: AgentResult = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: p ? Date.now() - p.t0 : 0, ok: !(m as any).is_error, error: errText(m), rateLimited: (m as any).api_error_status === 429, model: "claude-plan" };
-      this.w.meter.record("claude-plan", process.env.WINGMAN_CLAUDE_MODEL ?? "claude", r.tokensIn, r.tokensOut);
+      const r: AgentResult = { acted: p?.acted, text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: p ? Date.now() - p.t0 : 0, ok: !(m as any).is_error, error: errText(m), rateLimited: (m as any).api_error_status === 429, model: this.provider };
+      this.w.meter.record(this.provider, process.env.WINGMAN_CLAUDE_MODEL ?? "claude", r.tokensIn, r.tokensOut);
       p?.resolve(r);
+      this.settle();
     }
   }
 
   get currentTask() { return this.waiting[0]?.task; }
+  get currentDevice() { return this.waiting[0]?.device; }
+  get busy() { return this.waiting.length > 0; }
+  /** Take no new work, let the answers in progress finish, then close. */
+  retire(done: () => void) { this.retired = done; this.settle(); }
+  private settle() { if (this.retired && !this.busy) { const done = this.retired; this.retired = undefined; this.close(); done(); } }
 
-  ask(text: string, onText?: (t: string) => void, task?: number): Promise<AgentResult> {
+  ask(text: string, onText?: (t: string) => void, task?: number, device?: string): Promise<AgentResult> {
     this.start();
     return new Promise(resolve => {
-      this.waiting.push({ task, resolve, t0: Date.now(), onText });
+      this.waiting.push({ task, device, resolve, t0: Date.now(), onText });
       this.queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null } as SDKUserMessage);
       this.wake?.();
     });
@@ -190,22 +236,29 @@ export class WarmSession {
 }
 
 /** One-shot run in a project's own session (resumed), for Autopilot. */
-export async function runProject(w: Wingman, scope: string, prompt: string, resume: string | null, signal: AbortSignal, maxTurns = 40, onStep?: (t: string) => void): Promise<AgentResult> {
+export async function runProject(w: Wingman, scope: string, prompt: string, resume: string | null, signal: AbortSignal, maxTurns = 40, onStep?: OnStep, provider: Provider = w.claudeProvider(), taint: Taint = { on: false }): Promise<AgentResult> {
   const t0 = Date.now();
   const ac = new AbortController();
   signal.addEventListener("abort", () => ac.abort());
-  const q = query({ prompt, options: baseOptions(w, scope, { resume: resume ?? undefined, abortController: ac, maxTurns, systemPrompt: { type: "preset", preset: "claude_code", append: w.aboutMe() + `\nYou are running UNATTENDED on Autopilot for project "${scope}". Anything that would need the owner becomes a needs_you item; keep going with the rest.` } }) });
-  let res: AgentResult = { text: "", sessionId: resume ?? "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: "claude-plan" };
-  for await (const m of q) {
-    toolSteps(m, onStep);
-    if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") { res.rateLimited = true; w.meter.markLimited("claude-plan", Date.now() + 3_600_000); }
-    if (m.type === "result") {
-      const u: any = (m as any).usage ?? {};
-      res = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: Date.now() - t0, ok: !(m as any).is_error, error: errText(m), rateLimited: res.rateLimited || (m as any).api_error_status === 429, model: "claude-plan" };
-      w.meter.record("claude-plan", "autopilot", res.tokensIn, res.tokensOut);
+  const q = query({ prompt, options: baseOptions(w, scope, { resume: resume ?? undefined, abortController: ac, maxTurns, systemPrompt: { type: "preset", preset: "claude_code", append: w.aboutMe() + `\nYou are running UNATTENDED on Autopilot for project "${scope}". Anything that would need the owner becomes a needs_you item; keep going with the rest.` } }, provider, taint) });
+  let res: AgentResult = { text: "", sessionId: resume ?? "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider };
+  let acted = false;
+  try {
+    for await (const m of q) {
+      acted = toolSteps(m, onStep) || acted;
+      if (m.type === "assistant") for (const b of (m as any).message?.content ?? []) if (b?.type === "text" && b.text?.trim()) onStep?.(b.text.trim(), "text");
+      if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected") { res.rateLimited = true; w.meter.markLimited(provider, Date.now() + 3_600_000); }
+      if (m.type === "result") {
+        const u: any = (m as any).usage ?? {};
+        res = { text: (m as any).result ?? "", sessionId: m.session_id, tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), tokensOut: u.output_tokens ?? 0, costUsd: (m as any).total_cost_usd ?? 0, ms: Date.now() - t0, ok: !(m as any).is_error, error: errText(m), rateLimited: res.rateLimited || (m as any).api_error_status === 429, model: provider };
+        w.meter.record(provider, "autopilot", res.tokensIn, res.tokensOut);
+      }
     }
+  } catch (e: any) {
+    if (!acted) throw e;
+    if (!res.ok) res = { ...res, ok: false, error: String(e?.message ?? e).slice(0, 300) };
   }
-  return res;
+  return { ...res, acted };
 }
 
 /** The error text of a failed result message, for logs and the owner. */

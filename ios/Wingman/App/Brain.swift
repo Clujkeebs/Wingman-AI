@@ -43,7 +43,14 @@ final class Brain: ObservableObject {
 
     private var ws: URLSessionWebSocketTask?
     private var backoff: Double = 0.5
-    @Published var requests: [Request] = []
+    private var retry: Task<Void, Never>?
+    private var openedAt = Date.distantPast
+    /// The ping we are waiting to hear back from. A newer one takes its place.
+    private var asked: UUID?
+    private var activeWatch: NSObjectProtocol?
+    @Published var requests: [Request] = [] { didSet { holdAwake() } }
+    /// Live steps of background jobs by job number, newest last.
+    @Published var jobSteps: [Int: [JobStep]] = [:]
     @Published var notice = ""
     private var session = UUID()
     struct Request: Identifiable {
@@ -60,14 +67,47 @@ final class Brain: ObservableObject {
         var started = Date()
         var ended: Date?
         var steps: [StepLine] = []
+        /// What was already read out, and whether to stay quiet about the rest.
+        var speech = AnswerSpeech()
+        var quiet = false
+        var hush: Int?
         mutating func step(_ text: String) {
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty, steps.last?.text != t { steps.append(StepLine(text: t, at: Date())) }
         }
     }
 
+    struct JobStep: Identifiable, Equatable {
+        let id: UUID
+        let qid: Int
+        let kind: String
+        let text: String
+        let at: Date
+        var line: StepLine { StepLine(text: text, at: at) }
+
+        /// Reads {qid, kind, text, ts}. Older brains send only qid and text.
+        init?(_ e: [String: Any], now: Date = Date()) {
+            guard let qid = e["qid"] as? Int, let raw = e["text"] as? String else { return nil }
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            id = UUID()
+            self.qid = qid
+            kind = e["kind"] as? String ?? "step"
+            self.text = text
+            at = (e["ts"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? now
+        }
+    }
+
+    init() {
+        activeWatch = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            Task { @MainActor in if let self, self.ws != nil { self.revive() } }
+        }
+    }
+
     func connect() {
         guard SharedConfig.configured, ws == nil else { return }
+        retry?.cancel(); retry = nil
+        openedAt = Date()
         let wsURL = SharedConfig.wsBase + "/v1/dot?device=" + SharedConfig.deviceName
         guard let url = URL(string: wsURL) else { return }
         var req = URLRequest(url: url)
@@ -81,9 +121,11 @@ final class Brain: ObservableObject {
 
     func disconnect() {
         session = UUID()
+        retry?.cancel(); retry = nil
+        asked = nil
         ws?.cancel(with: .goingAway, reason: nil)
         ws = nil; connected = false
-        requests = []; confirms = []; rules = []
+        requests = []; confirms = []; rules = []; jobSteps = [:]
         lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
         setState("idle", "Connecting…")
     }
@@ -93,11 +135,47 @@ final class Brain: ObservableObject {
             while let self, self.ws === task {
                 try? await Task.sleep(for: .seconds(20))
                 guard self.ws === task else { return }
-                task.sendPing { error in
-                    if error != nil { task.cancel(with: .goingAway, reason: nil) }
-                }
+                self.check(task, within: 8)
+                self.holdAwake()
             }
         }
+    }
+
+    /// Call when Wingman comes back to the front: a socket that died while it was away is replaced at once.
+    func revive() {
+        guard !Fixture.on, SharedConfig.configured else { return }
+        guard let task = ws else { backoff = 0.5; connect(); return }
+        // One that is still opening gets a fair chance first.
+        if !connected && Date().timeIntervalSince(openedAt) < 5 { return }
+        check(task, within: 0.7)
+    }
+
+    private func check(_ task: URLSessionWebSocketTask, within limit: Double) {
+        let ask = UUID()
+        asked = ask
+        task.sendPing { [weak self] error in
+            let answered = error == nil
+            Task { @MainActor in
+                guard let self, self.asked == ask else { return }
+                self.asked = nil
+                if !answered { self.replace(task) }
+            }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(limit))
+            guard let self, self.asked == ask else { return }
+            self.replace(task)
+        }
+    }
+
+    private func replace(_ task: URLSessionWebSocketTask) {
+        guard ws === task else { return }
+        asked = nil
+        ws = nil
+        connected = false
+        backoff = 0.5
+        task.cancel(with: .goingAway, reason: nil)
+        connect()
     }
 
     private func receive(_ task: URLSessionWebSocketTask) {
@@ -108,8 +186,11 @@ final class Brain: ObservableObject {
                 case .failure:
                     self.connected = false; self.ws = nil
                     let delay = self.backoff; self.backoff = min(self.backoff * 2, 15)
-                    try? await Task.sleep(for: .seconds(delay))
-                    self.connect()
+                    self.retry?.cancel()
+                    self.retry = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                        self?.connect()
+                    }
                 case .success(let msg):
                     if !self.connected { Task { await self.recover(); await self.restore() } }
                     self.connected = true; self.backoff = 0.5
@@ -122,6 +203,28 @@ final class Brain: ObservableObject {
 
     /// You are in a spoken exchange right now.
     private var talking: Bool { requests.first { !$0.finished }?.spoken ?? false }
+
+    /// While a job this device started is running, Wingman has to stay awake to carry it out.
+    /// One whose delivery is unconfirmed may be running too, so it counts for ten minutes.
+    private func holdAwake() {
+        guard !Fixture.on else { return }
+        Voice.shared.keepAlive(requests.contains { !$0.finished && (!$0.uncertain || Date().timeIntervalSince($0.started) < 600) })
+    }
+
+    /// Reads out part of an answer, unless you stopped it or moved on.
+    private func readOut(_ lines: [String], _ i: Int) {
+        for line in lines where !requests[i].quiet {
+            if let mark = requests[i].hush, mark != Voice.shared.hushes { requests[i].quiet = true; return }
+            requests[i].hush = Voice.shared.hushes
+            onSpeak?(line, requests[i].spoken)
+        }
+    }
+
+    /// Stop talking. An answer that was partly read out does not start again; `all` silences every one still coming.
+    private func quieten(all: Bool) {
+        for i in requests.indices where !requests[i].finished && (all || requests[i].hush != nil) { requests[i].quiet = true }
+        Voice.shared.stopSpeaking()
+    }
 
     private func setState(_ s: String, _ text: String) {
         state = s; statusText = text; SharedConfig.lastStatus = text
@@ -136,6 +239,13 @@ final class Brain: ObservableObject {
             requests[i].task = e["task"] as? Int
             lastAckMs = e["ms"] as? Double
             requests[i].progress = requests[i].codex ? "Asking ChatGPT…" : "Working…"
+        case "step" where e["qid"] is Int:
+            guard let step = JobStep(e) else { return }
+            var list = jobSteps[step.qid] ?? []
+            if list.last?.text == step.text, list.last?.kind == step.kind { return }
+            list.append(step)
+            if jobSteps[step.qid] == nil, jobSteps.count >= 20, let oldest = jobSteps.keys.min() { jobSteps[oldest] = nil }
+            jobSteps[step.qid] = Array(list.suffix(60))
         case "delta", "step", "status", "done":
             guard let task = e["task"] as? Int else {
                 if type == "status", let text = e["text"] as? String, !requests.contains(where: { !$0.finished }) {
@@ -146,11 +256,21 @@ final class Brain: ObservableObject {
             guard let i = requests.firstIndex(where: { $0.task == task && !$0.finished }) else { return }
             if type == "done" { complete(requests[i].id, e); return }
             if let text = e["text"] as? String {
-                if type == "delta" { requests[i].reply += text }
-                else { requests[i].progress = text; requests[i].step(text); setState("working", text) }
+                if type == "delta" {
+                    requests[i].reply += text
+                    // Text can turn out to be a note before a tool runs. Read it out early only when it is sure to be the
+                    // answer: ChatGPT mode has no tools, and the brain may mark a piece with answer: true.
+                    if requests[i].codex || e["answer"] as? Bool == true { readOut(requests[i].speech.stream(text), i) }
+                } else {
+                    if type == "step" { requests[i].speech.workStarted() }
+                    requests[i].progress = text; requests[i].step(text); setState("working", text)
+                }
             }
         case "speak":
-            if let t = e["text"] as? String { onSpeak?(t, talking) }
+            if let t = e["text"] as? String {
+                if let i = requests.firstIndex(where: { !$0.finished }) { requests[i].speech.alreadySaid(t) }
+                onSpeak?(t, talking)
+            }
         case "approvals":
             let items = e["items"] as? [[String: Any]] ?? []
             confirms = items.compactMap { item in
@@ -188,6 +308,7 @@ final class Brain: ObservableObject {
     func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        quieten(all: false)
         let id = UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
         if codex {
@@ -232,7 +353,7 @@ final class Brain: ObservableObject {
         requests[i].progress = ok ? "Done" : "Needs attention"
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
         lastSay = requests[i].reply
-        if speak, let line = Speech.reply(say) { onSpeak?(line, requests[i].spoken) }
+        if speak { readOut(requests[i].speech.finish(say), i) }
         if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
         else { setState(ok ? "done" : "needs-you", lastSay) }
@@ -335,13 +456,22 @@ final class Brain: ObservableObject {
         }
     }
     /// Stop the task in hand. Other work and Autopilot are left alone.
-    func stop() {
-        Voice.shared.stopSpeaking()
-        Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "stop"]) } catch { notice = "Stop didn’t reach your brain. " + error.localizedDescription } }
+    func stop() { cancelCurrent() }
+
+    /// "cancel" is the brain's stop for one task. The word "stop" would stop everything and pause Autopilot.
+    func cancelCurrent() {
+        let running = requests.filter { !$0.finished && !$0.uncertain }
+        quieten(all: true)
+        // The brain cannot stop a ChatGPT mode answer by itself, so do not claim it did.
+        if running.contains(where: \.codex) { notice = "ChatGPT mode finishes its answer, but it won’t be read out." }
+        if !running.isEmpty, running.allSatisfy(\.codex) { return }
+        Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "cancel"]) } catch { notice = "Stop didn’t reach your brain. " + error.localizedDescription } }
     }
+
+    /// Stop everything: every task, waiting approvals and Autopilot.
     func kill() {
         Voice.shared.cancelCommand()
-        Voice.shared.stopSpeaking()
+        quieten(all: true)
         say("stop everything")
     }
 

@@ -192,7 +192,7 @@ struct HomeView: View {
                 await assistant.refresh()
                 while !Task.isCancelled {
                     await updates.check()
-                    updates.offer { UIApplication.shared.applicationState == .active && !busy && !listening && !voice.speaking && brain.confirms.isEmpty && clean.isEmpty && jpeg == nil && !editing && !showSettings && !showTalk && !showDevice && !showReview && !showActivity }
+                    updates.offer { UIApplication.shared.applicationState == .active && control.busy.isEmpty && !busy && !listening && !voice.speaking && brain.confirms.isEmpty && clean.isEmpty && jpeg == nil && !editing && !showSettings && !showTalk && !showDevice && !showReview && !showActivity }
                     await feed.load()
                     do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
                 }
@@ -333,8 +333,8 @@ struct HomeView: View {
                     if control.busy.isEmpty {
                         HStack(spacing: 14) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(pairing.paired || control.mounted ? "Open iCTRL Runner" : "Let Wingman use your apps").font(.body.weight(.semibold))
-                                Text(pairing.paired || control.mounted ? "It has stopped, so Wingman can’t use other apps." : "Set it up once").font(.footnote).foregroundStyle(Palette.ink2)
+                                Text(control.wantsOn ? "Start the helper" : "Let Wingman use your apps").font(.body.weight(.semibold))
+                                Text(control.wantsOn ? "It isn’t running, so Wingman can’t use other apps." : pairing.paired || control.mounted ? "It is turned off" : "Set it up once").font(.footnote).foregroundStyle(Palette.ink2)
                             }
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)

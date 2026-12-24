@@ -31,6 +31,33 @@ jobs:
           xcodebuild -project Wingman.xcodeproj -scheme Wingman -configuration Release -sdk iphoneos \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             MARKETING_VERSION=0.4.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tail -200
+      - name: Record the App Group in the signatures
+        # SideStore only registers an App Group it can read from the app's own signature, and the build above has none.
+        # These are ad-hoc signatures: no certificate, and SideStore replaces them with yours.
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          APP=build/Build/Products/Release-iphoneos/Wingman.app
+          sign() { # bundle, entitlements source
+            local group out="$RUNNER_TEMP/$(basename "$1").entitlements" check="$RUNNER_TEMP/$(basename "$1").signed"
+            group=$(/usr/libexec/PlistBuddy -c 'Print WingmanAppGroup' "$1/Info.plist")
+            case "$group" in group.?*) ;; *) echo "::error::No App Group in $1"; exit 1;; esac
+            sed "s|\$(WINGMAN_APP_GROUP)|$group|g" "$2" > "$out"
+            if grep -qF '$(' "$out"; then echo "::error::Unexpanded setting in $2"; exit 1; fi
+            codesign -f -s - --entitlements "$out" "$1"
+            codesign -d --entitlements - --xml "$1" > "$check"
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$check")" = "$group" ] \
+              || { echo "::error::The App Group is missing from the signature of $1"; exit 1; }
+          }
+          # Inside out: signing the app seals everything in it.
+          if [ -d "$APP/Frameworks" ]; then
+            find "$APP/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 | \
+              while IFS= read -r -d '' item; do codesign -f -s - "$item"; done
+          fi
+          sign "$APP/PlugIns/WingmanWidgets.appex" Widgets/Widgets.entitlements
+          sign "$APP/PlugIns/WingmanKeyboard.appex" Keyboard/Keyboard.entitlements
+          sign "$APP" Wingman/Wingman.entitlements
+          codesign --verify --deep --strict "$APP"
       - name: Package unsigned IPA (SideStore re-signs it with your Apple ID)
         working-directory: ios
         run: |

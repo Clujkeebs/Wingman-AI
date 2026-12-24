@@ -16,6 +16,7 @@
 		<string>localdevvpn</string>
 		<string>stikdebug</string>
 		<string>sidestore</string>
+		<string>ictrl</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
