@@ -111,7 +111,7 @@ test("not ready, failed and crashed all answer 503, and the text is never logged
 });
 
 test("a voice that keeps dying before it makes a clip is left alone for a while", async () => {
-  const f = new Fake(), s = await loaded(f);
+  const f = new Fake(), s = await loaded(f); f.gate = new Promise(() => {}); // no clip is ever finished, however slow this machine is
   for (let i = 0; i < 4; i++) { if (s.ready) f.onExit!(); await assert.rejects(s.say("hi"), status(503)); await new Promise(r => setTimeout(r, 40)); if (s.ready) { f.made.length = 0; } }
   assert.ok(f.loads <= 3, `loaded ${f.loads} times`);
 });

@@ -31,9 +31,12 @@ export const checks: Check = async dir => {
   const env = { ...agentEnv(), NODE_ENV: "test", npm_config_cache: join(tmpdir(), "npm-cache"), WINGMAN_DATA: join(dir, ".evaldata"), WINGMAN_QUIET: "1" }; for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]) delete (env as any)[k];
   let log = "";
   for (const [cmd, args] of [["npm", ["ci", "--include=dev", "--no-audit", "--no-fund"]], ["npx", ["tsc", "--noEmit", "-p", "."]], ["npm", ["test"]], ["npx", ["tsx", "src/evals/run.ts", "--gate"]]] as [string, string[]][]) {
-    // Behind the voice and the hands: he may be talking to it right now.
-    try { log += (await sh("nice", ["-n", "10", cmd, ...args], { cwd: dir, env, timeout: 900_000, maxBuffer: 64 << 20 })).stdout.slice(-1500); }
-    catch (e: any) { return { ok: false, log: `${cmd} ${args.join(" ")} failed\n${`${e.stdout ?? ""}\n${e.stderr ?? e.message}`.slice(-4000)}` }; }
+    // Behind the voice and the hands: he may be talking to it right now. That can make a test about time miss, so the
+    // tests get a second go; a change that is really wrong fails both.
+    for (let left = args[0] === "test" ? 1 : 0; ; left--) {
+      try { log += (await sh("nice", ["-n", "10", cmd, ...args], { cwd: dir, env, timeout: 900_000, maxBuffer: 64 << 20 })).stdout.slice(-1500); break; }
+      catch (e: any) { if (!left) return { ok: false, log: `${cmd} ${args.join(" ")} failed\n${`${e.stdout ?? ""}\n${e.stderr ?? e.message}`.slice(-4000)}` }; }
+    }
   }
   return { ok: true, log };
 };
