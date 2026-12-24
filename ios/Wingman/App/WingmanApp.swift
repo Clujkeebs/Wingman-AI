@@ -21,6 +21,11 @@ struct WingmanApp: App {
                 .task { await Wiring.boot() }
                 .onOpenURL { url in
                     if LinkRouter.shared.open(url) { return }
+                    if let back = SignInReturn(url) { // the sign-in finished in Safari instead of our sheet
+                        if case .failed(let why) = back { Services.shared.problem = why }
+                        Task { await Services.shared.load() }
+                        return
+                    }
                     if url.host == "talk" { voice.talk() } else if url.host == "stop" { brain.kill() }
                 }
                 .onChange(of: phase) { _, p in if p == .active { Wiring.onActive() } }
@@ -89,5 +94,6 @@ enum Wiring {
         if at > 0, Date().timeIntervalSince1970 - at < 10 { SharedConfig.defaults.set(0, forKey: "talkRequestedAt"); Voice.shared.talk() }
         Brain.shared.connect(); Relay.shared.start()
         Task { await Brain.shared.recover() }
+        Task { await DeviceControl.shared.resume() }
     }
 }

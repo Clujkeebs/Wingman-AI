@@ -1,14 +1,7 @@
-// The home screen: one place to talk to Wingman, see what it is doing and answer what it needs.
-// Mode switches, device setup and history live in Settings and Activity, out of the way.
+// Home: the horizon says how things are, the earth below holds what Wingman is doing and what needs you.
+// You talk; it decides what to do now and what to run in the background.
 import SwiftUI
 import PhotosUI
-
-enum Palette {
-    static let amber = Color(red: 1.0, green: 0.70, blue: 0.28)
-    static let ember = Color(red: 0.97, green: 0.42, blue: 0.22)
-    static let page = Color(uiColor: .systemGroupedBackground)
-    static let card = Color(uiColor: .secondarySystemGroupedBackground)
-}
 
 // MARK: - Feed
 
@@ -97,50 +90,6 @@ final class Updates: ObservableObject {
     }
 }
 
-// MARK: - Orb
-
-/// Wingman's presence: warm and breathing when idle, swirling while it works, reacting to your voice.
-struct Orb: View {
-    enum Mood { case idle, listening, working, attention }
-    var mood: Mood
-    var level: Float = 0
-    var size: CGFloat = 56
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var colors: [Color] {
-        switch mood {
-        case .idle: return [Palette.amber, Palette.ember, Color(red: 1, green: 0.55, blue: 0.40)]
-        case .listening: return [Color(red: 1, green: 0.38, blue: 0.36), Color(red: 0.85, green: 0.12, blue: 0.36), Color(red: 1, green: 0.55, blue: 0.30)]
-        case .working: return [Palette.amber, Color(red: 0.56, green: 0.42, blue: 1), Palette.ember]
-        case .attention: return [Color(red: 1, green: 0.86, blue: 0.32), Palette.amber, Color(red: 1, green: 0.62, blue: 0.16)]
-        }
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let voice = CGFloat(min(max(level, 0), 1))
-            let pulse: CGFloat = reduceMotion ? 0 : mood == .listening ? voice * 0.16 : CGFloat(sin(t * (mood == .working ? 3.2 : 1.3))) * 0.025
-            let turn: Double = reduceMotion ? 40 : t * (mood == .working ? 140 : 18)
-            ZStack {
-                if mood == .listening && !reduceMotion {
-                    Circle().stroke(colors[0].opacity(0.35), lineWidth: 2).scaleEffect(1.12 + voice * 0.45)
-                }
-                Circle().fill(AngularGradient(colors: colors + [colors[0]], center: .center, angle: .degrees(turn)))
-                    .blur(radius: size * 0.14).clipShape(Circle())
-                Circle().fill(RadialGradient(colors: [.white.opacity(0.6), .white.opacity(0)], center: UnitPoint(x: 0.34, y: 0.28),
-                                             startRadius: 0, endRadius: size * 0.6))
-                    .blendMode(.screen)
-            }
-            .frame(width: size, height: size)
-            .scaleEffect(1 + pulse)
-            .shadow(color: colors[1].opacity(0.4), radius: size * 0.2, y: size * 0.08)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Rich text
 
 enum Rich {
@@ -172,16 +121,17 @@ struct HomeView: View {
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
+    @ObservedObject private var control = DeviceControl.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @State private var typed = ""
     @State private var showSettings = false
     @State private var showActivity = false
-    @State private var showAllNeeds = false
+    @State private var showReview = false
     @State private var showTalk = false
     @State private var showDevice = false
     @State private var earlier = false
-    @State private var width: CGFloat = 0
+    @State private var space: CGSize = .zero
     @State private var picture: PhotosPickerItem?
     @State private var jpeg: Data?
     @State private var preparing = false
@@ -192,35 +142,39 @@ struct HomeView: View {
     private var listening: Bool { voice.mode == .command }
     private var running: [Brain.Request] { brain.requests.filter { !$0.finished && !$0.uncertain } }
     private var busy: Bool { !running.isEmpty || !feed.work.isEmpty }
-    private var asks: Int { brain.confirms.count + brain.rules.count + feed.needs.count }
+    /// Only what is truly waiting on you. Wingman's own reminders are listed, not announced.
+    private var asks: Int { brain.confirms.count + brain.rules.count }
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var wide: Bool { space.width >= 900 }
 
-    private var mood: Orb.Mood {
+    private var mood: Mood {
         if listening { return .listening }
         if !running.isEmpty { return .working }
-        if !brain.confirms.isEmpty { return .attention }
-        return .idle
+        return brain.confirms.isEmpty ? .idle : .attention
     }
 
     var body: some View {
         NavigationStack {
             layout
-            .background(Palette.page)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .background { VStack(spacing: 0) { Palette.zenith; Palette.soil }.ignoresSafeArea() }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { space = $0 }
             .background { BubbleLayerView().frame(width: 240, height: 68).opacity(0.01) }
             .toolbar { toolbar }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Palette.zenith, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .sheet(isPresented: $showSettings) { SetupView(close: { showSettings = false }, onDone: { Wiring.start() }) }
             .fullScreenCover(isPresented: $showTalk) { TalkView() }
-            .sheet(isPresented: $showDevice) {
-                NavigationStack {
-                    DeviceControlView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showDevice = false } } }
-                }
-            }
+            .sheet(isPresented: $showDevice) { sheet($showDevice) { DeviceControlView() } }
+            .sheet(isPresented: $showReview) { sheet($showReview) { ReviewView(groups: Fixture.review) } }
             .onAppear {
-                if Fixture.scene == "talk" { showTalk = true }
-                if Fixture.scene == "device" { showDevice = true }
-                if Fixture.scene == "settings" { showSettings = true }
+                switch Fixture.scene {
+                case "talk", "listen": showTalk = true
+                case "device": showDevice = true
+                case "settings", "connections": showSettings = true
+                case "review": showReview = true
+                default: break
+                }
             }
             .sheet(isPresented: $showActivity) { NavigationStack { RunsView(close: { showActivity = false }) } }
             .task(id: picture) { await prepareImage() }
@@ -234,53 +188,111 @@ struct HomeView: View {
                 }
             }
             .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
-            .tint(Palette.ember)
+            .tint(Palette.signal)
         }
         .connectPrompt(links) { Wiring.start() }
     }
 
+    private func sheet<Content: View>(_ open: Binding<Bool>, @ViewBuilder _ content: () -> Content) -> some View {
+        NavigationStack { content().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open.wrappedValue = false } } } }
+    }
+
     // MARK: Layout
 
-    /// Wide iPads get two panes: what is going on, and the conversation. Everything else gets one column.
+    /// Nothing said yet: the whole window is the instrument. In conversation it shrinks to a band on top,
+    /// or to a panel beside the talk when there is room.
     @ViewBuilder private var layout: some View {
-        if width >= 1000 {
+        if brain.requests.isEmpty {
+            ScrollView {
+                VStack(spacing: 0) {
+                    sky(height: max(250, min(space.height * 0.5, 560)))
+                    earth.padding(.horizontal, 20).padding(.vertical, 22).frame(maxWidth: wide ? 1160 : 720).frame(maxWidth: .infinity)
+                }
+            }
+            .refreshable { await brain.recover(); await feed.load() }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        } else if wide {
             HStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        header
-                        status
-                        if !feed.done.isEmpty { doneSection }
-                        if !relay.runnerUp { deviceCard }
+                    VStack(spacing: 0) {
+                        sky(height: 300)
+                        VStack(alignment: .leading, spacing: 26) { notices; decisions; background; reminders; finished; setup }
+                            .padding(.horizontal, 18).padding(.vertical, 22).ground()
                     }
-                    .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24)
                 }
-                .frame(width: 390)
+                .frame(width: 370)
                 .refreshable { await brain.recover(); await feed.load() }
-                Divider().ignoresSafeArea(edges: .bottom)
-                stream { if brain.requests.isEmpty { startSection } else { conversation } }
+                talk { conversation }
             }
         } else {
-            stream {
-                header
-                status
-                if brain.requests.isEmpty {
-                    startSection
-                    if !feed.done.isEmpty { doneSection }
-                    if !relay.runnerUp { deviceCard }
-                } else { conversation }
+            VStack(spacing: 0) {
+                Button { startTalking() } label: {
+                    HStack(spacing: 12) {
+                        Dial(mood: mood, size: 40)
+                        Text(state).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 12).padding(.top, 2).frame(maxWidth: .infinity).background(Palette.zenith).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityHint("Starts talk mode")
+                talk { notices; background; conversation; decisions }
             }
         }
     }
 
-    @ViewBuilder private var status: some View {
-        if let version = updates.available { updateBanner(version) }
-        if !brain.notice.isEmpty || !voice.problem.isEmpty { notices }
-        if asks > 0 { needsSection }
-        if !feed.work.isEmpty { workSection }
+    /// Sky with the state of things written in it. Tap it to talk.
+    private func sky(height: CGFloat) -> some View {
+        let small = height < 340 || space.width < 420
+        return Button { startTalking() } label: {
+            Horizon(mood: mood, level: voice.level, line: 0.72, symbol: small ? 0.9 : 1.25)
+                .overlay(alignment: .topLeading) {
+                    Text(state).font(.system(size: small ? 30 : 46, weight: .bold)).fontWidth(.expanded)
+                        .foregroundStyle(.white).multilineTextAlignment(.leading).minimumScaleFactor(0.6)
+                        .frame(maxWidth: 760, alignment: .leading).frame(maxHeight: height * 0.5, alignment: .topLeading)
+                        .padding(.horizontal, 20).padding(.top, 8)
+                }
+                .overlay(alignment: .bottom) {
+                    Text(listening ? "Listening" : "Tap to talk").font(.callout.weight(.semibold)).foregroundStyle(.white.opacity(0.9)).padding(.bottom, small ? 10 : 22)
+                }
+                .frame(height: height).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(state + " Talk to Wingman")
     }
 
-    /// A scrolling column that follows the newest answer, with the composer pinned under it.
-    private func stream<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    /// What Wingman is up to. Side by side when there is room.
+    @ViewBuilder private var earth: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            notices
+            decisions
+            if wide {
+                HStack(alignment: .top, spacing: 28) {
+                    column { if feed.work.isEmpty { quiet("Working on", "Nothing right now. Big jobs move here by themselves and keep going without you.") } else { background } }
+                    column { if feed.done.isEmpty { quiet("Done today", "Nothing yet.") } else { finished } }
+                    column { reminders; setup }
+                }
+            } else {
+                if feed.work.isEmpty && feed.done.isEmpty && feed.needs.isEmpty && asks == 0 {
+                    Text("Say what you need. Quick things happen now, long ones run in the background, and Wingman asks before anything risky.")
+                        .font(.body).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+                }
+                background; finished; reminders; setup
+            }
+        }
+        .ground()
+    }
+
+    private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 26) { content() }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func quiet(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title, count: nil)
+            Text(text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The conversation on an ordinary page, following the newest answer, with the composer under it.
+    private func talk<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         let inner = content()
         return ScrollViewReader { proxy in
             ScrollView {
@@ -288,12 +300,14 @@ struct HomeView: View {
                     inner
                     Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 16)
+                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 16)
                 .frame(maxWidth: 720).frame(maxWidth: .infinity)
             }
+            .background(Palette.page)
+            .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await brain.recover(); await feed.load() }
-            .safeAreaInset(edge: .bottom) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .onChange(of: running.first?.id) { _, id in
                 if id != nil { withAnimation(.smooth) { proxy.scrollTo("end", anchor: .bottom) } }
             }
@@ -301,83 +315,60 @@ struct HomeView: View {
         }
     }
 
-    private var deviceCard: some View {
-        Button { showDevice = true } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "hand.tap.fill").font(.title3).foregroundStyle(Palette.ember).frame(width: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Let Wingman use your apps").font(.body.weight(.medium)).foregroundStyle(.primary)
-                    Text("Set it up once, right here. No computer.").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(16).contentShape(Rectangle())
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
+    // MARK: State in words
 
-    // MARK: Header
-
-    private var greeting: String {
+    private var state: String {
+        if !brain.connected { return "Reconnecting to your brain." }
+        if asks > 0 { return asks == 1 ? "One thing needs your OK." : "\(asks) things need your OK." }
+        if let now = running.first { return now.progress.hasSuffix("…") || now.progress.hasSuffix(".") ? now.progress : now.progress + "." }
+        if let job = feed.work.first(where: { $0.status == "running" }) { return "Working on “\(job.title.prefix(60))”." }
         let hour = Calendar.current.component(.hour, from: Fixture.now ?? Date())
-        switch hour {
-        case 5..<12: return "Good morning"
-        case 12..<17: return "Good afternoon"
-        case 17..<23: return "Good evening"
-        default: return "Still up"
-        }
-    }
-
-    private var summary: String {
-        if !brain.connected { return "Reconnecting to your brain…" }
-        var parts: [String] = []
-        if asks > 0 { parts.append(asks == 1 ? "1 thing needs you" : "\(asks) things need you") }
-        let working = running.count + feed.work.filter { $0.status == "running" }.count
-        if working > 0 { parts.append("working on \(working)") }
-        if parts.isEmpty { return assistant.paused ? "All clear. Autopilot is paused." : "All clear. Ask for anything." }
-        let line = parts.joined(separator: ", ")
-        return line.prefix(1).uppercased() + String(line.dropFirst()) + "."
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(greeting).font(.system(.largeTitle, design: .rounded, weight: .bold))
-            HStack(spacing: 8) {
-                Circle().fill(brain.connected ? Color.green : Color.orange).frame(width: 7, height: 7)
-                Text(summary).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.top, 8)
-        .accessibilityElement(children: .combine)
+        let hello = hour < 5 || hour >= 23 ? "Still up." : hour < 12 ? "Good morning." : hour < 17 ? "Good afternoon." : "Good evening."
+        return hello + " All clear."
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button { showActivity = true } label: { Image(systemName: "square.stack.3d.up") }
-                .accessibilityLabel("Activity")
+            Button { showActivity = true } label: { Image(systemName: "square.stack.3d.up") }.tint(.white).accessibilityLabel("Activity")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if !brain.requests.isEmpty {
-                Button { withAnimation(.snappy) { brain.startOver() } } label: { Image(systemName: "square.and.pencil") }
+                Button { withAnimation(.snappy) { brain.startOver() } } label: { Image(systemName: "square.and.pencil") }.tint(.white)
                     .accessibilityLabel("New conversation")
             }
             if busy || listening {
-                Button(role: .destructive) { brain.kill() } label: {
-                    Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.bordered).tint(.red).controlSize(.small)
-                .accessibilityLabel("Stop everything and pause Autopilot")
+                Button { brain.kill() } label: { Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)) }
+                    .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
+                    .accessibilityLabel("Stop everything and pause Autopilot")
             }
-            Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                .accessibilityLabel("Settings")
+            Button { showSettings = true } label: { Image(systemName: "gearshape") }.tint(.white).accessibilityLabel("Settings")
+        }
+    }
+
+    @ViewBuilder private var setup: some View {
+        if !relay.runnerUp {
+            Button { showDevice = true } label: {
+                Group {
+                    if control.busy.isEmpty {
+                        HStack(spacing: 14) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(control.mounted ? "Open iCTRL Runner to finish" : "Let Wingman use your apps").font(.body.weight(.semibold))
+                                Text(control.mounted ? "Control is on." : control.paired ? "Turn on control" : "Set it up once").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                    } else { ControlProgress() }
+                }
+                .multilineTextAlignment(.leading).padding(16).contentShape(Rectangle()).plate()
+            }
+            .buttonStyle(.plain)
         }
     }
 
     private func updateBanner(_ version: String) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: "arrow.down.circle.fill").font(.title2).foregroundStyle(Palette.ember)
+            Image(systemName: "arrow.down.circle.fill").font(.title2)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Wingman \(version) is ready").font(.subheadline.weight(.semibold))
                 Text("Open SideStore and tap Update. Your setup stays.").font(.footnote).foregroundStyle(.secondary)
@@ -386,74 +377,81 @@ struct HomeView: View {
             Button("Open") { if let url = URL(string: "sidestore://") { openURL(url) } }
                 .buttonStyle(.borderedProminent).controlSize(.small)
         }
-        .padding(14)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(14).plate()
     }
 
-    private var notices: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !brain.notice.isEmpty {
-                Button { brain.notice = "" } label: { Label(brain.notice, systemImage: "xmark.circle.fill") }
-                    .font(.callout).foregroundStyle(.orange)
+    @ViewBuilder private var notices: some View {
+        if let version = updates.available { updateBanner(version) }
+        if !brain.notice.isEmpty || !voice.problem.isEmpty || !voice.speechProblem.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if !brain.notice.isEmpty { Button { brain.notice = "" } label: { Label(brain.notice, systemImage: "xmark.circle.fill") } }
+                if !voice.problem.isEmpty { Label(voice.problem, systemImage: "mic.slash") }
+                if !voice.speechProblem.isEmpty { Button { voice.speechProblem = "" } label: { Label(voice.speechProblem, systemImage: "speaker.slash") } }
             }
-            if !voice.problem.isEmpty { Label(voice.problem, systemImage: "mic.slash").font(.callout).foregroundStyle(.orange) }
+            .font(.callout.weight(.medium)).foregroundStyle(.orange).multilineTextAlignment(.leading)
         }
     }
 
     // MARK: Needs you
 
-    private var needsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Needs you", count: asks)
-            ForEach(brain.confirms) { c in
-                Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "),
-                         yes: "Approve", no: "Decline") { brain.answer(c, true) } decline: { brain.answer(c, false) }
-            }
-            ForEach(brain.rules) { r in
-                Decision(kind: "New rule", text: r.text, detail: r.effect == "block" ? "Wingman will refuse this from now on." : "Wingman will ask first from now on.",
-                         yes: "Keep rule", no: "Discard") { brain.answer(r, true) } decline: { brain.answer(r, false) }
-            }
-            let shown = showAllNeeds ? feed.needs : Array(feed.needs.prefix(3))
-            if !shown.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, need in
-                        if index > 0 { Divider().padding(.leading, 44) }
+    @ViewBuilder private var decisions: some View {
+        ForEach(brain.confirms) { c in
+            Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "),
+                     yes: "Approve", no: "Decline") { brain.answer(c, true) } decline: { brain.answer(c, false) }
+        }
+        ForEach(brain.rules) { r in
+            Decision(kind: "Keep this rule?", text: r.text, detail: r.effect == "block" ? "Wingman will refuse this from now on." : "Wingman will ask first from now on.",
+                     yes: "Keep rule", no: "Discard") { brain.answer(r, true) } decline: { brain.answer(r, false) }
+        }
+    }
+
+    /// Wingman's own notes to you. A long pile goes to one screen where it can be cleared at once.
+    @ViewBuilder private var reminders: some View {
+        if !feed.needs.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle("Notes from Wingman", count: feed.needs.count)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(feed.needs.prefix(2).enumerated()), id: \.element.id) { index, need in
+                        if index > 0 { Divider().padding(.leading, 14) }
                         NeedRow(need: need) { withAnimation(.snappy) { feed.dismiss(need) } }
                     }
-                    if feed.needs.count > 3 {
-                        Divider().padding(.leading, 16)
-                        Button(showAllNeeds ? "Show fewer" : "Show all \(feed.needs.count)") { withAnimation(.snappy) { showAllNeeds.toggle() } }
-                            .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    Divider().padding(.leading, 14)
+                    Button { showReview = true } label: {
+                        Text(feed.needs.count > 2 ? "See all \(feed.needs.count) and clear" : "Review what Wingman started").font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(14).contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
-                .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .plate()
             }
         }
     }
 
     // MARK: Working on
 
-    private var workSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("In the background", count: feed.work.count)
-            VStack(spacing: 0) {
-                ForEach(Array(feed.work.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Divider().padding(.leading, 50) }
-                    HStack(alignment: .top, spacing: 14) {
-                        Orb(mood: item.status == "running" ? .working : .idle, size: 22).padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).font(.body.weight(.medium)).lineLimit(2)
-                            Text(item.step).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+    @ViewBuilder private var background: some View {
+        if !feed.work.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle("Working on", count: nil)
+                VStack(spacing: 0) {
+                    ForEach(Array(feed.work.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { Divider().padding(.leading, 54) }
+                        HStack(alignment: .top, spacing: 12) {
+                            Dial(mood: item.status == "running" ? .working : .idle, size: 28)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title).font(.body.weight(.medium)).lineLimit(2)
+                                Text(item.step).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength: 8)
+                            Button(feed.busy.contains(item.id) ? "Stopping" : "Stop") { feed.stop(item) }
+                                .font(.footnote.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                                .disabled(feed.busy.contains(item.id))
                         }
-                        Spacer(minLength: 8)
-                        Button(feed.busy.contains(item.id) ? "Stopping" : "Stop") { feed.stop(item) }
-                            .font(.footnote.weight(.semibold)).buttonStyle(.bordered).controlSize(.small)
-                            .disabled(feed.busy.contains(item.id))
+                        .padding(14)
                     }
-                    .padding(14)
                 }
+                .plate()
             }
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
 
@@ -478,55 +476,17 @@ struct HomeView: View {
         }
     }
 
-    private var startSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(spacing: 14) {
-                Button { startTalking() } label: { Orb(mood: mood, level: voice.level, size: 128).padding(20).contentShape(Circle()) }
-                    .buttonStyle(.plain).accessibilityLabel("Talk to Wingman")
-                Text("Tap to talk").font(.callout.weight(.medium)).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 18)
-            SectionTitle("Or start with", count: nil)
-            VStack(spacing: 0) {
-                let ideas: [(String, String)] = [
-                    ("sparkle.magnifyingglass", "What needs my attention today?"),
-                    ("globe", "Put up a one-page site for "),
-                    ("doc.text.magnifyingglass", "Research this and give me the short version on "),
-                    ("brain.head.profile", "Remember that I prefer "),
-                ]
-                ForEach(Array(ideas.enumerated()), id: \.offset) { index, idea in
-                    if index > 0 { Divider().padding(.leading, 52) }
-                    Button {
-                        typed = idea.1
-                        editing = true
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: idea.0).font(.body).foregroundStyle(Palette.ember).frame(width: 24)
-                            Text(idea.1.trimmingCharacters(in: .whitespaces) + (idea.1.hasSuffix(" ") ? "…" : ""))
-                                .foregroundStyle(.primary).multilineTextAlignment(.leading)
-                            Spacer()
-                        }
-                        .padding(14).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-    }
-
-    private var doneSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Done for you today", count: feed.done.count)
+    @ViewBuilder private var finished: some View {
+        if !feed.done.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(feed.done.prefix(4)) { item in
-                    Label { Text(item.text).font(.subheadline).lineLimit(3) } icon: {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                SectionTitle("Done today", count: nil)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(feed.done.prefix(4)) { item in
+                        Label { Text(item.text).font(.subheadline).lineLimit(3) } icon: { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(.green) }
                     }
                 }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading).plate()
             }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
 
@@ -579,21 +539,18 @@ struct HomeView: View {
                         Button { voice.cancelCommand() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                             .accessibilityLabel("Cancel")
                     } else {
-                        TextField(flowMode ? "Dictate or paste text to clean up" : codex ? "Ask ChatGPT" : "Ask Wingman anything",
+                        TextField(flowMode ? "Dictate or paste text to clean up" : codex ? "Ask ChatGPT" : "Or type it",
                                   text: $typed, axis: .vertical)
                             .lineLimit(1...6).focused($editing)
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
-                .background(Palette.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 Button(action: primary) {
-                    ZStack {
-                        Orb(mood: mood, level: voice.level, size: 52)
-                        Image(systemName: listening ? "stop.fill" : clean.isEmpty ? "mic.fill" : "arrow.up")
-                            .font(.title3.weight(.bold)).foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                    }
+                    Image(systemName: listening ? "stop.fill" : clean.isEmpty ? "mic.fill" : "arrow.up")
+                        .font(.title2.weight(.bold)).foregroundStyle(.black)
+                        .frame(width: 64, height: 50).background(Palette.symbol, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(!clean.isEmpty && (preparing || (picture != nil && jpeg == nil)))
@@ -602,7 +559,8 @@ struct HomeView: View {
         }
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
         .frame(maxWidth: 720).frame(maxWidth: .infinity)
-        .background(.bar)
+        .ground().tint(.white)
+        .background(Palette.soil)
     }
 
     private func startTalking() {
@@ -639,11 +597,11 @@ struct SectionTitle: View {
     init(_ title: String, count: Int?) { self.title = title; self.count = count }
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(.headline).fontWidth(.expanded)
             if let count, count > 0 {
                 Text("\(count)").font(.footnote.weight(.semibold)).monospacedDigit()
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Palette.amber.opacity(0.22), in: Capsule())
+                    .background(.secondary.opacity(0.25), in: Capsule())
             }
         }
         .accessibilityAddTraits(.isHeader)
@@ -658,18 +616,17 @@ struct Decision: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(kind, systemImage: "hand.raised.fill").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ember)
-            Text(text).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            Text(kind).font(.headline).fontWidth(.expanded)
+            Text(text).font(.body).fixedSize(horizontal: false, vertical: true)
             if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
             HStack(spacing: 10) {
-                Button(action: approve) { Text(yes).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-                Button(role: .destructive, action: decline) { Text(no).frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                Button(action: approve) { Text(yes).foregroundStyle(.black).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.symbol)
+                Button(action: decline) { Text(no).frame(maxWidth: .infinity) }.buttonStyle(.bordered).tint(.primary)
             }
             .controlSize(.large).padding(.top, 2)
         }
-        .padding(16)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.amber.opacity(0.55), lineWidth: 1))
+        .padding(16).frame(maxWidth: 620).plate()
+        .overlay(alignment: .leading) { Palette.symbol.frame(width: 5).clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, style: .continuous)) }
     }
 }
 
@@ -678,7 +635,6 @@ struct NeedRow: View {
     let dismiss: () -> Void
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: "circle").font(.body).foregroundStyle(Palette.amber).frame(width: 18).padding(.top, 1)
             Text(Rich.text(need.text)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: dismiss) { Image(systemName: "checkmark").font(.footnote.weight(.bold)) }
@@ -696,7 +652,7 @@ struct ModeChip: View {
         Label { Text(title) } icon: { Image(systemName: icon) }
             .font(.footnote.weight(.semibold))
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Palette.amber.opacity(0.2), in: Capsule())
+            .background(.secondary.opacity(0.25), in: Capsule())
             .foregroundStyle(.primary)
     }
 }
@@ -785,18 +741,18 @@ struct WelcomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                Orb(mood: .idle, size: 120).padding(.top, 56)
+                Dial(mood: .idle, size: 190).padding(.top, 40)
                 VStack(spacing: 10) {
-                    Text("Wingman").font(.system(size: 40, weight: .bold, design: .rounded))
+                    Text("Wingman").font(.system(size: 42, weight: .bold)).fontWidth(.expanded)
                     Text("Talk to it like a person. It does the work, shows you proof and asks before anything risky.")
                         .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 VStack(spacing: 12) {
                     Button(action: paste) {
-                        Label("Paste my Wingman link", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                        Label("Paste my Wingman link", systemImage: "doc.on.clipboard").foregroundStyle(.black).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .buttonStyle(.borderedProminent).tint(Palette.symbol).controlSize(.large)
                     Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
@@ -804,10 +760,10 @@ struct WelcomeView: View {
                     Text("Or enter it yourself").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     TextField("Brain address", text: $url)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                        .padding(14).background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(14).plate()
                     SecureField("Owner key", text: $token)
                         .focused($focused)
-                        .padding(14).background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(14).plate()
                     Button { connect(ConnectLink(url: url, token: token)) } label: {
                         Text(checking ? "Checking…" : "Connect").frame(maxWidth: .infinity)
                     }
@@ -821,8 +777,8 @@ struct WelcomeView: View {
             .padding(.horizontal, 24).padding(.bottom, 40)
             .frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
-        .background(Palette.page)
-        .tint(Palette.ember)
+        .background(LinearGradient(colors: [Palette.zenith, Palette.sky], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .ground().tint(.white)
         .connectPrompt(links, connected: onDone)
     }
 
@@ -853,7 +809,8 @@ extension ConnectLink {
     }
 }
 
-// MARK: - Screenshot fixtures (Debug builds only, launched with -WingmanScreens full|empty|setup|talk|device|settings)
+// MARK: - Screenshot fixtures (Debug builds only, launched with -WingmanScreens <scene>)
+// Add -WingmanWindow 560x700 to see it in a small Stage Manager window.
 
 enum Fixture {
     static var scene: String? {
@@ -866,12 +823,54 @@ enum Fixture {
     static var on: Bool { scene != nil }
     static var now: Date? { on ? Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date()) : nil }
 
+    static var window: CGSize? {
+        #if DEBUG
+        let p = (UserDefaults.standard.string(forKey: "WingmanWindow") ?? "").split(separator: "x").compactMap { Double($0) }
+        return p.count == 2 ? CGSize(width: p[0], height: p[1]) : nil
+        #else
+        return nil
+        #endif
+    }
+    static var review: [ReviewGroup] {
+        guard on else { return [] }
+        func item(_ k: String, _ n: Int, _ t: String, _ d: String, _ s: Bool) -> ReviewItem { ReviewItem(kind: k, key: String(n), title: t, detail: d, suggested: s) }
+        return [
+            ReviewGroup(kind: "project", title: "Projects", note: "Clearing one also ends its daily run.", items: [item("project", 1, "TCG seller growth", "Wingman set this up (daily 07:30). No command from you started it.", true)]),
+            ReviewGroup(kind: "request", title: "Past requests", note: "", items: [
+                item("request", 1, "What’s the weather in Lisbon right now?", "Sent by our test run, not by you", true),
+                item("request", 2, "Make a one-page site for a dog walking service called Good Boy Walks and put it online", "Sent by our test run, not by you", true),
+                item("request", 3, "What’s on my calendar?", "Not sent from this app. It may be from the web page or a test.", false)]),
+            ReviewGroup(kind: "site", title: "Web pages", note: "Clearing a page takes it offline.", items: [item("site", 1, "good-boy-walks", "Published by a test run. It is public.", true)]),
+        ]
+    }
+
     @MainActor static func seed() {
         #if DEBUG
         let feed = HomeFeed.shared
         feed.frozen = true
         let brain = Brain.shared
         brain.connected = true
+        Services.shared.list = [
+            Service(id: "tact", name: "Tact", what: "", state: "connected", detail: "61 tools ready"),
+            Service(id: "railway", name: "Railway", what: "", state: "broken", detail: "Not answering. Sign in again."),
+            Service(id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", state: "available"),
+            Service(id: "github", name: "GitHub", what: "Repos, issues and pull requests", state: "available", how: "code"),
+            Service(id: "notion", name: "Notion", what: "Docs and notes", state: "available"),
+            Service(id: "stripe", name: "Stripe", what: "Payments", state: "available"),
+            Service(id: "vercel", name: "Vercel", what: "", state: "blocked", how: "none", detail: "Vercel only lets apps it has approved sign in, and Wingman isn’t one."),
+        ]
+        if scene == "device" || scene == "busy" {
+            DeviceControl.shared.paired = true
+            DeviceControl.shared.busy = "Downloading Apple’s files"
+            DeviceControl.shared.progress = 0.42
+        }
+        if scene == "busy" {
+            feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")]
+            feed.done = [DoneItem(id: 1, text: "Moved Thursday’s dentist appointment to 3 PM"), DoneItem(id: 2, text: "Paid-order emails now include the tracking link")]
+            feed.needs = (1...17).map { NeedItem(id: $0, ids: [$0], text: $0 == 1 ? "Pick a photo for the shop page." : "Autopilot couldn’t finish “TCG seller growth”: no metric recorded.") }
+            return
+        }
+        if scene == "listen" { Voice.shared.mode = .command; Voice.shared.transcript = "Move my dentist appointment to Thursday and tell them why"; Voice.shared.level = 0.7; return }
         guard scene == "full" || scene == "talk" else { return }
         brain.requests = [
             Brain.Request(id: "a", text: "Put up a one-page site for Good Boy Walks, my dog walking business", codex: false, task: 1,

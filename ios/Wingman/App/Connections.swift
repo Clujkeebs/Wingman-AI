@@ -69,39 +69,3 @@ struct ChatGPTSection: View {
         }
     }
 }
-
-struct DeviceSection: View {
-    @ObservedObject private var relay = Relay.shared
-    @ObservedObject private var brain = Brain.shared
-    @State private var pairing = false
-    @State private var note = ""
-    @State private var paired = false
-    private let name = SharedConfig.deviceName
-
-    var body: some View {
-        Section("Device control") {
-            LabeledContent(name == "iphone" ? "iPhone" : "iPad", value: paired ? "Paired" : "Not paired")
-            LabeledContent("Runner", value: relay.runnerUp ? "Ready" : "Offline")
-            Button(pairing ? "Waiting for Allow…" : paired ? "Pair again" : "Pair this device") {
-                pairing = true
-                note = "Tap Allow when the runner asks."
-                Task {
-                    defer { pairing = false }
-                    do {
-                        let result = try await SharedConfig.post("/v1/devices/" + name + "/pair")
-                        guard result["fingerprint"] is String else { throw SharedConfig.APIError.invalid }
-                        paired = true
-                        note = "Ready for device commands."
-                    } catch { note = error.localizedDescription }
-                }
-            }.disabled(pairing || !relay.runnerUp || !brain.connected)
-            if pairing { Text(brain.statusText) }
-            if !note.isEmpty { Text(note) }
-            NavigationLink { DeviceControlView() } label: { Label(relay.runnerUp ? "Use my apps" : "Set up Use my apps", systemImage: "hand.tap") }
-        }.task {
-            await relay.checkRunner()
-            let list = await brain.get("/v1/devices") as? [[String: Any]]
-            paired = list?.first(where: { $0["name"] as? String == name })?["paired"] as? Bool == true
-        }
-    }
-}

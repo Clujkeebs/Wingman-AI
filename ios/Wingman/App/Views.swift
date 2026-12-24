@@ -4,6 +4,12 @@ import PhotosUI
 struct RootView: View {
     @State private var configured = SharedConfig.configured
     var body: some View {
+        if let size = Fixture.window {
+            content.frame(width: size.width, height: size.height).clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.gray)
+        } else { content }
+    }
+    @ViewBuilder private var content: some View {
         if Fixture.scene == "setup" || (!configured && !Fixture.on) {
             WelcomeView(onDone: { configured = true; Wiring.start() })
         } else {
@@ -12,6 +18,7 @@ struct RootView: View {
     }
 }
 
+/// Settings in the order people look for them. Rarely used switches are one level down.
 struct SetupView: View {
     var close: (() -> Void)? = nil
     var onDone: () -> Void
@@ -25,46 +32,96 @@ struct SetupView: View {
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @ObservedObject private var bubble = Bubble.shared
+    @ObservedObject private var voice = Voice.shared
+    @ObservedObject private var relay = Relay.shared
+    @ObservedObject private var control = DeviceControl.shared
+    @ObservedObject private var services = Services.shared
     @State private var check = ""
     @State private var copied = false
+    @State private var path: [String] = Fixture.scene == "connections" ? ["connections"] : []
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiWindow
+
     var body: some View {
-        NavigationStack {
-            Form {
-                if !SharedConfig.configured { connection }
-                if SharedConfig.configured {
-                    Section {
-                        Toggle("Answer with ChatGPT", isOn: $codex)
-                        Toggle("Dictation mode", isOn: $flowMode)
-                        if flowMode { Toggle("Polish long dictation with AI", isOn: $polish) }
-                        Toggle("Floating bubble", isOn: Binding(get: { bubble.active }, set: { $0 ? bubble.start() : bubble.stop() }))
-                    } header: { Text("How you talk to Wingman") } footer: {
-                        Text("ChatGPT answers are read-only and can include a photo. Dictation types what you say into the current text field instead of running it as a request.")
-                    }
-                    ChatGPTSection()
-                    AssistantSection()
-                    DeviceSection()
-                    Section("Personalization") {
-                        NavigationLink("Memory") { MemoryView() }
-                        NavigationLink("Rules") { RulesView() }
-                    }
+        NavigationStack(path: $path) {
+            List {
+                Section {
+                    go("connections", "Connections", services.linked.isEmpty ? "Gmail, GitHub, Notion and more" : services.linked.map(\.name).joined(separator: ", "))
+                    go("apps", "Use my apps", relay.runnerUp ? "On" : control.busy.isEmpty ? control.mounted ? "Open iCTRL Runner to finish" : "Off" : control.busy)
                 }
-                Section("Listening") {
-                    Toggle("Always listen for \"Hey Wingman\"", isOn: $alwaysListen)
+                Section {
+                    Toggle(isOn: $speakReplies) { label("Speak replies", "Every answer out loud, typed or spoken") }
+                    if speakReplies {
+                        NavigationLink { VoicePicker() } label: { LabeledContent("Voice", value: Speech.voice()?.name ?? "") }
+                        Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
+                        if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(.orange) }
+                    }
+                    Toggle("Listen for “Hey Wingman”", isOn: $alwaysListen)
                         .onChange(of: alwaysListen) { _, _ in Voice.shared.applySettings() }
-                    Toggle("AirPods press talks to Wingman (pauses your music)", isOn: $airpods)
+                    Toggle(isOn: $airpods) { label("Press AirPods to talk", "Pauses your music") }
                         .onChange(of: airpods) { _, _ in Voice.shared.applySettings() }
-                    Toggle("Speak replies", isOn: $speakReplies)
-                    if speakReplies { NavigationLink("Voice") { VoicePicker() } }
                 }
+                Section {
+                    go("review", "Not started by you", "See what Wingman did on its own and clear it")
+                    NavigationLink("Memory") { MemoryView() }
+                    NavigationLink("Rules") { RulesView() }
+                }
+                Section {
+                    go("chatgpt", "ChatGPT", codex ? "Answering your questions" : "")
+                    go("typing", "Dictation and keyboard", flowMode ? "Dictation is on" : "")
+                    go("screens", "Bubble and second screen", bubble.active ? "Bubble is on" : "")
+                    go("server", "Your brain", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
+                }
+            }
+            .navigationDestination(for: String.self) { page($0) }
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).tint(Palette.signal)
+            .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
+            .task { if SharedConfig.configured, services.list.isEmpty { await services.load() } }
+        }
+    }
+
+    private func label(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+        }
+    }
+    private func go(_ id: String, _ title: String, _ detail: String) -> some View {
+        NavigationLink(value: id) { label(title, detail) }
+    }
+
+    @ViewBuilder private func page(_ id: String) -> some View {
+        switch id {
+        case "connections": ServicesView()
+        case "apps": DeviceControlView()
+        case "review": ReviewView(groups: Fixture.review)
+        case "chatgpt":
+            Form {
+                Section { Toggle("Answer with ChatGPT", isOn: $codex) } footer: { Text("Read-only answers that can include a photo. Wingman does no work for you in this mode.") }
+                ChatGPTSection()
+                AssistantSection()
+            }.navigationTitle("ChatGPT")
+        case "typing":
+            Form {
+                Section {
+                    Toggle("Dictation mode", isOn: $flowMode)
+                    if flowMode { Toggle("Polish long dictation with AI", isOn: $polish) }
+                } footer: { Text("What you say is typed into the current text field instead of being done.") }
+                Section("Wingman keyboard") {
+                    Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
+                }
+            }.navigationTitle("Dictation and keyboard")
+        case "screens":
+            Form {
+                Section { Toggle("Floating bubble", isOn: Binding(get: { bubble.active }, set: { $0 ? bubble.start() : bubble.stop() })) } footer: { Text("Shows what Wingman is doing on top of other apps.") }
                 Section("Second screen") {
                     if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
                     Text("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.").font(.callout)
                 }
-                Section("Wingman keyboard") {
-                    Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
-                }
+            }.navigationTitle("Bubble and second screen")
+        default:
+            Form {
+                connection
                 if SharedConfig.configured {
                     Section {
                         Button(copied ? "Copied" : "Copy Claude connector link") {
@@ -74,14 +131,9 @@ struct SetupView: View {
                                 copied = true
                             }
                         }
-                    } header: { Text("Use Wingman in Claude") } footer: {
-                        Text("Add it as a custom connector. The link works like a password, so don’t share it.")
-                    }
+                    } header: { Text("Use Wingman in Claude") } footer: { Text("Add it as a custom connector. The link works like a password, so don’t share it.") }
                 }
-                if SharedConfig.configured { connection }
-            }
-            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
+            }.navigationTitle("Your brain")
         }
     }
 
@@ -205,7 +257,7 @@ struct RulesView: View {
 }
 
 struct PastTask: Identifiable {
-    let id: Int, date: Date, text: String, reply: String, ok: Bool
+    let id: Int, date: Date, text: String, reply: String, ok: Bool, from: String
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? Int, let text = row["text"] as? String else { return nil }
         self.id = id
@@ -213,6 +265,12 @@ struct PastTask: Identifiable {
         date = Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)
         reply = row["reply"] as? String ?? row["error"] as? String ?? ""
         ok = row["ok"] as? Int == 1
+        switch row["from"] as? String {
+        case "wingman": from = "Started by Wingman"
+        case "test": from = "Test run"
+        case "elsewhere": from = "Not sent from this app"
+        default: from = ""
+        }
     }
 }
 
@@ -240,6 +298,7 @@ struct HistoryView: View {
                                 if !item.reply.isEmpty { Text(Speech.plain(item.reply)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
                                 HStack(spacing: 6) {
                                     Text(item.date.formatted(date: .omitted, time: .shortened))
+                                    if !item.from.isEmpty { Text(item.from).fontWeight(.semibold) }
                                     if !item.ok { Text("Didn’t finish").foregroundStyle(.orange) }
                                 }
                                 .font(.caption).foregroundStyle(.secondary)
@@ -249,7 +308,7 @@ struct HistoryView: View {
                 }
             }
         }
-        .searchable(text: $q, prompt: "Search what you asked")
+        .searchable(text: $q, prompt: "Search history")
         .navigationTitle("History").task { await load() }.refreshable { await load() }
     }
     private func detail(_ item: PastTask) -> some View {

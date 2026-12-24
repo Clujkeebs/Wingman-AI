@@ -49,7 +49,7 @@ struct RunsView: View {
                         }
                     }
                     NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
-                    NavigationLink { HistoryView() } label: { Label("Everything you asked", systemImage: "clock") }
+                    NavigationLink { HistoryView() } label: { Label("History", systemImage: "clock") }
                     NavigationLink { ReportsView() } label: { Label("Reports", systemImage: "checklist") }
                 } footer: {
                     Text("Pause holds new background jobs. Stop an active one below.")

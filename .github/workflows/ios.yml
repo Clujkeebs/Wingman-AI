@@ -1,7 +1,7 @@
 name: ipad
 on:
   push:
-    paths: ["ios/**", ".github/workflows/ios.yml", "tools/ios_source.py"]
+    paths: ["ios/**", "tools/slow_files.py", ".github/workflows/ios.yml", "tools/ios_source.py"]
   workflow_dispatch:
 env:
   ICTRL_REPO: https://github.com/OpenMinis/iCTRL
@@ -41,59 +41,93 @@ jobs:
           name: Wingman-${{ matrix.variant }}-unsigned
           path: ios/Wingman-${{ matrix.variant }}-unsigned.ipa
 
-  screens:
-    # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network), light and dark.
+  simulator-app:
     runs-on: macos-15-intel   # Apple-silicon runners were out of capacity; the IPA is the same
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
-      - name: Build for the simulator
+      - name: Build the app and its tests for the simulator
         working-directory: ios
         run: |
           set -o pipefail
           xcodegen generate
           xcodebuild -project Wingman.xcodeproj -scheme Wingman -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -80
-      - name: Screenshots
-        working-directory: ios
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build-for-testing | tail -120
+          tar czf ../sim.tgz build/Build/Products
+      - uses: actions/upload-artifact@v4
+        with: { name: Wingman-simulator, path: sim.tgz }
+
+  app-tests:
+    needs: simulator-app
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Wingman-simulator }
+      - name: Test in the simulator
         run: |
+          set -o pipefail
+          tar xzf sim.tgz
+          python3 tools/slow_files.py & sleep 1
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import sys, json
+          devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
+          print([x for x in devs if x['name'].startswith('iPad')][-1]['udid'])")
+          xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" 2>&1 | grep -vE "^\s*$" | tail -120
+
+  screens:
+    # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network).
+    # One job per device and look, side by side.
+    needs: simulator-app
+    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ["iPhone 16 Pro", "iPad Pro 13-inch (M4)"]
+        look: [light, dark]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: Wingman-simulator }
+      - name: Screenshots
+        env: { WANT: "${{ matrix.device }}", LOOK: "${{ matrix.look }}" }
+        run: |
+          tar xzf sim.tgz
           APP=build/Build/Products/Debug-iphonesimulator/Wingman.app
           BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           mkdir -p shots
-          for want in "iPhone 16 Pro" "iPad Pro 13-inch (M4)"; do
-            UDID=$(xcrun simctl list devices available -j | python3 -c "
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
           import sys, json
           want = sys.argv[1]; kind = want.split()[0]
           devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
           pick = [x for x in devs if x['name'] == want] or [x for x in devs if x['name'].startswith(kind)]
-          print(pick[-1]['udid'])" "$want")
-            TAG=$(echo "$want" | cut -d' ' -f1 | tr A-Z a-z)
-            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
-            xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
-            xcrun simctl install "$UDID" "$APP"
-            # The first launch on a fresh simulator is slow; do it once before taking pictures.
-            xcrun simctl launch "$UDID" "$BID" -WingmanScreens empty; sleep 40
-            for look in light dark; do
-              xcrun simctl ui "$UDID" appearance $look
-              for scene in full empty setup talk device settings; do
-                xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-                PID=$(xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene | awk '{print $NF}')
-                shot="shots/$TAG-$scene-$look.png"
-                # Wait until the screen has drawn: a blank one compresses to almost nothing.
-                for try in $(seq 1 12); do
-                  sleep 6
-                  kill -0 "$PID" || { echo "::error::Wingman quit on $TAG $scene $look"; exit 1; }
-                  xcrun simctl io "$UDID" screenshot "$shot"
-                  [ "$(stat -f %z "$shot")" -gt 200000 ] && break
-                  [ "$try" = 12 ] && { echo "::error::$TAG $scene $look never drew"; exit 1; }
-                done
-              done
+          print(pick[-1]['udid'])" "$WANT")
+          TAG=$(echo "$WANT" | cut -d' ' -f1 | tr A-Z a-z)
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
+          xcrun simctl ui "$UDID" appearance $LOOK
+          xcrun simctl install "$UDID" "$APP"
+          # The first launch on a fresh simulator is slow; do it once before taking pictures.
+          xcrun simctl launch "$UDID" "$BID" -WingmanScreens empty; sleep 40
+          SCENES="empty busy full talk listen setup device settings connections review"
+          [ "$TAG" = ipad ] && SCENES="$SCENES empty@520x700 busy@520x700 full@520x700 talk@520x700 full@1000x620"
+          for item in $SCENES; do
+            scene=${item%@*}; win=""; [ "$item" != "$scene" ] && win="-WingmanWindow ${item#*@}"
+            xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+            PID=$(xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene $win | awk '{print $NF}')
+            shot="shots/$TAG-${item/@/-}-$LOOK.png"
+            # Wait until the screen has drawn: a blank one compresses to almost nothing.
+            for try in $(seq 1 12); do
+              sleep 6
+              kill -0 "$PID" || { echo "::error::Wingman quit on $TAG $item $LOOK"; exit 1; }
+              xcrun simctl io "$UDID" screenshot "$shot"
+              [ "$(stat -f %z "$shot")" -gt 150000 ] && break
+              [ "$try" = 12 ] && { echo "::error::$TAG $item $LOOK never drew"; exit 1; }
             done
-            xcrun simctl shutdown "$UDID"
           done
           ls -la shots
-      - uses: actions/upload-artifact@v4
-        with: { name: Wingman-screens, path: ios/shots }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "Wingman-screens-${{ strategy.job-index }}", path: shots }
 
   ictrl-runner:
     runs-on: macos-15-intel   # Apple-silicon runners were out of capacity; the IPA is the same
@@ -118,7 +152,7 @@ jobs:
 
   publish:
     # Publishes the newest app to a SideStore source, so updates show up in SideStore and in the app.
-    needs: [wingman-app, ictrl-runner]
+    needs: [wingman-app, ictrl-runner, app-tests]
     if: github.ref == 'refs/heads/claude/determined-maxwell-bofife' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

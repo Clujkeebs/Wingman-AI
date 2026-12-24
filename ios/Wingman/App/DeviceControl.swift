@@ -1,10 +1,11 @@
 // Everything Wingman needs to use your other apps, in order, with one button to repeat after a restart.
-// No computer: the pairing file comes from siboot, the tunnel from WireGuard and Loopback.swift.
+// One model for the whole app: leaving the screen, the app or the iPad never starts it over.
 import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
 final class DeviceControl: ObservableObject {
+    static let shared = DeviceControl()
     @Published var tunnel = false
     @Published var paired = false
     @Published var mounted = false
@@ -12,10 +13,15 @@ final class DeviceControl: ObservableObject {
     @Published var problem = ""
     @Published var progress: Double?
     private var checking = false
+    /// You asked for control and it is not on yet: carry on by itself next time the app is open.
+    private var wanted: Bool {
+        get { UserDefaults.standard.bool(forKey: "controlWanted") }
+        set { UserDefaults.standard.set(newValue, forKey: "controlWanted") }
+    }
     #if WINGMAN_DDI
     private let mounter = DDIMounter()
-    private let images = DeveloperDiskImageStore()
     #endif
+    private var files: DeveloperFiles { .shared }
 
     var available: Bool {
         #if WINGMAN_DDI
@@ -49,37 +55,59 @@ final class DeviceControl: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do { try PairingFileStore.importFile(from: url); paired = true; problem = "" }
-        catch { problem = error.localizedDescription }
+        catch { problem = plain(error.localizedDescription) }
         #endif
     }
 
-    /// One tap: tunnel, image download if missing, mount.
+    /// Called when the app opens: finish what an earlier tap started.
+    func resume() async {
+        #if WINGMAN_DDI
+        paired = PairingFileStore.exists
+        await files.attach()
+        if wanted, busy.isEmpty { await turnOn() }
+        #endif
+    }
+
+    /// One tap: Apple's files if missing, tunnel, mount. Every finished part is kept.
     func turnOn() async {
         #if WINGMAN_DDI
-        guard busy.isEmpty else { return }
+        guard busy.isEmpty, !mounted else { return }
         problem = ""
+        wanted = true
         defer { busy = ""; progress = nil; Loopback.shared.stop() }
-        busy = "Checking the tunnel…"
-        for _ in 0..<10 where !tunnel { await check(); if !tunnel { try? await Task.sleep(for: .seconds(1)) } }
-        guard tunnel else { problem = "The tunnel isn’t answering. Turn on Loopback in WireGuard, on Wi-Fi, close SideStore and try again."; return }
         let ticker = Task { while !Task.isCancelled { follow(); try? await Task.sleep(for: .milliseconds(300)) } }
         defer { ticker.cancel() }
-        do {
-            if !DeveloperDiskImageStore.isComplete { busy = "Downloading Apple’s developer files (once, about 100 MB)…"; try await images.download() }
-        } catch { problem = error.localizedDescription; return }
-        busy = "Turning on control…"
+        if !files.complete {
+            busy = "Downloading Apple’s files"
+            do { try await files.download() } catch { problem = error.localizedDescription; return }
+        }
+        busy = "Checking the tunnel"
+        for _ in 0..<10 where !tunnel { await check(); if !tunnel { try? await Task.sleep(for: .seconds(1)) } }
+        guard PairingFileStore.exists else { problem = "Apple’s files are saved. Now choose your pairing file below."; wanted = false; return }
+        guard tunnel else { problem = "Apple’s files are saved, but the tunnel isn’t answering. Turn on Loopback in WireGuard, on Wi-Fi, close SideStore and try again."; wanted = false; return }
+        busy = "Turning on control"
+        // A quick look at another app must not cut this short.
+        var hold = UIBackgroundTaskIdentifier.invalid
+        hold = UIApplication.shared.beginBackgroundTask(withName: "Turn on control") { UIApplication.shared.endBackgroundTask(hold); hold = .invalid }
         await mounter.mount()
+        if hold != .invalid { UIApplication.shared.endBackgroundTask(hold) }
+        wanted = false
         switch mounter.phase {
         case .mounted: mounted = true
-        case .failed(let why): problem = why
+        case .failed(let why): problem = plain(why)
         default: problem = "That didn’t finish. Try again."
         }
         #endif
     }
 
+    /// The mounting code was written for another tunnel app. Name the one you have.
+    private func plain(_ s: String) -> String {
+        s.replacingOccurrences(of: "LocalDevVPN", with: "Loopback in WireGuard").replacingOccurrences(of: "iCTRL", with: "Wingman")
+    }
+
     #if WINGMAN_DDI
     private func follow() {
-        if images.isDownloading { progress = images.progress }
+        if files.running { progress = files.progress }
         else if case .uploading(let fraction) = mounter.phase { progress = fraction }
         else { progress = nil }
     }
@@ -88,54 +116,47 @@ final class DeviceControl: ObservableObject {
 
 struct DeviceControlView: View {
     @EnvironmentObject private var relay: Relay
-    @StateObject private var control = DeviceControl()
+    @ObservedObject private var control = DeviceControl.shared
     @Environment(\.openURL) private var openURL
     @State private var picking = false
-    private var name: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
 
     var body: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    Label(relay.runnerUp ? "Wingman can use your apps" : "Let Wingman use your apps",
-                          systemImage: relay.runnerUp ? "checkmark.circle.fill" : "hand.tap.fill")
-                        .font(.headline).foregroundStyle(relay.runnerUp ? Color.green : Color.primary)
+                    Text(relay.runnerUp ? "Wingman can use your apps" : control.mounted ? "Now open iCTRL Runner" : "Let Wingman use your apps")
+                        .font(.title2.weight(.bold)).fontWidth(.expanded)
                     Text(relay.runnerUp ? "Try “Open Notes and start a shopping list.”"
-                         : "Do the setup once. After a restart, come back and tap Turn on control, then open iCTRL Runner.")
+                         : control.mounted ? "Control is on. Tap iCTRL Runner on your Home Screen and allow what it asks."
+                         : "After a restart, come back here, tap the button, then open iCTRL Runner.")
                         .font(.subheadline).foregroundStyle(.secondary)
-                    if !relay.runnerUp {
-                        Button { Task { await control.turnOn() } } label: {
-                            Text(control.busy.isEmpty ? control.mounted ? "Control is on" : "Turn on control" : control.busy)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
-                        .disabled(!control.busy.isEmpty || !control.paired || control.mounted)
-                        if let progress = control.progress { ProgressView(value: progress) }
+                    if !relay.runnerUp && !control.mounted {
+                        if control.busy.isEmpty {
+                            Button { Task { await control.turnOn() } } label: { Text("Turn on control").frame(maxWidth: .infinity) }
+                                .buttonStyle(.borderedProminent).controlSize(.large)
+                        } else { ControlProgress() }
                         if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(.orange) }
                     }
                 }
                 .padding(.vertical, 4)
             }
+            if relay.runnerUp { PairSection() }
             if control.available && !relay.runnerUp {
                 Section("Set up once") {
-                    step(1, "Tunnel", done: control.tunnel, "Already on from installing? You’re done. Otherwise save Loopback.conf, then in WireGuard tap +, Create from file, choose it and turn it on. Stay on Wi-Fi.") {
+                    step(done: control.tunnel, "Tunnel", "Already on from installing? You’re done. Otherwise save Loopback.conf, then in WireGuard tap +, Create from file, choose it and turn it on. Stay on Wi-Fi.") {
                         if let file = DeviceControl.file { ShareLink(item: file) { Text("Save file") } }
                         Button("Get WireGuard") { openURL(URL(string: "https://apps.apple.com/app/id1441195209")!) }
                     }
-                    step(2, "Pairing file", done: control.paired, "In siboot, open Tools, Pairing and export it. Then choose it here: Files, On My \(name), a-Shell, siboot.") {
+                    step(done: control.paired, "Pairing file", "The file you exported from iloader on your PC. Look in Files, Downloads. If you installed with siboot instead, export it there under Tools, Pairing.") {
                         Button(control.paired ? "Replace file" : "Choose file") { picking = true }
                     }
-                }
-                Section("After each restart") {
-                    step(3, "Turn on control", done: control.mounted, "Keep Loopback on and use the button above.") { EmptyView() }
-                    step(4, "Open iCTRL Runner", done: false, "Tap its icon on your Home Screen and allow what it asks. Wingman connects by itself.") { EmptyView() }
                 }
             } else if !control.available {
                 Section { Text("This build doesn’t include on-device control. Install Wingman from the Wingman source.").font(.callout) }
             }
         }
         .navigationTitle("Use my apps").navigationBarTitleDisplayMode(.inline)
-        .tint(Palette.ember)
+        .tint(Palette.signal)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.propertyList, .xml, .data]) { result in
             if case .success(let url) = result { control.importPairing(url) }
         }
@@ -148,9 +169,9 @@ struct DeviceControlView: View {
         .onDisappear { if control.busy.isEmpty { Loopback.shared.stop() } }
     }
 
-    private func step<Actions: View>(_ n: Int, _ title: String, done: Bool, _ detail: String, @ViewBuilder actions: () -> Actions) -> some View {
+    private func step<Actions: View>(done: Bool, _ title: String, _ detail: String, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: done ? "checkmark.circle.fill" : "\(n).circle").font(.title3).foregroundStyle(done ? Color.green : Palette.ember)
+            Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(done ? Color.green : Palette.signal)
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(.body.weight(.medium))
                 Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -158,5 +179,55 @@ struct DeviceControlView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// The same progress wherever you look: this screen or home.
+struct ControlProgress: View {
+    @ObservedObject private var control = DeviceControl.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(control.busy).font(.subheadline.weight(.medium))
+                Spacer()
+                if let p = control.progress { Text(p, format: .percent.precision(.fractionLength(0))).font(.subheadline).monospacedDigit() }
+            }
+            if let p = control.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
+            Text("You can leave this screen or the app. It carries on from here.").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// One tap once the runner is up: lets the brain talk to it.
+struct PairSection: View {
+    @ObservedObject private var relay = Relay.shared
+    @ObservedObject private var brain = Brain.shared
+    @State private var pairing = false
+    @State private var paired = false
+    @State private var note = ""
+    private let name = SharedConfig.deviceName
+
+    var body: some View {
+        Section {
+            Button(pairing ? "Tap Allow when the runner asks" : paired ? "Pair again" : "Pair with your brain") {
+                pairing = true
+                note = ""
+                Task {
+                    defer { pairing = false }
+                    do {
+                        let result = try await SharedConfig.post("/v1/devices/" + name + "/pair")
+                        guard result["fingerprint"] is String else { throw SharedConfig.APIError.invalid }
+                        paired = true
+                        note = "Ready. Say “Open Notes.”"
+                    } catch { note = error.localizedDescription }
+                }
+            }.disabled(pairing || !brain.connected)
+            if pairing { Text(brain.statusText).font(.footnote) }
+            if !note.isEmpty { Text(note).font(.callout) }
+        } footer: { Text(paired ? "Paired. Wingman asks before anything sensitive." : "Do this once so Wingman may tap and type for you.") }
+        .task {
+            let list = await brain.get("/v1/devices") as? [[String: Any]]
+            paired = list?.first(where: { $0["name"] as? String == name })?["paired"] as? Bool == true
+        }
     }
 }

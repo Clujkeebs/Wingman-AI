@@ -70,3 +70,27 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: Wingman
         SKIP_INSTALL: YES
+  WingmanTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Wingman
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: "$(WINGMAN_BUNDLE_PREFIX).wingman.tests"
+schemes:
+  Wingman:
+    build:
+      targets:
+        Wingman: all
+        WingmanTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [WingmanTests]
+    archive:
+      config: Release

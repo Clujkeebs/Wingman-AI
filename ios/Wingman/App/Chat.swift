@@ -50,7 +50,7 @@ struct Formatted: View {
             ForEach(Array(Block.parse(source).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let text): Text(Rich.text(text)).fixedSize(horizontal: false, vertical: true)
-                case .heading(let text): Text(Rich.text(text)).font(.headline).padding(.top, 4)
+                case .heading(let text): Text(Rich.text(text)).font(.headline).fontWidth(.expanded).padding(.top, 4)
                 case .item(let marker, let text, let depth):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if !marker.isEmpty { Text(marker).foregroundStyle(.secondary).monospacedDigit() }
@@ -59,10 +59,10 @@ struct Formatted: View {
                     .padding(.leading, CGFloat(depth) * 18)
                 case .quote(let text):
                     Text(Rich.text(text)).foregroundStyle(.secondary).padding(.leading, 12)
-                        .overlay(alignment: .leading) { Capsule().fill(Palette.amber).frame(width: 3) }
+                        .overlay(alignment: .leading) { Rectangle().fill(Palette.signal).frame(width: 3) }
                 case .code(let text):
                     ScrollView(.horizontal, showsIndicators: false) { Text(text).font(.callout.monospaced()).padding(12) }
-                        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .plate()
                 case .rule: Divider()
                 }
             }
@@ -80,18 +80,14 @@ struct Exchange: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Spacer(minLength: 48)
-                Text(request.text).textSelection(.enabled)
-                    .padding(.horizontal, 16).padding(.vertical, 11)
-                    .background(Palette.amber.opacity(0.22), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .contextMenu { Button("Edit and ask again", systemImage: "pencil", action: edit) }
-            }
+            // Your words head the entry, like a log. It is a record of work, not a chat window.
+            Text(request.text).font(.title3.weight(.semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .contextMenu { Button("Edit and ask again", systemImage: "pencil", action: edit) }
             if !request.reply.isEmpty { Formatted(source: request.reply) }
             if !request.finished {
                 HStack(spacing: 10) {
                     if request.uncertain { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                    else { Orb(mood: .working, size: 18) }
+                    else { Dial(mood: .working, size: 22) }
                     Text(request.progress).font(.callout).foregroundStyle(request.uncertain ? Color.orange : Color.secondary)
                         .contentTransition(.opacity)
                 }
@@ -129,6 +125,12 @@ enum Speech {
             .replacing(/(?m)^\s*(#{1,6}|[-*•>])\s+/, with: "")
             .replacing(/[*`|]/, with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What to say for an answer: every one, instant commands and failures included. Nil when there is nothing to add.
+    static func reply(_ say: String) -> String? {
+        let text = short(say)
+        return text.isEmpty || text == "On it." ? nil : text
     }
 
     /// Whole sentences up to about 30 seconds of speech, then a pointer to the screen.
@@ -185,7 +187,7 @@ struct VoicePicker: View {
                 Text(name)
                 Spacer()
                 Text(detail).font(.footnote).foregroundStyle(.secondary)
-                if chosen == id { Image(systemName: "checkmark").foregroundStyle(Palette.ember) }
+                if chosen == id { Image(systemName: "checkmark").foregroundStyle(Palette.signal) }
             }
         }
         .foregroundStyle(.primary)
@@ -205,16 +207,17 @@ struct TalkView: View {
     private var working: Bool { brain.requests.contains { !$0.finished && !$0.uncertain } }
     private var listening: Bool { voice.mode == .command }
 
-    private var mood: Orb.Mood {
+    private var mood: Mood {
         if listening { return .listening }
         if working { return .working }
         return brain.confirms.isEmpty ? .idle : .attention
     }
     private var caption: String {
-        if listening { return "Listening" }
+        if listening { return voice.transcript.isEmpty ? "Listening" : "Pause when you’re done" }
         if voice.speaking { return "Tap to interrupt" }
         if working { return latest?.progress ?? "Working" }
         if !voice.problem.isEmpty { return voice.problem }
+        if !voice.speechProblem.isEmpty { return voice.speechProblem }
         return "Tap to talk"
     }
     private var words: String {
@@ -224,31 +227,48 @@ struct TalkView: View {
     }
 
     var body: some View {
-        VStack(spacing: 24) {
-            HStack {
-                Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44) }
-                    .background(.quaternary, in: Circle()).buttonStyle(.plain).accessibilityLabel("Close talk mode")
+        GeometryReader { geo in
+            let short = geo.size.height < 640
+            ZStack(alignment: .top) {
+                Button { tap() } label: {
+                    Horizon(mood: mood, level: voice.level, line: 0.6, symbol: min(1.9, max(0.9, geo.size.width / 440))).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).ignoresSafeArea().accessibilityLabel(caption)
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView {
+                        Text(words).font(.system(size: words.count > 160 ? 22 : short ? 28 : 38, weight: .bold)).fontWidth(.expanded)
+                            .foregroundStyle(.white.opacity(listening && voice.transcript.isEmpty ? 0.75 : 1))
+                            .frame(maxWidth: 820, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+                            .animation(reduceMotion ? nil : .smooth, value: words)
+                    }
+                    .scrollBounceBehavior(.basedOnSize).allowsHitTesting(words.count > 160)
+                    .padding(.trailing, 56).frame(height: geo.size.height * 0.6 - 70, alignment: .top)
+                    Spacer(minLength: 0)
+                    VStack(spacing: 14) {
+                        Text(caption).font(.title3.weight(.semibold)).multilineTextAlignment(.center).allowsHitTesting(false)
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                ForEach(brain.confirms) { c in
+                                    Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "), yes: "Approve", no: "Decline") {
+                                        brain.answer(c, true)
+                                    } decline: { brain.answer(c, false) }
+                                }
+                            }
+                        }
+                        .scrollBounceBehavior(.basedOnSize).allowsHitTesting(!brain.confirms.isEmpty)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: geo.size.height * 0.4 - 64).ground()
+                }
+                .padding(.horizontal, 24).padding(.vertical, 12)
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.3), in: Circle()) }
+                        .buttonStyle(.plain).accessibilityLabel("Close talk mode")
+                }
+                .padding(.horizontal, 16).padding(.top, 8)
             }
-            Spacer(minLength: 0)
-            Button { tap() } label: { Orb(mood: mood, level: voice.level, size: 200).padding(36).contentShape(Circle()) }
-                .buttonStyle(.plain).accessibilityLabel(caption)
-            Text(caption).font(.callout.weight(.medium)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            ScrollView {
-                Text(words).font(.system(.title2, design: .rounded, weight: .medium)).multilineTextAlignment(.center)
-                    .foregroundStyle(listening && voice.transcript.isEmpty ? .secondary : .primary)
-                    .frame(maxWidth: .infinity).animation(reduceMotion ? nil : .smooth, value: words)
-            }
-            .frame(maxHeight: 260).scrollBounceBehavior(.basedOnSize)
-            ForEach(brain.confirms) { c in
-                Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "), yes: "Approve", no: "Decline") {
-                    brain.answer(c, true)
-                } decline: { brain.answer(c, false) }
-            }
-            Spacer(minLength: 0)
         }
-        .padding(20).frame(maxWidth: 620).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Palette.page).tint(Palette.ember)
+        .background(Palette.zenith).tint(.white)
         .onAppear {
             guard !Fixture.on else { return }
             voice.talkMode = true

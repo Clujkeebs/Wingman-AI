@@ -195,7 +195,7 @@ final class Brain: ObservableObject {
             catch {
                 guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
                 if let error = error as? SharedConfig.APIError {
-                    complete(id, ["ok": false, "say": error.localizedDescription], speak: false)
+                    complete(id, ["ok": false, "say": error.localizedDescription])
                     return
                 }
                 requests[i].uncertain = true
@@ -217,9 +217,7 @@ final class Brain: ObservableObject {
         requests[i].progress = ok ? "Done" : "Needs attention"
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
         lastSay = requests[i].reply
-        if speak && !say.isEmpty && say != "On it." && (e["lane"] as? String) != "direct" {
-            onSpeak?(Speech.short(say))
-        }
+        if speak, let line = Speech.reply(say) { onSpeak?(line) }
         if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
         else { setState(ok ? "done" : "needs-you", lastSay) }

@@ -40,6 +40,10 @@ struct HUDView: View {
 
 /// Gives an external display (non-interactive role) the HUD instead of a mirror.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// iOS finished Apple's files while Wingman was closed.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        DeveloperFiles.shared.wakeDone = completionHandler
+    }
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if session.role == .windowExternalDisplayNonInteractive {
             let c = UISceneConfiguration(name: "External HUD", sessionRole: session.role)

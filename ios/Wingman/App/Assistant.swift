@@ -112,7 +112,7 @@ struct ContextView: View {
                             }
                     }
                 } else {
-                    Button("Connect Tact MCP") { post("/v1/oauth/tact/start", [:], "Return here after signing in.") }
+                    NavigationLink("Link your Tact account") { ServicesView() }
                 }
             } header: { Text("Tact") }
             footer: { Text("Wingman learns on your server. Linking Tact also shares redacted requests, run summaries and corrections with Tact. Removing a local lesson leaves any remote copy intact.") }

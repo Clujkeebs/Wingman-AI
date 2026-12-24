@@ -31,11 +31,12 @@ enum SharedConfig {
     static var wsBase: String { brainURL.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://") }
 
     enum APIError: LocalizedError {
-        case rejected, invalid, server(Int)
+        case rejected, invalid, server(Int), said(String)
         var errorDescription: String? {
             switch self {
             case .rejected: return "The owner key was rejected. Check Setup."
             case .invalid: return "That server didn't return a Wingman response."
+            case .said(let text): return text
             case .server(let status): return "Wingman returned HTTP \(status). Check the connection before retrying."
             }
         }
@@ -44,7 +45,10 @@ enum SharedConfig {
     static func checked(_ data: Data, _ response: URLResponse) throws -> Any {
         guard let http = response as? HTTPURLResponse else { throw APIError.invalid }
         if http.statusCode == 401 { throw APIError.rejected }
-        guard (200..<300).contains(http.statusCode) else { throw APIError.server(http.statusCode) }
+        guard (200..<300).contains(http.statusCode) else {
+            if let text = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String, !text.isEmpty, text.count < 240 { throw APIError.said(text) }
+            throw APIError.server(http.statusCode)
+        }
         return try JSONSerialization.jsonObject(with: data)
     }
 
