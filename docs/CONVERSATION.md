@@ -66,7 +66,16 @@ goes. The pairing stays. The next request that needs the screen starts it again:
 iOS lets Wingman open the helper only from its own window. When you ask from another app the request waits, one notification
 starts the helper, and once you are back in your app it is done there. "Keep control on" (or Settings, Using my screen, Stay
 ready all the time) skips that tap, and the label stays. "Turn off control", "let go of my iPad" or "hide the watermark" end it
-at once. Looks that nobody asked for never start the helper and never keep it running (`quietly` in `hands/relay.ts`).
+at once, with every job that works on the screen or waits to. Looks that nobody asked for never start the helper and never keep
+it running (`quietly` in `hands/relay.ts`).
+
+A job that waited takes its turn like any other request: one at a time has the screen. "Stop" ends it too, also while the helper
+is still starting. One that is about the app you were in waits until you are back there. After two minutes it is dropped, a job an
+agent was allowed to do after fifteen. A lesson ("watch me …") ends with "stop", and by itself after ten minutes without anything new.
+
+When Wingman is closed, or the server is out of reach, nobody could end the helper. So it ends by itself after three minutes without
+a request (`config {idle_stop}`, helper 1.3), unless you keep control on. While a longer job is under way the brain gives it a sign
+once a minute.
 
 Without the helper these still work: answers, the web, connected accounts, helpers, dictation through the Wingman keyboard.
 Not known until it is seen on a real iPad: whether iPadOS asks for the passcode each time the helper starts.

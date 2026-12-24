@@ -251,7 +251,7 @@ private struct NewRunView: View {
                         Picker("On", selection: $device) { ForEach(devices, id: \.self) { Text($0 == "iphone" ? "iPhone" : $0 == "ipad" ? "iPad" : $0).tag($0) } }
                     }
                 } footer: { Footnote("Research and writing run even when your devices are off. Work inside other apps waits until the device is connected.") }
-                if assistant.paused { Text("Background work is paused, so this waits until you tap Resume in Activity.").foregroundStyle(Palette.bad) }
+                if assistant.paused { Text("Background work is paused, so this waits until you tap Resume in Everything it did.").foregroundStyle(Palette.bad) }
                 if !note.isEmpty { Text(note).foregroundStyle(Palette.bad) }
             }
             .disabled(sending)
@@ -285,7 +285,7 @@ private struct NewRunView: View {
                 let response = try await SharedConfig.post(recurring ? "/v1/routines" : "/v1/queue", data)
                 guard response["id"] is Int else { throw SharedConfig.APIError.invalid }
                 dismiss()
-            } catch { note = "Check Activity before trying again. " + error.localizedDescription }
+            } catch { note = "Look in Everything it did before you try again. " + error.localizedDescription }
         }
     }
 }

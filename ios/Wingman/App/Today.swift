@@ -38,6 +38,8 @@ final class TodayFeed: ObservableObject {
     /// iOS has not asked you yet, and you have not said "not now".
     @Published var canAsk = false
     private static let laterKey = "todayLater"
+    /// On its way to a helper right now.
+    @Published private var handing: Set<String> = []
 
     func load() async {
         guard !Fixture.on else { return }
@@ -57,14 +59,26 @@ final class TodayFeed: ObservableObject {
             await load()
         }
     }
+    private static func job(_ i: TodayItem) -> String { ("Get this done for the owner, as far as it can be done without them, and tell them the result: " + i.title).trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// A helper has it. The list of helpers says so, also after a restart and when its answer was lost on the way.
+    func handed(_ i: TodayItem) -> Bool {
+        guard !i.event else { return false }
+        let job = Self.job(i)
+        return handing.contains(i.id) || HomeFeed.shared.agents.contains { $0.job == job }
+    }
     /// An agent takes it from here and reports back. It asks before it spends or sends.
     func hand(_ i: TodayItem) {
-        guard !Fixture.on else { return }
+        guard !Fixture.on, !handed(i) else { return }
+        handing.insert(i.id)
+        Haptics.tick()
         Task {
+            let feed = HomeFeed.shared
             do {
-                _ = try await SharedConfig.post("/v1/agents", ["name": String(i.title.prefix(32)), "role": "Get this done for the owner, as far as it can be done without them, and tell them the result: " + i.title, "start": true])
-                Haptics.tick(); await HomeFeed.shared.load()
+                let row = try await SharedConfig.post("/v1/agents", ["name": String(i.title.prefix(32)), "role": Self.job(i), "start": true])
+                if let new = AgentItem(row), !feed.has(new.slug) { feed.agents.append(new) }
             } catch { Brain.shared.notice = "That didn’t start. " + error.localizedDescription }
+            await feed.load() // it may have started all the same: the list knows, before the button can be tapped again
+            handing.remove(i.id)
         }
     }
 }

@@ -31,6 +31,9 @@ struct Question: Identifiable {
     let text: String, detail: String, yes: String, no: String
     var expires: Date?
     let accept: () -> Void, refuse: () -> Void
+    /// Answers to pick from, instead of yes and no.
+    var options: [String] = []
+    var choose: (String) -> Void = { _ in }
 
     @MainActor static func all(_ brain: Brain, _ feed: HomeFeed) -> [Question] {
         let pressing = brain.pressing.map { c in confirm(c, brain, feed) }
@@ -42,7 +45,16 @@ struct Question: Identifiable {
         let ideas = feed.ideas.map { n in
             Question(id: "idea\(n.id)", from: "Wingman", agent: nil, text: n.title, detail: Speech.plain(n.body), yes: "Do it", no: "No thanks", accept: { feed.accept(n) }, refuse: { feed.dismiss([n]) })
         }
-        return pressing + rules + waiting + ideas
+        let picks = feed.notices.filter { $0.asksToPick }.prefix(3).compactMap { n -> Question? in
+            guard let a = feed.agents.first(where: { $0.slug == n.agent }) else { return nil }
+            return pick("pick\(n.id)", a, n.body.isEmpty ? n.title : Speech.plain(n.body), n.options, done: { feed.dismiss([n]) })
+        }
+        return pressing + rules + waiting + picks + ideas
+    }
+    /// A helper asks which one. Your pick is sent to it as your words.
+    @MainActor static func pick(_ id: String, _ a: AgentItem, _ text: String, _ options: [String], done: @escaping () -> Void = {}) -> Question {
+        Question(id: id, from: a.name, agent: a, text: text, detail: "", yes: "", no: "", accept: {}, refuse: done, options: options,
+                 choose: { said in done(); guard !Fixture.on else { return }; Task { await AgentChat.open(a.slug).say(said) } })
     }
     @MainActor static func confirm(_ c: PendingConfirm, _ brain: Brain, _ feed: HomeFeed) -> Question {
         let agent = feed.agents.first { $0.slug == c.agent && !c.agent.isEmpty }
@@ -80,9 +92,20 @@ struct QuestionBlock: View {
                 }
                 ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
                     .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
-                HStack(spacing: 10) { yes(52); no(52) }
+                if q.options.isEmpty { HStack(spacing: 10) { yes(52); no(52) } } else { picks }
             }
             .padding(20)
+        }
+    }
+    private var picks: some View {
+        VStack(spacing: 8) {
+            ForEach(Array(q.options.enumerated()), id: \.offset) { i, o in
+                Button { Haptics.tick(); withAnimation(Spring.answer) { q.choose(o) } } label: {
+                    Text(o).font(.body.weight(.semibold)).multilineTextAlignment(.leading).foregroundStyle(i == 0 ? kin.buttonText : kin.t).padding(.horizontal, 20).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).background(i == 0 ? kin.button : kin.t.opacity(0.13), in: RoundedRectangle(cornerRadius: 25, style: .continuous)).contentShape(Rectangle())
+                }
+                .buttonStyle(Pressed())
+            }
         }
     }
     private var words: some View {
@@ -99,7 +122,7 @@ struct QuestionBlock: View {
                 Text(q.text).font(.body.weight(.semibold)).lineLimit(2)
             }
             Spacer(minLength: 0)
-            no(44, short: true); yes(44)
+            if q.options.isEmpty { no(44, short: true); yes(44) } else if let a = q.agent { Button { Stage.shared.go(.agent(a.slug)) } label: { Text("Answer").font(.body.weight(.semibold)).foregroundStyle(kin.buttonText).padding(.horizontal, 18).frame(minHeight: 44).background(kin.button, in: Capsule()) }.buttonStyle(Pressed()) }
         }
         .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
     }
@@ -147,6 +170,7 @@ struct Turn: View {
     /// The words are huge while the room shows the screen in hand.
     @EnvironmentObject private var brain: Brain
     @ObservedObject private var stage = Stage.shared
+    @ObservedObject private var cards = Cards.shared
     @State private var whole = false
 
     var body: some View {
@@ -161,6 +185,7 @@ struct Turn: View {
                 }
             }
             if !request.answer.isEmpty { answer }
+            CardStack(cards: cards.of(task: request.task))
             if newest, !request.running { TurnActions(request: request, steps: steps.count, whole: $whole) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -272,7 +297,7 @@ struct NewsBlock: View {
                     }
                     .font(.subheadline)
                     Text(notice.title).headline3().multilineTextAlignment(.leading)
-                    if !notice.body.isEmpty { Text(Speech.plain(notice.body)).font(.callout).foregroundStyle(Palette.ink2).lineLimit(5).multilineTextAlignment(.leading) }
+                    if !notice.body.isEmpty { Text(Speech.plain(notice.body)).font(.callout).foregroundStyle(Palette.ink2).lineLimit(notice.kind == "needs" ? nil : 5).multilineTextAlignment(.leading) }
                 }
                 Spacer(minLength: 0)
                 if let agent { AgentFace(agent: agent, size: 44, plain: true) }
@@ -295,7 +320,9 @@ struct WingmanTalk: View {
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var today = TodayFeed.shared
+    @Environment(\.scenePhase) private var phase
     @State private var older = false
+    @State private var place = ScrollPosition(edge: .bottom)
 
     private enum Line: Identifiable {
         case turn(Brain.Request), news(NoticeItem), time(Date)
@@ -322,12 +349,16 @@ struct WingmanTalk: View {
     private var count: Int { brain.requests.count + feed.news.count }
     private var listening: Bool { voice.mode == .command && stage.hearing == nil }
     private var newest: String? { brain.requests.first?.id }
+    /// The news you have in front of you. Behind another app that is none.
+    private var fresh: [Int] { phase == .active ? feed.news.filter { !$0.seen }.map(\.id) : [] }
 
     var body: some View {
         let questions = Question.all(brain, feed)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if listening { SpokenWords(text: voice.transcript) } else {
+                // While you talk your words are the page. Until then the answer stays, and a question always does: the microphone
+                // also opens by itself, and you must see what you say yes to.
+                if listening, !voice.transcript.isEmpty, questions.isEmpty { SpokenWords(text: voice.transcript) } else {
                     if lines.isEmpty { Hello() }
                     if !older, count > 14 { Button("Earlier") { older = true }.font(.subheadline.weight(.semibold)).buttonStyle(.plain).foregroundStyle(Palette.signal).frame(maxWidth: .infinity, minHeight: 44) }
                     ForEach(lines) { line in
@@ -337,29 +368,45 @@ struct WingmanTalk: View {
                         case .time(let d): Text(Self.moment(d)).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).frame(maxWidth: .infinity).padding(.top, 6)
                         }
                     }
+                    link
                     if questions.isEmpty, !brain.requests.contains(where: \.running) { SetupBlock() }
                     ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in QuestionBlock(q: q, large: i == 0, limit: page.decision) }
+                    if listening { SpokenWords(text: voice.transcript) }
                 }
             }
             .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14)
             .frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
-        .defaultScrollAnchor(.bottom).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        // What you just asked, and what Wingman asks you, come into sight also when you had scrolled up to read.
+        .onChange(of: newest) { _, _ in withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } }
+        .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
         .refreshable { await brain.recover(); await feed.load() }
         .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page) }
         .animation(Spring.answer, value: questions.map(\.id))
-        .task(id: feed.news.map(\.id)) { await seen() }
+        .task(id: fresh) { await seen(fresh) }
+    }
+    /// The list that says "Offline" is not there in every window. The talk is.
+    @ViewBuilder private var link: some View {
+        if !brain.connected, brain.offline {
+            NoteLine(text: LocalAnswer.ready ? "I can’t reach your server. Until I can, the model on this device answers." : "I can’t reach your server, so this may be out of date.", button: "Try again") {
+                brain.revive()
+                Task { await feed.load() }
+            }
+        } else if brain.connected, !feed.problem.isEmpty {
+            NoteLine(text: "This may be out of date.", button: "Try again") { Task { await feed.load() } }
+        }
     }
     static func moment(_ d: Date) -> String {
         let time = d.formatted(date: .omitted, time: .shortened)
         if Calendar.current.isDateInToday(d) { return time }
         return (Calendar.current.isDateInYesterday(d) ? "Yesterday" : d.formatted(.dateTime.weekday(.wide).day().month())) + ", " + time
     }
-    /// What stood here for a few seconds is no longer new.
-    private func seen() async {
-        let ids = feed.news.filter { !$0.seen }.map(\.id)
+    /// What stood here for a few seconds is no longer new. The rest still has to ring, and what counts as seen never does.
+    private func seen(_ ids: [Int]) async {
         guard !ids.isEmpty, !Fixture.on else { return }
         do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        guard UIApplication.shared.applicationState == .active else { return }
         _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": ids])
     }
 }
@@ -379,7 +426,7 @@ struct Hello: View {
     @ObservedObject private var stage = Stage.shared
     private let ideas = [("Open my texts with Matt and say I’m running late", "I do it on this screen while you watch"),
                          ("Tell me when an iPad Air gets cheaper", "A helper keeps looking, for days"),
-                         ("Make a page for my pottery", "I build it and show you before it’s public")]
+                         ("Make me an app for my card sales, with the profit", "It’s on your first screen a moment later")]
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
@@ -405,11 +452,41 @@ struct Hello: View {
     }
 }
 
-/// What only you can set up, one thing at a time and never in the way of a question.
-struct SetupBlock: View {
-    @EnvironmentObject var relay: Relay
+/// One line on a quiet card, with what you can do about it.
+struct NoteLine: View {
+    let text: String, button: String
+    var later: (() -> Void)?
+    let act: () -> Void
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let later { Button("Later") { withAnimation(Spring.snappy) { later() } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44) }
+            Button(action: act) { QuietLabel(text: button) }.buttonStyle(Pressed())
+        }
+        .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+    }
+}
+
+/// What went wrong, and an update that is about to open. It stands above the Talk button on every page that has one, whatever
+/// else is going on.
+struct TroubleLine: View {
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
+    @ObservedObject private var updates = Updates.shared
+    var body: some View {
+        if updates.countdown != nil { UpdateBanner() }
+        if !brain.notice.isEmpty { NoteLine(text: brain.notice, button: "OK") { brain.notice = "" } }
+        else if !voice.problem.isEmpty { NoteLine(text: voice.problem, button: "OK") { voice.problem = "" } }
+        else if !voice.speechProblem.isEmpty { NoteLine(text: voice.speechProblem, button: "OK") { voice.speechProblem = "" } }
+    }
+}
+
+/// What only you can set up, one thing at a time and never in the way of a question. First what nothing works without, last
+/// what can wait.
+struct SetupBlock: View {
+    @EnvironmentObject var relay: Relay
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var services = Services.shared
     @ObservedObject private var control = DeviceControl.shared
@@ -419,47 +496,36 @@ struct SetupBlock: View {
     @AppStorage("controlLater") private var controlLater = false
     @Environment(\.openURL) private var openURL
     private var missing: [Service] { connectLater ? [] : ServiceNeeds.missing(services.list) }
+    /// A helper stands still until you sign in to this.
+    private var wanted: Service? { services.list.first { $0.id == feed.wants && $0.state != "connected" } }
 
     var body: some View {
-        if !brain.notice.isEmpty { line(brain.notice, "OK") { brain.notice = "" } }
-        else if !voice.problem.isEmpty { line(voice.problem) }
-        else if !voice.speechProblem.isEmpty { line(voice.speechProblem, "OK") { voice.speechProblem = "" } }
-        else if updates.countdown != nil || updates.available != nil { UpdateBanner() }
-        else if feed.needsAi, !LocalAnswer.ready { line("Wingman needs an AI to think with. Bring one you have, or get one that runs right here for free.", "Choose") { Stage.shared.settings("ais") } }
-        else if !control.busy.isEmpty { line(control.busy, "Details") { Stage.shared.settings("screen") } }
-        else if !relay.runnerUp, !control.problem.isEmpty { line(control.problem, "Fix") { Stage.shared.settings("screen") } }
+        if feed.needsAi, !LocalAnswer.ready { NoteLine(text: "Wingman needs an AI to think with. Bring one you have, or get one that runs right here for free.", button: "Choose") { Stage.shared.settings("ais") } }
+        else if !control.busy.isEmpty { NoteLine(text: control.busy, button: "Details") { Stage.shared.settings("screen") } }
+        else if !relay.runnerUp, !control.problem.isEmpty { NoteLine(text: control.problem, button: "Fix") { Stage.shared.settings("screen") } }
+        else if feed.paused { NoteLine(text: "Everything in the background is paused, your helpers too.", button: "Resume") { feed.resume() } }
+        else if let s = wanted { signIn(s) }
         else if let s = missing.first { signIn(s) }
         else if !relay.runnerUp, !pairing.paired, !control.paired, !controlLater, !Fixture.on {
-            line("I can’t tap in your apps yet. It takes a few minutes to set up.", "Set up", later: { controlLater = true }) { Stage.shared.settings("screen") }
+            NoteLine(text: "I can’t tap in your apps yet. It takes a few minutes to set up.", button: "Set up", later: { controlLater = true }) { Stage.shared.settings("screen") }
         } else if feed.muted {
-            line("Notifications are off, so I can’t reach you from other apps.", "Turn on") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }
-        }
+            NoteLine(text: "Notifications are off, so I can’t reach you from other apps.", button: "Turn on") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }
+        } else if updates.available != nil, updates.countdown == nil { UpdateBanner() }
     }
     private func signIn(_ s: Service) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(missing.count == 1 ? "One sign-in left" : "\(missing.count) sign-ins left").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink2)
                 Text("Connect \(s.name)").headline3()
-                Text(ServiceNeeds.why(s.id)).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(s.id == feed.wants ? "A helper waits for it and goes on by itself." : ServiceNeeds.why(s.id)).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }
             if !services.problem.isEmpty { Text(services.problem).font(.footnote).foregroundStyle(Palette.bad) }
             HStack(spacing: 10) {
-                Button { if s.how == "code" { Stage.shared.settings("connections") }; services.connect(s) } label: { QuietLabel(text: services.busy == s.id ? "Opening" : "Connect", filled: true) }.disabled(!services.busy.isEmpty)
-                Button { withAnimation(Spring.snappy) { connectLater = true } } label: { QuietLabel(text: "Later") }
+                Button { services.connect(s) } label: { QuietLabel(text: services.busy == s.id ? "Opening" : "Connect", filled: true) }.disabled(!services.busy.isEmpty)
+                Button { withAnimation(Spring.snappy) { if s.id == feed.wants { feed.wants = "" } else { connectLater = true } } } label: { QuietLabel(text: "Later") }
             }
             .buttonStyle(Pressed())
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-    }
-    private func line(_ text: String, _ button: String = "", later: (() -> Void)? = nil, act: @escaping () -> Void = {}) -> some View {
-        HStack(spacing: 12) {
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if let later { Button("Later") { withAnimation(Spring.snappy) { later() } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44) }
-            if !button.isEmpty { Button(action: act) { QuietLabel(text: button) }.buttonStyle(Pressed()) }
-        }
-        .padding(.leading, 18).padding(.trailing, button.isEmpty ? 18 : 10).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 }
 
@@ -476,12 +542,12 @@ struct QuietLabel: View {
 enum ServiceNeeds {
     /// In the order they matter. One that cannot be linked is not asked for.
     static func missing(_ list: [Service]) -> [Service] {
-        ["tact", "composio", "github"].compactMap { id in list.first { $0.id == id && ($0.state == "available" || $0.state == "broken") } }
+        ["gmail", "calendar", "github"].compactMap { id in list.first { $0.id == id && ($0.state == "available" || $0.state == "broken") } }
     }
     static func why(_ id: String) -> String {
         switch id {
-        case "tact": return "Your memory, so Wingman and your helpers know you and your goals."
-        case "composio": return "Mail, calendar, messages and hundreds of other apps."
+        case "gmail": return "I read what comes in and write the answers the way you do. You tap Send."
+        case "calendar": return "So I know your day, and can move things when you say so."
         default: return "For building things, and for Wingman improving itself."
         }
     }
@@ -493,6 +559,8 @@ enum ServiceNeeds {
 /// whenever something runs.
 struct Dock<Above: View>: View {
     let to: String, kin: Kin
+    /// Whose hand your files go to. Nil where there is nobody yet.
+    var place: Place?
     var prompt: String
     var listening = false
     var running = false
@@ -506,17 +574,29 @@ struct Dock<Above: View>: View {
     @ViewBuilder var above: () -> Above
     @FocusState private var focused: Bool
     @State private var opened = Date.distantPast
+    @ObservedObject private var hand = Hand.shared
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var holds: Bool { place.map { !hand.of($0).isEmpty } ?? false }
+    private var ready: Bool { !clean.isEmpty || holds }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            TroubleLine()
             above()
+            if let place { HandLine(place: place) }
             HStack(alignment: .bottom, spacing: 10) { if typing { field } else { buttons } }
         }
         .animation(Spring.answer, value: typing).animation(Spring.answer, value: listening).animation(Spring.answer, value: running)
-        .onChange(of: typing) { _, on in if !on { focused = false } }
-        // An empty field folds back into the button, but not while the keyboard is still on its way up.
-        .onChange(of: focused) { _, on in if !on, clean.isEmpty, Date().timeIntervalSince(opened) > 0.7 { typing = false } }
+        // The keyboard comes up when you open the field, not when words you left in it come back with the page.
+        .onChange(of: typing, initial: true) { was, on in
+            Stage.shared.typing = on
+            if !on { focused = false } else if !was { opened = Date(); Task { try? await Task.sleep(for: .milliseconds(60)); focused = true } }
+        }
+        // An empty field folds back into the button, but not while the keyboard is still on its way up. So does one with words in
+        // it while you do something in the room beside it: the keyboard belongs there next. Your words stay in the field.
+        .onChange(of: focused) { _, on in
+            if !on, clean.isEmpty || Stage.shared.inRoom, Date().timeIntervalSince(opened) > 0.7 { typing = false }
+        }
     }
     @ViewBuilder private var buttons: some View {
         Button(action: talk) {
@@ -528,13 +608,13 @@ struct Dock<Above: View>: View {
         }
         .buttonStyle(Pressed()).accessibilityLabel(listening ? "Finish and send" : prompt)
         if listening { key("xmark", "Cancel", act: cancel) }
-        else if running {
+        if running { // also while it listens: the microphone may have opened by itself
             Button(action: stop) {
                 Text("Stop").font(.title3.weight(.semibold)).foregroundStyle(Palette.page).padding(.horizontal, 24).frame(minHeight: 62).background(Palette.ink, in: Capsule()).contentShape(Capsule())
             }
             .buttonStyle(Pressed()).keyboardShortcut(.escape, modifiers: [])
         }
-        if !listening { key("keyboard", "Type") { typing = true } }
+        if !listening { key(clean.isEmpty ? "keyboard" : "pencil.line", clean.isEmpty ? "Type" : "Go on writing") { typing = true } }
     }
     private func key(_ icon: String, _ label: String, act: @escaping () -> Void) -> some View {
         Button(action: act) { Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(Palette.ink).frame(width: 62, height: 62).background(Palette.you, in: Circle()).contentShape(Circle()) }
@@ -542,16 +622,16 @@ struct Dock<Above: View>: View {
     }
     @ViewBuilder private var field: some View {
         HStack(alignment: .bottom, spacing: 4) {
+            if let place { GiveKey(place: place).padding(.leading, 8) }
             TextField(prompt, text: $typed, prompt: Text(prompt).foregroundStyle(Palette.ink2), axis: .vertical).lineLimit(1...6).focused($focused).submitLabel(.send)
-                .padding(.vertical, 18).padding(.leading, 22)
-                .onChange(of: typed) { _, t in if t.hasSuffix("\n") { typed = String(t.dropLast()); if !clean.isEmpty { send() } } } // Return sends
-            Button { if clean.isEmpty { typing = false; focused = false; talk() } else { send() } } label: {
-                Image(systemName: clean.isEmpty ? "mic.fill" : "arrow.up").font(.title3.weight(.semibold)).foregroundStyle(kin.t).frame(width: 50, height: 50).background(kin.c, in: Circle()).contentShape(Circle())
+                .padding(.vertical, 18).padding(.leading, place == nil ? 22 : 2)
+                .onChange(of: typed) { _, t in if t.hasSuffix("\n") { typed = String(t.dropLast()); if ready { send() } } } // Return sends
+            Button { if ready { send() } else { typing = false; focused = false; talk() } } label: {
+                Image(systemName: ready ? "arrow.up" : "mic.fill").font(.title3.weight(.semibold)).foregroundStyle(kin.t).frame(width: 50, height: 50).background(kin.c, in: Circle()).contentShape(Circle())
             }
-            .buttonStyle(Pressed()).padding(6).accessibilityLabel(clean.isEmpty ? "Talk" : "Send")
+            .buttonStyle(Pressed()).padding(6).accessibilityLabel(ready ? "Send" : "Talk")
         }
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 31, style: .continuous))
-        .onAppear { opened = Date(); Task { try? await Task.sleep(for: .milliseconds(60)); focused = true } }
         if running { Button(action: stop) { Image(systemName: "stop.fill").font(.title3).foregroundStyle(Palette.page).frame(width: 62, height: 62).background(Palette.ink, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Stop") }
     }
 }
@@ -573,15 +653,14 @@ struct Bars: View {
 
 /// Talking and typing to Wingman, with the modes that change what happens to your words.
 struct WingmanDock: View {
-    let page: Page
-    var prompt = "Talk to Wingman"
-    /// Put in front of what you say, so "watch the price of…" makes a helper.
-    var before = ""
+    let page: Page, prompt: String
+    /// Put in front of what you say or type, so "watch the price of…" makes a helper.
+    let before: String
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
     @ObservedObject private var stage = Stage.shared
-    @State private var typed = ""
-    @State private var typing = false
+    @State private var typed: String
+    @State private var typing: Bool
     @State private var picture: PhotosPickerItem?
     @State private var jpeg: Data?
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
@@ -589,16 +668,29 @@ struct WingmanDock: View {
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var listening: Bool { voice.mode == .command && stage.hearing == nil }
+    private var listening: Bool { voice.mode == .command && stage.hearing == nil && (before.isEmpty ? stage.at == .wingman : stage.before == before) }
+    private var place: Place { before.isEmpty ? .wingman : .new }
+    /// Dictation and ChatGPT are for the talk with Wingman. On the New helper page your words always ask for a helper.
+    private var dictates: Bool { flowMode && before.isEmpty }
+    private var asksGPT: Bool { codex && before.isEmpty }
+
+    /// The page may be drawn anew at any time, so what you had not sent comes from the stage.
+    init(page: Page, prompt: String = "Talk to Wingman", before: String = "") {
+        self.page = page; self.prompt = prompt; self.before = before
+        let kept = Stage.shared.drafts[before.isEmpty ? .wingman : .new] ?? ""
+        _typed = State(wrappedValue: kept); _typing = State(wrappedValue: !kept.isEmpty)
+        _jpeg = State(wrappedValue: before.isEmpty ? Stage.shared.photo : nil)
+    }
 
     var body: some View {
-        Dock(to: "Wingman", kin: .wing, prompt: flowMode ? "Dictate" : codex ? "Ask ChatGPT" : prompt, listening: listening, running: brain.requests.contains(where: \.running), typed: $typed, typing: $typing, level: voice.level,
-             talk: { typing = false; stage.listen(for: nil) }, cancel: { voice.cancelCommand() }, stop: { Haptics.tick(); voice.stopSpeaking(); brain.stop() }, send: send) { modes }
+        Dock(to: "Wingman", kin: .wing, place: before.isEmpty ? .wingman : nil, prompt: dictates ? "Dictate" : asksGPT ? "Ask ChatGPT" : prompt, listening: listening, running: brain.requests.contains(where: \.running), typed: $typed, typing: $typing, level: voice.level,
+             talk: { typing = false; stage.listen(for: nil, before: listening ? stage.before : before) }, cancel: { voice.cancelCommand() }, stop: { Haptics.tick(); voice.stopSpeaking(); brain.stop() }, send: send) { modes }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
             .contextMenu { if !typing { options } } // while you type, touch and hold belongs to the text
             .onChange(of: stage.draft, initial: true) { _, now in if let now { typed = now; typing = true; stage.draft = nil } }
-            .onChange(of: typed) { _, now in HomeFeed.shared.typing = !now.isEmpty }
+            .onChange(of: typed) { _, now in stage.drafts[place] = now }
+            .onChange(of: jpeg) { _, now in if before.isEmpty { stage.photo = now } }
             .task(id: picture) { await prepare() }
     }
     @ViewBuilder private var options: some View {
@@ -607,34 +699,51 @@ struct WingmanDock: View {
         Toggle(isOn: $flowMode) { Label("Dictation", systemImage: "text.cursor") }
         if brain.requests.contains(where: { !$0.running }) { Button("Clear this talk", systemImage: "eraser") { withAnimation(Spring.snappy) { brain.startOver() } } }
     }
+    /// The things people ask most, while the field is still empty. A tap sends it.
+    private static let quick = ["What needs me?", "Plan my day", "Catch me up", "Make me an app that "]
     @ViewBuilder private var modes: some View {
-        if codex || flowMode || here {
+        if typing, clean.isEmpty, before.isEmpty, !dictates, !asksGPT, Hand.shared.of(.wingman).isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(Self.quick, id: \.self) { q in
+                        Button { if q.hasSuffix(" ") { typed = q } else { Haptics.tick(); typing = false; brain.say(q) } } label: { Text(q.trimmingCharacters(in: .whitespaces) + (q.hasSuffix(" ") ? "…" : "")).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 40).background(Palette.you, in: Capsule()).contentShape(Capsule()) }
+                    }
+                }
+                .buttonStyle(Pressed())
+            }
+            .scrollIndicators(.hidden)
+        }
+        if asksGPT || dictates || here {
             HStack(spacing: 8) {
-                if codex {
+                if asksGPT {
                     PhotosPicker(selection: $picture, matching: .images) { Chip(text: jpeg == nil ? "Add a photo" : "Photo added", icon: "photo") }
                     Button { codex = false; picture = nil; jpeg = nil } label: { Chip(text: "ChatGPT", icon: "xmark") }
                 }
-                if here, !codex { Button { here = false } label: { Chip(text: "Private, on this device", icon: "lock.fill") }.accessibilityHint("Turns it off") }
-                if flowMode { Button { flowMode = false } label: { Chip(text: "Dictation", icon: "text.cursor") }.accessibilityHint("Turns it off") }
+                if here, !asksGPT { Button { here = false } label: { Chip(text: "Private, on this device", icon: "lock.fill") }.accessibilityHint("Turns it off") }
+                if dictates { Button { flowMode = false } label: { Chip(text: "Dictation", icon: "text.cursor") }.accessibilityHint("Turns it off") }
                 Spacer(minLength: 0)
-                if flowMode, !brain.lastFlow.isEmpty { Button("Copy result") { UIPasteboard.general.string = brain.lastFlow }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal) }
+                if dictates, !brain.lastFlow.isEmpty { Button("Copy result") { UIPasteboard.general.string = brain.lastFlow }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal) }
             }
             .buttonStyle(.plain)
+            if dictates, !brain.lastFlowNote.isEmpty { Text(brain.lastFlowNote).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
         }
     }
     private func send() {
+        if before.isEmpty, !dictates, !asksGPT, Hand.shared.give(clean, on: .wingman) { typed = ""; typing = false; stage.drafts[place] = ""; Haptics.tick(); return }
         guard !clean.isEmpty, picture == nil || jpeg != nil else { return }
-        if flowMode { brain.dictate(clean) } else {
+        if dictates { brain.dictate(clean) } else {
             if let heard = stage.correcting { Vocabulary.shared.learn(heard: heard, edited: clean) }
-            brain.say(before + clean, codex: codex, jpeg: codex ? jpeg : nil)
+            brain.say(before + clean, codex: asksGPT, jpeg: asksGPT ? jpeg : nil)
         }
         Haptics.tick()
         typed = ""; stage.correcting = nil; picture = nil; jpeg = nil; typing = false
+        stage.drafts[place] = "" // here too: the page may be gone before the field says so
+        if before.isEmpty { stage.photo = nil }
         if !before.isEmpty { stage.go(.wingman) }
     }
     private func prepare() async {
-        jpeg = nil
         guard let selected = picture else { return }
+        jpeg = nil
         let data = try? await selected.loadTransferable(type: Data.self)
         let resized = await Task.detached(priority: .userInitiated) { data.flatMap(WingmanPhoto.jpeg) }.value
         guard !Task.isCancelled, picture == selected else { return }

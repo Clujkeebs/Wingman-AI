@@ -10,6 +10,10 @@ final class Stage: ObservableObject {
     @Published var at: Place = .wingman
     /// The page of Settings that is open.
     @Published var page: String?
+    /// What the room beside the talk with Wingman shows: your day, or one of its corners.
+    @Published var corner = Corner.day
+    /// You are writing something in that corner.
+    @Published var cornerTyping = false
     /// The list is folded to faces.
     @Published var folded = false
     /// The helper your spoken words are for. Nil is Wingman.
@@ -18,6 +22,18 @@ final class Stage: ObservableObject {
     @Published var draft: String?
     /// What was heard, while you correct it: the difference teaches Wingman your names.
     var correcting: String?
+    /// What you typed on each page and have not sent, kept while you look elsewhere or turn the iPad. Not published: only the
+    /// field draws it, so a key press redraws nothing else.
+    var drafts: [Place: String] = [:]
+    /// The photo that goes with your words to ChatGPT, kept the same way.
+    var photo: Data?
+    /// The field under the talk is open.
+    var typing = false
+    /// You are doing something in a helper's room: signing in on its page, changing its job, teaching it.
+    var inRoom: Bool {
+        if case .agent(let slug) = at { return AgentChat.open(slug).inUse }
+        return at == .wingman && corner != .day && cornerTyping
+    }
 
     func go(_ to: Place) {
         guard at != to else { return }
@@ -25,23 +41,52 @@ final class Stage: ObservableObject {
         withAnimation(Spring.room) { at = to }
     }
     func settings(_ id: String?) { page = id; go(.settings) }
+    func show(_ to: Corner) {
+        guard at != .wingman || corner != to else { return }
+        Haptics.tick()
+        cornerTyping = false
+        withAnimation(Spring.room) { at = .wingman; corner = to }
+    }
+    /// Opens the service's sign-in over whatever you are looking at.
+    func connect(_ id: String) { Task { await Services.shared.link(id) } }
     func edit(_ text: String, heard: String? = nil) { correcting = heard; go(.wingman); draft = text }
 
+    // MARK: Who your spoken words are for. That belongs to one recording, never to the page you happen to be on.
+
+    /// Put in front of the words of this recording, because you tapped Talk on the New helper page.
+    @Published private(set) var before = ""
+    /// The helper who got the words before these. Nil is Wingman.
+    private var last: String?
+
+    /// You tapped Talk, on the page of this helper or on one of Wingman's.
+    func listen(for slug: String?, before: String = "") {
+        // Somebody else is being talked to: that ends without sending anything, and this starts.
+        if Voice.shared.mode == .command, hearing != slug || self.before != before { Voice.shared.cancelCommand() }
+        hearing = slug; self.before = before
+        Voice.shared.talk()
+    }
+    /// The microphone takes words now. After a tap, listen() has said for whom. The rest of a sentence goes to whoever got its
+    /// start. "Hey Wingman", or an answer to what Wingman just said, is for Wingman.
+    func starts(_ via: String) {
+        guard via != "tap" else { return }
+        hearing = via == "carry-on" ? last : nil; before = ""
+    }
     /// The words you just said, for a helper. False when they are for Wingman.
     func heard(_ text: String) -> Bool {
+        last = hearing
         guard let slug = hearing else { return false }
         hearing = nil
+        if Hand.shared.give(text, on: .agent(slug)) { return true }
         Task { await AgentChat.open(slug).say(text) }
         return true
     }
-    func listen(for slug: String?) { hearing = slug; Voice.shared.talk() }
-    /// You stopped without a word: the next thing you say is for Wingman again.
+    /// What belongs in front of the words you just said to Wingman, once.
+    func takeBefore() -> String { defer { before = "" }; return before }
+    /// The microphone is done. Words come in the same moment; without any, the next thing you say is for Wingman again.
     func quiet() {
-        guard let slug = hearing else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(3))
-            if hearing == slug, Voice.shared.mode != .command { hearing = nil }
-        }
+        guard hearing != nil || !before.isEmpty else { return }
+        let slug = hearing, put = before
+        Task { if hearing == slug, before == put, Voice.shared.mode != .command { hearing = nil; before = "" } }
     }
 }
 
@@ -77,6 +122,7 @@ struct ShellView: View {
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var control = DeviceControl.shared
     @ObservedObject private var services = Services.shared
+    @ObservedObject private var tact = TactDesk.shared
     @Environment(\.scenePhase) private var phase
     /// The window without the keyboard: typing never changes the shape of the app.
     @State private var window = CGSize.zero
@@ -88,7 +134,8 @@ struct ShellView: View {
             let page = Page(width: geo.size.width, height: geo.size.height)
             let form = Page(width: geo.size.width, height: max(geo.size.height, window.height))
             Group {
-                if stage.at == .lock { LockRoom(page: page) }
+                if tact.needed { TactDoor(page: page) }
+                else if stage.at == .lock { LockRoom(page: page) }
                 else if form.three { wide(page) }
                 else if form.two { tall(page) }
                 else { PhoneShell(page: page) }
@@ -99,6 +146,7 @@ struct ShellView: View {
         .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.ink).tint(Palette.signal)
         .connectPrompt(links) { Wiring.start() }
+        .sheet(isPresented: Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } })) { CodeSheet() }
         .task(id: phase) { await poll() }
         .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
         .onChange(of: brain.showApproval, initial: true) { _, on in if on { brain.showApproval = false; stage.go(.wingman) } }
@@ -132,13 +180,17 @@ struct ShellView: View {
 
     private func tall(_ page: Page) -> some View {
         let side: CGFloat = 104, rest = page.width - side
-        let high = min(page.height * 0.42, 500)
+        // With the keyboard up there may be place for only one of the two: the one you type in. The room stays the same view, so
+        // its field keeps the keyboard and you stay in control of its page.
+        let room = stage.inRoom && !stage.typing, whole = page.short && room
+        let deep = stage.at == .wingman && stage.corner != .day
+        let high = whole ? page.height : deep ? page.height * 0.6 : min(page.height * 0.42, 500)
         return HStack(spacing: 0) {
             SideList(style: .names, canFold: false).frame(width: side).background { Palette.side.ignoresSafeArea() }
             if stage.at == .settings { SettingsStack().frame(maxWidth: .infinity) } else {
                 VStack(spacing: 0) {
-                    if !page.short { RoomColumn(page: Page(width: rest, height: high), shape: .top).frame(height: high) }
-                    MiddleColumn(page: Page(width: rest, height: page.short ? page.height : page.height - high))
+                    if room || !page.short { RoomColumn(page: Page(width: rest, height: high), shape: .top).frame(height: high) }
+                    if !whole { MiddleColumn(page: Page(width: rest, height: page.short ? page.height : page.height - high)) }
                 }
             }
         }
@@ -148,13 +200,12 @@ struct ShellView: View {
 
     private var atRest: Bool {
         UIApplication.shared.applicationState == .active && control.busy.isEmpty && services.busy.isEmpty && !busy && voice.mode != .command && !voice.speaking
-            && brain.pressing.isEmpty && stage.at == .wingman && (stage.draft ?? "").isEmpty && !feed.typing
+            && brain.pressing.isEmpty && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
     }
     /// A sign-in you asked for by voice. iOS shows its page only with Wingman in front, so it waits for that.
     private func openLink() {
         guard phase == .active, let id = feed.linking else { return }
         feed.linking = nil
-        stage.settings("connections")
         Task { await services.link(id) }
     }
     private func loadLinks() async {
@@ -168,6 +219,7 @@ struct ShellView: View {
         await Pairing.shared.check()
         await assistant.refresh()
         Task { await loadLinks() }
+        Task { await Shelf.shared.load() }
         while !Task.isCancelled {
             await updates.check()
             updates.offer { atRest }
@@ -206,7 +258,7 @@ struct RoomColumn: View {
             default: DayRoom(page: page, shape: shape)
             }
         }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .ignoresSafeArea(.keyboard, edges: shape == .side ? .bottom : []) // above the talk it already has the height that is left
     }
     private func look(_ slug: String) -> (Art, Kin) {
         guard let a = HomeFeed.shared.agents.first(where: { $0.slug == slug }) else { return (.wings, .wing) }
@@ -260,9 +312,9 @@ struct SideList: View {
             .frame(height: canFold ? 44 : 16)
             ScrollView {
                 VStack(spacing: style == .names ? 10 : 2) {
-                    SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), hot: false, on: stage.at == .wingman, kin: .wing, tall: true) {
+                    SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), hot: false, on: stage.at == .wingman, kin: .wing, tall: true, takes: .wingman) {
                         Companion(mood: WingmanLine.mood(brain, voice), level: voice.level, size: 48)
-                    } go: { stage.go(.wingman) }
+                    } go: { if stage.at == .wingman { stage.show(.day) } else { stage.go(.wingman) } }
                     ForEach(feed.team) { a in row(a) }
                     if !feed.sessions.isEmpty { Color.clear.frame(height: style == .names ? 2 : 10) }
                     ForEach(feed.sessions) { a in row(a) }
@@ -278,7 +330,7 @@ struct SideList: View {
     }
 
     private func row(_ a: AgentItem) -> some View {
-        SideRow(style: style, title: a.name, line: line(a), hot: a.waiting || a.unseen > 0, on: stage.at == .agent(a.slug), kin: Faces.of(a).kin, tall: false) {
+        SideRow(style: style, title: a.name, line: line(a), hot: a.waiting || a.unseen > 0, on: stage.at == .agent(a.slug), kin: Faces.of(a).kin, tall: false, takes: .agent(a.slug)) {
             AgentFace(agent: a, behind: stage.at == .agent(a.slug) ? Faces.of(a).kin.tint : Palette.side)
         } go: { stage.go(.agent(a.slug)) }
     }
@@ -310,8 +362,11 @@ struct SideList: View {
 
 private struct SideRow<Face: View>: View {
     let style: SideList.Style, title: String, line: String, hot: Bool, on: Bool, kin: Kin, tall: Bool
+    /// Who gets what you drop on it.
+    var takes: Place?
     @ViewBuilder let face: () -> Face
     let go: () -> Void
+    @State private var over = false
 
     var body: some View {
         Button(action: go) {
@@ -333,10 +388,18 @@ private struct SideRow<Face: View>: View {
                         .padding(.vertical, 8).frame(maxWidth: .infinity)
                 }
             }
-            .background(on ? kin.tint : .clear, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            .background(on || over ? kin.tint : .clear, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            .overlay { if over { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(kin.c, lineWidth: 3) } }
         }
         .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? title : title + ", " + line).accessibilityAddTraits(on ? .isSelected : [])
+        .modifier(Takes(place: takes, over: $over))
     }
+}
+
+private struct Takes: ViewModifier {
+    let place: Place?
+    @Binding var over: Bool
+    func body(content: Content) -> some View { if let place { content.takesDrops(place, over: $over) } else { content } }
 }
 
 /// An empty place for someone new.
@@ -367,7 +430,7 @@ enum WingmanLine {
         case .working: return brain.requests.first(where: \.running)?.progress ?? "Working"
         case .paused: return "Offline"
         case .connecting: return "Connecting"
-        default: return feed.problem.isEmpty ? "Ready when you are" : "Out of date"
+        default: return !feed.problem.isEmpty ? "Out of date" : feed.paused ? "Helpers are paused" : "Ready when you are"
         }
     }
 }
@@ -383,7 +446,10 @@ struct PhoneShell: View {
         case .settings: SettingsStack(back: { stage.go(.wingman) })
         case .agent(let slug):
             VStack(spacing: 0) {
-                if let a = feed.agents.first(where: { $0.slug == slug }) { bar(a.name, Faces.of(a).kin.room) { AgentFace(agent: a, size: 34, behind: Faces.of(a).kin.room, plain: true) } menu: { AgentMenu(slug: slug) } }
+                if let a = feed.agents.first(where: { $0.slug == slug }) {
+                    let kin = Faces.of(a).kin
+                    bar(a.name, kin.room, text: kin.roomText) { AgentFace(agent: a, size: 34, behind: kin.room, plain: true) } menu: { AgentMenu(slug: slug, kin: kin) }
+                }
                 AgentTalk(slug: slug, page: page, alone: true).id(slug)
             }
         case .new:
@@ -392,13 +458,18 @@ struct PhoneShell: View {
                 NewTalk(page: page, alone: true)
             }
         default:
-            VStack(spacing: 0) {
-                PhoneBand(short: page.short)
-                WingmanTalk(page: page)
+            if stage.corner != .day {
+                CornerRoom(corner: stage.corner, page: page).background { Palette.room.ignoresSafeArea() }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { if !stage.cornerTyping { CornerFoot(page: page) } }
+            } else {
+                VStack(spacing: 0) {
+                    PhoneBand(short: page.short)
+                    WingmanTalk(page: page)
+                }
             }
         }
     }
-    private func bar<Face: View, Menu: View>(_ title: String, _ color: Color, @ViewBuilder face: () -> Face, @ViewBuilder menu: () -> Menu) -> some View {
+    private func bar<Face: View, Menu: View>(_ title: String, _ color: Color, text: Color = Palette.ink, @ViewBuilder face: () -> Face, @ViewBuilder menu: () -> Menu) -> some View {
         HStack(spacing: 10) {
             Button { stage.go(.wingman) } label: { Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(.plain).accessibilityLabel("Back to Wingman")
@@ -409,7 +480,7 @@ struct PhoneShell: View {
         }
         .padding(.leading, 4).padding(.trailing, 12).frame(height: 56)
         .background { UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24, style: .continuous).fill(color).ignoresSafeArea(edges: .top) }
-        .foregroundStyle(Palette.ink)
+        .foregroundStyle(text)
     }
 }
 
@@ -420,6 +491,8 @@ struct PhoneBand: View {
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var today = TodayFeed.shared
     @State private var open = false
+    /// How tall the whole day is.
+    @State private var tall: CGFloat = 200
     private var now: Date { Fixture.now ?? Date() }
     private var next: String {
         guard let first = today.items.first else { return "" }
@@ -430,7 +503,8 @@ struct PhoneBand: View {
     var body: some View {
         VStack(alignment: .leading, spacing: short ? 6 : 14) {
             if !short { title }
-            if open { DayList(kin: .wing).padding(.horizontal, 20).frame(maxHeight: 320) }
+            if open { day }
+            else if !short { PhoneNews() }
             faces
             if !short { handle }
         }
@@ -439,6 +513,11 @@ struct PhoneBand: View {
         .gesture(DragGesture(minimumDistance: 20).onEnded { d in
             if abs(d.translation.height) > abs(d.translation.width) { withAnimation(Spring.room) { open = d.translation.height > 0 } }
         })
+    }
+    /// As tall as it needs to be. A long day scrolls, so it never runs over the weekday and the faces.
+    private var day: some View {
+        ScrollView { DayList(kin: .wing).padding(.horizontal, 20).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
+            .frame(height: min(tall, 320)).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
     }
     private var title: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -477,5 +556,57 @@ struct PhoneBand: View {
             VStack(spacing: 6) { picture; Text(name).font(.footnote.weight(.semibold)).lineLimit(1) }.frame(width: 68).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// What waits for you, as chips under the weekday. Each opens its corner.
+struct PhoneNews: View {
+    @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var apps = MiniApps.shared
+    @ObservedObject private var desk = TactDesk.shared
+    @ObservedObject private var shelf = Shelf.shared
+    var body: some View {
+        if feed.mail > 0 || desk.count > 0 || !apps.list.isEmpty || !shelf.files.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    if feed.mail > 0 { chip(feed.mail == 1 ? "1 reply waiting" : "\(feed.mail) replies waiting", Palette.ink, Palette.page, .mail) }
+                    ForEach(apps.list) { m in chip(m.title + (m.totals.first.map { "  " + m.written($0) } ?? ""), m.kin.c, m.kin.t, .mini(m.slug)) }
+                    if desk.count > 0 { chip("\(desk.count) still open", Palette.line, Palette.ink, .tact) }
+                    if !shelf.files.isEmpty { chip(shelf.files.count == 1 ? "1 file" : "\(shelf.files.count) files", Palette.line, Palette.ink, .files) }
+                }
+                .padding(.horizontal, 20)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+    private func chip(_ text: String, _ back: Color, _ ink: Color, _ to: Corner) -> some View {
+        Button { Stage.shared.show(to) } label: { Text(text).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(ink).padding(.horizontal, 16).frame(minHeight: 40).background(back, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
+    }
+}
+
+/// On a phone a corner fills the window. Talking still works there, and what comes of it stands above the button.
+struct CornerFoot: View {
+    let page: Page
+    @EnvironmentObject var brain: Brain
+    @EnvironmentObject var voice: Voice
+    @ObservedObject private var stage = Stage.shared
+    private var line: String {
+        if voice.mode == .command, stage.hearing == nil { return voice.transcript.isEmpty ? "I’m listening" : voice.transcript }
+        guard let r = brain.requests.first else { return "" }
+        if r.running { return OwnerStep.shown(r.progress) ?? "Thinking" }
+        return (r.ended ?? r.started).timeIntervalSinceNow > -90 ? Speech.plain(r.answer) : ""
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            if !line.isEmpty {
+                HStack(spacing: 12) {
+                    if brain.requests.first?.running == true, voice.mode != .command { Spinner() }
+                    Text(line).font(.body.weight(.medium)).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, page.gutter + 4).padding(.top, 14)
+            }
+            WingmanDock(page: page)
+        }
+        .background { Palette.page.ignoresSafeArea(edges: .bottom) }
     }
 }

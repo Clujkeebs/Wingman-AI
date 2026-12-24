@@ -113,7 +113,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// How the last command was heard, in numbers, so a bad one can be explained afterwards. Never the words.
     private(set) var lastHeard: [String: Any] = [:]
     private var commandAt = Date()
-    private var commandVia = "tap"
+    private(set) var commandVia = "tap"
     private static let openToTalk = "Open Wingman to talk."
     private static let micLost = "Listening stopped. Open Wingman to start it again."
 

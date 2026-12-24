@@ -142,6 +142,29 @@ enum SharedConfig {
         return try checked(data, response)
     }
 
+    /// A picture or a file, as it is.
+    static func bytes(_ path: String, timeout: TimeInterval = 60) async throws -> Data {
+        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if (response as? HTTPURLResponse)?.statusCode != 200 { _ = try checked(data, response); throw APIError.invalid }
+        return data
+    }
+
+    /// A file of yours on its way in. Its name goes in a header, encoded, so any language works.
+    static func upload(_ path: String, _ data: Data, name: String) async throws -> [String: Any] {
+        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url, timeoutInterval: 180)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file", forHTTPHeaderField: "x-name")
+        let (answer, response) = try await URLSession.shared.upload(for: req, from: data)
+        guard let obj = try checked(answer, response) as? [String: Any] else { throw APIError.invalid }
+        return obj
+    }
+
     static func delete(_ path: String) async throws {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: 30)

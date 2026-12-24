@@ -74,8 +74,8 @@ struct Page: Equatable {
     static let header: CGFloat = 44
     /// Who, what was said, and what is happening, side by side.
     var three: Bool { width >= 900 && width > height * 0.95 }
-    /// The list beside the talk, with the room above it.
-    var two: Bool { !three && width >= 620 }
+    /// The list beside the talk, with the room above it. In a lower window there is no place for the room, so it is the small one.
+    var two: Bool { !three && width >= 620 && height >= 610 }
     var wide: Bool { width >= 600 }
     var gutter: CGFloat { wide ? 24 : 16 }
     /// A small window, or the keyboard is up.
@@ -180,7 +180,8 @@ extension View {
     func plate() -> some View { background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)) }
     /// Lists and forms sit in the calm room, with their name in large letters.
     func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.room).tint(Palette.signal).textCase(nil) }
-    func titled() -> some View { navigationBarTitleDisplayMode(.large).toolbarBackground(.hidden, for: .navigationBar) }
+    /// The bar is clear at the top and solid once rows pass under it.
+    func titled() -> some View { navigationBarTitleDisplayMode(.large).toolbarBackground(Palette.room, for: .navigationBar) }
 }
 
 /// The quiet line under a group of rows.

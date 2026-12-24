@@ -5,7 +5,7 @@
 // never treated as an instruction (see firewall.ts). Mutating tools go through Wingman's gate.
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { CATALOG, COMPOSIO, type Group } from "./catalog.js";
+import { CATALOG, COMPOSIO, logo, type Group } from "./catalog.js";
 import type { AppState } from "../core/composio.js";
 
 const txt = (text: string) => ({ content: [{ type: "text" as const, text: text.slice(0, 60_000) }] });
@@ -32,7 +32,7 @@ export const signInUrl = (id: string) => SIGN_IN.find(s => s.id === id)?.url;
 
 export interface Checked { ok: boolean; detail: string }
 /** state: connected (answered just now), broken (linked but failing), available (tapping works), blocked (it cannot). */
-export interface Service { id: string; name: string; what: string; group: Group | "more"; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "none"; detail: string; removable: boolean; who?: string }
+export interface Service { id: string; name: string; what: string; group: Group | "more"; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "none"; detail: string; removable: boolean; who?: string; /** Its picture. */ logo?: string }
 
 /** Every account with its true state. `apps` is what Composio said about the ones that go through it. */
 export function serviceList(o: { linked: Record<string, Checked>; custom: Record<string, any>; apps?: Record<string, AppState>; githubCode: boolean; githubPending: string; githubError: string }): Service[] {
@@ -55,7 +55,7 @@ export function serviceList(o: { linked: Record<string, Checked>; custom: Record
   // Composio itself only shows once it is signed in: nobody should have to know it to link their mail.
   if (o.linked.composio) out.push({ ...at({ id: "composio", name: "Composio", what: "Runs the sign-ins of the apps above", group: "more" }, "page", true) });
   for (const id of Object.keys(o.linked)) if (!known.has(id) && id !== "composio") out.push(at({ id, name: id[0].toUpperCase() + id.slice(1), what: "", group: "more" }, o.custom[id]?.oauth ? "page" : "none", id in o.custom));
-  return out;
+  return out.map(s => ({ ...s, logo: CATALOG.some(e => e.id === s.id) || s.id === "github" || s.id === "composio" ? logo(s.id) : "" }));
 }
 
 /** MCP server configs for every connector whose tokens are set. */

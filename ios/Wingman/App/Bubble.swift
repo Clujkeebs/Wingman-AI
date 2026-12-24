@@ -465,13 +465,16 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     /// You tapped it, rather than us closing it.
     private func tapped() {
         let brain = Brain.shared
-        if !brain.pressing.isEmpty { brain.showApproval = true }
-        else if !closing, acting { Haptics.tick(); brain.stop() }
+        if !brain.pressing.isEmpty { brain.showApproval = true; return }
+        // Wingman's own finger is coming down right now and hit this window. The brain sees that, moves the window away and goes on.
+        if let aim = brain.aim, !aim.pressed || Date().timeIntervalSince(brain.pressedAt) < 0.6 { return }
+        if !closing, acting { Haptics.tick(); brain.stop() }
     }
     private var closing = false
     /// The request that acted in an app here. Looking something up for you is not ended by coming back.
     private var actedFor: String?
-    private var acting: Bool { actedFor != nil && Brain.shared.requests.contains { $0.running && $0.id == actedFor } }
+    /// Work that had waited for the helper has no open request of yours. Then the pointer itself says that it is going on.
+    private var acting: Bool { actedFor.map { id in Brain.shared.requests.contains { $0.running && $0.id == id } } ?? (Date().timeIntervalSince(aimedAt) < 6) }
 
     private func cameToFront() {
         // A tap says so itself, a moment later. Only then is it closed from here.
@@ -545,14 +548,14 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     /// Follows the brain's pointer, and keeps the last spot a moment so the words do not jump about.
     private func follow(_ now: Date) -> BubbleFace.Map? {
         if let aim = Brain.shared.aim {
-            actedFor = Brain.shared.requests.first(where: \.running)?.id
+            actedFor = Brain.shared.aimedFor
             let next = BubbleFace.Map(x: aim.x, y: aim.y, aspect: aim.aspect, pressed: aim.pressed, boxes: aim.boxes)
             if let old = target, old.x != next.x || old.y != next.y { from = spot(old, now); movedAt = now }
             else if target == nil { from = CGPoint(x: 0.5, y: 0.5); movedAt = now }
             target = next
             aimedAt = now
         } else { target?.pressed = false }
-        guard state == "working", now.timeIntervalSince(aimedAt) < 6, var map = target else { target = nil; return nil }
+        guard acting, now.timeIntervalSince(aimedAt) < 6, var map = target else { target = nil; return nil }
         let at = spot(map, now)
         map.x = at.x; map.y = at.y
         return map
@@ -566,11 +569,12 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     private func render() {
         guard bubbleEnabled, !Fixture.on else { return }
         let brain = Brain.shared, voice = Voice.shared, now = Date()
+        let map = follow(now), state = acting && brain.pressing.isEmpty && self.state != "listening" ? "working" : self.state
         let request = brain.requests.first { !$0.finished && !$0.uncertain } ?? (state == "done" || voice.speaking ? brain.requests.first { $0.finished } : nil)
         let face = BubbleFace.make(.init(
             state: state, live: brain.liveLine, request: request?.text ?? "", confirm: brain.pressing.first?.text, heard: text,
             answer: brain.lastSay, status: brain.statusText, speaking: voice.speaking,
-            micOff: !voice.canTalkFromBackground, level: voice.level, age: now.timeIntervalSince(changed), map: follow(now), acting: acting, beat: beat))
+            micOff: !voice.canTalkFromBackground, level: voice.level, age: now.timeIntervalSince(changed), map: map, acting: acting, beat: beat))
         if face != drawn, let new = face.image(drawSize) {
             picture = new
             drawn = face

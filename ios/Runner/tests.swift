@@ -23,6 +23,7 @@ check(LastExit.category(tail: start + "[exit] 💥 received signal SIGTRAP\n") =
 check(LastExit.category(tail: start + "[exit] 💥 received signal type 'my password'\n") == "signal:other", "never log text")
 check(LastExit.category(tail: start + "[09:01:00.000] Server stopped\n[exit] 🚪 atexit\n") == "stopped", "stopped wins over exit")
 check(LastExit.category(tail: start + "[09:01:00.000] 🛑 Server stopped via notification\n") == "stopped", "stopped from the notice")
+check(LastExit.category(tail: start + "[09:01:00.000] 🛑 Stopping server and ending test (no request for a while)\n[exit] 🚪 atexit\n") == "stopped", "stopped when idle")
 check(LastExit.category(tail: start + "[exit] 🚪 atexit\n") == "exit", "exit")
 check(LastExit.category(tail: start + "[09:01:00.000] ➡️ type text='Server stopped'\n") == "none", "a request can't fake it")
 check(LastExit.category(tail: "[exit] 💥 received signal SIGABRT\n" + start) == "none", "only the last run counts")
@@ -36,6 +37,16 @@ try (start + "[exit] 💥 received signal SIGSEGV\n").write(to: dir.appendingPat
 try (start + String(repeating: "🌲 a line\n", count: 3000) + "[exit] 💥 received signal SIGTRAP\n")
     .write(to: dir.appendingPathComponent("ictrl-2026-01-02.log"), atomically: true, encoding: .utf8)
 check(LastExit.category(logsIn: dir) == "signal:SIGTRAP", "newest file, cut inside a character")
+
+// It ends by itself when nobody asks it for anything.
+let t0 = Date(timeIntervalSince1970: 1_000_000), idle = IdleStop()
+check(!idle.isOver(at: t0 + 1e9), "never until it is told")
+idle.set(180, at: t0)
+check(!idle.isOver(at: t0 + 180) && idle.isOver(at: t0 + 181), "after its time")
+idle.request(at: t0 + 170)
+check(!idle.isOver(at: t0 + 300) && idle.isOver(at: t0 + 351), "each request starts the time again")
+idle.set(0, at: t0)
+check(!idle.isOver(at: t0 + 1e9), "0 keeps it on")
 
 // The pointer.
 var g = PointerGate(enabled: false, medianMs: nil)

@@ -48,6 +48,9 @@ alerts are iCTRL's own and are not changed. The patch adds:
   `open_url`, and `tap_points` for several taps in one call.
 - `foreground_unknown:true` when the app in front could not be named. The tree in that reply is not the app's.
 - `device_info` also returns `helper_version`, `started_at`, `last_exit` and `pointer`.
+- `config {idle_stop: seconds}` ends the helper by itself after that long without a request. Off until it is set, and forgotten
+  when the helper ends. `/whoami` does not count as a request.
+- The notice that the helper is ready goes into the list without a banner or a sound, because it starts for each stretch of work.
 
 `capabilities` lists `tap_points`, `wingman-lean` and `wingman-pointer`, so a caller can tell it from the plain runner.
 
@@ -56,7 +59,7 @@ alerts are iCTRL's own and are not changed. The patch adds:
 | Value | Meaning |
 | --- | --- |
 | `signal:SIGTRAP`, `signal:SIGABRT`, ... | It crashed. The log on the iPad has the last calls before it. |
-| `stopped` | It was switched off, from the notice or by a command. |
+| `stopped` | It was switched off, from the notice, by a command, or because nobody used it (`idle_stop`). |
 | `exit` | It ended by itself, usually because the test session was closed. |
 | `none` | No trace: iOS ended it, the iPad restarted, or the volume buttons were held. It can't tell these apart. |
 
@@ -81,6 +84,8 @@ by itself after three refused moves in a row. `device_info` shows the state.
 
 ### Still to test on the iPad
 
+- Ask for something on the screen, then swipe Wingman out of the app switcher. The "Automation Running" label must go within about
+  three minutes. With "Stay ready all the time" on it stays.
 - `device_info` before and after the update: `device_id` must be the same, and no new pairing request may appear.
 - Taps on a grid of known targets, for example Calculator, in portrait, both landscapes and a moved Stage Manager window.
   If only landscape misses, iCTRL's commit 540308a has the fix to bring over.

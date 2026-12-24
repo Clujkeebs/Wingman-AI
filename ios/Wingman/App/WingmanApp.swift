@@ -27,6 +27,12 @@ struct WingmanApp: App {
                 .task { await Wiring.boot() }
                 .onOpenURL { url in
                     if LinkRouter.shared.open(url) { return }
+                    if url.isFileURL { // "Open in Wingman" from the share sheet of any app: it waits for your words
+                        let stage = Stage.shared
+                        if case .agent = stage.at {} else { stage.go(.wingman) }
+                        Hand.shared.take(url, for: stage.at)
+                        return
+                    }
                     if let back = SignInReturn(url) { // the sign-in finished in Safari instead of our sheet
                         if case .failed(let why) = back { Services.shared.problem = why }
                         Task { await Services.shared.load() }
@@ -89,11 +95,15 @@ enum Wiring {
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
         brain.onSpeak = { line, spoken in if Speech.When.current.allows(spoken: spoken) { voice.say(line) } }
         brain.onState = { _, _ in refresh() }
-        voice.onListening = { on in if !on { Stage.shared.quiet() }; refresh() }
+        voice.onListening = { on in
+            if on { Stage.shared.starts(voice.commandVia) } else { Stage.shared.quiet() }
+            refresh()
+        }
         voice.onPartial = { t in
             // The brain prepares for these words, so they must match what is sent at the end.
-            let fixed = Vocabulary.shared.fix(t, others: []).text
-            if !SharedConfig.flowMode && !SharedConfig.useChatGPT && Stage.shared.hearing == nil { brain.partial(fixed) }
+            let fixed = Vocabulary.shared.fix(t, others: []).text, before = Stage.shared.before
+            let toWingman = !before.isEmpty || (!SharedConfig.flowMode && !SharedConfig.useChatGPT)
+            if toWingman && Stage.shared.hearing == nil { brain.partial(before + fixed) }
             bubble.update(state: "listening", text: fixed, ackMs: nil)
         }
         voice.onCommand = { t, others in
@@ -101,7 +111,12 @@ enum Wiring {
             if phrase == "stop everything" { brain.kill(); return }
             let fixed = Vocabulary.shared.fix(t, others: others)
             if Stage.shared.heard(fixed.text) { return } // it was said to a helper
-            if SharedConfig.flowMode { brain.dictate(fixed.text) }
+            let before = Stage.shared.takeBefore()
+            if !before.isEmpty { // said on the New helper page: it asks for one, whatever mode is on
+                let heard: String? = fixed.changed ? before + t : nil
+                brain.say(before + fixed.text, spoken: true, heard: heard, others: others.map { before + $0 })
+            } else if SharedConfig.flowMode { brain.dictate(fixed.text) }
+            else if !SharedConfig.useChatGPT, Hand.shared.give(fixed.text, on: .wingman) { return } // with what you dropped
             else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil, others: others) }
         }
         // The bubble and the Lock Screen follow what Wingman is really doing. These fire just before the value
@@ -226,7 +241,8 @@ enum Wiring {
                 guard askedToTalk else { return }
                 if booted && UIApplication.shared.applicationState == .active {
                     SharedConfig.defaults.set(0, forKey: "talkRequestedAt")
-                    if SharedConfig.configured, Voice.shared.mode != .command { Voice.shared.talk() }
+                    // Asked for from outside, so it is for Wingman, whichever page was open here.
+                    if SharedConfig.configured, Voice.shared.mode != .command { Stage.shared.listen(for: nil) }
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(200))

@@ -34,10 +34,11 @@ struct RootView: View {
 struct SettingsEntry: Identifiable, Hashable {
     let id: String, title: String, icon: String
     static func all(guest: Bool) -> [SettingsEntry] {
-        [SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
+        [SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
+         SettingsEntry(id: "tact", title: "Tact", icon: "arrow.triangle.branch"),
+         SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
          SettingsEntry(id: "screen", title: "Using my screen", icon: "hand.tap"),
-         SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
          SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
          SettingsEntry(id: "memory", title: "What it remembers", icon: "book"),
          SettingsEntry(id: "lock", title: "Locking in", icon: "timer"),
@@ -57,8 +58,8 @@ struct SettingsIndex: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Settings").headline2().padding(.leading, 14).padding(.bottom, 14).accessibilityAddTraits(.isHeader)
                 ForEach(SettingsEntry.all(guest: feed.guest)) { e in
-                    let on = (stage.page ?? "ais") == e.id
-                    Button { Haptics.tick(); stage.page = e.id } label: {
+                    let on = (stage.page ?? "connections") == e.id
+                    Button { if e.id == "tact" { stage.show(.tact) } else { Haptics.tick(); stage.page = e.id } } label: {
                         HStack(spacing: 14) {
                             Image(systemName: e.icon).font(.body.weight(.semibold)).foregroundStyle(on ? Palette.signal : Palette.ink2).frame(width: 26)
                             Text(e.title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
@@ -79,7 +80,7 @@ struct SettingsIndex: View {
 struct SettingsRoom: View {
     @ObservedObject private var stage = Stage.shared
     var body: some View {
-        let id = stage.page ?? "ais"
+        let id = stage.page ?? "connections"
         NavigationStack { SettingsPage(id: id).navigationDestination(for: String.self) { SettingsPage(id: $0) } }.id(id).tint(Palette.signal).padding(.top, 6)
     }
 }
@@ -94,7 +95,8 @@ struct SettingsStack: View {
         NavigationStack(path: $path) {
             Listing {
                 ForEach(SettingsEntry.all(guest: feed.guest)) { e in
-                    NavigationLink(value: e.id) { Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) } }
+                    let label = Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) }
+                    if e.id == "tact" { Button { stage.show(.tact) } label: { label }.foregroundStyle(Palette.ink) } else { NavigationLink(value: e.id) { label } }
                 }
             }
             .navigationTitle("Settings").titled()

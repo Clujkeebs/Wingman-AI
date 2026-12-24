@@ -24,10 +24,15 @@ final class HomeFeed: ObservableObject {
     @Published var wanted: String?
     /// An account to sign in to, asked for by voice.
     @Published var linking: String?
+    /// The account something is waiting for, until you sign in to it.
+    @Published var wants = ""
+    private var asked = ""
+    /// How many answers in your mail are waiting for you.
+    @Published var mail = 0
     /// iOS shows no notifications of Wingman.
     @Published var muted = false
-    /// There are words of yours in the field.
-    var typing = false
+    /// You said stop: helpers and everything else in the background wait until you say resume.
+    @Published var paused = false
     /// The conversation on screen: it needs no notification.
     var reading = ""
     var frozen = false
@@ -44,7 +49,9 @@ final class HomeFeed: ObservableObject {
     /// Nothing of yours is left on this screen.
     func empty() {
         agents = []; notices = []; reminders = []; work = []; busy = []
-        lock = LockState(); guest = false; needsAi = false; problem = ""; wanted = nil
+        lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
+        MiniApps.shared.list = []; Cards.shared.forget()
+        Stage.shared.drafts = [:]; Stage.shared.photo = nil
     }
 
     func load() async {
@@ -58,6 +65,16 @@ final class HomeFeed: ObservableObject {
             let invited = home["guest"] as? Bool ?? false, bare = home["needsAi"] as? Bool ?? false
             if guest != invited { guest = invited }
             if needsAi != bare { needsAi = bare }
+            TactDesk.shared.brief(home["tact"] as? [String: Any])
+            MiniApps.shared.take(list: rows("minis"))
+            let letters = (home["mail"] as? [String: Any])?["open"] as? Int ?? 0, want = home["wants"] as? String ?? ""
+            if mail != letters { withAnimation(Spring.answer) { mail = letters } }
+            if want != asked { // it comes up by itself, once
+                asked = want; wants = want == "tact" ? "" : want
+                if !want.isEmpty, want != "tact" { linking = want }
+            }
+            let held = home["paused"] as? Bool ?? false
+            if paused != held { paused = held }
             if let now = LockState(home["lock"] as? [String: Any]), now != lock { lock = now }
             reminders = rows("reminders").compactMap(ReminderItem.init)
             // An agent's question is here too when it was asked while the link was down.
@@ -108,6 +125,16 @@ final class HomeFeed: ObservableObject {
             defer { busy.remove(item.id) }
             if !frozen { _ = try? await SharedConfig.post("/v1/queue/\(item.id)/cancel") }
             work.removeAll { $0.id == item.id }
+            await load()
+        }
+    }
+
+    /// Helpers and everything else in the background go on.
+    func resume() {
+        guard !frozen else { return }
+        Task {
+            do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "resume autopilot"]) }
+            catch { Brain.shared.notice = "I couldn’t resume it. " + error.localizedDescription }
             await load()
         }
     }

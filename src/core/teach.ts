@@ -3,6 +3,7 @@
 // distilled into a replayable recipe keyed by target TEXT. Deterministic first; the fast model only
 // names a tapped element when the diff alone is ambiguous.
 import { Hands, Screen } from "../hands/hands.js";
+import { quietly } from "../hands/relay.js";
 import { RecipeStep, Action } from "./screenloop.js";
 import { Element } from "../ictrl/pagesource.js";
 
@@ -12,17 +13,22 @@ export class TeachSession {
   frames: Screen[] = [];
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
-  constructor(public name: string, public intent: string, private hands: Hands, private everyMs = 400) {}
+  /** When something new was last seen, and when it began. A lesson nobody ends must not watch the screen for good: ten minutes without news end it, and an hour in all. */
+  private newAt = Date.now(); private since = Date.now();
+  constructor(public name: string, public intent: string, private hands: Hands, private everyMs = 400, private quietMs = 10 * 60_000) {}
+  get watching() { return !!this.timer; }
 
   start() {
     this.timer = setInterval(async () => {
       if (this.busy) return;
+      if (Date.now() - this.newAt > this.quietMs || Date.now() - this.since > 6 * this.quietMs) { this.stop(); return; }
       this.busy = true;
-      try { this.capture((await this.hands.read()).screen); } catch { /* iPad hiccup; keep watching */ } finally { this.busy = false; }
+      // Quietly: a look that comes twice a second must not ask for the helper each time.
+      try { this.capture((await quietly(() => this.hands.read())).screen); } catch { /* iPad hiccup; keep watching */ } finally { this.busy = false; }
     }, this.everyMs);
     return this;
   }
-  capture(s: Screen) { if (this.frames.at(-1)?.fingerprint !== s.fingerprint || this.fieldChanged(this.frames.at(-1), s)) this.frames.push(s); }
+  capture(s: Screen) { if (this.frames.at(-1)?.fingerprint !== s.fingerprint || this.fieldChanged(this.frames.at(-1), s)) { this.frames.push(s); this.newAt = Date.now(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; return this.frames; }
   private fieldChanged(a: Screen | undefined, b: Screen) { return !!a && JSON.stringify(fields(a)) !== JSON.stringify(fields(b)); }
 }

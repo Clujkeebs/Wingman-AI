@@ -4,7 +4,7 @@ import SwiftUI
 extension AgentItem {
     /// One plain line: what it is doing, else what it said last.
     var line: String {
-        if waiting { return "Needs your yes" }
+        if waiting { return "Needs your answer" }
         if working { return OwnerStep.shown(step) ?? "Working" }
         if paused { return "Asleep" }
         if !last.isEmpty { return (lastMine ? "You: " : "") + Speech.plain(last).replacing("\n", with: " ") }
@@ -28,6 +28,12 @@ final class AgentChat: ObservableObject {
     /// What stands in its room instead of its work.
     enum Panel: Equatable { case none, edit, learned, teach(AgentMessage) }
     @Published var panel = Panel.none
+    /// You took over its browser: you tap and type in it yourself.
+    @Published var mine = false
+    /// Its room is yours for now.
+    var inUse: Bool { mine || panel != .none }
+    /// Your words that did not reach it, on their way back into the field.
+    @Published var unsent = ""
 
     /// One talk per helper, kept while you look elsewhere.
     private static var all: [String: AgentChat] = [:]
@@ -52,20 +58,30 @@ final class AgentChat: ObservableObject {
             agent = AgentItem(row)
             let now = (row["messages"] as? [[String: Any]] ?? []).compactMap(AgentMessage.init)
             if now != messages { messages = now }
+            Cards.shared.put(row["cards"], helper: slug)
             problem = ""
             if agent?.unseen ?? 0 > 0 { _ = try? await SharedConfig.post(path + "/seen") }
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 
-    @discardableResult func say(_ text: String) async -> Bool {
-        guard !Fixture.on else { return true }
+    /// Your words, typed or said out loud. What does not arrive goes back into its field, and you are told why wherever you are.
+    func say(_ text: String) async {
+        guard !Fixture.on else { return }
+        let name = agent?.name ?? HomeFeed.shared.agents.first { $0.slug == slug }?.name
+        guard !LocalAnswer.on else {
+            back(text, "Private is on, so I didn’t send that. \(name ?? "It") works on your server. To talk to it, turn private off in Settings, Your AIs.")
+            return
+        }
         sending = true
         defer { sending = false }
         do {
             _ = try await SharedConfig.post(path + "/say", ["text": text])
             await load()
-            return true
-        } catch { problem = "That didn’t reach \(agent?.name ?? "it"). " + error.localizedDescription; return false }
+        } catch { back(text, "That didn’t reach \(name ?? "your helper"), so your words are back in the field. " + error.localizedDescription) }
+    }
+    private func back(_ text: String, _ why: String) {
+        unsent = unsent.isEmpty ? text : unsent + " " + text
+        Brain.shared.notice = why
     }
 
     func change(_ body: [String: Any]) async -> Bool {

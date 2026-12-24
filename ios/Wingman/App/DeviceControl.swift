@@ -54,8 +54,8 @@ final class DeviceControl: ObservableObject {
     @Published var resting = false
     /// You want it on all the time. The server keeps this.
     @Published var keep = false
-    /// You asked for a start while Wingman was behind another app.
-    private var startNext = false
+    /// Start it when Wingman is next in front, if that is before this moment. A request waits two minutes, a tap on Start for as long as it takes.
+    private var startBy: Date?
     private var alerted = false
     private var outage: Task<Void, Never>?
     // Starting it again for a new request of yours, once per outage.
@@ -122,7 +122,7 @@ final class DeviceControl: ObservableObject {
         await files.attach()
         #endif
         guard busy.isEmpty else { return }
-        if startNext { startNext = false; await turnOn() }
+        if let by = startBy { startBy = nil; if by > .now { await turnOn() } }
         else if unfinished && wantsOn { await turnOn() }
     }
 
@@ -132,7 +132,7 @@ final class DeviceControl: ObservableObject {
 
     /// From a notification: iOS opens Wingman first, and only then may it open the helper.
     func startWhenOpen() {
-        startNext = true
+        startBy = .distantFuture
         if UIApplication.shared.applicationState == .active { Task { await resume() } }
     }
 
@@ -189,7 +189,7 @@ final class DeviceControl: ObservableObject {
     private func launch() async {
         busy = "Starting the helper"
         guard UIApplication.shared.applicationState == .active else {
-            startNext = true
+            startBy = .distantFuture
             problem = "Open Wingman to start the helper."
             return
         }
@@ -211,7 +211,7 @@ final class DeviceControl: ObservableObject {
     /// Off until you start it again: requests no longer bring it back.
     func turnOff() {
         wantsOn = false
-        unfinished = false; startNext = false
+        unfinished = false; startBy = nil
         outage?.cancel(); outage = nil
         Notify.shared.helperBack()
         problem = ""
@@ -226,11 +226,12 @@ final class DeviceControl: ObservableObject {
         if up {
             downAt = nil; tried = false; resting = false
             alerted = false
-            startNext = false
+            startBy = nil
             problem = ""; note = ""
             if UserDefaults.standard.object(forKey: "controlOn") == nil { wantsOn = true }
             Notify.shared.helperBack()
         } else {
+            if !Relay.shared.connected { resting = true } // out of the server's reach it ends by itself: no failure, and the next request starts it
             // Refused right after you asked: it was already gone, nobody had looked yet.
             if let asked = askedAt, Date().timeIntervalSince(asked) < 0.5 { downAt = asked.addingTimeInterval(-1) } else { downAt = .now }
             if !wantsOn { note = "" }
@@ -247,7 +248,7 @@ final class DeviceControl: ObservableObject {
         // You ended it yourself in the middle of something: only a new request of yours brings it back.
         guard resting || downAt == nil || Self.mayStart(wantsOn: true, up: false, active: true, busy: false, tried: tried, asked: askedAt, down: downAt, now: .now) else { return "off" }
         guard active else {
-            startNext = true
+            startBy = .now.addingTimeInterval(120) // opening Wingman hours later is about something else, and the server has dropped the request by then
             Notify.shared.wantsScreen(why)
             return "behind"
         }

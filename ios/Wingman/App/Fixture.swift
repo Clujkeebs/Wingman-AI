@@ -89,6 +89,10 @@ enum Fixture {
         case "lock", "locked": stage.at = .lock
         case "settings", "ais", "connections", "voice", "alone", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
+        case "mail": stage.corner = .mail
+        case "mini": stage.corner = .mini("cards")
+        case "files": stage.corner = .files
+        case "tact": stage.corner = .tact
         case "review": stage.page = "review"; stage.at = .settings
         default: break
         }
@@ -100,18 +104,19 @@ enum Fixture {
         let feed = HomeFeed.shared, brain = Brain.shared
         feed.frozen = true
         brain.connected = true
+        if scene == "door" { TactDesk.shared.needed = true }
         if scene != "device" { Relay.shared.connected = true; Relay.shared.runnerUp = true; Pairing.shared.paired = true }
         // The sign-in belongs to the first picture; the other scenes show a set-up Wingman.
         let linked = scene == "signin" || scene == "connections" ? "available" : "connected"
         Services.shared.list = [
-            Service(id: "tact", name: "Tact", what: "Your memory: who you are, your goals and projects", state: linked),
-            Service(id: "railway", name: "Railway", what: "", state: "broken", detail: "Not answering. Sign in again."),
-            Service(id: "calendar", name: "Google Calendar", what: "Events and reminders", state: "connected"),
-            Service(id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", state: linked),
-            Service(id: "github", name: "GitHub", what: "Building things, and Wingman improving itself", state: linked, how: "code"),
-            Service(id: "notion", name: "Notion", what: "Docs and notes", state: "available"),
-            Service(id: "vercel", name: "Vercel", what: "", state: "blocked", how: "none", detail: "Vercel only lets apps it has approved sign in, and Wingman isn’t one."),
-        ]
+            Service(id: "tact", name: "Tact", what: "What every AI you use knows about you. Wingman runs on it", state: "connected", group: "core"),
+            Service(id: "railway", name: "Railway", what: "Deployments and logs", state: "broken", detail: "Not answering. Sign in again.", group: "build"),
+            Service(id: "calendar", name: "Google Calendar", what: "See and plan your days", state: "connected", group: "everyday", who: "sam@example.com"),
+            Service(id: "gmail", name: "Gmail", what: "Read, sort, draft and send mail", state: linked, group: "everyday", who: "sam@example.com"),
+            Service(id: "github", name: "GitHub", what: "Code, coding sessions, and Wingman improving itself", state: linked, how: "code", group: "build"),
+        ] + [("outlook", "Outlook", "Microsoft mail and calendar", "everyday"), ("drive", "Google Drive", "Find and read your files", "everyday"), ("notion", "Notion", "Notes, docs and databases", "everyday"), ("todoist", "Todoist", "Your to-dos", "everyday"),
+             ("dropbox", "Dropbox", "Your files", "everyday"), ("evernote", "Evernote", "Your notes", "everyday"), ("calendly", "Calendly", "Bookings", "everyday"), ("slack", "Slack", "Read and write in your workspaces", "people"), ("discord", "Discord", "Your account and servers", "people"),
+             ("youtube", "YouTube", "Your channel and comments", "people"), ("stripe", "Stripe", "Payments and customers", "money"), ("vercel", "Vercel", "Sites and deployments", "build")].map { Service(id: $0.0, name: $0.1, what: $0.2, state: "available", group: $0.3) }
         if scene == "pair" { Pairing.shared.paired = false; Pairing.shared.until = Date().addingTimeInterval(47) }
         if scene == "device" {
             DeviceControl.shared.paired = true
@@ -127,8 +132,9 @@ enum Fixture {
             return
         }
         func at(_ s: Double, _ text: String) -> StepLine { StepLine(text: text, at: t.addingTimeInterval(s)) }
-        func done(_ id: String, _ text: String, _ reply: String, _ ago: Double, steps: [StepLine] = [], failed: Bool = false) -> Brain.Request {
-            Brain.Request(id: id, text: text, codex: false, progress: "Done", reply: reply, finished: true, failed: failed, started: t.addingTimeInterval(-ago), ended: t.addingTimeInterval(8 - ago), steps: steps)
+        func cards(_ id: Int, _ card: [String: Any], _ state: [String: Any] = [:]) -> [String: Any] { ["id": id, "task": 90, "card": card, "state": state] }
+        func done(_ id: String, _ text: String, _ reply: String, _ ago: Double, steps: [StepLine] = [], failed: Bool = false, task: Int? = nil) -> Brain.Request {
+            Brain.Request(id: id, text: text, codex: false, task: task, progress: "Done", reply: reply, finished: true, failed: failed, started: t.addingTimeInterval(-ago), ended: t.addingTimeInterval(8 - ago), steps: steps)
         }
         let dentist = done("c", "Move my dentist appointment to Thursday at 3", "Done. It’s on Thursday at 3 PM, and the clinic confirmed.", 420, steps: [at(-420, "Opened the clinic’s page"), at(-415, "Picked Thursday, 3 PM"), at(-412, "Confirmed")])
         let paper = done("d", "Order more printer paper", "The store asked for a password, so I stopped. Nothing was ordered.", 9000, failed: true)
@@ -144,6 +150,14 @@ enum Fixture {
             brain.requests = [late, dentist]
             brain.aim = Aim(x: 0.93, y: 0.92, aspect: 1180.0 / 820, pressed: true, boxes: messages)
             if scene == "full" { brain.confirms = [PendingConfirm(id: "c1", text: "Send “Running ten minutes late, sorry” to Matt", because: ["You haven’t texted Matt before."])] }
+        case "cards": brain.requests = [done("z", "Find me three quiet dishwashers under $900 and show me what the best one cost this year", "The Quiet 45 Plus fits best. It’s down to $749 this week.", 60, task: 90)]
+            [cards(1, ["kind": "choices", "title": "Three that fit", "button": "Order it", "items": [["title": "Quiet 45 Plus", "note": "42 dB, dries well, third rack", "value": "$749"], ["title": "Slim 45", "note": "44 dB, the cheapest, dries badly", "value": "$689"], ["title": "Compact Pro", "note": "46 dB, best build, 8 settings", "value": "$879"]]]),
+             cards(2, ["kind": "chart", "title": "Quiet 45 Plus this year", "type": "line", "unit": "$", "series": [["points": [["Jan", 899.0], ["Feb", 899.0], ["Mar", 879.0], ["Apr", 849.0], ["May", 829.0], ["Jun", 829.0], ["Jul", 799.0], ["Aug", 829.0], ["Sep", 829.0], ["Oct", 849.0], ["Nov", 779.0], ["Dec", 749.0]]]]])].forEach { Cards.shared.take($0) }
+        case "lists": brain.requests = [done("z", "What should I pack for three days in Boston, and how did my sales go?", "Boston is cold and windy, so boots and a warm hat matter most. Sales are up on last month.", 60, task: 90)]
+            [cards(1, ["kind": "facts", "items": [["label": "Sold in December", "value": "$1,284", "trend": "up", "note": "$310 more than November"], ["label": "Still to ship", "value": "3"]]]),
+             cards(2, ["kind": "table", "title": "Best sellers", "columns": ["Card", "Sold", "Profit"], "rows": [["Charizard", "4", "$212"], ["Blastoise", "6", "$148"], ["Mew", "3", "$96"]]]),
+             cards(3, ["kind": "checklist", "title": "Boston, 3 days", "items": ["Waterproof boots", "Hat, gloves, scarf", "2 sweaters", "Phone charger", "ID and tickets"]], ["ticked": [0, 3]])].forEach { Cards.shared.take($0) }
+        case "pick": brain.requests = [dentist]; feed.notices += [NoticeItem(["id": 12, "kind": "needs", "title": "Trips has a question", "body": "Which train on Friday?", "agent": "trips", "options": ["09:12, direct, $48", "10:40, one change, $31", "Neither, look at Saturday"], "ts": ms - minute])].compactMap { $0 }
         case "answer": brain.requests = [done("z", "Which plan should I ship first, and why?", "Ship the label preview first. It takes one day and fixes the step where most people stop. Bulk import can follow next week.", 90, steps: [at(-90, "Read your project notes"), at(-85, "Compared the three plans")]), dentist, paper]
         case "long": brain.requests = [done("z", "Compare the three quietest dishwashers under $900 for a small kitchen and tell me which one to buy", longAnswer, 300, steps: [at(-300, "Searched the web"), at(-290, "Read 6 reviews"), at(-270, "Checked prices in 3 stores")]), dentist]
         case "listen": brain.requests = [dentist]; Voice.shared.mode = .command; Voice.shared.transcript = "Open my texts with Matt and say I’m ten minutes late"; Voice.shared.level = 0.7
@@ -177,6 +191,7 @@ enum Fixture {
         TodayFeed.shared.items = [TodayItem(id: "e", title: "Dentist", at: t.addingTimeInterval(95 * 60), event: true), TodayItem(id: "r", title: "Send the invoice to Lena", at: t.addingTimeInterval(4 * 3600), event: false),
                                   TodayItem(id: "s", title: "Pick up the parcel", at: t.addingTimeInterval(8 * 3600), event: false)]
         Brain.shared.jobSteps[41] = ["Read the last prices", "Opened the first store", "Comparing three stores"].compactMap { Brain.JobStep(["qid": 41, "text": $0]) }
+        seedCorners(feed)
         if scene == "home" { feed.work = [WorkItem(id: 7, title: "Research the best-selling card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")] }
     }
 
@@ -190,6 +205,35 @@ enum Fixture {
         #else
         return nil
         #endif
+    }
+
+    /// Mail, small apps, files and what Tact holds.
+    @MainActor private static func seedCorners(_ feed: HomeFeed) {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, hour = 3_600_000.0
+        guard !["asks", "code", "agent"].contains(scene) else { return }
+        feed.mail = 3
+        Post.shared.linked = true
+        Post.shared.take(["linked": true, "mails": [
+            ["thread": "t1", "who": "Maria Lopez", "subject": "Keyboard order", "summary": "Asks if order 1182 has shipped, and if you gift wrap.", "draft": "Hey Maria,\n\nit went out this morning, so it should be with you on Saturday. Yes, I can wrap it, no extra cost. Any color your brother likes?\n\nSam", "state": "reply", "at": now - 2 * hour],
+            ["thread": "t2", "who": "Tom Becker", "subject": "Saturday", "summary": "Wants to know if Saturday at noon still works and if you bring the speaker.", "draft": "", "ask": "Does noon still work, and do you have the speaker?", "state": "reply", "at": now - 5 * hour],
+            ["thread": "t3", "who": "Lena Fischer", "subject": "Invoice 31", "summary": "Needs the invoice with the new address.", "draft": "Hi Lena, here it is with the new address. Sam", "state": "reply", "at": now - 20 * hour]],
+            "owed": [["id": 1, "owes": "me", "who": "Lena Fischer", "what": "Send the invoice with the new address", "due": "2026-12-28", "quote": "I’ll send it over on Monday", "state": "offered"], ["id": 2, "owes": "them", "who": "Tom Becker", "what": "Bring the drinks on Saturday", "due": "2026-12-26", "quote": "I’ll bring the drinks", "state": "offered"]]])
+        let fields: [[String: Any]] = [["key": "name", "label": "Card", "type": "text", "need": true], ["key": "set", "label": "Set", "type": "text"], ["key": "paid", "label": "Paid", "type": "money"], ["key": "sold", "label": "Sold for", "type": "money"], ["key": "profit", "label": "Profit", "type": "money", "sum": "sold - paid"],
+                                       ["key": "status", "label": "Status", "type": "choice", "options": ["To ship", "In stock", "Sold"]], ["key": "shipped", "label": "Shipped", "type": "check"]]
+        func row(_ id: Int, _ name: String, _ set: String, _ status: String, _ profit: Double, _ done: Bool = false) -> [String: Any] { ["id": id, "data": ["name": name, "set": set, "status": status, "profit": profit, "shipped": done]] }
+        let app: [String: Any] = ["slug": "cards", "title": "Card sales", "icon": "rectangle.stack.fill", "color": "yellow", "one": "card", "currency": "USD", "fields": fields, "count": 6, "undo": true,
+                                  "totals": [["label": "Profit", "type": "money", "value": 312.4], ["label": "To ship", "type": "number", "value": 2], ["label": "In stock", "type": "number", "value": 3]],
+                                  "show": ["title": "name", "under": ["set"], "value": "profit", "done": "shipped", "group": "status"],
+                                  "rows": [row(1, "Charizard", "Base set", "To ship", 29.6), row(2, "Mew", "Black Star Promo", "To ship", 41), row(3, "Blastoise", "Base set", "In stock", 0), row(4, "Pikachu", "Jungle", "In stock", 0), row(5, "Snorlax", "Jungle", "In stock", 0), row(6, "Venusaur", "Base set", "Sold", 118.2, true)]]
+        let runs: [String: Any] = ["slug": "runs", "title": "Runs", "icon": "figure.run", "color": "green", "one": "run", "fields": [["key": "day", "label": "Day", "type": "date"]], "count": 9, "totals": [["label": "Miles this month", "type": "number", "value": 27.5]], "show": ["title": "day"]]
+        MiniApps.shared.take(list: [app, runs])
+        Shelf.shared.files = [["id": 1, "name": "Ten shops for the pottery.pdf", "type": "application/pdf", "size": 184_000, "from": "Scout", "ts": now], ["id": 2, "name": "Size guide.png", "type": "image/png", "size": 96_000, "from": "Shop page", "ts": now]].compactMap(ShelfFile.init)
+        let desk = TactDesk.shared
+        desk.linked = true; desk.count = 4
+        desk.take(["linked": true, "waiting": [["id": "a1", "ask": "Pick the price for the yearly plan", "project": "harbour"]],
+                   "open": [["id": "a2", "ask": "Add sign-in with Google to the shop", "project": "harbour"], ["id": "a3", "ask": "Write three posts about the new mugs", "project": "harbour"]],
+                   "jobs": [["name": "shop-speed", "goal": "Make the product page load in under a second", "project": "harbour", "saved_at": "2026-12-23T18:20:00Z"]],
+                   "memories": [["id": 1, "kind": "fact", "text": "Runs a small pottery studio called Harbour Studio."], ["id": 2, "kind": "preference", "text": "Wants short answers with the number first."], ["id": 3, "kind": "fact", "text": "Sells old trading cards on the side."]]])
     }
 
     /// Two services of your own.

@@ -89,6 +89,9 @@ final class Brain: ObservableObject {
     /// Where it acted in the last moment. Empty again 1.5 s after the last action.
     @Published var aim: Aim?
     private var aimOver: Task<Void, Never>?
+    /// When it last pressed, and for which request of yours. Noted as the word comes in: the bubble draws a moment later, and by then a short job is over.
+    private(set) var pressedAt = Date.distantPast
+    private(set) var aimedFor: String?
     /// You came back while something waits for your OK: Home puts away what covers it.
     @Published var showApproval = false
     private var frontAt = Date.distantPast
@@ -321,6 +324,8 @@ final class Brain: ObservableObject {
     var liveLine: String { requests.first(where: \.running)?.progress ?? "" }
 
     private func point(_ to: Aim) {
+        if to.pressed { pressedAt = .now }
+        aimedFor = requests.first(where: \.running)?.id
         var to = to
         // The press follows a move and leaves the outline out.
         if to.pressed, to.boxes.isEmpty, let aim, aim.aspect == to.aspect { to.boxes = aim.boxes }
@@ -414,7 +419,17 @@ final class Brain: ObservableObject {
             }
         case "lock": if let now = LockState(e["lock"] as? [String: Any]) { withAnimation(Spring.soft) { HomeFeed.shared.lock = now } }
         case "ais": Task { await OwnAis.shared.load() }
-        case "connect": HomeFeed.shared.linking = e["service"] as? String // you asked for it out loud
+        case "connect": // you asked for it out loud. Tact has its own page
+            if let id = e["service"] as? String { if id == "tact" { HomeFeed.shared.soon() } else { HomeFeed.shared.linking = id } }
+            Notify.shared.finished("Sign in to go on", "Tap to open Wingman. The sign-in comes up there.") // only shown behind another app
+        case "linked":
+            if let id = e["service"] as? String { Services.shared.finish(id) }
+            HomeFeed.shared.wants = ""; HomeFeed.shared.soon()
+            Task { await Services.shared.load() }
+        case "card": Cards.shared.take(e)
+        case "mail": HomeFeed.shared.soon(); Task { await Post.shared.load() }
+        case "minis": HomeFeed.shared.soon(); Task { await MiniApps.shared.refresh() }
+        case "tact": HomeFeed.shared.soon(); if Stage.shared.corner == .tact { Task { await TactDesk.shared.load() } }
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
         case "pointer":
@@ -491,7 +506,7 @@ final class Brain: ObservableObject {
                     return
                 }
                 requests[i].uncertain = true
-                requests[i].progress = "This may not have arrived. Look in Activity before you ask again."
+                requests[i].progress = "This may not have arrived. Look in Settings, Everything it did, before you ask again."
                 setState("needs-you", error.localizedDescription)
                 await recover()
             }
@@ -523,7 +538,8 @@ final class Brain: ObservableObject {
         for r in requests where !r.finished && r.here.isEmpty {
             guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
                   let ok = row["ok"] as? Int else { continue }
-            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Activity, History."], speak: false)
+            if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id) }
+            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Settings, Everything it did."], speak: false)
         }
     }
 
@@ -546,6 +562,7 @@ final class Brain: ObservableObject {
                   (row["ts"] as? Double ?? 0) > clearedAt else { continue }
             if let id = row["id"] as? Int, tasks.contains(id) { continue }
             known.insert(ref)
+            if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id) }
             older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: "Done",
                                  reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)))
         }
@@ -556,6 +573,7 @@ final class Brain: ObservableObject {
     func forgetAll() {
         requests.removeAll(where: \.finished)
         jobSteps = [:]
+        Cards.shared.forget()
         confirms.removeAll(where: \.lasting)
         lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
         Notify.shared.forget()
@@ -593,7 +611,7 @@ final class Brain: ObservableObject {
             } catch {
                 guard session == current else { return }
                 lastFlow = t
-                lastFlowNote = "Could not confirm insertion. Your dictation is here to copy."
+                lastFlowNote = "I can’t tell if it was typed. You can copy it here."
                 setState("needs-you", error.localizedDescription)
             }
         }

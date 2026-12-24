@@ -17,7 +17,7 @@ index b208474..01a67a2 100644
          "type", "clear_text", "home", "lock", "unlock",
          "launch_app", "activate_app", "terminate_app", "open_url",
 diff --git a/iCTRLKit/RPCMethod.swift b/iCTRLKit/RPCMethod.swift
-index 5e25a3b..71f6063 100644
+index 5e25a3b..74b1d1c 100644
 --- a/iCTRLKit/RPCMethod.swift
 +++ b/iCTRLKit/RPCMethod.swift
 @@ -1,3 +1,4 @@
@@ -25,15 +25,16 @@ index 5e25a3b..71f6063 100644
  import Foundation
  
  struct RPCParamDef: Encodable {
-@@ -26,6 +27,7 @@ struct RPCMethodRegistry {
+@@ -26,6 +27,8 @@ struct RPCMethodRegistry {
                  RPCParamDef(name: "clear_sessions", type: "boolean", required: false, description: "true = revoke all authorized tokens immediately"),
                  RPCParamDef(name: "nearby_discovery", type: "boolean", required: false, description: "Advertise to nearby Apple devices over peer-to-peer Wi-Fi (needs allow_remote_access). Switching it on is accepted only from this device (the iCTRL app or USB); switching it off from anyone"),
                  RPCParamDef(name: "device_name", type: "string", required: false, description: "Name advertised to nearby (peer-to-peer) clients, at most 63 bytes; \"\" restores the default (model plus a short device id)"),
 +                RPCParamDef(name: "pointer", type: "boolean", required: false, description: "true = move the iPad's pointer to each tap by coordinates just before it (off by default, remembered; adds about 0.2-0.6s per tap). Run pointer_test first and look whether it is drawn. The reply's pointer.state is off, on, failed (refused three times in a row) or too_slow"),
++                RPCParamDef(name: "idle_stop", type: "number", required: false, description: "Seconds without a request after which the service ends by itself, as with stop_server. 0 = never. Not remembered: never until it is set in this run"),
                  RPCParamDef(name: "stop_server", type: "boolean", required: false, description: "true = stop the service (stops listening ~1s after replying). Re-launch the runner to restart; tokens persist."),
              ],
              returns: "{allow_remote_access, listen_port, address, restarted, device_name, lan_addresses, ipv4_interfaces, nearby:{enabled, advertising, status, interface, name, device_id, port}, active_sessions, sessions:[{session_id, client_name, tok, granted_at, last_active_at, expires_at, last_address, last_via: local (this device or USB) | lan | nearby (AWDL) | vpn | cellular | other}], cleared_sessions}"
-@@ -53,6 +55,7 @@ struct RPCMethodRegistry {
+@@ -53,6 +56,7 @@ struct RPCMethodRegistry {
                  RPCParamDef(name: "max_children", type: "number", required: false, description: "Max children per node the accessibility server will walk (default 1000, cap 5000). One of only two knobs that bound the FETCH itself — the expensive phase (on a chat list, fetch is ~99% of the call). Lower it on wide recycling lists where thousands of offscreen rows hang off one container."),
                  RPCParamDef(name: "enhanced", type: "boolean", required: false, description: "true = richest read, only when asked for everything: the whole tree (no visible-cells shortcut, max_children 5000) plus, as ocr_only, on-screen text the tree lacks (text drawn in images) read by OCR and de-duplicated against the tree. Seconds slower on long lists."),
                  RPCParamDef(name: "visible_only", type: "boolean", required: false, description: "Return ONLY nodes intersecting the screen, plus their ancestor path. Use on long/infinitely-scrolling lists (chat lists, feeds, timelines): such a list keeps far more rows in the tree than are on screen — measured 91% offscreen on a WeChat chat list — and those offscreen rows exhaust max_elements before the visible ones are reached, so the response truncates while still missing what you can see. This returns the CURRENT VIEWPORT only: to see more, scroll (page{direction:'down'}) and read again, or use scroll_to_element to jump to a known item. Omit it when you need to reason about content just offscreen — scroll_to_element needs the full tree. Cuts payload and node count sharply; cuts TIME only modestly, since a container's frame doesn't bound its children in a recycling list so every node is still visited."),
@@ -41,7 +42,7 @@ index 5e25a3b..71f6063 100644
              ],
              returns: "{source: the tree as text, truncated, total_returned, max_children_used, timing:{fetch_ms,render_ms}, coordinate_space:'points', channel:{ax_coverage, recommended:'tree'|'ocr', why} for THIS screen, hint}. Includes visible overlay windows automatically. AUTOMATIC OCR FALLBACK: when the accessibility tree returns NO on-screen content (common on chat lists and feeds), the response also carries ocr_items[] — same keys as find_element, each tagged source:'ocr', tap via tap{x:center_x,y:center_y} — plus ocr_count, ocr_timing and ocr_reason explaining why. viewport_warning / sparse_hint flag a tree that is present but suspect."
          ),
-@@ -101,10 +104,28 @@ struct RPCMethodRegistry {
+@@ -101,10 +105,28 @@ struct RPCMethodRegistry {
                  RPCParamDef(name: "ref", type: "string", required: false, description: "Element ref from find_element/scroll_to_element (preferred over x,y)"),
                  RPCParamDef(name: "x", type: "number", required: false, description: "X in points (0..point_width) — required if no ref"),
                  RPCParamDef(name: "y", type: "number", required: false, description: "Y in points (0..point_height) — required if no ref"),
@@ -70,7 +71,7 @@ index 5e25a3b..71f6063 100644
          RPCMethodDef(
              name: "double_tap",
              description: "Double tap by a 'ref' (from find_element/scroll_to_element — preferred) OR by x,y in POINTS.",
-@@ -261,6 +282,7 @@ struct RPCMethodRegistry {
+@@ -261,6 +283,7 @@ struct RPCMethodRegistry {
              description: "Open a URL from the device — a custom app scheme, a universal/https link, or a deep link to a specific feature. Use this to jump into an app or a particular screen (e.g. 'weixin://' opens WeChat, 'alipays://platformapi/startapp?appId=…' opens an Alipay mini-program, 'https://…' opens in the default browser/handler, 'tel:10086' dials), or to jump BACK to a caller app via its callback URL (e.g. 'minis://done?status=ok'). For simply bringing an app to the front by identity, prefer launch_app with a bundle_id. URL-encode query values as needed.",
              params: [
                  RPCParamDef(name: "url", type: "string", required: true, description: "The URL to open (scheme://… or https://…)"),
@@ -78,7 +79,7 @@ index 5e25a3b..71f6063 100644
              ],
              returns: "{message}"
          ),
-@@ -269,6 +291,7 @@ struct RPCMethodRegistry {
+@@ -269,6 +292,7 @@ struct RPCMethodRegistry {
              description: "Open an app by bundle identifier (non-blocking, via LSApplicationWorkspace). If you don't know the bundle_id, use resolve_app to find it (e.g. 'Maps' → com.apple.Maps). There is no target app: every read and action applies to whatever is on screen, so if the app later jumps elsewhere, read the screen and decide. The app may still be drawing its first screen when this returns: read right away, and if you see a splash/placeholder, read again (poll ~0.5s, capped) — don't sleep a fixed time.",
              params: [
                  RPCParamDef(name: "bundle_id", type: "string", required: true, description: "App bundle identifier (from resolve_app)"),
@@ -86,7 +87,7 @@ index 5e25a3b..71f6063 100644
              ],
              returns: "{message, hint}"
          ),
-@@ -421,6 +444,10 @@ struct RPCMethodRegistry {
+@@ -421,6 +445,10 @@ struct RPCMethodRegistry {
          "cli_binary",          // GET /skill/clients/cli — static aarch64-musl client
          "nearby_discovery",    // Bonjour over peer-to-peer Wi-Fi (AWDL) on port+1, when turned on
          "drag_path",           // drag{points:[{x,y},...]} — one finger through waypoints, no lift at corners
@@ -1259,12 +1260,12 @@ index 0000000..2db7ea7
 +@end
 diff --git a/iCTRLUITests/WingmanSafe.swift b/iCTRLUITests/WingmanSafe.swift
 new file mode 100644
-index 0000000..4185839
+index 0000000..efcdd69
 --- /dev/null
 +++ b/iCTRLUITests/WingmanSafe.swift
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,111 @@
 +// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): new file. Number conversion that
-+// can't trap (after upstream commit 540308a), why the last run ended, and the pointer's switch.
++// can't trap (after upstream commit 540308a), why the last run ended, the pointer's switch, and when an idle run ends.
 +// Foundation only, so ios/Runner/test.sh can run it anywhere.
 +import Foundation
 +
@@ -1316,6 +1317,22 @@ index 0000000..4185839
 +              let newest = files.filter({ $0.lastPathComponent.hasPrefix("ictrl-") && $0.pathExtension == "log" })
 +                .max(by: { $0.lastPathComponent < $1.lastPathComponent }) else { return "none" }
 +        return category(tail: tail(of: newest))
++    }
++}
++
++/// Ends a run that nobody uses. Only a sealed request can stop the helper, so once the app that relays them is
++/// closed nobody could, and "Automation Running" would stay on the screen. Off until config{idle_stop} gives a time.
++final class IdleStop {
++    private let lock = NSLock()
++    private var limit = 0.0
++    private var last = Date()
++
++    func request(at now: Date = Date()) { lock.lock(); last = now; lock.unlock() }
++    /// Seconds without a request; 0 means never.
++    func set(_ seconds: Int, at now: Date = Date()) { lock.lock(); limit = Double(max(0, seconds)); last = now; lock.unlock() }
++    func isOver(at now: Date = Date()) -> Bool {
++        lock.lock(); defer { lock.unlock() }
++        return limit > 0 && now.timeIntervalSince(last) > limit
 +    }
 +}
 +
@@ -1376,15 +1393,23 @@ index 0a953fa..824bd64 100644
  @interface EarlyURLHook : NSObject
  + (NSArray<NSURL *> *)drainURLs;
 diff --git a/iCTRLUITests/iCTRLUITests.swift b/iCTRLUITests/iCTRLUITests.swift
-index ee28306..6f76f2f 100644
+index ee28306..8590b4b 100644
 --- a/iCTRLUITests/iCTRLUITests.swift
 +++ b/iCTRLUITests/iCTRLUITests.swift
 @@ -1,3 +1,4 @@
-+// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): SIGTRAP is logged, tap_points and pointer_test, config{pointer}
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): SIGTRAP is logged, tap_points and pointer_test, config{pointer}, config{idle_stop}, a silent ready notice
  import XCTest
  import UserNotifications
  import UIKit
-@@ -341,6 +342,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+@@ -41,6 +42,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+ 
+     private var remoteAccessEnabled = false
+     private var keepRunning = true
++    private let idleStop = IdleStop()
+ 
+     /// Reads the persisted remote-access preference. Absent key → false (local only).
+     private static var persistedRemoteAccess: Bool {
+@@ -341,6 +343,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
          let signals: [(Int32, String)] = [
              (SIGTERM, "SIGTERM"), (SIGINT, "SIGINT"), (SIGABRT, "SIGABRT"),
              (SIGSEGV, "SIGSEGV"), (SIGILL, "SIGILL"), (SIGBUS, "SIGBUS"),
@@ -1392,7 +1417,45 @@ index ee28306..6f76f2f 100644
              (SIGKILL, "SIGKILL"),  // can't actually be caught, but harmless to try
          ]
          for (sig, name) in signals {
-@@ -1006,7 +1008,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+@@ -452,7 +455,8 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+             } else {
+                 Self.persistedNearby = false
+                 Self.logBuffer.append("🔒 Server started on 127.0.0.1:8200 (local only)")
+-                postStatusNotification(detail: L10n.t(.localOnlyBody))
++                // Wingman starts this run for each stretch of work: in the list, but no banner and no sound each time.
++                postStatusNotification(detail: L10n.t(.localOnlyBody), silent: true)
+             }
+         } catch {
+             Self.logBuffer.append("🔴 Failed to start server: \(error)")
+@@ -516,6 +520,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+         let runLoop = RunLoop.current
+         let safetyTimer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+             self?.handlePendingCallbackIfAny()
++            self?.stopIfIdle()
+         }
+         runLoop.add(safetyTimer, forMode: .default)
+         // Keep the status notification reachable (see startStatusRefresh).
+@@ -533,6 +538,19 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+         Self.logBuffer.append("🔁 run loop exited (keepRunning=false)")
+     }
+ 
++    /// Ends the way config{stop_server} does. Through the main queue, because a timer alone does not make
++    /// `run(mode:before:)` return, and the loop would only notice at the next event.
++    private func stopIfIdle() {
++        guard keepRunning, idleStop.isOver() else { return }
++        DispatchQueue.main.async { [weak self] in
++            guard let self = self, self.keepRunning, self.idleStop.isOver() else { return }
++            Self.logBuffer.append("🛑 Stopping server and ending test (no request for a while)")
++            self.server?.onStateChange = nil
++            self.server?.stop()
++            self.keepRunning = false
++        }
++    }
++
+     /// Step out of the foreground via -[UIApplication suspend].
+     ///
+     /// `suspend` is the only one of the four probed selectors that iOS 26 still
+@@ -1006,7 +1024,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
      /// runs directly on the RPC queue — no main-thread hop, so it can't be delayed
      /// by (or delay) a slow UI action.
      private static let mainThreadMethods: Set<String> = [
@@ -1401,7 +1464,7 @@ index ee28306..6f76f2f 100644
          "page", "page_down", "page_up", "collect",
          "type", "clear_text", "screenshot", "page_source", "view_tree", "ui_tree",
          "scroll_to_element", "scroll_to", "find_element", "tap_element", "find_and_tap",
-@@ -1053,7 +1055,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+@@ -1053,7 +1071,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
                  switch v {
                  case .string(let s): parts.append("\(k)='\(s)'")
                  case .int(let i): parts.append("\(k)=\(i)")
@@ -1410,7 +1473,7 @@ index ee28306..6f76f2f 100644
                  case .bool(let b): parts.append("\(k)=\(b)")
                  default: break
                  }
-@@ -1180,7 +1182,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+@@ -1180,7 +1198,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
      // type: a field that rejects key events is typed again on the on-screen
      // keys, a tap per letter plus the candidate picks; and a false timeout
      // there invites a retry that enters the text twice.
@@ -1419,7 +1482,15 @@ index ee28306..6f76f2f 100644
      private static let extendedRpcTimeout: TimeInterval = 15
  
      private static func rpcBudget(for method: String, params: [String: JSONValue]? = nil) -> TimeInterval {
-@@ -1436,6 +1438,13 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+@@ -1218,6 +1236,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+                 completion(nil, .internalError)
+                 return
+             }
++            self.idleStop.request()
+ 
+             // Run the work on the serial RPC queue with a watchdog timeout so a
+             // hung call reports back to the client instead of stalling forever.
+@@ -1436,6 +1455,14 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
          if let portValue = params?["listen_port"]?.intValue, !(1...65535).contains(portValue) {
              return (nil, JSONRPCError(code: -32602, message: "listen_port must be 1..65535", data: nil))
          }
@@ -1430,10 +1501,11 @@ index ee28306..6f76f2f 100644
 +            PointerGlide.shared.turn(on)
 +            Self.logBuffer.append(on ? "🖱 Pointer before taps switched on" : "🖱 Pointer before taps switched off")
 +        }
++        if let seconds = params?["idle_stop"]?.intValue { idleStop.set(seconds) }
  
          var restartNeeded = false
          var newPort = UInt16(server?.port ?? 8200)
-@@ -1590,6 +1599,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
+@@ -1590,6 +1617,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
              "active_sessions": .int(sessions.count),
              "sessions": .array(sessionList),
              "cleared_sessions": .int(clearedSessions),

@@ -15,7 +15,7 @@ final class TeamTests: XCTestCase {
         XCTAssertEqual(agent().line, "Watch prices", "a new one shows its job")
         XCTAssertEqual(agent(["status": "working", "step": "Reading 3 pages"]).line, "Reading 3 pages")
         XCTAssertEqual(agent(["status": "working", "step": "mcp__tact__start"]).line, "Working", "no tool names")
-        XCTAssertEqual(agent(["status": "waiting"]).line, "Needs your yes")
+        XCTAssertEqual(agent(["status": "waiting"]).line, "Needs your answer")
         XCTAssertEqual(agent(["last": ["who": "agent", "text": "It is **$479** now."]]).line, "It is $479 now.")
         XCTAssertEqual(agent(["last": ["who": "owner", "text": "Check again"]]).line, "You: Check again")
         XCTAssertEqual(agent(["last": ["who": "note", "text": "[internal]"]]).line, "Watch prices", "Wingman’s own notes stay out")
@@ -37,6 +37,7 @@ final class TeamTests: XCTestCase {
         let now = Date()
         XCTAssertTrue(notice().inTalk(now)); XCTAssertTrue(notice(["agent": "scout"]).inTalk(now), "a helper reports in the talk")
         XCTAssertFalse(notice(["approval": "a3", "kind": "needs"]).inTalk(now), "the question itself is there"); XCTAssertFalse(notice(["kind": "idea", "idea": true]).inTalk(now), "an offer is a question")
+        XCTAssertTrue(notice(["agent": "looking-ahead", "kind": "needs"]).inTalk(now), "a question that needs words stands nowhere else")
         XCTAssertFalse(notice(["seen": 1, "ts": now.timeIntervalSince1970 * 1000 - 3 * 86_400_000]).inTalk(now), "old news leaves"); XCTAssertTrue(notice(["seen": 1, "ts": now.timeIntervalSince1970 * 1000]).inTalk(now))
     }
 
@@ -62,8 +63,8 @@ final class TeamTests: XCTestCase {
 
     func testOnlySignInsThatWorkAreAskedFor() {
         let list = [Service(id: "github", name: "GitHub", what: "", state: "blocked"), Service(id: "notion", name: "Notion", what: "", state: "available"),
-                    Service(id: "composio", name: "Mail", what: "", state: "connected"), Service(id: "tact", name: "Tact", what: "", state: "available")]
-        XCTAssertEqual(ServiceNeeds.missing(list).map(\.id), ["tact"])
+                    Service(id: "calendar", name: "Calendar", what: "", state: "connected"), Service(id: "gmail", name: "Gmail", what: "", state: "available")]
+        XCTAssertEqual(ServiceNeeds.missing(list).map(\.id), ["gmail"])
         XCTAssertEqual(ServiceNeeds.missing([]), [], "nothing before the server has answered")
     }
 
@@ -163,6 +164,24 @@ final class TeamTests: XCTestCase {
     func testTheShapeFollowsTheWindow() {
         XCTAssertTrue(Page(width: 1180, height: 776).three); XCTAssertFalse(Page(width: 820, height: 1130).three); XCTAssertTrue(Page(width: 820, height: 1130).two)
         XCTAssertFalse(Page(width: 1024, height: 1320).three); XCTAssertFalse(Page(width: 393, height: 760).two)
+        XCTAssertFalse(Page(width: 683, height: 512).two, "too low for a room above the talk"); XCTAssertTrue(Page(width: 800, height: 820).two)
+    }
+
+    func testARecordingKnowsWhoItIsFor() {
+        let stage = Stage()
+        stage.hearing = "scout"; stage.starts("tap")
+        XCTAssertEqual(stage.hearing, "scout", "you tapped its button")
+        stage.starts("wake")
+        XCTAssertNil(stage.hearing, "“Hey Wingman” is for Wingman, whoever you talked to before")
+        XCTAssertFalse(stage.heard("text Dana")); XCTAssertEqual(stage.takeBefore(), "")
+    }
+
+    func testHandingSomethingOverHappensOnce() {
+        let item = TodayItem(id: "1", title: "Send the invoice to Lena", at: nil, event: false), feed = HomeFeed.shared, there = feed.agents
+        defer { feed.agents = there }
+        feed.agents = []; XCTAssertFalse(TodayFeed.shared.handed(item))
+        feed.agents = [agent(["role": "Get this done for the owner, as far as it can be done without them, and tell them the result: Send the invoice to Lena"])]
+        XCTAssertTrue(TodayFeed.shared.handed(item), "a helper has it already")
     }
 
     func testTheDiscShowsWhatIsLeft() {

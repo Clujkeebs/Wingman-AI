@@ -5,13 +5,17 @@ import AuthenticationServices
 
 struct Service: Identifiable, Equatable {
     let id: String, name: String, what: String, state: String, how: String, detail: String, removable: Bool
-    init(id: String, name: String, what: String, state: String, how: String = "page", detail: String = "", removable: Bool = true) {
+    /// Where it stands in the list, whose account it is, and its picture.
+    let group: String, who: String, logo: String
+    init(id: String, name: String, what: String, state: String, how: String = "page", detail: String = "", removable: Bool = true, group: String = "more", who: String = "", logo: String = "") {
         self.id = id; self.name = name; self.what = what; self.state = state; self.how = how; self.detail = detail; self.removable = removable
+        self.group = group; self.who = who; self.logo = logo
     }
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? String, let name = row["name"] as? String, let state = row["state"] as? String else { return nil }
         self.init(id: id, name: name, what: row["what"] as? String ?? "", state: state, how: row["how"] as? String ?? "none",
-                  detail: row["detail"] as? String ?? "", removable: row["removable"] as? Bool ?? false)
+                  detail: row["detail"] as? String ?? "", removable: row["removable"] as? Bool ?? false,
+                  group: row["group"] as? String ?? "more", who: row["who"] as? String ?? "", logo: row["logo"] as? String ?? "")
     }
 }
 
@@ -36,44 +40,56 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     /// The code to type on github.com.
     @Published var code = ""
     private var page: ASWebAuthenticationSession?
+    /// Ends the wait for the page that is open.
+    private var answer: (@MainActor (Result<SignInReturn?, Error>) -> Void)?
 
     var linked: [Service] { list.filter { $0.state == "connected" || $0.state == "broken" } }
+    func name(_ id: String) -> String { list.first { $0.id == id }?.name ?? id.capitalized }
 
     func load() async {
-        guard !Fixture.on else { return }
+        guard !Fixture.on, SharedConfig.configured else { return }
         loading = true
         defer { loading = false }
         do {
-            list = (try await SharedConfig.get("/v1/services") as? [[String: Any]] ?? []).compactMap(Service.init)
+            list = (try await SharedConfig.get("/v1/services?v=2") as? [[String: Any]] ?? []).compactMap(Service.init)
             problem = ""
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 
-    func connect(_ s: Service) {
+    func connect(_ s: Service) { Task { await link(s.id) } }
+
+    /// Opens the service's own sign-in page over whatever is on screen. When the server says the account is linked the page
+    /// closes by itself: some services end on a page of their own that leads nowhere.
+    func link(_ id: String) async {
         guard busy.isEmpty, !Fixture.on else { return }
-        busy = s.id
-        problem = ""
-        Task {
-            defer { busy = "" }
-            do {
-                let r = try await SharedConfig.post("/v1/oauth/\(s.id)/start", ["app": true])
-                if let c = r["code"] as? String { await github(c); return }
-                if let text = r["url"] as? String, let url = URL(string: text), url.scheme == "https" {
-                    switch try await open(url) {
-                    case .failed(let why): problem = why
-                    case .connected, nil: break
-                    }
-                }
-                await load()
-            } catch { problem = error.localizedDescription }
+        busy = id; problem = ""
+        defer { busy = "" }
+        do {
+            let r = try await SharedConfig.post("/v1/oauth/\(id)/start", ["app": true], timeout: 60)
+            if let c = r["code"] as? String { await github(c); return }
+            if let text = r["url"] as? String, let url = URL(string: text), url.scheme == "https" {
+                let eye = Task { await self.watch(id) }
+                defer { eye.cancel() }
+                if case .failed(let why) = try await open(url) { problem = why }
+            }
+        } catch { problem = error.localizedDescription }
+        await load()
+        await HomeFeed.shared.load()
+        // Closed by you a moment too early, or by itself: what counts is what the server sees.
+        if list.first(where: { $0.id == id })?.state == "connected" { problem = ""; Haptics.tick() }
+    }
+    private func watch(_ id: String) async {
+        try? await Task.sleep(for: .seconds(4))
+        while !Task.isCancelled {
+            if let r = try? await SharedConfig.get("/v1/services/" + id) as? [String: Any], r["connected"] as? Bool == true, !Task.isCancelled { finish(id); return }
+            try? await Task.sleep(for: .seconds(2.5))
         }
     }
-
-    /// By voice, once Wingman is in front.
-    func link(_ id: String) async {
-        await load()
-        try? await Task.sleep(for: .milliseconds(600)) // the page it opens over is still moving
-        if let s = list.first(where: { $0.id == id }), s.state != "connected" { connect(s) }
+    /// The server said so before the page did.
+    func finish(_ id: String) {
+        guard busy == id, let answer else { return }
+        page?.cancel()
+        answer(.success(.connected(id)))
     }
 
     func disconnect(_ s: Service) {
@@ -101,11 +117,14 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     private func open(_ url: URL) async throws -> SignInReturn? {
         try await withCheckedThrowingContinuation { c in
             var answered = false
-            func answer(_ r: Result<SignInReturn?, Error>) { if !answered { answered = true; c.resume(with: r) } }
+            @MainActor func answer(_ r: Result<SignInReturn?, Error>) { if !answered { answered = true; self.answer = nil; page = nil; c.resume(with: r) } }
+            self.answer = answer
             let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "wingman") { back, error in
-                if let back { answer(.success(SignInReturn(back))) }
-                else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { answer(.success(nil)) }
-                else { answer(.failure(error ?? SharedConfig.APIError.invalid)) }
+                let r: Result<SignInReturn?, Error>
+                if let back { r = .success(SignInReturn(back)) }
+                else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { r = .success(nil) }
+                else { r = .failure(error ?? SharedConfig.APIError.invalid) }
+                Task { @MainActor in answer(r) }
             }
             s.presentationContextProvider = self
             page = s
@@ -122,77 +141,130 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     }
 }
 
+/// How the list is ordered, and what each part is called.
+enum ServiceGroup {
+    static let order = ["core", "everyday", "people", "work", "money", "build", "make", "more"]
+    static func title(_ id: String) -> String {
+        switch id {
+        case "core": return "Wingman runs on it"
+        case "everyday": return "Every day"
+        case "people": return "People and posts"
+        case "work": return "Work"
+        case "money": return "Money"
+        case "build": return "Building"
+        case "make": return "Making"
+        default: return "Others"
+        }
+    }
+}
+
 struct ServicesView: View {
     @ObservedObject private var services = Services.shared
-    @Environment(\.openURL) private var openURL
     @State private var leaving: Service?
-    @State private var copied = false
+    @State private var q = ""
+    @State private var open: Set<String> = []
 
-    private func rows(_ states: String...) -> [Service] { services.list.filter { states.contains($0.state) } }
+    private var found: [Service] {
+        let w = q.trimmingCharacters(in: .whitespaces)
+        return w.isEmpty ? [] : services.list.filter { $0.name.localizedCaseInsensitiveContains(w) || $0.what.localizedCaseInsensitiveContains(w) }
+    }
+    private func rest(_ group: String) -> [Service] { services.list.filter { $0.group == group && ($0.state == "available" || $0.state == "blocked") } }
 
     var body: some View {
         Listing {
             if !services.problem.isEmpty { Text(services.problem).foregroundStyle(Palette.bad).font(.callout) }
             if services.list.isEmpty && services.loading { HStack(spacing: 12) { ProgressView(); Text("Asking each service").foregroundStyle(Palette.ink2) } }
-            if !services.linked.isEmpty {
-                Section("In use") {
-                    ForEach(services.linked) { s in
-                        row(s) {
-                            if s.state == "broken" && s.how != "none" { connect(s, "Sign in again") }
-                            else if s.state == "connected" { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.good).accessibilityLabel("Working") }
-                        }
-                        .swipeActions(allowsFullSwipe: false) { if s.removable { Button("Disconnect", role: .destructive) { leaving = s } } }
-                        .contextMenu { if s.removable { Button("Disconnect", systemImage: "minus.circle", role: .destructive) { leaving = s } } }
-                    }
-                }
-            }
-            if !rows("available").isEmpty {
-                Section {
-                    ForEach(rows("available")) { s in row(s) { connect(s, "Connect") } }
-                } header: { Text("Sign in to add") } footer: { Footnote("You sign in on the service’s own page. Wingman never sees your password. Spending, sharing access and posting in public always need your yes.") }
-            }
-            if !rows("blocked").isEmpty {
-                Section("Can’t be added") { ForEach(rows("blocked")) { s in row(s) { EmptyView() } } }
+            if !q.isEmpty {
+                if found.isEmpty { Text("Nothing by that name yet. Ask Wingman for it: many more can be added by voice.").foregroundStyle(Palette.ink2) }
+                ForEach(found) { row($0) }
+            } else {
+                if !services.linked.isEmpty { Section("In use") { ForEach(services.linked) { row($0) } } }
+                ForEach(ServiceGroup.order, id: \.self) { g in part(g) }
+                if !services.list.isEmpty { Section {} footer: { Footnote("You sign in on each service’s own page. Wingman never sees your password. Spending, sharing access and posting in public always need your yes.") } }
             }
         }
-        .navigationTitle("Connections").titled()
+        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find an app")
+        .navigationTitle("Apps and accounts").titled()
         .task { await services.load() }.refreshable { await services.load() }
         .confirmationDialog("Disconnect \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { if let s = leaving { services.disconnect(s) } }
         }
-        .sheet(isPresented: Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } })) { codeSheet }
+    }
+    /// The four best known of each part, and the rest a tap away.
+    @ViewBuilder private func part(_ g: String) -> some View {
+        let all = rest(g), few = open.contains(g) || all.count < 6
+        if !all.isEmpty {
+            Section(ServiceGroup.title(g)) {
+                ForEach(few ? all : Array(all.prefix(4))) { row($0) }
+                if !few {
+                    Button { withAnimation(Spring.snappy) { _ = open.insert(g) } } label: {
+                        HStack(spacing: 10) {
+                            HStack(spacing: -8) { ForEach(all.dropFirst(4).prefix(4)) { s in ServiceMark(service: s, size: 26) } }
+                            Text("\(all.count - 4) more").font(.body.weight(.medium)).foregroundStyle(Palette.signal)
+                        }
+                        .frame(minHeight: 40)
+                    }
+                    .accessibilityLabel("Show \(all.count - 4) more for \(ServiceGroup.title(g))")
+                }
+            }
+        }
     }
 
-    /// Connected is all you need to know when it works. The server's detail says what is wrong when it does not.
+    /// Whose account it is when it works, what is wrong when it does not.
     static func line(_ s: Service) -> String {
-        s.state == "connected" ? "Connected" : s.detail.isEmpty ? s.what : s.detail
+        s.state == "connected" ? (s.who.isEmpty ? "Connected" : s.who) : s.detail.isEmpty ? s.what : s.detail
     }
 
-    private func connect(_ s: Service, _ label: String) -> some View {
-        Button { services.connect(s) } label: { if services.busy == s.id { ProgressView() } else { Text(label) } }
-            .buttonStyle(.bordered).tint(Palette.ink).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold)).disabled(!services.busy.isEmpty)
-    }
-
-    private func row<Action: View>(_ s: Service, @ViewBuilder action: () -> Action) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(s.name).font(.body.weight(.medium))
-                Text(Self.line(s)).font(.footnote).foregroundStyle(s.state == "broken" ? Palette.bad : Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func row(_ s: Service) -> some View {
+        HStack(spacing: 14) {
+            ServiceMark(service: s)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name).font(.body.weight(.semibold))
+                Text(Self.line(s)).font(.footnote).foregroundStyle(s.state == "broken" ? Palette.bad : Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            action()
+            switch s.state {
+            case "connected": Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(Palette.good).accessibilityLabel("Working")
+            case "broken" where s.how != "none": key(s, "Sign in again")
+            case "available": key(s, "Connect")
+            default: EmptyView()
+            }
         }
         .padding(.vertical, 4)
+        .swipeActions(allowsFullSwipe: false) { if s.removable, s.state != "available" { Button("Disconnect", role: .destructive) { leaving = s } } }
+        .contextMenu { if s.removable, s.state != "available" { Button("Disconnect", systemImage: "minus.circle", role: .destructive) { leaving = s } } }
     }
+    private func key(_ s: Service, _ label: String) -> some View {
+        Button { Haptics.tick(); services.connect(s) } label: { if services.busy == s.id { Spinner().frame(width: 70, height: 44) } else { QuietLabel(text: label) } }
+            .buttonStyle(Pressed()).disabled(!services.busy.isEmpty)
+    }
+}
 
-    private var codeSheet: some View {
+/// A service's own picture, or its first letter until that is here.
+struct ServiceMark: View {
+    let service: Service
+    var size: CGFloat = 40
+    @State private var here = false
+    var body: some View {
+        ZStack {
+            here ? Color.white : Palette.you
+            if !here { Text(String(service.name.prefix(1))).font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(Palette.ink2) }
+            if !service.logo.isEmpty { WebPicture(address: service.logo, empty: .clear, here: $here).padding(size * 0.14) }
+        }
+        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)).accessibilityHidden(true)
+    }
+}
+
+/// The short code GitHub asks for, over whatever page you are on.
+struct CodeSheet: View {
+    @ObservedObject private var services = Services.shared
+    @Environment(\.openURL) private var openURL
+    @State private var copied = false
+    var body: some View {
         VStack(spacing: 24) {
-            Text("Type this code on GitHub").font(.title2.weight(.semibold))
+            Text("Type this code on GitHub").headline3()
             Text(services.code).font(.system(size: 44, weight: .bold, design: .monospaced)).minimumScaleFactor(0.6).lineLimit(1).textSelection(.enabled).privacySensitive()
-            Button { UIPasteboard.general.string = services.code; copied = true; openURL(URL(string: "https://github.com/login/device")!) } label: {
-                Text("Copy code and open GitHub").frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).controlSize(.large)
+            Button { UIPasteboard.general.string = services.code; copied = true; openURL(URL(string: "https://github.com/login/device")!) } label: { QuietLabel(text: "Copy code and open GitHub", filled: true) }.buttonStyle(Pressed())
             Text(copied ? "Copied. Come back here when GitHub says you’re done." : "Only type it on github.com. This closes by itself when GitHub accepts it.")
                 .font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
         }

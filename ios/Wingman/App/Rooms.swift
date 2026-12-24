@@ -9,11 +9,15 @@ struct DayRoom: View {
     @EnvironmentObject var brain: Brain
     /// Where the pointer was last, so the map stays put between two actions.
     @State private var spot: Aim?
+    @ObservedObject private var stage = Stage.shared
     private var acting: Brain.Request? { spot == nil ? nil : brain.requests.first(where: \.running) }
 
     var body: some View {
         ZStack {
-            DayPage(page: page).modifier(RoomBack(shape: shape, look: nil))
+            Group {
+                if stage.corner == .day { DayPage(page: page) } else { CornerRoom(corner: stage.corner, page: page).transition(.opacity) }
+            }
+            .modifier(RoomBack(shape: shape, look: nil))
             if let acting, let spot { ActingRoom(request: acting, aim: spot, resting: brain.aim == nil, page: page).modifier(RoomBack(shape: shape, look: (.wings, .wing))).transition(.spread) }
         }
         .animation(Spring.room, value: acting?.id)
@@ -55,8 +59,9 @@ struct DayPage: View {
     @ObservedObject private var feed = HomeFeed.shared
     private var now: Date { Fixture.now ?? Date() }
     private var low: Bool { page.height < 460 }
-    /// Whose browser can be watched right now.
-    private var live: [AgentItem] { feed.agents.filter { $0.browserURL != nil && !$0.browserClosed } }
+    /// Whose browser is worth watching: only while it is used. Looking at it keeps it open on the server, so one that is done
+    /// with it is left alone and closes by itself.
+    private var live: [AgentItem] { feed.agents.filter { $0.browserURL != nil && !$0.browserClosed && ($0.working || $0.waiting) } }
 
     var body: some View {
         let across = low && page.width > 560 && (!live.isEmpty || !feed.work.isEmpty)
@@ -65,7 +70,7 @@ struct DayPage: View {
             VStack(alignment: .leading, spacing: low ? 12 : 22) {
                 Text(now.formatted(.dateTime.weekday(.wide))).headline1().accessibilityAddTraits(.isHeader)
                 layout {
-                    DayList(kin: .wing).frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: low ? 14 : 24) { DayList(kin: .wing); DayCorners() }.frame(maxWidth: .infinity, alignment: .leading)
                     if !live.isEmpty || !feed.work.isEmpty { VStack(alignment: .leading, spacing: 16) { windows; background }.frame(maxWidth: across ? 260 : .infinity, alignment: .leading) }
                 }
             }
@@ -153,8 +158,10 @@ struct DayList: View {
 struct DayRow: View {
     let item: TodayItem, open: Bool
     @ObservedObject private var today = TodayFeed.shared
+    @ObservedObject private var feed = HomeFeed.shared // the list of helpers says what was handed over
     private var now: Date { Fixture.now ?? Date() }
     var body: some View {
+        let handed = today.handed(item)
         HStack(alignment: .top, spacing: 16) {
             if item.event { Text(item.when(now)).font(.title3.weight(.semibold).monospacedDigit()).lineLimit(1).fixedSize().frame(minWidth: 26, minHeight: 30, alignment: .leading) }
             else {
@@ -169,7 +176,7 @@ struct DayRow: View {
                 if open {
                     HStack(spacing: 8) {
                         Button { LockWork.send("start", minutes: 50, goal: item.title); Stage.shared.go(.lock) } label: { QuietLabel(text: "Lock in", filled: true) }
-                        Button { today.hand(item) } label: { QuietLabel(text: "Hand it over") }
+                        Button { today.hand(item) } label: { QuietLabel(text: handed ? "Handed over" : "Hand it over") }.disabled(handed)
                     }
                     .buttonStyle(Pressed()).padding(.top, 10)
                 }
@@ -180,7 +187,7 @@ struct DayRow: View {
         .background(open ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).padding(.horizontal, open ? -16 : 0)
         .contextMenu {
             Button("Lock in on this", systemImage: "timer") { LockWork.send("start", minutes: 50, goal: item.title); Stage.shared.go(.lock) }
-            if !item.event { Button("Hand it over", systemImage: "arrow.right.circle") { today.hand(item) } }
+            if !item.event, !handed { Button("Hand it over", systemImage: "arrow.right.circle") { today.hand(item) } }
         }
     }
 }
@@ -251,6 +258,8 @@ struct HelperRoom: View {
                 case .teach(let m): TeachView(who: slug, name: agent.name, ask: chat.asked(before: m), answer: m.text, done: { chat.panel = .none })
                 }
             }
+            // The coloured words belong to the coloured room. What opens in it has white cards of its own.
+            .foregroundStyle(chat.panel == .none ? kin.roomText : Palette.ink)
             .animation(Spring.snappy, value: chat.panel)
         } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
     }
@@ -266,6 +275,7 @@ struct HelperRoom: View {
                 Text(a.job).font(.title3.weight(.medium)).lineLimit(page.height < 460 ? 3 : 9).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 14) {
                     if a.paused { fact("Paused", "It does nothing until you wake it", kin) }
+                    else if feed.paused { fact("On hold", "Everything in the background is paused", kin) }
                     else if let next = a.next { fact("Looks again", next.formatted(.dateTime.weekday(.wide).hour().minute()), kin) }
                     if !a.ai.isEmpty { fact("Thinks with", a.ai, kin) }
                     if let page = a.page { Link(destination: page) { fact("Its code", a.repo, kin) }.buttonStyle(.plain) }
@@ -288,9 +298,10 @@ struct HelperRoom: View {
 struct BrowserRoom: View {
     let agent: AgentItem, kin: Kin, page: Page
     @StateObject private var feed: BrowserFeed
-    @State private var mine = false
+    @ObservedObject private var chat: AgentChat
     @State private var typed = ""
-    init(agent: AgentItem, kin: Kin, page: Page) { self.agent = agent; self.kin = kin; self.page = page; _feed = StateObject(wrappedValue: BrowserFeed(agent.slug)) }
+    init(agent: AgentItem, kin: Kin, page: Page) { self.agent = agent; self.kin = kin; self.page = page; chat = AgentChat.open(agent.slug); _feed = StateObject(wrappedValue: BrowserFeed(agent.slug)) }
+    private var mine: Bool { chat.mine }
     private var low: Bool { page.height < 460 }
     private var host: String { agent.browserURL.flatMap { URL(string: $0)?.host() } ?? "" }
     private var state: String { mine ? "You’re in control" : agent.waiting ? "Stopped here, waiting for your yes" : agent.browserTitle.isEmpty ? host : agent.browserTitle }
@@ -303,19 +314,20 @@ struct BrowserRoom: View {
                     Text(state).font(.subheadline).foregroundStyle(kin.roomText2).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Button { Haptics.tick(); withAnimation(Spring.snappy) { mine.toggle() }; if !mine { typed = "" } } label: {
+                Button { Haptics.tick(); withAnimation(Spring.snappy) { chat.mine.toggle() }; if !mine { typed = "" } } label: {
                     Text(mine ? "Give it back" : "Take over").font(.body.weight(.semibold)).lineLimit(1).foregroundStyle(kin.roomButtonText).padding(.horizontal, 20).frame(minHeight: 48).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(Pressed())
                 AgentMenu(slug: agent.slug, kin: kin)
             }
+            if mine { keys } // above the page, where the keyboard never covers them
             window
-            if mine { keys }
             if !feed.problem.isEmpty { Text(feed.problem).font(.callout) }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 24).padding(.top, low ? 14 : Faces.of(agent).art == .awning ? 58 : 30).padding(.bottom, 20)
         .task { await feed.follow(every: agent.browserClosed ? 6 : 1.6) }
+        .onDisappear { chat.mine = false }
     }
     private var window: some View {
         VStack(spacing: 0) {
@@ -344,7 +356,7 @@ struct BrowserRoom: View {
     private var keys: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                SecureField("Tap a field above, then type here", text: $typed).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.send).onSubmit(type)
+                SecureField("Tap a field in the page, then type here", text: $typed).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.send).onSubmit(type)
                     .foregroundStyle(kin.roomText).padding(.horizontal, 18).frame(minHeight: 48).background(kin.roomText.opacity(0.12), in: Capsule())
                 key("delete.left", "Delete") { feed.send(["key": "Backspace"]) }
                 key("return", "Return") { if typed.isEmpty { feed.send(["key": "Enter"]) } else { type() } }
@@ -386,7 +398,7 @@ struct AgentMenu: View {
             Divider()
             Button("Remove", systemImage: "trash", role: .destructive) { removing = true }
         } label: {
-            Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 48, height: 48).background((kin?.roomText ?? Palette.ink).opacity(0.12), in: Circle()).contentShape(Circle())
+            Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(kin?.roomText ?? Palette.ink).frame(width: 48, height: 48).background((kin?.roomText ?? Palette.ink).opacity(0.12), in: Circle()).contentShape(Circle())
         }
         .accessibilityLabel("More about \(name)").disabled(chat.agent == nil)
         .confirmationDialog("Remove \(name)?", isPresented: $removing, titleVisibility: .visible) {
@@ -407,13 +419,25 @@ struct AgentTalk: View {
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var chat: AgentChat
-    @State private var typed = ""
-    @State private var typing = false
-    init(slug: String, page: Page, alone: Bool = false) { self.slug = slug; self.page = page; self.alone = alone; chat = AgentChat.open(slug) }
+    @ObservedObject private var cards = Cards.shared
+    @State private var typed: String
+    @State private var typing: Bool
+    @State private var place = ScrollPosition(edge: .bottom)
+    /// The page may be drawn anew at any time, so what you had not sent comes from the stage.
+    init(slug: String, page: Page, alone: Bool = false) {
+        self.slug = slug; self.page = page; self.alone = alone
+        let there = AgentChat.open(slug), kept = Stage.shared.drafts[.agent(slug)] ?? ""
+        chat = there
+        _typed = State(wrappedValue: kept); _typing = State(wrappedValue: !kept.isEmpty && !there.inUse)
+    }
 
     private var agent: AgentItem? { feed.agents.first { $0.slug == slug } ?? chat.agent }
     private var kin: Kin { agent.map { Faces.of($0).kin } ?? .wing }
-    private var questions: [Question] { brain.confirms.filter { $0.lasting && $0.agent == slug }.map { Question.confirm($0, brain, feed) } }
+    private var questions: [Question] {
+        let open = brain.confirms.filter { $0.lasting && $0.agent == slug }.map { Question.confirm($0, brain, feed) }
+        guard open.isEmpty, let agent, agent.waiting, !agent.options.isEmpty else { return open }
+        return [Question.pick("asks" + slug, agent, agent.question, agent.options)]
+    }
     private var listening: Bool { voice.mode == .command && stage.hearing == slug }
     private var live: [StepLine] {
         guard let run = agent?.run else { return [] }
@@ -431,7 +455,8 @@ struct AgentTalk: View {
                     if alone, let agent, agent.browserURL != nil, !typing {
                         BrowserRoom(agent: agent, kin: kin, page: Page(width: page.width, height: 420)).foregroundStyle(kin.roomText).background(kin.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous))
                     } else if alone, chat.messages.count < 2, let agent { Text(agent.job).font(.title3.weight(.medium)).foregroundStyle(Palette.ink2) }
-                    ForEach(chat.messages) { bubble($0) }
+                    ForEach(chat.messages) { m in bubble(m); CardStack(cards: beside(m), helper: slug) }
+                    CardStack(cards: cards.of(helper: slug).filter { c in chat.messages.last.map { c.at > $0.at } ?? true }, helper: slug)
                     if let agent, agent.working { working(agent) }
                     if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
                     ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in QuestionBlock(q: q, large: i == 0, limit: page.decision) }
@@ -439,12 +464,29 @@ struct AgentTalk: View {
             }
             .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
-        .defaultScrollAnchor(.bottom).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        // Your own words and its questions come into sight. What it writes by itself never pulls you away from what you read.
+        .onChange(of: chat.messages.last?.id) { _, _ in if chat.messages.last?.mine == true { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
+        .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
         .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+        .onChange(of: typed) { _, now in stage.drafts[.agent(slug)] = now }
+        .onChange(of: chat.unsent, initial: true) { _, lost in
+            guard !lost.isEmpty else { return }
+            typed = typed.isEmpty ? lost : lost + " " + typed
+            typing = true; chat.unsent = ""
+        }
+        // In its room now: the field folds, with your words in it, so the keyboard goes where you type next.
+        .onChange(of: chat.inUse) { _, on in if on { typing = false } }
         .task { await follow() }
         .onChange(of: feed.agents) { _, _ in Task { await chat.load() } }
         .onAppear { feed.reading = slug }
         .onDisappear { if feed.reading == slug { feed.reading = "" } }
+    }
+    /// What it showed on the way to this message stands under it.
+    private func beside(_ m: AgentMessage) -> [ShownCard] {
+        guard let i = chat.messages.firstIndex(where: { $0.id == m.id }) else { return [] }
+        let from = i > 0 ? chat.messages[i - 1].at : Date.distantPast
+        return cards.of(helper: slug).filter { $0.at > from && $0.at <= m.at }
     }
     private func working(_ a: AgentItem) -> some View {
         let now = OwnerStep.shown(a.step) ?? "Working", steps = live.last?.text == now ? Array(live.dropLast()) : live
@@ -468,17 +510,20 @@ struct AgentTalk: View {
     }
     private var dock: some View {
         let name = agent?.name ?? ""
-        return Dock(to: name, kin: kin, prompt: agent?.code == true ? "Say what to change" : "Talk to \(name)", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
+        return Dock(to: name, kin: kin, place: .agent(slug), prompt: agent?.code == true ? "Say what to change" : "Talk to \(name)", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
                     talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {}, send: send) { EmptyView() }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
     }
     private func send() {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !chat.sending else { return }
+        guard !chat.sending else { return }
+        if Hand.shared.give(text, on: .agent(slug)) { typed = ""; typing = false; stage.drafts[.agent(slug)] = ""; Haptics.tick(); return }
+        guard !text.isEmpty else { return }
         typed = ""; typing = false
+        stage.drafts[.agent(slug)] = "" // here too: the page may be gone before the field says so
         Haptics.tick()
-        Task { if !(await chat.say(text)), typed.isEmpty { typed = text; typing = true } }
+        Task { await chat.say(text) } // what does not arrive comes back into the field
     }
     private func follow() async {
         while !Task.isCancelled {
@@ -553,10 +598,11 @@ struct NewTalk: View {
     let page: Page
     var alone = false
     @EnvironmentObject var voice: Voice
+    @ObservedObject private var stage = Stage.shared
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if voice.mode == .command { SpokenWords(text: voice.transcript) } else {
+                if voice.mode == .command, !stage.before.isEmpty { SpokenWords(text: voice.transcript) } else {
                     if alone { PickRoom(page: Page(width: page.width - 2 * page.gutter, height: 700)).frame(height: 620).foregroundStyle(Kin.wing.roomText).background(Kin.wing.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous)) }
                     Text("What should it take care of?").headline1().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                     Text("Say it in your own words, with how often. It works on its own computer, keeps going when your iPad is off, and asks you before anything big.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)

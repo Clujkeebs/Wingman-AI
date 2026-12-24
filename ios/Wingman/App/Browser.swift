@@ -10,10 +10,11 @@ final class BrowserFeed: ObservableObject {
     init(_ slug: String) { self.slug = slug }
     private var path: String { "/v1/agents/" + slug + "/browser" }
 
-    /// A new picture now and then, for as long as it is on screen.
+    /// A new picture now and then, for as long as you can see it. Wingman stays awake behind other apps, and each look keeps the
+    /// browser open on the server.
     func follow(every seconds: Double) async {
         while !Task.isCancelled {
-            await look()
+            if UIApplication.shared.applicationState != .background { await look() }
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
         }
     }

@@ -5,7 +5,7 @@
 import type { WebSocket } from "ws";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { Transport, HttpTransport } from "../ictrl/client.js";
+import { Transport, HttpTransport, RunnerError } from "../ictrl/client.js";
 import { redactPrivate } from "../core/redact.js";
 
 /** What happened to a relay socket when it closed, for the log. */
@@ -72,6 +72,8 @@ export class RelayTransport implements Transport {
   woke: { how: Woken; at: number } | null = null;
   private waking: { done: Promise<Woken>; tell: (w: Woken) => void } | null = null;
   onClosed?: (c: RelayClosed) => void;
+  /** What ends the request that is asking right now. Starting the helper takes a while, and his stop in between must win. */
+  stop?: () => AbortSignal | undefined;
   constructor(private direct: HttpTransport | null = process.env.WINGMAN_RUNNER ? new HttpTransport(process.env.WINGMAN_RUNNER) : null, private times: RelayTimes = { pingMs: 15_000, graceMs: 4_000 }) {}
   get label() { return this.ws ? "relay(ipad-app)" : this.direct ? this.direct.label : "none"; }
   get connected() { return !!this.ws; }
@@ -82,7 +84,8 @@ export class RelayTransport implements Transport {
     // The old socket may be half dead: a polite close would wait for an answer that never comes.
     if (old) { this.dropPending(old); old.terminate(); }
     clearTimeout(this.grace);
-    this.grace = setTimeout(() => { if (this.ws === ws && this.runner === null) this.onUp?.(); }, this.times.graceMs);
+    // Silence from an app that can start the helper only means that it has not looked yet.
+    this.grace = setTimeout(() => { if (this.ws === ws && this.runner === null && !this.starts) this.onUp?.(); }, this.times.graceMs);
     this.grace.unref();
     let missed = 0;
     const beat = setInterval(() => {
@@ -138,7 +141,7 @@ export class RelayTransport implements Transport {
     clearTimeout(this.grace);
     const was = this.runner;
     this.runner = up;
-    if (!up) this.down ??= { at: Date.now(), socket: false };
+    if (!up) { this.down ??= { at: Date.now(), socket: false }; this.leaving?.over(); }
     if (up) { this.resting = false; this.waking?.tell("up"); }
     if (up && was !== true) { this.usedAt = Date.now(); this.session = ++sessions; this.onUp?.(); }
   }
@@ -146,6 +149,8 @@ export class RelayTransport implements Transport {
   /** Asks the app to start the helper and waits until it answers. Everyone who needs it meanwhile waits for the same start. */
   wake(why = ""): Promise<Woken> {
     const ws = this.ws;
+    // On its way out it still counts as running. Looking after that is how the app notices that it is gone.
+    if (this.leaving) return this.leaving.done.then(() => this.send("GET", "/whoami", undefined, 2000)).then(() => {}, () => {}).then(() => this.wake(why));
     if (this.runner === true) return Promise.resolve("up");
     if (!ws || ws.readyState !== ws.OPEN || !this.starts) return Promise.resolve("failed");
     if (this.waking) return this.waking.done;
@@ -162,6 +167,14 @@ export class RelayTransport implements Transport {
   }
   /** The app is told first, so it does not take this for a failure. */
   putAway() { this.resting = true; if (this.ws?.readyState === this.ws?.OPEN) this.ws?.send(JSON.stringify({ type: "resting" })); }
+
+  private leaving: { done: Promise<void>; over: () => void } | null = null;
+  /** `said`: its answer that it will end. It is gone a second later and cuts off what runs then, so a request that comes in between waits and starts it again. */
+  ending(said: Promise<unknown>) {
+    let gone!: () => void;
+    const mine = this.leaving = { done: new Promise<void>(r => { gone = r; }), over: () => { if (this.leaving === mine) this.leaving = null; gone(); } };
+    said.then(() => setTimeout(mine.over, 1200), mine.over);
+  }
 
   private dropPending(ws: WebSocket) {
     for (const [id, p] of this.pending) {
@@ -180,11 +193,16 @@ export class RelayTransport implements Transport {
     }
     if (ws.readyState !== ws.OPEN) throw fail("relay closing", "IPAD_AWAY"); // nothing was sent
     const quiet = still.getStore() === true || method === "GET";
+    const stop = quiet ? undefined : this.stop?.(), stopped = () => { if (stop?.aborted) throw new RunnerError("Stopped."); };
+    stopped();
     if (!quiet) this.usedAt = Date.now();
+    if (!quiet && this.leaving) { await this.leaving.done; stopped(); }
     // The app looks every few seconds, so "down" can be out of date. Ask the runner itself before refusing.
     // Health checks (GET /whoami) always go through; an answer marks it as up again.
     if (this.runner === false && method === "POST") {
-      const up = await this.send("GET", "/whoami", undefined, 2000).then(r => r.status === 200, () => false) || !quiet && await this.wake() === "up";
+      let up = await this.send("GET", "/whoami", undefined, 2000).then(r => r.status === 200, () => false);
+      stopped();
+      if (!up && !quiet) { up = await this.wake() === "up"; stopped(); }
       if (!up || this.ws !== ws || ws.readyState !== ws.OPEN) throw fail("runner stopped", "RUNNER_DOWN");
     }
     try {
@@ -194,6 +212,7 @@ export class RelayTransport implements Transport {
     } catch (e: any) {
       // It had gone and nobody had noticed. Nothing reached it, so the same request can go once it is back.
       if (quiet || e?.cause?.code !== "RUNNER_DOWN" || this.ws !== ws || await this.wake() !== "up" || this.ws !== ws) throw e;
+      stopped();
       return this.once(ws, method, path, body, timeoutMs);
     }
   }

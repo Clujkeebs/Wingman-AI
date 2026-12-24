@@ -20,6 +20,8 @@ struct AgentItem: Identifiable, Equatable {
     /// The number of the run in hand: its live steps carry it.
     let run: Int?
     let at: Date, next: Date?
+    /// What it asks, with answers to pick from.
+    let question: String, options: [String]
     var id: String { slug }
     var working: Bool { status == "working" }
     var waiting: Bool { status == "waiting" }
@@ -39,6 +41,8 @@ struct AgentItem: Identifiable, Equatable {
         lastMine = said?["who"] as? String == "owner"
         at = when(row["at"]) ?? .distantPast
         next = when(row["next"])
+        let asks = row["asks"] as? [String: Any]
+        question = words(asks?["q"]); options = asks?["options"] as? [String] ?? []
     }
 
     /// Where the branch it works on can be read.
@@ -63,6 +67,8 @@ struct NoticeItem: Identifiable, Equatable {
     let sent: Bool
     /// Wingman offers to do something: yes starts it.
     let idea: Bool
+    /// Answers to pick from.
+    let options: [String]
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? Int, let title = row["title"] as? String else { return nil }
         self.id = id; self.title = title
@@ -70,9 +76,14 @@ struct NoticeItem: Identifiable, Equatable {
         idea = row["idea"] as? Bool ?? (kind == "idea")
         seen = (row["seen"] as? Int ?? 0) != 0; sent = (row["sent"] as? Int ?? 1) != 0
         at = when(row["ts"]) ?? Date()
+        let raw = (row["options"] as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? row["options"]
+        options = raw as? [String] ?? []
     }
-    /// Part of the talk: news of today, or what you have not seen. A question has its own place.
-    func inTalk(_ now: Date, calendar: Calendar = .current) -> Bool { approval.isEmpty && !idea && kind != "needs" && (!seen || calendar.isDate(at, inSameDayAs: now)) }
+    /// A helper asks which one, and waits.
+    var asksToPick: Bool { kind == "needs" && approval.isEmpty && !options.isEmpty && !agent.isEmpty && !seen }
+    /// Part of the talk: news of today, or what you have not seen. A question you answer with yes or no has its own place; one
+    /// that needs words stands here, because it stands nowhere else.
+    func inTalk(_ now: Date, calendar: Calendar = .current) -> Bool { approval.isEmpty && !idea && !asksToPick && (!seen || calendar.isDate(at, inSameDayAs: now)) }
 }
 
 struct ReminderItem: Identifiable, Equatable {

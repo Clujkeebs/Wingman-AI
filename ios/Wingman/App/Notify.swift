@@ -13,7 +13,20 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     /// Runs at launch so an answer given while the app was closed still arrives.
     func setup() {
         center.delegate = self
-        center.setNotificationCategories([UNNotificationCategory(identifier: "approval", actions: [
+        center.setNotificationCategories(Self.usual)
+    }
+    /// Each question with its own answers on it, newest last. iOS keeps one list, so the usual ones go along every time.
+    private var picks: [UNNotificationCategory] = []
+    private func pick(_ n: NoticeItem) -> String {
+        let id = "pick-\(n.id)"
+        let answers = n.options.prefix(3).enumerated().map { i, o in UNNotificationAction(identifier: "option-\(i)", title: String(o.prefix(40)), options: [.authenticationRequired]) }
+        picks = picks.filter { $0.identifier != id }.suffix(9) + [UNNotificationCategory(identifier: id, actions: answers + [Self.reply], intentIdentifiers: [])]
+        center.setNotificationCategories(Self.usual.union(picks))
+        return id
+    }
+    private static let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send", textInputPlaceholder: "Tell it what to do")
+    private static var usual: Set<UNNotificationCategory> {
+        [UNNotificationCategory(identifier: "approval", actions: [
             UNNotificationAction(identifier: "approve", title: "Approve", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "decline", title: "Decline", options: [.destructive]),
         ], intentIdentifiers: []), UNNotificationCategory(identifier: "runner", actions: [
@@ -21,9 +34,7 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         ], intentIdentifiers: []), UNNotificationCategory(identifier: "idea", actions: [
             UNNotificationAction(identifier: "do", title: "Do it", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "no", title: "No thanks", options: [.destructive]),
-        ], intentIdentifiers: []), UNNotificationCategory(identifier: "agent", actions: [
-            UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send", textInputPlaceholder: "Tell it what to do"),
-        ], intentIdentifiers: [])])
+        ], intentIdentifiers: []), UNNotificationCategory(identifier: "agent", actions: [reply], intentIdentifiers: [])]
     }
 
     func ask() { center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in } }
@@ -31,7 +42,7 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     func allowed() async -> Bool { await center.notificationSettings().authorizationStatus != .denied }
 
     /// What shows while Wingman is in front too.
-    static func shows(category: String, active: Bool) -> Bool { !active || ["approval", "idea", "agent", "remind", "news"].contains(category) }
+    static func shows(category: String, active: Bool) -> Bool { !active || category.hasPrefix("pick-") || ["approval", "idea", "agent", "remind", "news"].contains(category) }
 
     /// How a notice shows: an offer has Do it, an agent can be answered.
     static func category(_ n: NoticeItem, several: Bool) -> String {
@@ -43,8 +54,13 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     @MainActor func notice(_ n: NoticeItem, job: Int?, several: Bool, ids: [Int]) {
         Self.shown = Self.remember(ids.map(String.init), in: Self.shown)
         guard several || n.agent.isEmpty || n.agent != HomeFeed.shared.reading || UIApplication.shared.applicationState != .active else { return }
-        let kind = Self.category(n, several: several)
-        guard let job else { post("notice-\(n.id)", n.title, n.body, category: kind, info: ["notice": String(n.id), "agent": several || n.idea ? "" : n.agent]); return }
+        let kind = !several && n.asksToPick ? pick(n) : Self.category(n, several: several)
+        guard let job else {
+            var info = ["notice": String(n.id), "agent": several || n.idea ? "" : n.agent]
+            if !several { for (i, o) in n.options.enumerated() { info["option-\(i)"] = o } }
+            post("notice-\(n.id)", n.title, n.body, category: kind, info: info)
+            return
+        }
         // This device rings its own reminders, also when Wingman is closed. Only one that has not rung yet is shown here.
         Task {
             let mine = ReminderItem.prefix(job)
@@ -191,6 +207,7 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
                 if r["ok"] as? Bool != true { tell("That didn’t start", "Ask Wingman for it instead.") }
             case "reply" where !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                 _ = try await SharedConfig.post("/v1/agents/\(agent)/say", ["text": words])
+                _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
             case "no": _ = try await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
             case UNNotificationDefaultActionIdentifier:
                 // An offer, or several at once, are on Home. An agent opens only when you have it.
@@ -220,9 +237,10 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         }
         let info = response.notification.request.content.userInfo
         if let id = (info["notice"] as? String).flatMap({ Int($0) }) {
-            let agent = info["agent"] as? String ?? "", words = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+            let agent = info["agent"] as? String ?? "", chosen = info[action] as? String
+            let words = chosen ?? (response as? UNTextInputNotificationResponse)?.userText ?? "" // an answer you tapped is what you say
             Task { @MainActor in
-                await self.answered(id, agent: agent, action: action, words: words)
+                await self.answered(id, agent: agent, action: chosen == nil ? action : "reply", words: words)
                 done()
             }
             return
