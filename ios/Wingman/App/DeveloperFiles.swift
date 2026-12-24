@@ -34,6 +34,8 @@ final class DeveloperFiles: NSObject, ObservableObject {
     private var session: URLSession!
     private var part: [String: Double] = [:]
     private var tries: [String: Int] = [:]
+    /// The one download per file. Claimed in the same step that starts it, so two taps can't both start one.
+    private var active: [String: Int] = [:]
     private var refused = ""
     private var waiters: [CheckedContinuation<Void, Error>] = []
 
@@ -51,6 +53,7 @@ final class DeveloperFiles: NSObject, ObservableObject {
     /// Pick up downloads iOS carried on while the app was closed.
     func attach() async {
         for t in await session.allTasks {
+            adopt(t)
             guard let name = t.taskDescription, t.countOfBytesExpectedToReceive > 0 else { continue }
             part[name] = Double(t.countOfBytesReceived) / Double(t.countOfBytesExpectedToReceive)
             running = true
@@ -60,10 +63,10 @@ final class DeveloperFiles: NSObject, ObservableObject {
 
     /// Returns when every file is here. Safe to call again at any time: it joins what is already running.
     func download() async throws {
-        let going = Set(await session.allTasks.filter { $0.state == .running || $0.state == .suspended }.compactMap(\.taskDescription))
+        for t in await session.allTasks { adopt(t) }
         guard !complete else { settle(nil); return }
         refused = ""; running = true
-        for f in files where !has(f) && !going.contains(f.name) { tries[f.name] = 0; begin(f) }
+        for f in files where !has(f) && active[f.name] == nil { tries[f.name] = 0; begin(f) }
         measure()
         try await withCheckedThrowingContinuation { waiters.append($0) }
     }
@@ -71,6 +74,7 @@ final class DeveloperFiles: NSObject, ObservableObject {
     /// Stop now and keep what arrived.
     func pause() async {
         running = false
+        active = [:]
         for case let t as URLSessionDownloadTask in await session.allTasks {
             guard let f = files.first(where: { $0.name == t.taskDescription }) else { continue }
             if let data = await t.cancelByProducingResumeData() { try? data.write(to: rest(f), options: .atomic) }
@@ -78,12 +82,18 @@ final class DeveloperFiles: NSObject, ObservableObject {
         settle(CancellationError())
     }
 
+    private func adopt(_ t: URLSessionTask) {
+        if let name = t.taskDescription, t.state == .running || t.state == .suspended { active[name] = t.taskIdentifier }
+    }
+
     private func begin(_ f: RemoteFile) {
+        guard active[f.name] == nil else { return }
         try? FileManager.default.createDirectory(at: f.dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         let saved = try? Data(contentsOf: rest(f))
         try? FileManager.default.removeItem(at: rest(f))
         let t = saved.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: f.url)
         t.taskDescription = f.name
+        active[f.name] = t.taskIdentifier
         t.resume()
     }
 
@@ -136,6 +146,7 @@ extension DeveloperFiles: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, task t: URLSessionTask, didCompleteWithError error: Error?) {
         MainActor.assumeIsolated {
             guard let f = files.first(where: { $0.name == t.taskDescription }) else { return }
+            if active[f.name] == t.taskIdentifier { active[f.name] = nil }
             if let error {
                 if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? data.write(to: rest(f), options: .atomic) }
                 guard running else { return } // paused on purpose
@@ -144,8 +155,7 @@ extension DeveloperFiles: URLSessionDownloadDelegate {
                 let wait = Double(tries[f.name]! * 2)
                 Task {
                     try? await Task.sleep(for: .seconds(wait))
-                    let going = await self.session.allTasks.contains { $0.taskDescription == f.name && $0.state == .running }
-                    if self.running, !self.has(f), !going { self.begin(f) }
+                    if self.running, !self.has(f) { self.begin(f) }
                 }
                 return
             }
