@@ -552,7 +552,7 @@ struct Decision: View {
             }
             .controlSize(.large).padding(.top, 2)
         }
-        .padding(16).frame(maxWidth: 620).plate()
+        .padding(16).frame(maxWidth: .infinity).plate()
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hold, lineWidth: 1.5))
     }
 }
