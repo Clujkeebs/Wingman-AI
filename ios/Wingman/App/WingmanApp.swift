@@ -95,7 +95,7 @@ enum Wiring {
             if phrase == "stop everything" { brain.kill(); return }
             let fixed = Vocabulary.shared.fix(t, others: others)
             if SharedConfig.flowMode { brain.dictate(fixed.text) }
-            else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil) }
+            else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil, others: others) }
         }
         // The bubble and the Lock Screen follow what Wingman is really doing. These fire just before the value
         // changes, so look one turn later.

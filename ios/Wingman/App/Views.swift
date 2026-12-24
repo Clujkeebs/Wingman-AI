@@ -35,6 +35,7 @@ struct SetupView: View {
     @State private var url = SharedConfig.brainURL.isEmpty ? "https://wingman-brain-production.up.railway.app" : SharedConfig.brainURL
     @State private var token = SharedConfig.token
     @AppStorage("alwaysListen") private var alwaysListen = true
+    @AppStorage("followUp") private var followUp = true
     @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @ObservedObject private var assistant = AssistantState.shared
@@ -62,6 +63,7 @@ struct SetupView: View {
                         .onChange(of: speak) { _, now in if now == .never { voice.stopSpeaking() } }
                     Toggle("Listen for “Hey Wingman”", isOn: $alwaysListen)
                         .onChange(of: alwaysListen) { _, _ in Voice.shared.applySettings() }
+                    if alwaysListen { Toggle("Keep listening after an answer", isOn: $followUp) }
                     go("voice", "Voice and names", "")
                 }
                 Section("Apps and accounts") {

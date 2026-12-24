@@ -354,7 +354,9 @@ final class Brain: ObservableObject {
         case "speak":
             if let t = e["text"] as? String {
                 if let i = requests.firstIndex(where: { !$0.finished }) { requests[i].speech.alreadySaid(t) }
-                onSpeak?(t, talking)
+                let mine = talking
+                onSpeak?(t, mine)
+                if mine, !confirms.isEmpty { Voice.shared.invite(10) } // yes or no, from wherever you are
             }
         case "approvals":
             let items = e["items"] as? [[String: Any]] ?? []
@@ -366,7 +368,7 @@ final class Brain: ObservableObject {
             guard let c = PendingConfirm(e), !confirms.contains(where: { $0.id == c.id }) else { return }
             confirms.append(c)
             Notify.shared.approval(c.id, c.text)
-            onSpeak?("Needs your OK.", talking)
+            // The question itself is read out by the server's "speak" that follows.
             setState("needs-you", c.text)
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
@@ -395,7 +397,7 @@ final class Brain: ObservableObject {
         setState("idle", "New ChatGPT conversation")
     }
 
-    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil) {
+    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = []) {
         DeviceControl.shared.ownerAsked()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let t = WakeWords.strip(text)
@@ -403,14 +405,19 @@ final class Brain: ObservableObject {
             if spoken { onSpeak?("What do you need?", true) } else { notice = "What do you need?" }
             return
         }
-        deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 })
+        deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, others: others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t })
     }
 
-    private func deliver(_ t: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil) {
+    private func deliver(_ t: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = []) {
         quieten(all: false)
         let id = UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
         if let heard { payload["heard"] = heard }
+        if spoken, !codex {
+            payload["source"] = "voice"
+            payload["listen"] = Voice.shared.lastHeard
+            if !others.isEmpty { payload["others"] = Array(others.prefix(3)) }
+        }
         if codex {
             if let jpeg { payload["jpeg"] = jpeg.base64EncodedString() }
             if let previous = requests.first(where: { $0.codex && $0.finished && !$0.failed })?.task {
@@ -447,11 +454,13 @@ final class Brain: ObservableObject {
         requests[i].ended = Date()
         requests[i].failed = !ok
         requests[i].uncertain = false
-        requests[i].reply = say.isEmpty ? (ok ? "Done." : "Couldn’t complete this request.") : say
+        requests[i].reply = say.isEmpty ? (ok ? "Done." : "You moved on before this was finished.") : say
         requests[i].progress = ok ? "Done" : "Needs attention"
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
         lastSay = requests[i].reply
         if speak { readOut(requests[i].speech.finish(say), i) }
+        // Go on talking without the wake phrase, unless something newer is still running.
+        if speak, requests[i].spoken, !say.isEmpty, !requests.contains(where: \.running) { Voice.shared.invite() }
         if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
         else { setState(ok ? "done" : "needs-you", lastSay) }

@@ -59,11 +59,17 @@ final class SpeechStreamTests: XCTestCase {
         XCTAssertTrue(e.heard("open notes", at: t + 1))
         XCTAssertFalse(e.heard("open notes", at: t + 1.2), "unchanged words do not start the wait again")
         e.hear(0.01, at: t + 1.3)
-        XCTAssertFalse(e.finished(at: t + 1.5))
-        XCTAssertTrue(e.finished(at: t + 1.61))
+        XCTAssertFalse(e.finished(at: t + 1.7), "a pause to think is not the end")
+        XCTAssertTrue(e.finished(at: t + 1.86))
         _ = e.heard("open notes and", at: t + 1.2)
-        XCTAssertFalse(e.finished(at: t + 1.9), "it clearly goes on")
-        XCTAssertTrue(e.finished(at: t + 2.21))
+        XCTAssertFalse(e.finished(at: t + 2.4), "it clearly goes on")
+        XCTAssertTrue(e.finished(at: t + 2.61))
+    }
+
+    func testPatienceFollowsTheWords() {
+        XCTAssertEqual(Endpointer.patience("yes"), 0.5)
+        XCTAssertEqual(Endpointer.patience("Go to my orders"), 0.85)
+        for open in ["go to", "no wait", "text", "tell him", "open the", "show me what"] { XCTAssertEqual(Endpointer.patience(open), 1.6, open) }
     }
 
     func testWordsBeforeAPauseAreKept() {

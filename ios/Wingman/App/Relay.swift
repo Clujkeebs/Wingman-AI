@@ -55,6 +55,8 @@ final class Relay: ObservableObject {
         // Installing through SideStore can change the bundle id, so the server learns the real one from here.
         send(["type": "hello", "bundle": Bundle.main.bundleIdentifier ?? ""], on: task)
         send(["type": "ping"], on: task)
+        sendDisplay(on: task)
+        watchDisplays()
         beat(task)
         watchNetwork()
         poll()
@@ -137,6 +139,31 @@ final class Relay: ObservableObject {
     private func send(_ message: [String: Any], on task: URLSessionWebSocketTask) {
         guard let d = try? JSONSerialization.data(withJSONObject: message), let s = String(data: d, encoding: .utf8) else { return }
         task.send(.string(s)) { _ in }
+    }
+
+    // MARK: A second display
+
+    private var displays: [NSObjectProtocol] = []
+    private func watchDisplays() {
+        guard displays.isEmpty else { return }
+        displays = [UIScreen.didConnectNotification, UIScreen.didDisconnectNotification, UIScreen.modeDidChangeNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(500)) // its size settles a moment later
+                    guard let self, let ws = self.ws else { return }
+                    self.sendDisplay(on: ws)
+                }
+            }
+        }
+    }
+    /// Is there a monitor, how big is it, and does it mirror the iPad or show more windows? Only this, never what is on it.
+    private func sendDisplay(on task: URLSessionWebSocketTask) {
+        var message: [String: Any] = ["type": "display", "external": false]
+        if let screen = UIScreen.screens.first(where: { $0 !== UIScreen.main }) {
+            let mirrored = screen.mirrored != nil || UIApplication.shared.openSessions.contains { $0.role == .windowExternalDisplayNonInteractive }
+            message = ["type": "display", "external": true, "w": Double(screen.bounds.width), "h": Double(screen.bounds.height), "role": mirrored ? "mirrored" : "extended"]
+        }
+        send(message, on: task)
     }
 
     private func sendDiary(on task: URLSessionWebSocketTask) {

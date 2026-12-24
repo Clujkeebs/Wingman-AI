@@ -103,6 +103,15 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var bubbleWatch: AnyCancellable?
     private var bubbleShown = false
     private var talkAsked = Date.distantPast
+    /// Seconds to listen without the wake phrase once the answer has been read out. 0: not invited.
+    private var invited: Double = 0
+    private var staysOpen: Bool { UserDefaults.standard.object(forKey: "followUp") as? Bool ?? true }
+    /// Words right after a command was sent belong to it: you only stopped to think.
+    private var carryOnUntil = Date.distantPast
+    /// How the last command was heard, in numbers, so a bad one can be explained afterwards. Never the words.
+    private(set) var lastHeard: [String: Any] = [:]
+    private var commandAt = Date()
+    private var commandVia = "tap"
     private static let openToTalk = "Open Wingman to talk."
     private static let micLost = "Listening stopped. Open Wingman to start it again."
 
@@ -513,6 +522,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         if !engine.isRunning { startListening(mixWithOthers: !useAirPods, manual: true) }
         guard engine.isRunning else { return }
         mode = .command; raw = ""; transcript = ""; guesses = []; problem = ""
+        commandAt = Date(); commandVia = "tap"
         ending.begin()
         onListening?(true)
         beginTask()
@@ -593,6 +603,18 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         case .wake:
             guard let after = spoken.woken() else {
                 heardAt = Date()
+                if Date() < carryOnUntil, spoken.text.split(separator: " ").count >= 2 {
+                    carryOnUntil = .distantPast
+                    restart?.cancel()
+                    mode = .command
+                    commandAt = Date(); commandVia = "carry-on"
+                    show(spoken.text, others)
+                    ending.begin(spoken.text)
+                    onListening?(true)
+                    scheduleEndpoint(delay: 1600)
+                    onPartial?(spoken.text)
+                    return
+                }
                 if final { beginTask() }
                 return
             }
@@ -600,18 +622,19 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             lastWakeMs = Date().timeIntervalSince(heardAt) * 1000
             restart?.cancel()
             mode = .command
+            commandAt = Date(); commandVia = "wake"
             show(after, others)
             ending.begin(after)
             onListening?(true)
             if UIApplication.shared.applicationState == .active { Haptics.tick() } else { Chime.play() }
-            scheduleEndpoint(delay: after.isEmpty ? 7000 : 1200)
+            scheduleEndpoint(delay: after.isEmpty ? 7000 : 1900)
             if !after.isEmpty { onPartial?(after) }
         case .command:
             let t = spoken.text
             if finishing == nil, ending.heard(t) {
                 show(t, others)
                 if !t.isEmpty { onPartial?(t) }
-                scheduleEndpoint(delay: t.isEmpty ? 7000 : 1200)
+                scheduleEndpoint(delay: t.isEmpty ? 7000 : 1900)
             } else if !t.isEmpty { show(t, others) }
         case .off: break
         }
@@ -666,6 +689,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         level = 0
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines), others = guesses
         raw = ""; guesses = []; spoken = SpokenCommand()
+        if !t.isEmpty {
+            carryOnUntil = Date().addingTimeInterval(1.8)
+            lastHeard = ["via": commandVia, "ms": Int(Date().timeIntervalSince(commandAt) * 1000), "waited": Int(ending.sinceVoice * 1000),
+                         "patience": Int(Endpointer.patience(t) * 1000), "words": t.split(separator: " ").count, "guesses": others.count,
+                         "floor": Int(ending.floor * 1000), "headphones": headphones]
+        }
         lingerUntil = Date().addingTimeInterval(10) // until the job it starts takes over
         mode = .wake
         onListening?(false)
@@ -674,6 +703,26 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         let answers = held
         held = []
         if !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach(say) }
+    }
+
+    /// An answer or a question is on its way: once it has been read out, listen a little while without "Hey Wingman".
+    func invite(_ seconds: Double = 6) {
+        guard staysOpen, !talkMode else { return }
+        invited = seconds
+        if !speaking, lines.isEmpty { openFloor() }
+    }
+
+    private func openFloor() {
+        let seconds = invited
+        invited = 0
+        guard seconds > 0, authorized, engine.isRunning, !paused, mode != .command else { return }
+        mode = .command
+        raw = ""; transcript = ""; guesses = []
+        commandAt = Date(); commandVia = "follow-up"
+        ending.begin()
+        onListening?(true)
+        beginTask()
+        scheduleEndpoint(delay: Int(seconds * 1000))
     }
 
     // MARK: Speaking
@@ -810,6 +859,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// Stops what is being said and drops everything waiting to be said.
     func stopSpeaking() {
         held = []
+        invited = 0
         hushes += 1
         guard speaking else { return }
         lastUtterance = nil
@@ -830,6 +880,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         lastUtterance = nil
         // With headphones the task never stopped, and may already hold the start of what you are saying.
         if engine.isRunning { if mode == .wake, request == nil { beginTask() } } else { closeSession() }
+        openFloor()
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully ok: Bool) {

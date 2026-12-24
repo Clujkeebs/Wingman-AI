@@ -201,8 +201,13 @@ struct SpokenCommand {
 /// Decides when you have finished a command: a short quiet moment after your voice, longer when the
 /// words so far clearly go on. The quiet level follows the room.
 struct Endpointer {
+    /// After these the sentence is not over: a small word, a sound of thinking, or a verb still waiting for its object.
     static let joining: Set<String> = ["and", "or", "but", "to", "the", "a", "an", "of", "in", "on", "at", "for", "with", "my", "your",
-                                       "from", "that", "then", "so", "because", "if", "is", "by", "about", "into", "um", "uh"]
+                                       "from", "that", "then", "so", "because", "if", "is", "by", "about", "into", "um", "uh",
+                                       "like", "no", "not", "wait", "actually", "okay", "ok", "well", "his", "her", "their", "our", "this", "these",
+                                       "open", "go", "show", "find", "search", "text", "send", "call", "tell", "play", "put", "turn", "set", "add",
+                                       "take", "get", "make", "check", "ask", "reply", "message", "email", "look", "read", "me", "him", "them", "saying", "says",
+                                       "what", "where", "who", "when", "how", "which", "are", "was", "were", "do", "does", "can", "could", "would", "should", "i", "you", "want", "need"]
     private(set) var floor: Float = 0.02
     private var voicedAt: Date?
     private var changedAt: Date?
@@ -228,6 +233,9 @@ struct Endpointer {
         return true
     }
 
+    /// Seconds since your voice was last heard.
+    var sinceVoice: TimeInterval { voicedAt.map { Date().timeIntervalSince($0) } ?? 0 }
+
     /// Nobody has spoken for a moment.
     func quiet(at now: Date = Date()) -> Bool { voicedAt.map { now.timeIntervalSince($0) >= 0.8 } ?? true }
 
@@ -236,9 +244,18 @@ struct Endpointer {
         return joining.contains(String(last))
     }
 
+    /// How long a silence ends the sentence. People stop to think for most of a second, and a cut-off command costs far
+    /// more than a moment's wait. Only an answer that cannot go on ends sooner.
+    static func patience(_ text: String) -> TimeInterval {
+        if goesOn(text) { return 1.6 }
+        let words = text.lowercased().split(separator: " ").map { $0.trimmingCharacters(in: .punctuationCharacters) }
+        if words.count <= 2, let first = words.first, ["yes", "yeah", "yep", "stop", "cancel", "back", "nope"].contains(first) { return 0.5 }
+        return 0.85
+    }
+
     func finished(at now: Date = Date()) -> Bool {
         guard !words.isEmpty, let voicedAt, let changedAt else { return false }
         // The recogniser runs a little behind your voice, so its words must have settled too.
-        return now.timeIntervalSince(voicedAt) >= (Endpointer.goesOn(words) ? 1.2 : 0.6) && now.timeIntervalSince(changedAt) >= 0.3
+        return now.timeIntervalSince(voicedAt) >= Endpointer.patience(words) && now.timeIntervalSince(changedAt) >= 0.3
     }
 }
