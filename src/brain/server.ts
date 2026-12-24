@@ -16,6 +16,7 @@ import { DEFAULT_VOICE, VOICES, speak } from "./speech.js";
 import { clientDocument, CLIENT_PATH, startedInApp } from "../core/oauth.js";
 import { requestFrom, type Kind } from "../core/review.js";
 import { TACT_ROW } from "./catalog.js";
+import { guide } from "./mailbox.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import type { Duplex } from "node:stream";
@@ -288,6 +289,10 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         try { await w.core.settle(b.data.id, b.data.how); return json(res, 200, w.core.view()); } catch (e: any) { return json(res, 502, { error: e.message }); }
       }
       // ---------- mail that is already answered ----------
+      // Any mailbox with an app password. The password comes in here, from the owner's own app, and never goes out again.
+      if (p === "/v1/mailbox" && req.method === "GET") return json(res, 200, guide(url.searchParams.get("address") ?? ""));
+      if (p === "/v1/mailbox" && req.method === "POST") try { const b = z.object({ address: z.string().max(200), password: z.string().max(200), name: z.string().max(60).optional(), imap: z.string().max(200).optional(), smtp: z.string().max(200).optional() }).parse(JSON.parse(await body(req))); return json(res, 200, await w.linkMailbox(b)); }
+        catch (e: any) { return json(res, 400, { error: e instanceof z.ZodError ? "The address or the app password is missing." : String(e.plain ?? e.message).slice(0, 200) }); }
       if (p === "/v1/mail" && req.method === "GET") { if (url.searchParams.get("look") === "1") await w.mail.check().catch(() => 0); return json(res, 200, w.mail.view()); }
       { const m = p.match(/^\/v1\/mail\/([\w-]{4,40})\/(change|send|back|done)$/); if (m && req.method === "POST") {
         const b = z.object({ say: z.string().trim().max(2000).optional(), text: z.string().max(8000).optional() }).strict().safeParse(JSON.parse((await body(req)) || "{}")); if (!b.success) return json(res, 400, { error: "That text is too long." });

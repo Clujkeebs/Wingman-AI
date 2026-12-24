@@ -65,6 +65,7 @@ final class TeamTests: XCTestCase {
         let list = [Service(id: "github", name: "GitHub", what: "", state: "blocked"), Service(id: "notion", name: "Notion", what: "", state: "available"),
                     Service(id: "calendar", name: "Calendar", what: "", state: "connected"), Service(id: "gmail", name: "Gmail", what: "", state: "available")]
         XCTAssertEqual(ServiceNeeds.missing(list).map(\.id), ["gmail"])
+        XCTAssertEqual(ServiceNeeds.missing(list + [Service(id: "mailbox", name: "Any other mail", what: "", state: "connected")]), [], "one mailbox is enough")
         XCTAssertEqual(ServiceNeeds.missing([]), [], "nothing before the server has answered")
     }
 

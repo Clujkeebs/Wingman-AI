@@ -159,6 +159,7 @@ struct ShellView: View {
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
         .sheet(isPresented: Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } })) { CodeSheet() }
+        .sheet(isPresented: $services.mailForm) { MailForm() }
         .task(id: phase) { await poll() }
         .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
         .onChange(of: brain.showApproval, initial: true) { _, on in if on { brain.showApproval = false; stage.go(.wingman) } }
@@ -288,7 +289,7 @@ struct RoomColumn: View {
             switch stage.at {
             case .agent(let slug): HelperRoom(slug: slug, page: page).modifier(RoomBack(shape: shape, look: look(slug))).id(slug).transition(.spread)
             case .new: PickRoom(page: page).modifier(RoomBack(shape: shape, look: (.wings, .wing))).transition(.spread)
-            case .settings: SettingsRoom().modifier(RoomBack(shape: shape, look: nil)).transition(.opacity)
+            case .settings: SettingsRoom().modifier(RoomBack(shape: shape, look: nil, square: true)).transition(.opacity)
             default: DayRoom(page: page, shape: shape)
             }
         }
@@ -304,9 +305,11 @@ struct RoomColumn: View {
 struct RoomBack: ViewModifier {
     let shape: RoomColumn.Side
     let look: (art: Art, kin: Kin)?
+    /// Lists paint their own background into the corners, so there are none to round.
+    var square = false
     @Environment(\.topInset) private var top
     private var outline: UnevenRoundedRectangle {
-        shape == .side ? UnevenRoundedRectangle(topLeadingRadius: Radius.room, bottomLeadingRadius: Radius.room, style: .continuous)
+        square ? UnevenRoundedRectangle() : shape == .side ? UnevenRoundedRectangle(topLeadingRadius: Radius.room, bottomLeadingRadius: Radius.room, style: .continuous)
             : UnevenRoundedRectangle(topLeadingRadius: Radius.room, bottomLeadingRadius: Radius.room, style: .continuous)
     }
     func body(content: Content) -> some View {

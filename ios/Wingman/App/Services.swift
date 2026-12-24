@@ -39,6 +39,8 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     @Published var busy = ""
     /// The code to type on github.com.
     @Published var code = ""
+    /// The page for a mailbox with an app password is open.
+    @Published var mailForm = false
     private var page: ASWebAuthenticationSession?
     /// Ends the wait for the page that is open.
     private var answer: (@MainActor (Result<SignInReturn?, Error>) -> Void)?
@@ -62,6 +64,7 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     /// closes by itself: some services end on a page of their own that leads nowhere.
     func link(_ id: String) async {
         guard busy.isEmpty, !Fixture.on else { return }
+        if id == "mailbox" { mailForm = true; return }
         busy = id; problem = ""
         defer { busy = "" }
         do {
@@ -78,6 +81,8 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         // Closed by you a moment too early, or by itself: what counts is what the server sees.
         if list.first(where: { $0.id == id })?.state == "connected" { problem = ""; Haptics.tick() }
     }
+    /// Once the page that is open has gone.
+    func later(_ id: String) { Task { try? await Task.sleep(for: .milliseconds(600)); await link(id) } }
     private func watch(_ id: String) async {
         try? await Task.sleep(for: .seconds(4))
         while !Task.isCancelled {
@@ -180,7 +185,7 @@ struct ServicesView: View {
             } else {
                 if !services.linked.isEmpty { Section("In use") { ForEach(services.linked) { row($0) } } }
                 ForEach(ServiceGroup.order, id: \.self) { g in part(g) }
-                if !services.list.isEmpty { Section {} footer: { Footnote("You sign in on each service’s own page. Wingman never sees your password. Spending, sharing access and posting in public always need your yes.") } }
+                if !services.list.isEmpty { Section {} footer: { Footnote("You sign in on each service’s own page. Wingman never sees your password; only for other mail you make an app password, which you can take back at any time. Spending, sharing access and posting in public always need your yes.") } }
             }
         }
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find an app")

@@ -111,7 +111,11 @@ struct MailRoom: View {
     private var link: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("I read what comes in, write the answers the way you write, and you tap Send. Nothing goes out without that tap.").font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-            Button { Stage.shared.connect("gmail") } label: { QuietLabel(text: "Connect Gmail", filled: true) }.buttonStyle(Pressed())
+            HStack(spacing: 10) {
+                Button { Stage.shared.connect("gmail") } label: { QuietLabel(text: "Connect Gmail", filled: true) }
+                Button { Stage.shared.connect("mailbox") } label: { QuietLabel(text: "Other mail") }
+            }
+            .buttonStyle(Pressed())
         }
     }
     @ViewBuilder private func promises(_ title: String, _ list: [Promise]) -> some View {

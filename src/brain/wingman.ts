@@ -20,6 +20,7 @@ import { Jobs } from "../core/jobs.js";
 import { runGPT, tactContext } from "./gpt.js";
 import { askAll } from "./round.js";
 import { Back } from "./back.js";
+import { account, Mailbox, MAILBOX, type Account } from "./mailbox.js";
 import { Tact, TACT_ENDPOINT, type TactRun } from "../core/tact.js";
 import { GitHubSignIn } from "../core/github.js";
 import { clear, expireCleared, purgeTests, review, undo, type Kind } from "../core/review.js";
@@ -323,7 +324,7 @@ export class Wingman {
     this.addDevice("ipad");
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
-    this.mail = new Mailroom(this);
+    this.mail = new Mailroom(this); this.openMailbox();
     this.back = new Back(this); this.whens = new Whens(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
@@ -1754,8 +1755,19 @@ export class Wingman {
       if (on !== was.includes(e.id)) { this.linkApps(on ? [...was, e.id] : was.filter(x => x !== e.id)); this.log(`connect: ${e.id} ${on ? "linked" : "gone"}`); if (on) this.linkedNow(e.id); }
       return { id, connected: on };
     }
-    return { id, connected: id === "github" ? !!this.github.token : e?.id === "tact" ? this.tact.remote : !!accessToken(this.db, id) };
+    return { id, connected: id === "mailbox" ? !!this.mailbox : id === "github" ? !!this.github.token : e?.id === "tact" ? this.tact.remote : !!accessToken(this.db, id) };
   }
+  /** A mailbox with an app password, when there is one. It goes before Gmail through Composio. */
+  mailbox: Mailbox | null = null;
+  private openMailbox() { const a = safeJson(kvGet(this.db, "mailbox") ?? "") as Account | null; this.mailbox?.close(); this.mailbox = a?.address ? new Mailbox(a) : null; }
+  /** Signs in first, and keeps it only when that worked. */
+  async linkMailbox(o: { address: string; password: string; name?: string; imap?: string; smtp?: string }): Promise<{ address: string; sends: boolean }> {
+    const a = account(o), box = new Mailbox(a), r = await box.check().finally(() => box.close());
+    kvSet(this.db, "mailbox", JSON.stringify(a)); this.otherMail(); this.openMailbox(); this.audit.log("owner", "mail.link", a.address.split("@")[1] ?? ""); this.log("connect: mailbox linked"); this.refreshWarm(); this.linkedNow("mailbox");
+    void this.mail.check().catch(() => 0); return { address: a.address, sends: r.sends };
+  }
+  /** What was read in one mailbox means nothing in the next. How the owner writes stays. */
+  private otherMail() { this.db.prepare("delete from kv where k='mail:me'").run(); this.db.prepare("delete from mails").run(); this.db.prepare("delete from promises where state='offered'").run(); this.mail.problem = ""; this.emit({ type: "mail" }); }
   /** The apps behind Composio that were linked when it was last asked. */
   linkedApps(): string[] { return this.composio.linked ? safeJson(kvGet(this.db, "composio:apps") ?? "") ?? [] : []; }
   private linkApps(ids: string[]) { const next = JSON.stringify([...new Set(ids)].sort()); if (next === kvGet(this.db, "composio:apps")) return; kvSet(this.db, "composio:apps", next); this.refreshWarm(); }
@@ -1766,6 +1778,7 @@ export class Wingman {
     this.oauthChanged([name]); this.linkedNow(name);
   }
   async disconnect(name: string) {
+    if (name === "mailbox") { this.db.prepare("delete from kv where k='mailbox'").run(); this.openMailbox(); this.otherMail(); this.refreshWarm(); this.audit.log("owner", "mail.unlink"); return; }
     const e = entry(name);
     if (e?.app && !(name in this.mcpAdded())) { await this.composio.unlink(e.app); this.linkApps(this.linkedApps().filter(x => x !== e.id)); this.audit.log("owner", "mcp.signout", e.id); return; }
     name = e?.id ?? name;
@@ -1786,12 +1799,12 @@ export class Wingman {
       checks[n] = { ok: !!r.ok, detail: r.ok ? r.note ?? "" : String(r.error ?? "") };
       if (!r.ok) this.log(`!! ${n} does not answer: ${String(r.error ?? "").slice(0, 160)}`);
     })]);
-    return serviceList({ linked: checks, custom: this.mcpAdded(), apps, githubCode: await this.github.available(), githubPending: this.github.pending, githubError: this.github.error });
+    return serviceList({ linked: checks, custom: this.mcpAdded(), apps, githubCode: await this.github.available(), githubPending: this.github.pending, githubError: this.github.error, mailbox: this.mailbox && { address: this.mailbox.a.address, problem: this.mail.problem } });
   }
   /** "Connect my Gmail", or a job that needs it: the sign-in opens on the device, and this answers once it is linked, so
    *  whoever asked simply goes on. Only the owner can sign in. */
   async askToConnect(said: string, wait = 3 * 60_000, signal?: AbortSignal): Promise<string> {
-    const id = said === "github" ? said : named(said)?.id ?? said, e = entry(id), name = id === "github" ? "GitHub" : e?.name;
+    const id = said === "github" ? said : MAILBOX.test(said) ? "mailbox" : named(said)?.id ?? said, e = entry(id), name = id === "github" ? "GitHub" : id === "mailbox" ? "your mail" : e?.name;
     if (!name) return `There is no one-tap sign-in for "${said.slice(0, 40)}".`;
     if ((await this.accountState(id)).connected) return `${name} is linked and answers.`;
     if (id === "github" && !(await this.github.available())) return "GitHub sign-in isn't on this brain yet.";
@@ -2688,7 +2701,7 @@ export class Wingman {
 
 /** The part that looks ahead is Wingman itself, so it is not in the list of his agents. */
 export const LOOKOUT = "looking-ahead";
-const KEEP_KV = ["agents:last", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
+const KEEP_KV = ["agents:last", "mailbox", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
 const LOOKOUT_ROLE = `You are the part of Wingman that looks ahead for the owner. A few times a day you check what is going on in their world and decide whether anything is worth telling them now. Look at what they work on and what is still open (Tact), then at whatever services are linked: mail that needs an answer, today's calendar, orders, builds and sites that broke, money coming in, their agents.
 Reading is free; change nothing on your own. When something could be prepared, prepare it first (find the number, write the draft, check the page) so that all they have to say is yes. Then call suggest, at most twice, only for things they would thank you for: something that breaks, runs out or earns money today; an answer they are waiting for; a thing they asked for that you can finish now. Not general advice, not reminders to "check" something, nothing you told them before.
 End with NOTHING NEW, unless they said yes to something and you did it: then say the result.`;

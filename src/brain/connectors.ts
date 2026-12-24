@@ -32,10 +32,10 @@ export const signInUrl = (id: string) => SIGN_IN.find(s => s.id === id)?.url;
 
 export interface Checked { ok: boolean; detail: string }
 /** state: connected (answered just now), broken (linked but failing), available (tapping works), blocked (it cannot). */
-export interface Service { id: string; name: string; what: string; group: Group | "more"; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "none"; detail: string; removable: boolean; who?: string; /** Its picture. */ logo?: string }
+export interface Service { id: string; name: string; what: string; group: Group | "more"; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "form" | "none"; detail: string; removable: boolean; who?: string; /** Its picture. */ logo?: string }
 
 /** Every account with its true state. `apps` is what Composio said about the ones that go through it. */
-export function serviceList(o: { linked: Record<string, Checked>; custom: Record<string, any>; apps?: Record<string, AppState>; githubCode: boolean; githubPending: string; githubError: string }): Service[] {
+export function serviceList(o: { linked: Record<string, Checked>; custom: Record<string, any>; apps?: Record<string, AppState>; githubCode: boolean; githubPending: string; githubError: string; mailbox?: { address: string; problem: string } | null }): Service[] {
   const at = (e: { id: string; name: string; what: string; group: Service["group"] }, how: Service["how"], removable: boolean): Service => {
     const c = o.linked[e.id], base = { id: e.id, name: e.name, what: e.what, group: e.group, how };
     if (!c) return { ...base, state: "available", detail: "", removable: false };
@@ -51,6 +51,7 @@ export function serviceList(o: { linked: Record<string, Checked>; custom: Record
   else if (gh.state === "available" && o.githubPending) gh.detail = `Waiting for code ${o.githubPending}`;
   else if (gh.state === "available" && o.githubError) gh.detail = o.githubError;
   out.splice(3, 0, gh);
+  const box = o.mailbox; out.splice(out.findIndex(s => s.id === "gmail") + 1, 0, { id: "mailbox", name: "Any other mail", what: "AOL, Yahoo, iCloud and more, with an app password", group: "everyday", how: "form", state: !box ? "available" : box.problem ? "broken" : "connected", detail: box?.problem ?? "", removable: !!box, ...(box ? { who: box.address } : {}) });
   const known = new Set(out.map(s => s.id));
   // Composio itself only shows once it is signed in: nobody should have to know it to link their mail.
   if (o.linked.composio) out.push({ ...at({ id: "composio", name: "Composio", what: "Runs the sign-ins of the apps above", group: "more" }, "page", true) });

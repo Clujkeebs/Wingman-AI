@@ -50,7 +50,8 @@ This product includes or is derived from the following work. Every licence and a
    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 5. Used at runtime, not included: Claude Agent SDK / Claude Code (Anthropic, commercial terms),
-   @modelcontextprotocol/sdk (MIT), ws (MIT), zod (MIT), pymobiledevice3 (GPL-3.0, optional, dock mode only,
+   @modelcontextprotocol/sdk (MIT), ws (MIT), zod (MIT), ImapFlow (MIT) and Nodemailer (MIT No Attribution), both
+   Copyright Postal Systems OU, pymobiledevice3 (GPL-3.0, optional, dock mode only,
    installed separately), SideStore, siboot, WireGuard (installed by the owner from their sources).
 
 6. ios/Wingman/App/Loopback.swift is an independent implementation of the WireGuard responder, written from the

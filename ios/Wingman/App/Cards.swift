@@ -250,13 +250,13 @@ private struct TableCard: View {
             GridRow { ForEach(columns.indices, id: \.self) { c in Text(columns[c]).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).gridColumnAlignment(numbers(c) ? .trailing : .leading).padding(.bottom, 8) } }
             ForEach(rows.indices, id: \.self) { r in
                 Rectangle().fill(Palette.line).frame(height: 1).gridCellUnsizedAxes(.horizontal)
-                GridRow { ForEach(columns.indices, id: \.self) { c in cell(rows[r][c], first: c == 0) } }
+                GridRow { ForEach(columns.indices, id: \.self) { c in cell(rows[r][c], first: c == 0, right: numbers(c)) } }
             }
         }
         ViewThatFits(in: .horizontal) { grid; ScrollView(.horizontal, showsIndicators: false) { grid } }
     }
-    private func cell(_ text: String, first: Bool) -> some View {
-        Text(text).font(first ? .callout.weight(.semibold) : .callout.monospacedDigit()).padding(.vertical, 10).frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+    private func cell(_ text: String, first: Bool, right: Bool) -> some View {
+        Text(text).font(first ? .callout.weight(.semibold) : .callout.monospacedDigit()).padding(.vertical, 10).frame(maxWidth: 260, alignment: right ? .trailing : .leading).fixedSize(horizontal: false, vertical: true)
     }
 }
 

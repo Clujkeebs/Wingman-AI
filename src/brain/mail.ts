@@ -7,11 +7,12 @@ import { type DB, kvGet, kvSet } from "../core/db.js";
 import { redactPrivate } from "../core/redact.js";
 import { events } from "./brief.js";
 import { jsonOf, think } from "./think.js";
+import { MailTrouble } from "./mailbox.js";
 import type { Wingman } from "./wingman.js";
 
 export interface Msg { id: string; thread: string; from: string; to: string; subject: string; text: string; at: number; labels: string[] }
 /** A mailbox, whichever way it is linked. */
-export interface Box { name: string; me(): Promise<string>; list(query: string, max: number): Promise<Msg[]>; thread(id: string): Promise<Msg[]>; reply(thread: string, to: string, body: string, subject: string): Promise<void> }
+export interface Box { name: string; me(): Promise<string>; list(query: string, max: number): Promise<Msg[]>; thread(id: string): Promise<Msg[]>; reply(thread: string, to: string, body: string, subject: string): Promise<void>; search(words: string, max?: number): Promise<Msg[]> }
 export interface Owed { owes: "me" | "them"; what: string; due: string | null; quote: string }
 export interface Mail { thread: string; subject: string; who: string; to: string; summary: string; draft: string; ask: string; state: "reply" | "waiting" | "fyi" | "done" | "sending" | "sent"; sure: "high" | "fair" | "low"; at: number; owed: Owed[]; last: string }
 
@@ -67,7 +68,7 @@ export class Mailroom {
       let left = ROUND; const fresh: Msg[] = [];
       for (const h of [...heads.values()].sort((a, b) => b.at - a.at)) {
         const was = this.get(h.thread); if (was?.last === h.id || left <= 0) continue; if (addr(h.from) !== me) fresh.push(h);
-        if (MACHINE.test(h.from) && !was) { this.save({ thread: h.thread, subject: h.subject, who: nameOf(h.from), to: addr(h.from), summary: "", draft: "", ask: "", state: "fyi", sure: "low", at: h.at, owed: [], last: h.id }); continue; }
+        if ((MACHINE.test(h.from) || h.labels.includes("bulk")) && !was) { this.save({ thread: h.thread, subject: h.subject, who: nameOf(h.from), to: addr(h.from), summary: "", draft: "", ask: "", state: "fyi", sure: "low", at: h.at, owed: [], last: h.id }); continue; }
         left--; const m = await this.judge(box, me!, h).catch(e => { this.problem = why(e); this.w.log(`mail judge: ${e.message}`); return null; }); if (!m) { if (this.problem) break; continue; }
         if (m.state === "reply") { ready++; if (!newest || m.at > newest.at) newest = m; }
       }
@@ -135,7 +136,7 @@ export class Mailroom {
   back(thread: string): boolean { const t = this.holds.get(thread); if (!t) return false; clearTimeout(t); this.holds.delete(thread); this.db.prepare("update mails set state='reply' where thread=?").run(thread); this.w.emit({ type: "mail" }); return true; }
   private async out(box: Box, m: Mail, body: string) {
     try { await box.reply(m.thread, m.to, body, m.subject); this.db.prepare("update mails set state='sent' where thread=?").run(m.thread); this.w.audit.log("owner", "mail.sent", m.who, m.subject.slice(0, 80)); void this.learn(m.thread, body).catch(() => {}); }
-    catch (e: any) { this.db.prepare("update mails set state='reply' where thread=?").run(m.thread); this.w.notices.add({ kind: "problem", title: `Your reply to ${m.who} wasn't sent`, body: `${why(e)} It is still here.`, key: `mail:${m.thread}`, urgent: true }); }
+    catch (e: any) { this.db.prepare("update mails set state='reply' where thread=?").run(m.thread); this.w.notices.add({ kind: "problem", title: `Your reply to ${m.who} wasn't sent`, body: e instanceof MailTrouble ? e.plain : `${why(e)} It is still here.`, key: `mail:${m.thread}`, urgent: true }); }
     this.w.emit({ type: "mail" });
   }
   /** What the owner changed before sending says how the next draft should be. */
@@ -160,7 +161,7 @@ export class Mailroom {
     this.w.emit({ type: "mail" });
   }
 }
-const why = (e: any) => { const m = String(e?.message ?? e); return /no AI|not signed in/i.test(m) ? "No AI is connected to read it." : /40[13]|expired|unauthor/i.test(m) ? "Sign in to your mail again." : "Your mail didn't answer. I'll try again."; };
+const why = (e: any) => { const m = String(e?.message ?? e); return e instanceof MailTrouble ? e.plain : /no AI|not signed in/i.test(m) ? "No AI is connected to read it." : /40[13]|expired|unauthor/i.test(m) ? "Sign in to your mail again." : "Your mail didn't answer. I'll try again."; };
 
 // ---------- the ways a mailbox can be linked ----------
 /** The first list of messages anywhere in an answer: the wrapping changes, the messages do not. */
@@ -168,10 +169,11 @@ function messagesIn(v: any, depth = 0): any[] | null { if (!v || typeof v !== "o
 const toMsg = (m: any): Msg => { const t = m.messageTimestamp ?? m.internalDate ?? m.date, at = /^\d{12,}$/.test(String(t)) ? Number(t) : Date.parse(String(t)); const head = (n: string) => (m.payload?.headers ?? []).find((h: any) => String(h.name).toLowerCase() === n)?.value ?? "";
   return { id: String(m.messageId ?? m.id ?? ""), thread: String(m.threadId ?? m.thread_id ?? ""), from: String(m.sender ?? m.from ?? head("from")), to: String(m.to ?? head("to")), subject: String(m.subject ?? head("subject")), text: String(m.messageText ?? m.preview?.body ?? m.snippet ?? ""), at: Number.isFinite(at) ? at : Date.now(), labels: m.labelIds ?? [] }; };
 export function boxOf(w: Wingman): Box | null {
+  if (w.mailbox) return w.mailbox;
   if (w.linkedApps().includes("gmail")) {
     const run = (tool: string, args: object) => w.composio.run(tool, args), list = async (tool: string, args: object) => (messagesIn(await run(tool, args)) ?? []).map(toMsg).filter(m => m.id && m.thread);
     return { name: "Gmail", me: async () => { const r = JSON.stringify(await run("GMAIL_GET_PROFILE", { user_id: "me" })); return addr(r.match(/"emailAddress"\s*:\s*"([^"]+)"/)?.[1] ?? r); },
-      list: (query, max) => list("GMAIL_FETCH_EMAILS", { query, max_results: max, include_payload: false, verbose: true }), thread: id => list("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: id }), reply: async (thread_id, recipient_email, message_body) => { await run("GMAIL_REPLY_TO_THREAD", { thread_id, recipient_email, message_body }); } };
+      list: (query, max) => list("GMAIL_FETCH_EMAILS", { query, max_results: max, include_payload: false, verbose: true }), thread: id => list("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: id }), reply: async (thread_id, recipient_email, message_body) => { await run("GMAIL_REPLY_TO_THREAD", { thread_id, recipient_email, message_body }); }, search: (words, max = 15) => list("GMAIL_FETCH_EMAILS", { query: words, max_results: max, include_payload: false, verbose: true }) };
   }
   return null;
 }

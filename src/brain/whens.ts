@@ -43,7 +43,7 @@ export class Whens {
   add(spec: WhenSpec): When {
     if (this.list().length >= 40) throw new Error("There are 40 of these already. Take one off first.");
     const on = spec.on; let state = "";
-    if (on.kind === "mail" && !this.w.mail.linked) throw new Error("Their mail is not linked yet: connect Gmail first with connect_account, then set this up.");
+    if (on.kind === "mail" && !this.w.mail.linked) throw new Error("Their mail is not linked yet: they connect it under Apps and accounts (Gmail, or any other mailbox with an app password), then set this up.");
     if (on.kind === "app") { const m = this.w.minis.find(on.app); if (!m) throw new Error(`there is no app called ${on.app}`); formula(on.sum, new Set(m.spec.fields.map(f => f.key)), true); state = String(this.holds(m.slug, on.sum)); on.app = m.slug; }
     if (on.kind === "agent") { const a = this.w.agents.find(on.agent); if (!a) throw new Error(`there is no agent called ${on.agent}`); on.agent = a.slug; }
     if (spec.agent) { const a = this.w.agents.find(spec.agent); if (!a) throw new Error(`there is no agent called ${spec.agent}`); spec.agent = a.slug; if (on.kind === "agent" && on.agent === a.slug) throw new Error("an agent can't wait for itself"); }

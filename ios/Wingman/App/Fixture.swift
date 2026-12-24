@@ -90,6 +90,7 @@ enum Fixture {
         case "settings", "ais", "connections", "voice", "alone", "whens", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
+        case "mailform": Services.shared.mailForm = true
         case "mini": stage.corner = .mini("cards")
         case "files": stage.corner = .files
         case "tact": stage.corner = .tact

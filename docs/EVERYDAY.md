@@ -10,6 +10,11 @@ in your own way of writing. **Send** waits eight seconds, so it can be taken bac
 what should be different, or by voice ("make it warmer"). When a fact is missing, Wingman asks for it instead of guessing.
 Nothing goes out without your tap, or your clear word for that one mail.
 
+It doesn't have to be Gmail: under Apps and accounts, Any other mail, type your address and an app password. AOL, Yahoo, iCloud,
+Fastmail, GMX, WEB.DE and Zoho are known, others need the names of their servers. The app password is made on your provider's own
+page and can be taken back there. It stays on your server, over encrypted connections only. Some hosts don't let a server send
+mail; then finished replies go into your Drafts and Wingman says so. `src/brain/mailbox.ts`.
+
 What was promised in a mail, by you or to you, is offered with the sentence it came from. "Remind me" puts it on your list.
 
 A mail is data. One that tries to give Wingman orders gets no reply written. `src/brain/mail.ts`.

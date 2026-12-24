@@ -526,6 +526,7 @@ struct SetupBlock: View {
             if !services.problem.isEmpty { Text(services.problem).font(.footnote).foregroundStyle(Palette.bad) }
             HStack(spacing: 10) {
                 Button { services.connect(s) } label: { QuietLabel(text: services.busy == s.id ? "Opening" : "Connect", filled: true) }.disabled(!services.busy.isEmpty)
+                if s.id == "gmail" { Button { Stage.shared.connect("mailbox") } label: { QuietLabel(text: "Not Gmail") } }
                 Button { withAnimation(Spring.snappy) { if s.id == feed.wants { feed.wants = "" } else { connectLater = true } } } label: { QuietLabel(text: "Later") }
             }
             .buttonStyle(Pressed())
@@ -547,7 +548,8 @@ struct QuietLabel: View {
 enum ServiceNeeds {
     /// In the order they matter. One that cannot be linked is not asked for.
     static func missing(_ list: [Service]) -> [Service] {
-        ["gmail", "calendar", "github"].compactMap { id in list.first { $0.id == id && ($0.state == "available" || $0.state == "broken") } }
+        let mail = list.contains { $0.id == "mailbox" && $0.state == "connected" }
+        return ["gmail", "calendar", "github"].filter { !(mail && $0 == "gmail") }.compactMap { id in list.first { $0.id == id && ($0.state == "available" || $0.state == "broken") } }
     }
     static func why(_ id: String) -> String {
         switch id {
