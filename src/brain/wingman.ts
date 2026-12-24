@@ -49,6 +49,7 @@ import { WarmSession, runProject, AgentResult, type Taint } from "./agent.js";
 import { buildConnectors, connectorInfo, serviceList, signInUrl, testConnector, type Checked } from "./connectors.js";
 import { CATALOG, COMPOSIO, entry, named } from "./catalog.js";
 import { Composio, type AppState } from "../core/composio.js";
+import { Core } from "./core.js";
 import { transcribeProvider } from "./transcribe.js";
 import { openThread } from "./messages.js";
 import { Agents, type Agent, type AgentKind } from "../core/agents.js";
@@ -133,6 +134,8 @@ export class Wingman {
   notices: Notices;
   tact: Tact;
   composio: Composio;
+  /** What the owner's Tact account does for all of it. */
+  readonly core = new Core(this);
   meter: UsageMeter;
   chatgpt: ChatGPT;
   devices = new Map<string, Device>();
@@ -342,9 +345,9 @@ export class Wingman {
   get skillsDir() { return resolve(this.dataDir, "learned"); }
   workdir(scope: string) { const d = join(this.dataDir, "work", scope.replace(/[^a-z0-9-_]/gi, "_")); mkdirSync(d, { recursive: true }); return d; }
   aboutMe(): string {
-    const facts = this.memory.list("me", "semantic").slice(0, 40).map(m => `- ${m.body}`);
+    const facts = this.memory.list("me", "semantic").filter(m => !m.key?.startsWith("tact:")).slice(0, 40).map(m => `- ${m.body}`);
     const built = this.products().map(p => `- ${p.name}${p.url ? ` (${p.url})` : ""}${p.what ? `: ${p.what}` : ""}`);
-    const how = this.memory.list("me", "procedural").slice(0, 30).map(m => `- ${m.body}`);
+    const how = this.memory.list("me", "procedural").filter(m => !m.key?.startsWith("tact:")).slice(0, 30).map(m => `- ${m.body}`);
     const projects = this.autopilot.list().map(p => `- ${p.name}: ${p.goal}`);
     const tact = kvGet(this.db, "tact:profile:text");
     return [this.lessons.rules(0), tact ? `Who the owner is and what they are doing, from Tact (their memory across all their work):\n${tact}` : "", facts.length ? `About the owner:\n${facts.join("\n")}` : "", how.length ? `How the owner wants things done (follow these):\n${how.join("\n")}` : "", built.length ? `What the owner has built (their own products):\n${built.join("\n")}` : "", projects.length ? `The owner's Autopilot projects:\n${projects.join("\n")}` : ""].filter(Boolean).join("\n\n");
@@ -708,7 +711,9 @@ export class Wingman {
     this.turnAt = Date.now();
     if (opts.tz && validZone(opts.tz) && !this.testing) kvSet(this.db, "owner:tz", opts.tz);
     let answer: string | null = null;
-    if (lane.lane === "local") {
+    // Without the owner's Tact there is no owner to work for. Stop, yes and no came before this.
+    if (this.core.missing && lane.lane !== "control") { lane = { lane: "local", op: "tact", goal: text.trim(), say: "" } as unknown as Lane; answer = this.core.first; this.wants = "tact"; this.emit({ type: "connect", service: "tact" }); }
+    else if (lane.lane === "local") {
       answer = this.localAnswer(lane.op, opts.tz);
       if (!answer) lane = { lane: "quick", goal: lane.goal, say: "" }; // no time zone known: let the model handle it
     }
@@ -738,7 +743,7 @@ export class Wingman {
     if (lane.lane !== "control" && !othersRunning) this.taint.on = false; // a new request, and nothing else is still acting
 
     let say = ack, ok = true, tokens = 0, model = "none", error: string | undefined;
-    const tact = ["screen", "quick", "autopilot"].includes(lane.lane) ? this.tact.begin(text, "wingman", lane.lane === "autopilot" ? "build" : "general") : null;
+    const tact = ["screen", "quick", "autopilot"].includes(lane.lane) ? this.tact.begin(text, "wingman", lane.lane === "autopilot" ? "build" : "general", lane.lane !== "screen" && this.core.logs()) : null;
     try {
       const signal = AbortSignal.any([own.signal, this.kill.signal]);
       if (lane.lane !== "control") { this.stops.set(task, signal); if (this.stops.size > 50) this.stops.delete(this.stops.keys().next().value!); }
@@ -849,11 +854,11 @@ export class Wingman {
         return { ...none, ok: r.inserted || !r.error, say: r.refused ?? (r.inserted ? (r.landed === false ? "I typed it, but no text field seems to be open. Tap where it should go and say it again." : lane.submit ? "Typed and sent." : "Typed.") : r.error ? `Couldn't type it (${r.error}). Text: ${r.text}` : r.text) };
       }
       case "memory": {
-        if (lane.op === "remember") { await this.memory.add("semantic", lane.text, { scope: "me" }); return { ...none, ok: true, say: lane.say }; }
+        if (lane.op === "remember") { await this.core.remember(lane.text, { said: true }); return { ...none, ok: true, say: lane.say }; }
         // Only forget memories that really match the words (never the nearest unrelated fact).
         const words = lane.text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
         const hits = (await this.memory.recall(lane.text, ["me"], 5)).filter(h => { const b = h.body.toLowerCase(); const n = words.filter(x => b.includes(x)).length; return words.length && n / words.length >= 0.6; });
-        for (const h of hits) this.memory.forget(h.id);
+        for (const h of hits) await this.core.forget(h.id);
         if (hits.length) this.audit.log("owner", "memory.forget", lane.text.slice(0, 120), `${hits.length} removed`);
         return { ...none, ok: true, say: hits.length ? `Forgotten: ${hits.map(h => h.body).join("; ").slice(0, 160)}` : "I had nothing stored about that." };
       }
@@ -1746,7 +1751,7 @@ export class Wingman {
   /** An account was just linked: whoever waited for it goes on. */
   private linkedNow(id: string) {
     if (this.wants === id) this.wants = "";
-    this.emit({ type: "linked", service: id }); void this.widen();
+    this.emit({ type: "linked", service: id }); void this.widen(); void this.core.tell();
     for (const r of this.db.prepare("select k from kv where k like ?").all(`account:waits:${id}:%`) as { k: string }[]) {
       this.db.prepare("delete from kv where k=?").run(r.k);
       const a = this.agents.byId(Number(r.k.split(":").at(-1))); if (a?.active && a.status !== "working") this.startAgent(a, `${id === "github" ? "GitHub" : entry(id)?.name ?? id} is linked now`);
@@ -1755,7 +1760,7 @@ export class Wingman {
   /** Called after a sign-in or token refresh: reconnect Tact and restart the warm session with fresh headers. */
   oauthChanged(names: string[]) {
     if (!names.length) return;
-    if (names.includes("tact")) { this.tact.reset(); void this.refreshProfile(true); }
+    if (names.includes("tact")) { this.tact.reset(); if (this.tact.remote) void this.core.sync(true); else this.core.leave(); }
     if (names.includes(COMPOSIO.id)) this.composio.reset();
     // A change that was ready and only missed GitHub goes on by itself.
     if (names.includes("github") && this.github.token) {
@@ -1827,12 +1832,14 @@ export class Wingman {
   /** Scheduler heartbeat: briefs, project days, standing jobs, experiment verdicts, queued Autopilot work. */
   async tick(now = Date.now()) {
     if (signedIn(this.db).length) this.oauthChanged(await refreshDue(this.db, this.oauthRedirect).catch(() => []));
+    void this.core.tick();
+    const on = !this.core.missing; // nothing starts by itself before there is an account; what he set still rings
     if (!this.testing) this.purgeTests(now - 3_600_000); // a test run that crashed before tidying up
     // briefs
     for (const [kind, at] of [["morning", process.env.WINGMAN_MORNING ?? "daily 07:00"], ["evening", process.env.WINGMAN_EVENING ?? "daily 21:00"]] as const) {
       const next = Number(kvGet(this.db, `brief:${kind}`) ?? 0);
       if (!next) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now))); continue; }
-      if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000))); this.sendBrief(kind); }
+      if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000))); if (on) this.sendBrief(kind); }
     }
     const day = new Date(now).toISOString().slice(0, 10);
     if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); expireCleared(this.src, now); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
@@ -1865,9 +1872,9 @@ export class Wingman {
     for (const [i, at] of (process.env.WINGMAN_LOOK ?? "daily 09:10, daily 16:10").split(",").entries()) {
       if (at.trim() === "off") break;
       const k = `look:${i}`, next = Number(kvGet(this.db, k) ?? 0), tz = this.ownerZone() ?? undefined;
-      if (!next || next <= now) { kvSet(this.db, k, String(nextRun(at.trim(), now + 60_000, tz))); if (next && !this.lock.on) this.lookAhead(); }
+      if (!next || next <= now) { kvSet(this.db, k, String(nextRun(at.trim(), now + 60_000, tz))); if (next && on && !this.lock.on) this.lookAhead(); }
     }
-    for (const j of this.jobs.due(now)) {
+    for (const j of on ? this.jobs.due(now) : []) {
       if (j.kind === "remind") continue;
       if (j.kind === "agent") {
         this.db.prepare("update jobs set last_at=?, next_at=? where id=?").run(now, nextRun(j.schedule!, now, j.spec.timezone), j.id);
@@ -2214,7 +2221,9 @@ export class Wingman {
     this.agents.set(a.id, { status: "working" }); this.emit({ type: "agents" });
     if (a.slug === SELF) await this.dropRefused(a).then(() => freshen(this, a!)).catch(e => this.log("own code: " + e.message));
     const taint = this.agentTaint(a), me = a.slug === SELF, quiet = a.slug === LOOKOUT; let asked = "", answer = "";
-    const r = await this.runAgent(this, a, { first, signal: ac, provider, taint, ...(own ? { ai: { model: own.model, env: this.ais.env(own) } } : {}), model: a.kind === "code" ? undefined : process.env.WINGMAN_AGENT_MODEL ?? SMALL_MODEL(), ...(quiet ? { maxTurns: 40 } : {}),
+    // Tact opens the job: his rules for it, what went wrong before, and where another AI stopped come first.
+    const brief = quiet || again ? null : await this.core.open(a, said ?? "", t.why === "schedule");
+    const r = await this.runAgent(this, a, { first: brief ? `${brief}\n\n${first}` : first, signal: ac, provider, taint, ...(own ? { ai: { model: own.model, env: this.ais.env(own) } } : {}), model: a.kind === "code" ? undefined : process.env.WINGMAN_AGENT_MODEL ?? SMALL_MODEL(), ...(quiet ? { maxTurns: 40 } : {}),
       onSession: id => this.agents.set(a!.id, { session_id: id, session_by: own?.id ?? 0 }), onStep: (s, kind, phase) => kind === "text" ? this.liveRun(it.id, kind, s) : this.step(it.id, s, phase),
       onAnswer: text => {
         const q = text.match(/^QUESTION:\s*(.+)$/m)?.[1]?.trim(), plain = text.replace(/^QUESTION:\s*/m, "").trim();
@@ -2243,6 +2252,7 @@ export class Wingman {
     // A session that is gone (a wipe, a new machine) must not stop the agent for good.
     if (!ok && !r.acted && a.session_id && /session|conversation|resume/i.test(r.error ?? "")) { this.agents.set(a.id, { session_id: null, status: "idle" }); this.db.prepare("delete from kv where k=?").run(`taint:${a.id}`); this.agents.say(a.id, "note", said ?? "Carry on with your job."); this.startAgent(a, "new session"); return void end("failed", r.error); }
     this.agents.set(a.id, { status: waits || asked ? "waiting" : "idle", last_at: Date.now() });
+    if (!quiet) void this.core.close(a, { ok, text: answer, error: r.error, needs: asked || undefined });
     end(ok ? "done" : "failed", answer || r.text || r.error || "");
     this.liveRun(it.id, "result", ok ? answer || "Nothing new." : r.error ?? "It stopped.");
     this.log(`agent ${a.slug} #${it.id} ${ok ? "ok" : `FAILED: ${r.error ?? "no result"}`} in ${Math.round(r.ms / 1000)}s`);
@@ -2527,17 +2537,11 @@ export class Wingman {
   private noticeQuestion() { const n = this.lastNotice; return n && Date.now() - n.at < 3 * 60_000 && this.turnAt <= n.at && (n.idea || (n.approval && this.agents.openAsks().some(a => `a${a.id}` === n.approval))) ? n : null; }
 
   // ---------- who he is ----------
-  private profiling = false;
-  /** Tact knows him across all his work. Fetched a few times a day and after signing in, so every agent starts from it. */
-  async refreshProfile(force = false): Promise<boolean> {
-    if (!this.tact.remote || this.profiling || (!force && Date.now() - Number(kvGet(this.db, "tact:profile:at") ?? 0) < 4 * 3_600_000)) return false;
-    this.profiling = true;
-    try {
-      const text = await this.tact.profile(); kvSet(this.db, "tact:profile:at", String(Date.now()));
-      if (!text || text === kvGet(this.db, "tact:profile:text")) return false;
-      kvSet(this.db, "tact:profile:text", text); this.audit.log("wingman", "tact.profile", `${text.length} chars`); this.refreshWarm();
-      return true;
-    } catch { return false; } finally { this.profiling = false; }
+  /** Tact knows the owner across all their work. Every agent starts from this page, so a change in it renews the session. */
+  refreshProfile(): boolean {
+    const text = this.core.profile(); if (!text || text === kvGet(this.db, "tact:profile:text")) return false;
+    kvSet(this.db, "tact:profile:text", text); this.audit.log("wingman", "tact.profile", `${text.length} chars`); this.refreshWarm();
+    return true;
   }
 
   /** The owner's own fresh start: everything Wingman ever kept goes, also its agents, their folders and what was learned, after

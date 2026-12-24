@@ -71,7 +71,7 @@ function wingmanConnector(w: Wingman): McpServer {
   });
   s.tool("wingman_status", "What Wingman is doing now, the queue and what needs the owner.", {}, async () => txt(w.statusLine()));
   s.tool("wingman_reports", "Done-for-you (24h, with proof) and Needs-you items.", {}, async () => txt(w.autopilot.brief("evening").bubble));
-  s.tool("wingman_remember", "Store a fact about the owner in Wingman's memory.", { text: z.string() }, async a => { await w.memory.add("semantic", a.text, { scope: "me" }); return txt("stored"); });
+  s.tool("wingman_remember", "Store a fact about the owner in Wingman's memory.", { text: z.string() }, async a => { await w.core.remember(a.text, { said: true }); return txt("stored"); });
   s.tool("wingman_numbers", "Measured latency, tokens per task, eval pass rate.", {}, async () => txt(JSON.stringify(w.numbers(), null, 1)));
   return s;
 }
@@ -169,7 +169,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         else if (req.method === "POST") { const b = z.object({ blocked: z.boolean() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "That can't be changed." }); people.block(id, b.data.blocked); w.audit.log("owner", "person.block", String(id), String(b.data.blocked)); }
         return json(res, 200, { list: people.list() });
       } }
-      if (/^\/v1\/(assistant|context|tact|drafts|routines)(\/|$)/.test(p)) {
+      if (/^\/v1\/(?:(?:assistant|context|drafts|routines)(?:\/|$)|tact\/lesson$)/.test(p)) {
         res.setHeader("Cache-Control", "no-store");
         if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
         if (p === "/v1/routines" && req.method === "GET") {
@@ -222,7 +222,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           const data = JSON.parse(await body(req));
           if (!Number.isSafeInteger(data.id)) return json(res, 400, { error: "Missing ID" });
           if (data.kind === "lesson") w.db.prepare("delete from tact_runs where kind='lesson' and id=?").run(data.id);
-          else if (data.kind === "fact" && w.db.prepare("select id from memory where scope='me' and layer='semantic' and id=?").get(data.id)) w.memory.forget(data.id);
+          else if (data.kind === "fact" && w.db.prepare("select id from memory where scope='me' and layer='semantic' and id=?").get(data.id)) await w.core.forget(data.id);
           else return json(res, 404, { error: "Unknown memory" });
           return json(res, 200, { ok: true });
         }
@@ -272,7 +272,21 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), tact: w.core.brief(), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
+      // ---------- Tact: who he is to every AI he uses, what is still open, and what the others left ----------
+      if (p === "/v1/tact" && req.method === "GET") { if (url.searchParams.get("fresh") === "1") await w.core.sync(true); else void w.core.sync(); return json(res, 200, w.core.view()); }
+      if (p === "/v1/tact/keep" && req.method === "POST") {
+        const b = z.object({ text: z.string().trim().min(3).max(290), kind: z.enum(["fact", "preference"]).default("fact") }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Write one sentence." });
+        await w.core.remember(b.data.text, { layer: b.data.kind === "fact" ? "semantic" : "procedural", said: true }); await w.core.sync(true); return json(res, 200, w.core.view());
+      }
+      if (p === "/v1/tact/take" && req.method === "POST") {
+        const b = z.object({ job: z.string().max(60).optional(), ask: z.string().max(40).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success || (!b.data.job && !b.data.ask)) return json(res, 400, { error: "Pick what to go on with." });
+        try { const a = await w.core.take(b.data); w.audit.log("owner", "tact.take", a.slug); return json(res, 200, { agent: a.slug, name: a.name }); } catch (e: any) { return json(res, 409, { error: e.message }); }
+      }
+      if (p === "/v1/tact/settle" && req.method === "POST") {
+        const b = z.object({ id: z.string().min(1).max(40), how: z.enum(["done", "dropped"]) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say done or dropped." });
+        try { await w.core.settle(b.data.id, b.data.how); return json(res, 200, w.core.view()); } catch (e: any) { return json(res, 502, { error: e.message }); }
+      }
       // The owner's own AIs. A key goes in here and never comes out again.
       if (p === "/v1/ais") {
         if (req.method === "POST") {
@@ -411,8 +425,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/reports") return json(res, 200, { ...w.autopilot.open(), brief: w.autopilot.brief("evening") });
       if (p.startsWith("/v1/reports/") && req.method === "POST") { w.autopilot.resolve(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
       if (p === "/v1/memory" && req.method === "GET") return json(res, 200, url.searchParams.get("q") ? await w.memory.recall(url.searchParams.get("q")!, ["me", ...(url.searchParams.get("scope") ? [url.searchParams.get("scope")!] : [])], 20) : w.memory.list(url.searchParams.get("scope") ?? "me", (url.searchParams.get("layer") as any) || undefined));
-      if (p === "/v1/memory" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { id: await w.memory.add(b.layer ?? "semantic", String(b.text), { scope: b.scope ?? "me", key: b.key }) }); }
-      if (p.startsWith("/v1/memory/") && req.method === "DELETE") { w.memory.forget(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
+      if (p === "/v1/memory" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { id: b.key || (b.scope && b.scope !== "me") ? await w.memory.add(b.layer ?? "semantic", String(b.text), { scope: b.scope ?? "me", key: b.key }) : await w.core.remember(String(b.text), { layer: b.layer, said: true }) }); }
+      if (p.startsWith("/v1/memory/") && req.method === "DELETE") { await w.core.forget(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
       if (p === "/v1/rules" && req.method === "GET") return json(res, 200, w.db.prepare("select * from rules order by id").all());
       if (p === "/v1/rules" && req.method === "POST") { const b = JSON.parse(await body(req)); const id = w.rules.add(String(b.text), b.match ?? {}, b.effect ?? "confirm"); return json(res, 200, { id }); }
       if (p.match(/^\/v1\/rules\/\d+$/) && req.method === "POST") { const b = JSON.parse(await body(req)); w.approveRule(Number(p.split("/")[3]), !!b.active); return json(res, 200, { ok: true }); }
@@ -453,7 +467,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/rules\/(\d+)$/); if (m && req.method === "POST") { const b = JSON.parse(await body(req)); w.approveRule(Number(m[1]), !!b.active); return json(res, 200, { ok: true }); } }
       if (p === "/v1/connections") return json(res, 200, await w.connections(url.searchParams.get("test") === "1"));
       if (p === "/v1/changelog") return json(res, 200, w.changelog());
-      { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { w.memory.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
+      { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { await w.core.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.

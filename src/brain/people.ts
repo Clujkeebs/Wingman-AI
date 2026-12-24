@@ -17,7 +17,7 @@ interface Running { child: ChildProcess; port: number; key: string; ready: Promi
 const DAY = 86_400_000, INVITE = 14 * DAY, MOST = 25, AWAKE = 8, UID = 20_000;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 /** What a person's process may know of this machine. Everything else, above all the owner's secrets, stays out. */
-const KEEP = ["PATH", "LANG", "LC_ALL", "TMPDIR", "NODE_ENV", "PLAYWRIGHT_BROWSERS_PATH", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"];
+const KEEP = ["WINGMAN_TACT", "TACT_MCP_URL", "PATH", "LANG", "LC_ALL", "TMPDIR", "NODE_ENV", "PLAYWRIGHT_BROWSERS_PATH", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"];
 
 /** The owner's own files, closed to every other user of this machine. Each person's folder is opened to that person alone. */
 export function lockDown(dir: string) {

@@ -13,7 +13,7 @@ import { lockDown, People } from "../src/brain/people.ts";
 import { startServer } from "../src/brain/server.ts";
 import { Wingman } from "../src/brain/wingman.ts";
 
-process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; process.env.WINGMAN_TOKEN = "owner-token-that-is-long-enough-for-this-test";
+process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_TACT = "optional"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; process.env.WINGMAN_TOKEN = "owner-token-that-is-long-enough-for-this-test";
 process.env.CLAUDE_CODE_OAUTH_TOKEN = "the-owners-plan"; process.env.GITHUB_TOKEN = "the-owners-github";
 const dir = mkdtempSync(join(tmpdir(), "wm-ppl-")), root = process.getuid?.() === 0, w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) });
 const people = new People(w.db, dir, { publicUrl: "https://brain.example", command: [process.execPath, "--no-warnings", "--import", import.meta.resolve("tsx"), join(import.meta.dirname, "../src/brain/main.ts")] }), srv = startServer(w, 0, people);

@@ -20,7 +20,7 @@ export interface TactUsage { plan?: string; used: number; limit: number; remaini
 export interface TactState { at: number; memories: TactMemory[]; open: TactAsk[]; waiting: TactAsk[]; owed: TactOwed[]; jobs: TactJob[]; usage?: TactUsage; /** Tact's own words when the month is used up. */ limited?: string }
 export const NO_STATE: TactState = { at: 0, memories: [], open: [], waiting: [], owed: [], jobs: [] };
 /** The parts of start's answer a job is run by. */
-export interface TactBrief { run?: string; limited?: string; usage?: TactUsage; goal?: string; asks?: string[]; rules: string[]; lessons: string[]; facts: string[]; skills: { title: string; steps: string[]; check?: string }[]; plan: string[]; guard: string[]; done: string[]; handoff?: { from: string; goal: string; where?: string; remaining: string[] } }
+export interface TactBrief { run?: string; limited?: string; usage?: TactUsage; goal?: string; asks?: string[]; /** Tact's ids for them, in the same order. */ ids?: string[]; rules: string[]; lessons: string[]; facts: string[]; skills: { title: string; steps: string[]; check?: string }[]; plan: string[]; guard: string[]; done: string[]; handoff?: { from: string; goal: string; where?: string; remaining: string[] } }
 
 const clean = (s: string) => redactPrivate(s,false).slice(0, 290);
 const safe = (j: string | null): any[] => { try { return JSON.parse(j ?? "[]") ?? []; } catch { return []; } };
@@ -130,17 +130,9 @@ export class Tact {
   }
 
   /** Start a run in the background. `now` is what the brain itself knows, at once; `full` follows and is only for finish(). */
-  begin(request: string, project = "wingman", kind = "general"): { now: TactRun; full: Promise<TactRun> } {
+  begin(request: string, project = "wingman", kind = "general", hosted = true): { now: TactRun; full: Promise<TactRun> } {
     const now = this.localStart(request, project, kind);
-    return { now, full: this.remote && this.optIn ? new Promise<void>(r => setImmediate(r)).then(() => this.hosted(request, project, kind, now)) : Promise.resolve(now) };
-  }
-  // ---------- who he is: the part of Tact every agent starts from ----------
-  /** His rules, how he likes things, what he works on and what is still open, as a short page. Asked for a few times a day. */
-  async profile(): Promise<string> {
-    const c = await this.connect(); if (!c) return "";
-    const call = async (name: string, args: object) => { try { return this.parse(await c.callTool({ name, arguments: args as any }, undefined, { timeout: 20_000 })); } catch { return {}; } };
-    const [rules, likes, brand, facts, open] = await Promise.all([call("recall", { kind: "rule", limit: 30 }), call("recall", { kind: "preference", limit: 40 }), call("recall", { kind: "brand", limit: 12 }), call("recall", { kind: "fact", query: "who the user is, name, work, school, goals, business", limit: 20 }), call("open_asks", {})]);
-    return profileText({ rules: rules.memories ?? [], likes: likes.memories ?? [], brand: brand.memories ?? [], facts: facts.memories ?? [], open: open.still_open ?? [], waiting: open.waiting_on_user ?? [] });
+    return { now, full: hosted && this.remote && this.optIn ? new Promise<void>(r => setImmediate(r)).then(() => this.hosted(request, project, kind, now)) : Promise.resolve(now) };
   }
   /** One call the owner asked for by name. Without a tool: what there is to call. */
   async ask(name?: string, args: Record<string, unknown> = {}): Promise<string> {
@@ -152,10 +144,20 @@ export class Tact {
   }
 
   // ---------- the parts brain/core.ts is built from ----------
+  private busyUntil = 0;
+  get waits() { return this.busyUntil > Date.now(); }
   private async call(name: string, args: Record<string, unknown> = {}, timeout = 20_000): Promise<any> {
+    if (this.busyUntil > Date.now()) throw new Error("Tact is busy. Try again in a minute.");
     const c = await this.connect(); if (!c) throw new Error(this.lastError || "Tact is not signed in");
-    const r = this.parse(await c.callTool({ name, arguments: args }, undefined, { timeout }));
-    if (r?.ok === false) throw new Error(String(r.error?.message ?? r.error ?? "Tact refused").slice(0, 300));
+    let res: any; try { res = await c.callTool({ name, arguments: args }, undefined, { timeout }); } catch (e: any) {
+      const m = String(e.message ?? e), wait = m.match(/"retry_after_seconds":\s*(\d+)/);
+      // Small plans have a limit for each minute: everything waits it out instead of asking again and again.
+      if (e.code === 429 || /rate_limited/.test(m)) { this.busyUntil = Date.now() + Math.min(120, Number(wait?.[1] ?? 60)) * 1000; throw new Error("Tact is busy. Try again in a minute."); }
+      throw new Error(m.match(/"message":\s*"([^"]+)"/)?.[1] ?? m);
+    }
+    const r = this.parse(res);
+    // Anything but a plain yes is a failure: an error read as an empty answer would empty the owner's memory here.
+    if (res.isError || r?.ok !== true) throw new Error(String(r?.error?.message ?? r?.error ?? r?.text ?? "Tact refused").slice(0, 300));
     return r;
   }
   /** Reads all of it. `was` fills in for whatever did not answer; null when nothing did. */
@@ -185,7 +187,7 @@ export class Tact {
     const r = await this.call("start", { request: redactPrivate(request, false).slice(0, 11_000), client: "wingman", project: projectName(o.project), depth: o.depth ?? "quick", ...(o.kind ? { kind: o.kind } : {}) }, 30_000);
     const lines = (v: any, n: number): string[] => (Array.isArray(v) ? v : []).map(x => typeof x === "string" ? x : String(x?.do ?? x?.text ?? x?.ask ?? x?.what ?? "")).map(x => x.replace(/\s+/g, " ").trim().slice(0, 400)).filter(x => x && !scan(x).flagged).slice(0, n);
     const k = r.know ?? {}, h = r.handoff, usage = r.usage as TactUsage | undefined;
-    return { run: r.run, usage, limited: r.status === "limited" ? String(r.upgrade?.message ?? "") : undefined, goal: r.contract?.real_goal, asks: lines(r.contract?.jobs, 20), rules: [...lines(k.rules, 14), ...lines(k.preferences, 10), ...lines(k.permissions, 6)], lessons: [...lines(k.traps, 5), ...lines(k.lessons, 8)], facts: [...lines(k.facts, 8), ...lines(k.brand, 6), ...lines(k.stack, 6)],
+    return { run: r.run, usage, limited: r.status === "limited" ? String(r.upgrade?.message ?? "") : undefined, goal: r.contract?.real_goal, asks: lines(r.contract?.jobs, 20), ids: (r.asks?.this_message?.ids ?? []).map(String).filter((x: string) => /^[a-z0-9]{4,20}$/.test(x)), rules: [...lines(k.rules, 14), ...lines(k.preferences, 10), ...lines(k.permissions, 6)], lessons: [...lines(k.traps, 5), ...lines(k.lessons, 8)], facts: [...lines(k.facts, 8), ...lines(k.brand, 6), ...lines(k.stack, 6)],
       skills: (r.use?.skills ?? []).slice(0, 3).map((x: any) => ({ title: String(x.title ?? x.id).slice(0, 120), steps: lines(x.steps, 10), check: typeof x.check === "string" ? x.check.slice(0, 200) : undefined })), plan: lines(r.plan?.steps, 10), guard: lines(r.guard, 8), done: lines(r.done_when, 8),
       handoff: h ? { from: String(h.from).slice(0, 40), goal: String(h.goal).slice(0, 300), where: h.where_it_stopped ? String(h.where_it_stopped).slice(0, 300) : undefined, remaining: lines(h.remaining, 5) } : undefined };
   }
@@ -199,7 +201,7 @@ export class Tact {
     } catch (e: any) { return local; }
   }
 
-  async finish(run: string | undefined, f: { outcome: "done" | "partial" | "failed" | "abandoned"; summary: string; proof?: string; problems?: { what: string; cause?: string; fix?: string }[]; worked?: string[]; user_feedback?: string[]; metrics?: { name: string; before: number; after: number }[] }) {
+  async finish(run: string | undefined, f: { outcome: "done" | "partial" | "failed" | "abandoned"; summary: string; proof?: string; problems?: { what: string; cause?: string; fix?: string }[]; worked?: string[]; user_feedback?: string[]; metrics?: { name: string; before: number; after: number }[]; asks?: { n?: number; id?: string; state: "done" | "waiting" | "dropped"; proof?: string }[] }) {
     if (!run || !this.optIn) return;
     const [localRun, remoteRun] = run.startsWith("local:") ? run.split("|") : [undefined, run];
     if (localRun && this.db) this.db.prepare("update tact_runs set outcome=?, summary=?, proof=?, problems=?, worked=?, done_ts=? where id=?").run(f.outcome, clean(f.summary), f.proof ? clean(f.proof) : null,
@@ -212,7 +214,7 @@ export class Tact {
       run, outcome: f.outcome, summary: clean(f.summary).slice(0, 399),
       evidence: f.proof ? { proof: clean(f.proof), tests: "none" } : undefined,
       problems: f.problems?.slice(0, 5).map(p => ({ what: clean(p.what).slice(0, 199), cause: p.cause && clean(p.cause).slice(0, 199), fix: p.fix && clean(p.fix).slice(0, 199) })),
-      worked: f.worked?.slice(0, 6).map(w => clean(w).slice(0, 199)), user_feedback: f.user_feedback?.slice(0, 5).map(clean), metrics: f.metrics, tools_used: ["wingman"],
+      worked: f.worked?.slice(0, 6).map(w => clean(w).slice(0, 199)), user_feedback: f.user_feedback?.slice(0, 5).map(clean), metrics: f.metrics, asks: f.asks?.map(a => ({ ...a, proof: a.proof && clean(a.proof) })), tools_used: ["wingman"],
     } }).catch(() => {});
   }
 

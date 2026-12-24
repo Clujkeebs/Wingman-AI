@@ -7,7 +7,7 @@ import { asData, scan } from "../core/firewall.js";
 import type { Agent } from "../core/agents.js";
 import { kvGet, kvSet } from "../core/db.js";
 import type { Layer } from "../core/memory.js";
-import { NO_STATE, projectName, type TactBrief, type TactMemory, type TactState } from "../core/tact.js";
+import { NO_STATE, profileText, projectName, type TactBrief, type TactMemory, type TactState } from "../core/tact.js";
 import { SELF } from "./ship.js";
 import type { Wingman } from "./wingman.js";
 
@@ -31,8 +31,16 @@ export class Core {
 
   /** Brings the copy up to date. Several callers share one round. */
   sync(force = false): Promise<boolean> {
-    if (!this.tact.remote || (!force && Date.now() - this.state().at < FRESH)) return Promise.resolve(false);
+    if (!this.tact.remote || this.tact.waits || (!force && Date.now() - this.state().at < FRESH)) return Promise.resolve(false);
     return this.busy ??= this.round().catch(e => { this.w.log(`tact: ${e.message}`); return false; }).finally(() => { this.busy = null; });
+  }
+  /** Several things changed in a row: one look a little later is enough. */
+  private soon() { clearTimeout(this.later); this.later = setTimeout(() => void this.sync(true), 5000); this.later.unref(); }
+  private later?: ReturnType<typeof setTimeout>;
+  /** Who the owner is, as one page in front of every AI that works here. */
+  profile(): string {
+    const s = this.state(), of = (...k: string[]) => s.memories.filter(m => k.includes(m.kind)).map(m => ({ text: m.text, scope: m.scope, created_at: m.created_at }));
+    return profileText({ rules: of("rule", "permission"), likes: of("preference", "design"), brand: of("brand", "stack"), facts: of("fact"), open: s.open.map(a => ({ ask: a.ask, project: a.project, asked: a.asked })), waiting: [...s.waiting.map(a => ({ ask: a.ask, needs: a.needs, project: a.project })), ...s.owed.map(o => ({ ask: o.what }))] });
   }
   /** Called by the heartbeat: a few times an hour is enough when nobody is looking. */
   async tick() { if (Date.now() - this.state().at > KEEP) await this.sync(); }
@@ -40,6 +48,7 @@ export class Core {
     const r = await this.tact.read(this.state()); if (!r) { this.w.log(`!! tact did not answer: ${this.tact.lastError}`); return false; }
     kvSet(this.w.db, "tact:state", JSON.stringify(r.state));
     if (r.whole) await this.mirror(r.state.memories);
+    this.w.refreshProfile();
     this.w.emit({ type: "tact" });
     return true;
   }
@@ -64,6 +73,9 @@ export class Core {
     return true;
   }
 
+  /** Signed out: the copy goes too. What is in Tact stays in Tact. */
+  leave() { const db = this.w.db; db.prepare("delete from kv where k like 'tact:%'").run(); db.prepare("delete from memory where scope='me' and key like 'tact:%'").run(); this.w.emit({ type: "tact" }); }
+
   // ---------- memory ----------
   /** Kept here at once and in Tact right after. `said` is only for the owner's own words. */
   async remember(text: string, o: { layer?: Layer; said?: boolean; project?: string } = {}): Promise<number> {
@@ -71,6 +83,8 @@ export class Core {
     if (this.tact.remote && layer !== "episodic" && !this.w.testing) await this.send(id, text, layer, !!o.said, o.project ? projectName(o.project) : undefined);
     return id;
   }
+  /** How the owner wants Wingman, or one of its agents, to work: a rule in Tact, so it survives this server too. */
+  async taught(rule: string, who?: string) { if (this.tact.remote && !this.w.testing && rule.trim()) await this.tact.remember(who ? `${who}: ${rule}` : rule, { kind: "rule", scope: "wingman", said: true }).catch(e => this.w.log(`tact rule: ${e.message}`)); }
   /** Gone here and in Tact, so no other AI brings it back. */
   async forget(id: number) {
     const key = (this.w.db.prepare("select key from memory where id=?").get(id) as any)?.key as string | undefined;
@@ -83,13 +97,15 @@ export class Core {
   projectOf(a: Agent) { return a.slug === SELF ? "wingman" : a.repo ? projectName(a.repo) : "wingman"; }
   /** A run that repeats every hour would use up a small plan in a day. Those run by the copy, unless there is plenty. */
   private affords() { const u = this.state().usage; return !u || !!u.unlimited || (u.limit >= 2000 && u.remaining > u.limit / 4); }
+  /** Are quick requests written to Tact's log too? Each costs a call, so only where they do not run out. */
+  logs() { return this.affords() && !!this.state().usage; }
   /** What goes in front of a job: the owner's rules for it, what went wrong before, how it is done well, and where another AI
    *  stopped. Null when Tact has nothing to say or cannot be reached: the job starts all the same. */
   async open(a: Agent, request: string, repeats = false): Promise<string | null> {
     if (!this.tact.remote || !request.trim() || (repeats && !this.affords())) return null;
     let b: TactBrief; try { b = await this.tact.open(request, { project: this.projectOf(a), depth: a.kind === "code" ? "auto" : "quick" }); } catch (e: any) { this.w.log(`tact open: ${e.message}`); return null; }
     this.keep({ usage: b.usage ?? this.state().usage, limited: b.limited || undefined });
-    if (b.run) kvSet(this.w.db, `tact:run:${a.id}`, JSON.stringify({ run: b.run, asks: b.asks?.length ?? 0 }));
+    if (b.run) kvSet(this.w.db, `tact:run:${a.id}`, JSON.stringify({ run: b.run, asks: b.asks?.length ?? 1 }));
     return briefText(b);
   }
   /** What came of it goes back, and a coding session leaves a note any other AI can go on from. */
@@ -98,10 +114,12 @@ export class Core {
     if (!this.tact.remote) return; const said = r.text.replace(/\s+/g, " ").trim();
     if (was) {
       this.w.db.prepare("delete from kv where k=?").run(k);
-      await this.tact.finish(was.run, { outcome: !r.ok ? "failed" : r.needs ? "partial" : "done", summary: said || r.error || "No answer.", proof: r.ok && said ? said : undefined, problems: r.ok ? undefined : [{ what: r.error ?? "it stopped without a result" }] }).catch(() => {});
+      await this.tact.finish(was.run, { outcome: !r.ok ? "failed" : r.needs ? "partial" : "done", summary: said || r.error || "No answer.", proof: r.ok && said ? said : undefined, problems: r.ok ? undefined : [{ what: r.error ?? "it stopped without a result" }],
+        // One ask is closed by its result. With several, the agent closed each with its own proof; what it did not close is still open, and shows.
+        ...(r.ok && !r.needs && said && was.asks < 2 ? { asks: [{ n: 1, state: "done" as const, proof: said }] } : r.needs ? { asks: [{ n: 1, state: "waiting" as const, proof: r.needs }] } : {}) }).catch(() => {});
     }
     if (a.kind === "code" && a.repo && said) await this.tact.saveJob({ name: `wm-${a.slug}`.slice(0, 40), project: this.projectOf(a), goal: a.role.replace(/\s+/g, " ").slice(0, 280), done: [said.slice(0, 280)], next: r.needs ? [`Get the owner's answer: ${r.needs}`.slice(0, 280)] : ["Check what is on the branch, then go on with the goal"], ...(a.branch ? { files: [`https://github.com/${a.repo}/tree/${a.branch}`] } : {}), notes: `Wingman's session "${a.name}" on ${a.repo}${a.branch ? `, branch ${a.branch}` : ""}.` }).catch(e => this.w.log(`tact checkpoint: ${e.message}`));
-    void this.sync(true);
+    this.soon();
   }
 
   // ---------- what other AIs left ----------
@@ -155,7 +173,7 @@ export class Core {
 export function briefText(b: TactBrief): string | null {
   const part = (h: string, l: string[]) => l.length ? `${h}\n${l.map(x => `- ${x}`).join("\n")}` : "";
   const parts = [b.handoff ? `Another AI of the owner (${b.handoff.from}) worked on this: ${b.handoff.goal}.${b.handoff.where ? ` It stopped here: ${b.handoff.where}` : ""}${b.handoff.remaining.length ? ` Left: ${b.handoff.remaining.join("; ")}.` : ""} Check what is there before you repeat it.` : "",
-    b.asks && b.asks.length > 1 ? part("They asked for all of these. Do each one:", b.asks) : "", part("Their rules for this kind of work:", b.rules), part("What went wrong before, so it does not again:", b.lessons), part("Good to know:", b.facts),
+    b.asks && b.asks.length > 1 ? part(b.ids?.length === b.asks.length ? "They asked for all of these. Do each one, check it, and close it with Tact's open_asks: its id, state done, and the proof. One you leave open stays on their list." : "They asked for all of these. Do each one:", b.asks.map((x, i) => b.ids?.length === b.asks!.length ? `${x} (${b.ids![i]})` : x)) : "", part("Their rules for this kind of work:", b.rules), part("What went wrong before, so it does not again:", b.lessons), part("Good to know:", b.facts),
     ...b.skills.map(s => part(`A way that works, ${s.title}:`, [...s.steps, ...(s.check ? [`Check: ${s.check}`] : [])])), part("Careful:", b.guard), part("Done means:", b.done)].filter(Boolean);
   return parts.length ? `[Wingman] From Tact, the owner's memory. Work by it. The job is already open there: do not call Tact's start or finish, Wingman does both. Its other tools are yours.\n${parts.join("\n")}`.slice(0, 7000) : null;
 }

@@ -62,15 +62,17 @@ export function bootBanner(w: Wingman) {
   for (const c of connectorInfo()) if (c.name in w.connectors) continue; else if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
   if (!transcribeProvider()) off.push("DICTATION: turned off (WINGMAN_STT=off)");
   w.log(line);
-  w.log(`WINGMAN BOOT  mcps: ${Object.keys(w.mcpAll()).join(", ") || "none"}  tact: built in${w.tact.remote ? " + tactmcp.com" : ""}`);
+  w.log(`WINGMAN BOOT  mcps: ${Object.keys(w.mcpAll()).join(", ") || "none"}  tact: ${w.tact.remote ? "signed in" : w.core.needed ? "NOT SIGNED IN, nothing starts until the owner does" : "optional here"}`);
   for (const o of off) w.log(`!! ${o}`);
   w.log(line);
-  w.tact.ping().then(p => w.log(p.ok ? `tact: connected, ${p.tools} tools` : `!! TACT NOT CONNECTED: ${p.error}`)).catch(() => {});
+  if (w.tact.remote) w.tact.ping().then(p => { w.log(p.ok ? `tact: connected, ${p.tools} tools` : `!! TACT DOES NOT ANSWER: ${p.error}`); if (p.ok) void w.core.sync(true); }).catch(() => {});
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.env.HOME) mkdirSync(process.env.HOME, { recursive: true });
   const w = new Wingman();
+  // Wingman runs on the owner's Tact account. WINGMAN_TACT=optional is for trying it out without one.
+  w.core.needed = process.env.WINGMAN_TACT !== "optional";
   // One forgotten promise somewhere must not end an assistant that is in the middle of other work.
   process.on("unhandledRejection", (e: any) => w.log(`!! unhandled: ${String(e?.stack ?? e).slice(0, 600)}`));
   const n = unseedProjects(w);

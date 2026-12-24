@@ -98,6 +98,21 @@ still apply to sending).
 
 Timers, alarms and reminders are Wingman's own and need nothing. Any shortcut you name, Wingman can run.
 
+## Tact
+
+Wingman runs on the owner's [Tact](https://www.tactmcp.com) account and starts nothing without it. The first thing the
+app asks for is that sign-in (a page, no key). From then on:
+
+- **Memory** is Tact's. What you tell Wingman reaches every AI you use, and what they learned about you is here. Forgetting
+  something forgets it in both. A copy on the brain keeps it instant, and there when Tact is not.
+- **Jobs** are opened and closed in Tact. Your rules, past mistakes and proven ways of working go in front of every agent
+  and coding session; the result goes back with its proof.
+- **Hand-offs** go both ways. What Claude Code, Cursor or ChatGPT left open shows in Wingman with "Go on"; a coding session
+  here leaves a note that they can continue from (`wm-<name>`), under the same project name as the repository.
+- Quick requests are written to Tact's log only on a plan with room for it. Things that run every hour use the copy.
+
+`src/brain/core.ts` is all of it. `WINGMAN_TACT=optional` lets you try Wingman without an account.
+
 ## Connections
 
 **Settings → Connections** lists about 85 accounts by the name you know them by, each with its real state. **Connect**
