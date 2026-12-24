@@ -87,7 +87,7 @@ enum Fixture {
         case "code": stage.at = .agent("shop-page")
         case "new": stage.at = .new
         case "lock", "locked": stage.at = .lock
-        case "settings", "ais", "connections", "voice", "alone", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
+        case "settings", "ais", "connections", "voice", "alone", "whens", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
         case "mini": stage.corner = .mini("cards")
@@ -228,6 +228,8 @@ enum Fixture {
         let runs: [String: Any] = ["slug": "runs", "title": "Runs", "icon": "figure.run", "color": "green", "one": "run", "fields": [["key": "day", "label": "Day", "type": "date"]], "count": 9, "totals": [["label": "Miles this month", "type": "number", "value": 27.5]], "show": ["title": "day"]]
         MiniApps.shared.take(list: [app, runs])
         Shelf.shared.files = [["id": 1, "name": "Ten shops for the pottery.pdf", "type": "application/pdf", "size": 184_000, "from": "Scout", "ts": now], ["id": 2, "name": "Size guide.png", "type": "image/png", "size": 96_000, "from": "Shop page", "ts": now]].compactMap(ShelfFile.init)
+        WhenList.shared.take([["id": 1, "title": "Landlord writes", "when": "A mail comes in: from my landlord", "then": "Tell me", "on": true, "fired": 2, "last": now - 30 * hour],
+                              ["id": 2, "title": "Before a meeting", "when": "10 minutes before anything in your calendar", "then": "Tell me who they are and what we talked about last.", "on": true, "fired": 0]])
         let desk = TactDesk.shared
         desk.linked = true; desk.count = 4
         desk.take(["linked": true, "waiting": [["id": "a1", "ask": "Pick the price for the yearly plan", "project": "harbour"]],

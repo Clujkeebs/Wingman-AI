@@ -128,6 +128,8 @@ export class Minis {
     const keys = new Set(a.spec.fields.map(f => f.key)), today = this.today();
     return a.spec.totals.map(t => { const v = num(formula(t.sum, keys, true)({ field: () => "", rows: rows.map(r => r.data), today })); return { label: t.label, type: t.type, value: t.type === "money" ? Math.round(v * 100) / 100 : Math.round(v * 100) / 100 }; });
   }
+  /** One sum over all entries, for whoever waits until it is true. */
+  work(a: MiniApp, sum: string): boolean { return truth(formula(sum, new Set(a.spec.fields.map(f => f.key)), true)({ field: () => "", rows: this.rows(a).map(r => r.data), today: this.today() })); }
   private clean(a: MiniApp, d: Record<string, unknown>, whole: boolean): Row["data"] {
     const today = this.today(), out: Row["data"] = {}, by = new Map(a.spec.fields.map(f => [f.key, f] as const));
     for (const [k, v] of Object.entries(d)) { const f = by.get(k) ?? a.spec.fields.find(x => x.label.toLowerCase() === k.toLowerCase()); if (!f) throw new Error(`${a.spec.title} has no field ${k}. It has ${a.spec.fields.map(x => x.key).join(", ")}.`); if (!f.sum) out[f.key] = asField(f, v, today); }

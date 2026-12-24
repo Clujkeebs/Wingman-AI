@@ -39,6 +39,7 @@ struct SettingsEntry: Identifiable, Hashable {
          SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
          SettingsEntry(id: "screen", title: "Using my screen", icon: "hand.tap"),
+         SettingsEntry(id: "whens", title: "When something happens", icon: "bolt.fill"),
          SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
          SettingsEntry(id: "memory", title: "What it remembers", icon: "book"),
          SettingsEntry(id: "lock", title: "Locking in", icon: "timer"),
@@ -126,6 +127,7 @@ struct SettingsPage: View {
         case "memory": MemoryView()
         case "rules": RulesView()
         case "alone": alone
+        case "whens": WhensPage()
         case "activity": RunsView()
         case "review": ReviewView(groups: Fixture.review)
         case "brain": BrainPage()

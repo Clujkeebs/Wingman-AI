@@ -15,7 +15,7 @@ export interface Box { name: string; me(): Promise<string>; list(query: string, 
 export interface Owed { owes: "me" | "them"; what: string; due: string | null; quote: string }
 export interface Mail { thread: string; subject: string; who: string; to: string; summary: string; draft: string; ask: string; state: "reply" | "waiting" | "fyi" | "done" | "sending" | "sent"; sure: "high" | "fair" | "low"; at: number; owed: Owed[]; last: string }
 
-const EVERY = 10 * 60_000, HOLD = 8_000, ROUND = 8;
+const EVERY = 10 * 60_000, /** While the owner waits for a certain mail. */ SOON = 3 * 60_000, HOLD = 8_000, ROUND = 8;
 const MACHINE = /(?:^|[<\s])(?:no-?reply|do-?not-?reply|notifications?|newsletter|mailer|updates?|news|marketing|info|alerts?|billing|receipts?|support\+)[\w.+-]*@/i;
 const addr = (s: string) => (s.match(/[\w.+'-]+@[\w.-]+\.\w+/)?.[0] ?? "").toLowerCase();
 const nameOf = (s: string) => s.replace(/<[^>]*>/, "").replace(/["']/g, "").trim() || addr(s).split("@")[0] || "Someone";
@@ -57,22 +57,23 @@ export class Mailroom {
   find(said: string): Mail | null { const w = said.toLowerCase().trim(), all = this.open(); return all.find(m => m.thread === said) ?? all.find(m => m.who.toLowerCase().includes(w) || m.to.includes(w)) ?? all.find(m => `${m.subject} ${m.summary}`.toLowerCase().includes(w)) ?? (all.length === 1 && !w ? all[0]! : null); }
 
   /** Heartbeat: looks every ten minutes while there is a mailbox and a model. */
-  async tick(now = Date.now()) { if (now < this.next || !this.linked) return; this.next = now + EVERY; await this.check().catch(e => this.w.log(`mail: ${e.message}`)); }
+  async tick(now = Date.now()) { if (now < this.next || !this.linked) return; this.next = now + (this.w.whens.waitsForMail ? SOON : EVERY); await this.check().catch(e => this.w.log(`mail: ${e.message}`)); }
   async check(max = 25): Promise<number> {
     const box = this.box(); if (!box || this.busy) return 0; this.busy = true; let ready = 0, newest: Mail | null = null;
     try {
       const me = kvGet(this.db, "mail:me") || await box.me().then(a => { kvSet(this.db, "mail:me", a); return a; });
       const found = await box.list("in:inbox newer_than:14d -category:promotions -category:social -category:forums", max), heads = new Map<string, Msg>();
       for (const m of found) { const h = heads.get(m.thread); if (!h || m.at > h.at) heads.set(m.thread, m); }
-      let left = ROUND;
+      let left = ROUND; const fresh: Msg[] = [];
       for (const h of [...heads.values()].sort((a, b) => b.at - a.at)) {
-        const was = this.get(h.thread); if (was?.last === h.id || left <= 0) continue;
+        const was = this.get(h.thread); if (was?.last === h.id || left <= 0) continue; if (addr(h.from) !== me) fresh.push(h);
         if (MACHINE.test(h.from) && !was) { this.save({ thread: h.thread, subject: h.subject, who: nameOf(h.from), to: addr(h.from), summary: "", draft: "", ask: "", state: "fyi", sure: "low", at: h.at, owed: [], last: h.id }); continue; }
         left--; const m = await this.judge(box, me!, h).catch(e => { this.problem = why(e); this.w.log(`mail judge: ${e.message}`); return null; }); if (!m) { if (this.problem) break; continue; }
         if (m.state === "reply") { ready++; if (!newest || m.at > newest.at) newest = m; }
       }
       if (left > 0 || found.length) this.problem = left === ROUND && this.problem ? this.problem : "";
       kvSet(this.db, "mail:checked", String(Date.now()));
+      if (fresh.length) await this.w.whens.mail(fresh).catch(e => this.w.log(`when: ${e.message}`));
     } catch (e: any) { this.problem = why(e); throw e; } finally { this.busy = false; if (ready) this.w.emit({ type: "mail" }); }
     if (ready && newest) this.w.notices.add({ kind: "done", title: ready > 1 ? `${ready} replies are ready to send` : newest.draft ? `Your reply to ${newest.who} is ready` : `${newest.who} is waiting for you`, body: ready > 1 ? `${newest.who}: ${newest.summary}` : newest.summary, key: "mail" });
     return ready;

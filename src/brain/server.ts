@@ -309,6 +309,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (m[2] === "rows" && req.method === "POST") { const d = z.record(z.string().max(40), z.union([z.string().max(4000), z.number(), z.boolean(), z.null()])).parse(JSON.parse(await body(req))); if (m[3]) w.minis.set(a, Number(m[3]), d); else w.minis.add(a, d); return now(); }
         } catch (e: any) { return json(res, 400, { error: e instanceof z.ZodError ? "That entry can't be saved." : e.message }); }
       } }
+      // ---------- when this happens, do that ----------
+      if (p === "/v1/whens" && req.method === "GET") return json(res, 200, w.whens.view());
+      { const m = p.match(/^\/v1\/whens\/(\d+)$/); if (m) try {
+        if (req.method === "DELETE") { w.whens.remove(Number(m[1])); return json(res, 200, w.whens.view()); }
+        if (req.method === "POST") { const b = z.object({ on: z.boolean() }).strict().parse(JSON.parse(await body(req))); w.whens.set(Number(m[1]), b.on); return json(res, 200, { ok: true }); }
+      } catch (e: any) { return json(res, 404, { error: e.message }); } }
       // ---------- cards and files ----------
       { const m = p.match(/^\/v1\/cards\/(\d+)$/); if (m && req.method === "POST") { const b = z.object({ ticked: z.array(z.number().int()).max(60).optional(), picked: z.number().int().optional() }).strict().safeParse(JSON.parse(await body(req))); const c = b.success ? w.shelf.mark(Number(m[1]), b.data) : null; return c ? json(res, 200, c) : json(res, 404, { error: "That card is gone." }); } }
       if (p === "/v1/picture" && req.method === "GET") { const f = await w.shelf.picture(url.searchParams.get("u") ?? ""); if (!f) return json(res, 404, { error: "no picture" }); res.writeHead(200, { "content-type": f.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" }); return void res.end(f.data); }

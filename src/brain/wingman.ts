@@ -52,6 +52,7 @@ import { Composio, type AppState } from "../core/composio.js";
 import { Core } from "./core.js";
 import { makeBrief } from "./brief.js";
 import { Mailroom } from "./mail.js";
+import { Whens } from "./whens.js";
 import { Shelf, type Card as ShownCard } from "./shelf.js";
 import { Minis } from "../core/minis.js";
 import { transcribeProvider } from "./transcribe.js";
@@ -112,10 +113,10 @@ export type Event =
   | { type: "bubble"; device: string; show: boolean }
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   /** Something worth a buzz. `more`: how many others it stands for. `job`: the reminder it belongs to, which the app may have shown already. */
-  | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; job?: number; more?: number }
+  | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; /** Answers to a question, to pick from. */ options?: string[]; job?: number; more?: number }
   | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect" | "linked"; service: string }
-  | { type: "tact" | "mail" | "minis" }
+  | { type: "tact" | "mail" | "minis" | "whens" }
   | { type: "card"; id: number; task: number | null; agent: string | null; card: ShownCard; state: object }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
@@ -144,6 +145,7 @@ export class Wingman {
   /** What the owner's Tact account does for all of it. */
   readonly core = new Core(this);
   readonly mail: Mailroom;
+  readonly whens: Whens;
   readonly shelf: Shelf;
   readonly minis: Minis;
   meter: UsageMeter;
@@ -315,6 +317,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this);
+    this.whens = new Whens(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -1656,7 +1659,7 @@ export class Wingman {
     const removed: Record<string, number> = {};
     this.db.exec("begin immediate");
     try {
-      for (const t of ["memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "lockins", "mails", "promises", "cards", "minis", "mini_rows"])
+      for (const t of ["memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "whens"])
         removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
       // Settings, sign-ins, pairing and what was set up once stay; what was learned or collected goes.
       removed.kv = Number(this.db.prepare(`delete from kv where not (${KEEP_KV.map(() => "k like ?").join(" or ")})`).run(...KEEP_KV).changes);
@@ -1875,7 +1878,7 @@ export class Wingman {
   /** Scheduler heartbeat: briefs, project days, standing jobs, experiment verdicts, queued Autopilot work. */
   async tick(now = Date.now()) {
     if (signedIn(this.db).length) this.oauthChanged(await refreshDue(this.db, this.oauthRedirect).catch(() => []));
-    void this.core.tick(); if (!this.core.missing && !this.paused && !this.testing) void this.mail.tick(now);
+    void this.core.tick(); if (!this.core.missing && !this.paused && !this.testing) { void this.mail.tick(now); void this.whens.tick(now).catch(e => this.log("when: " + e.message)); }
     const on = !this.core.missing; // nothing starts by itself before there is an account; what he set still rings
     if (!this.testing) this.purgeTests(now - 3_600_000); // a test run that crashed before tidying up
     // briefs
@@ -2297,6 +2300,7 @@ export class Wingman {
         // Its own change is reported once it is live. A question about it cannot wait for that.
         if (me && q) this.notices.add({ kind: "needs", title: "A question about your complaint", body: q, agent: a!.slug, key: `agent:${a!.slug}:${it.id}:q` });
         if (!me && !quiet) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
+        if (!me && !quiet && !q) this.whens.agent(a!.slug, plain);
         this.emit({ type: "agents" });
       } }).catch((e: any): AgentResult => ({ text: "", error: String(e.message ?? e).slice(0, 300), sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider }));
     a = this.agents.byId(a.id)!;
@@ -2586,7 +2590,7 @@ export class Wingman {
     // Every question can be answered, also one that arrives together with other news.
     const cards = this.pendingApprovals();
     for (const q of all) { const card = q.approval ? cards.find(c => c.id === q.approval) : null; if (card) this.emit({ type: "confirm", ...card, ...(more ? { quiet: true } : {}) }); }
-    if (!n.approval || more) this.emit({ type: "notice", id: n.id, upto: Math.max(...all.map(x => x.id)), ids: all.map(x => x.id), kind: n.kind, title: n.title, body: n.body, ...(n.agent ? { agent: n.agent } : {}), ...(n.kind === "idea" && !more ? { idea: true } : {}), ...(this.reminding ? { job: this.reminding } : {}), ...(more ? { more } : {}) });
+    if (!n.approval || more) this.emit({ type: "notice", id: n.id, upto: Math.max(...all.map(x => x.id)), ids: all.map(x => x.id), kind: n.kind, title: n.title, body: n.body, ...(n.agent ? { agent: n.agent } : {}), ...(n.kind === "idea" && !more ? { idea: true } : {}), ...(n.options && !more ? { options: safeJson(n.options) } : {}), ...(this.reminding ? { job: this.reminding } : {}), ...(more ? { more } : {}) });
     if (this.audience && !this.knowing && !n.approval && n.kind !== "brief") this.emit({ type: "confirm", id: `${more ? "m" : "n"}${n.id}`, text: [n.title, n.body].filter(Boolean).join(": "), because: [], expiresAt: Date.now() + 30 * 60_000 });
     const text = cards.find(c => c.id === n.approval)?.text ?? (n.body || n.title);
     // He is talking with it right now: the question is said, so a plain yes is about it. Otherwise it only rings.

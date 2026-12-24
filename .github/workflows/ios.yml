@@ -128,7 +128,7 @@ jobs:
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820
-            scenes: home asks empty signin agent inbox code new acting full listen answer lock locked ais screen connections alone more door mail mini tact files cards lists pick
+            scenes: home asks empty signin agent inbox code new acting full listen answer lock locked ais screen connections alone more door mail mini tact files cards lists pick whens
           - part: ipad-small   # Stage Manager windows
             device: iPad Air 11-inch (M3)
             scenes: >-

@@ -56,7 +56,9 @@ struct WidgetMini {
 struct MiniChoice: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Small app"
     static var defaultQuery = MiniQuery()
-    let id: String, name: String
+    // One on each line: Apple's tool that reads intents out of the source cannot take two in one.
+    var id: String
+    var name: String
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
     static func all() async -> [MiniChoice] {
         ((try? await SharedConfig.get("/v1/minis", timeout: 12)) as? [[String: Any]] ?? []).compactMap { r in

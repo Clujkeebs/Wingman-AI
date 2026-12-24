@@ -40,3 +40,10 @@ send on. Up to 40 MB each.
 
 In the morning, at most three things: what is fixed today, what waits for you, and what can go wrong. In the evening, what got
 done. `src/brain/brief.ts`.
+
+## When this happens, do that
+
+"When my landlord writes, tell me right away." "Ten minutes before a meeting, tell me who they are." "When my card sales pass
+500, make me a poster." It waits for a mail that fits your words, an entry in your calendar, a number in a small app, or an
+agent that is done, and then tells you or gives it to a helper. All of them are in Settings, When something happens, to pause
+or remove. One that goes off twenty times in a day pauses itself. `src/brain/whens.ts`.

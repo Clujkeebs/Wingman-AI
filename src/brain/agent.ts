@@ -7,6 +7,7 @@ import { Browsers } from "../hands/browser.js";
 import { query, createSdkMcpServer, tool, type SDKMessage, type SDKUserMessage, type Options, type CanUseTool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { Card } from "./shelf.js";
+import { WhenSpec } from "./whens.js";
 import { MiniSpec } from "../core/minis.js";
 import { Hands } from "../hands/hands.js";
 import { HAND_TOOLS } from "../hands/tools.js";
@@ -97,6 +98,10 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     tool("undo_improvement", "Take back the last change Wingman made to itself.", {}, async () => tryIt(() => w.undoImprovement())),
     tool("remind_me", "Set a timer, an alarm or a reminder. These are Wingman's own and ring over other apps: never open the Clock or Reminders app for them.", { kind: z.enum(["timer", "alarm", "reminder"]).default("reminder"), text: z.string().describe("what it is for; empty for a plain timer or alarm"), in_seconds: z.number().positive().optional().describe("from now, for a timer: 3 minutes is 180"), at: z.string().optional().describe("ISO time with offset, for an alarm or a reminder"), repeat: z.string().optional().describe('"daily 08:30", "weekdays 08:30" or "weekly mon 08:30"') },
       async a => tryIt(() => { const at = a.in_seconds ? Date.now() + a.in_seconds * 1000 : Date.parse(a.at ?? ""); if (!a.repeat && !(at > Date.now())) throw new Error(a.at ? "that time has passed" : "say when: in_seconds or at"); const t = a.repeat ? w.nextAt(a.repeat) : at; w.addReminder(a.text, t, a.kind, a.repeat ?? null); const s = Math.round((t - Date.now()) / 1000); return `set: it rings ${s < 90 ? `in ${s} seconds` : w.sayMoment(t)}. If that is not what they asked for, cancel it and set it again.`; })),
+    tool("when", "Something they want done by itself when something happens: a mail comes in, a meeting is about to start, a number in one of their small apps gets there, an agent is done. do: add (rule), list, off or on (id), remove (id). For a fixed time use remind_me or an agent's schedule instead. Say back in one sentence what will happen and when.", { do: z.enum(["add", "list", "off", "on", "remove"]), id: z.number().int().optional(), rule: WhenSpec.optional() }, async a => tryIt(() => {
+      if (a.do === "list") return w.whens.view().map(r => `${r.id}: ${r.title}. When: ${r.when}. Then: ${r.then}${r.on ? "" : " (off)"}${r.fired ? `, happened ${r.fired} times` : ""}`).join("\n") || "none"; if (taint.on) throw new Error("not while something suspicious was read; ask them again");
+      if (a.do === "add") { if (!a.rule) throw new Error("say the rule"); const r = w.whens.add(a.rule); w.audit.log("owner", "when.add", r.spec.title); return `set, number ${r.id}. When: ${w.whens.said(r.spec)}. Then: ${r.spec.then || "they are told"}.${r.spec.on.kind === "mail" ? " Mail is looked at every three minutes." : ""}`; }
+      if (a.id == null) throw new Error("say which one: id, from list"); if (a.do === "remove") w.whens.remove(a.id); else w.whens.set(a.id, a.do === "on"); return "done"; })),
     tool("reminders", "Reminders, timers and alarms that are set. Pass cancel with an id to remove one.", { cancel: z.number().optional() }, async a => tryIt(() => { if (a.cancel) w.cancelReminder(a.cancel); return w.reminders().map(r => `${r.id}: ${r.kind} ${r.text} at ${new Date(r.at).toISOString()}${r.schedule ? ` (${r.schedule})` : ""}`).join("\n") || "none"; })),
   ] : agent ? [
     tool("note_to_self", "Replace the short note you see at the start of every run: what matters for the next one.", { note: z.string() }, async a => { w.agents.set(agent.id, { note: a.note.slice(0, 1500) }); return txt("noted"); }),

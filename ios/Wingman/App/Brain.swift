@@ -428,6 +428,7 @@ final class Brain: ObservableObject {
             Task { await Services.shared.load() }
         case "card": Cards.shared.take(e)
         case "mail": HomeFeed.shared.soon(); Task { await Post.shared.load() }
+        case "whens": Task { await WhenList.shared.load() }
         case "minis": HomeFeed.shared.soon(); Task { await MiniApps.shared.refresh() }
         case "tact": HomeFeed.shared.soon(); if Stage.shared.corner == .tact { Task { await TactDesk.shared.load() } }
         case "rule-proposed":
