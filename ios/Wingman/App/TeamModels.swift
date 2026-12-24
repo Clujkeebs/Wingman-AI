@@ -1,0 +1,92 @@
+// What the server says about your agents, coding sessions, notifications and reminders.
+import Foundation
+
+private func when(_ v: Any?) -> Date? { (v as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } }
+private func words(_ v: Any?) -> String { v as? String ?? "" }
+
+/// An agent, or a coding session: the same thing with a repository.
+struct AgentItem: Identifiable, Equatable {
+    let slug: String, name: String, job: String, repo: String, branch: String, status: String, step: String, last: String
+    let code: Bool, lastMine: Bool, paused: Bool
+    let unseen: Int
+    /// The number of the run in hand: its live steps carry it.
+    let run: Int?
+    let at: Date, next: Date?
+    var id: String { slug }
+    var working: Bool { status == "working" }
+    var waiting: Bool { status == "waiting" }
+
+    init?(_ row: [String: Any]) {
+        guard let slug = row["slug"] as? String, let name = row["name"] as? String, let status = row["status"] as? String else { return nil }
+        self.slug = slug; self.name = name; self.status = status
+        job = words(row["role"]); repo = words(row["repo"]); branch = words(row["branch"]); step = words(row["step"])
+        code = row["kind"] as? String == "code"
+        paused = status == "paused"
+        unseen = row["unseen"] as? Int ?? 0
+        run = row["run"] as? Int
+        let said = row["last"] as? [String: Any]
+        last = said?["who"] as? String == "note" ? "" : words(said?["text"])
+        lastMine = said?["who"] as? String == "owner"
+        at = when(row["at"]) ?? .distantPast
+        next = when(row["next"])
+    }
+
+    /// Where the branch it works on can be read.
+    var page: URL? {
+        guard code, !repo.isEmpty else { return nil }
+        return URL(string: "https://github.com/" + repo + (branch.isEmpty ? "" : "/tree/" + branch))
+    }
+}
+
+struct AgentMessage: Identifiable, Equatable {
+    let id: Int, mine: Bool, text: String, at: Date
+    /// Wingman's own notes to an agent stay out of the conversation.
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? Int, let who = row["who"] as? String, who != "note", let said = row["text"] as? String, !said.isEmpty else { return nil }
+        self.id = id; mine = who == "owner"; text = said; at = when(row["ts"]) ?? Date()
+    }
+}
+
+struct NoticeItem: Identifiable, Equatable {
+    let id: Int, kind: String, title: String, body: String, agent: String, approval: String, seen: Bool, at: Date
+    /// Wingman offers to do something: yes starts it.
+    let idea: Bool
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? Int, let title = row["title"] as? String else { return nil }
+        self.id = id; self.title = title
+        kind = words(row["kind"]); body = words(row["body"]); agent = words(row["agent"]); approval = words(row["approval"])
+        idea = row["idea"] as? Bool ?? (kind == "idea")
+        seen = (row["seen"] as? Int ?? 0) != 0
+        at = when(row["ts"]) ?? Date()
+    }
+    /// What Home shows: not what the agent's own row or the question above the input already says.
+    func onHome(agents: Set<String>) -> Bool {
+        guard !seen, approval.isEmpty else { return false }
+        return kind != "done" || agent.isEmpty || !agents.contains(agent)
+    }
+}
+
+struct ReminderItem: Identifiable, Equatable {
+    let id: Int, at: Date, text: String, kind: String, repeats: Bool
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? Int, let at = when(row["at"]) else { return nil }
+        self.id = id; self.at = at
+        text = words(row["text"]); kind = words(row["kind"])
+        repeats = !words(row["schedule"]).isEmpty
+    }
+    var title: String { kind == "timer" ? "Time’s up" : text.isEmpty ? (kind == "alarm" ? "Alarm" : "Reminder") : text }
+    var body: String { kind == "timer" ? text : "" }
+    /// The same moment always has the same name, so a notice is never shown twice.
+    var key: String { Self.prefix(id) + String(Int(at.timeIntervalSince1970)) }
+    static func prefix(_ id: Int) -> String { "remind-\(id)-" }
+}
+
+/// Something that got better in Wingman, by itself or because you asked.
+struct ChangeItem: Identifiable, Equatable {
+    let at: Date, text: String, url: URL?
+    var id: Double { at.timeIntervalSince1970 }
+    init?(_ row: [String: Any]) {
+        guard row["kind"] as? String == "self", let at = when(row["ts"]), let said = row["text"] as? String, !said.isEmpty else { return nil }
+        self.at = at; text = said; url = (row["url"] as? String).flatMap { URL(string: $0) }
+    }
+}

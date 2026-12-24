@@ -1,0 +1,140 @@
+// What Home shows besides the job in hand: your agents and coding sessions, what Wingman wants to tell you, and
+// what still runs in the background.
+import SwiftUI
+
+struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String }
+
+@MainActor
+final class HomeFeed: ObservableObject {
+    static let shared = HomeFeed()
+    @Published var agents: [AgentItem] = []
+    @Published var notices: [NoticeItem] = []
+    @Published var reminders: [ReminderItem] = []
+    @Published var work: [WorkItem] = []
+    @Published var problem = ""
+    @Published var busy: Set<Int> = []
+    /// An agent to open, asked for from a notification.
+    @Published var wanted: String?
+    /// The conversation on screen: it needs no notification.
+    var reading = ""
+    var frozen = false
+    private var later: Task<Void, Never>?
+
+    var team: [AgentItem] { agents.filter { !$0.code } }
+    var sessions: [AgentItem] { agents.filter(\.code) }
+    /// Newest first, three at most: the rest is under Notifications.
+    var open: [NoticeItem] {
+        let names = Set(agents.map(\.slug))
+        return Array(notices.filter { $0.onHome(agents: names) }.prefix(3))
+    }
+    var unseen: Int { notices.filter { !$0.seen }.count }
+
+    func load() async {
+        guard !frozen, SharedConfig.configured else { return }
+        do {
+            guard let home = try await SharedConfig.get("/v1/home") as? [String: Any] else { throw SharedConfig.APIError.invalid }
+            func rows(_ key: String) -> [[String: Any]] { home[key] as? [[String: Any]] ?? [] }
+            startOver(home["fresh"] as? String ?? "")
+            agents = rows("agents").compactMap(AgentItem.init)
+            notices = rows("notices").compactMap(NoticeItem.init)
+            reminders = rows("reminders").compactMap(ReminderItem.init)
+            await Notify.shared.schedule(reminders)
+            if UIApplication.shared.applicationState == .active { Notify.shared.caughtUp(notices) }
+            let queue = try await SharedConfig.get("/v1/queue?n=12&active=1") as? [[String: Any]] ?? []
+            work = queue.compactMap(Self.job)
+            problem = ""
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    /// An agent's run shows on its own row, so it is not listed twice.
+    nonisolated private static func job(_ row: [String: Any]) -> WorkItem? {
+        guard let id = row["id"] as? Int, let status = row["status"] as? String, status == "running" || status == "queued",
+              row["lane"] as? String != "agent" else { return nil }
+        let waiting = row["waiting"] as? String == "device" ? "Waiting for your device" : status == "queued" ? "Queued" : "Working"
+        let step = (row["last_step"] as? String).flatMap(OwnerStep.shown)
+        return WorkItem(id: id, title: row["title"] as? String ?? "Background job", status: status, step: step ?? waiting)
+    }
+
+    /// Several changes in a moment are one look.
+    func soon() {
+        later?.cancel()
+        later = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            await self?.load()
+        }
+    }
+
+    /// The server was cleared: this device forgets the same things, once.
+    private func startOver(_ id: String) {
+        guard !id.isEmpty, SharedConfig.defaults.string(forKey: "freshStart") != id else { return }
+        SharedConfig.defaults.set(id, forKey: "freshStart")
+        Brain.shared.forgetAll()
+        Vocabulary.shared.forgetAll()
+    }
+
+    func stop(_ item: WorkItem) {
+        busy.insert(item.id)
+        Task {
+            defer { busy.remove(item.id) }
+            if !frozen { _ = try? await SharedConfig.post("/v1/queue/\(item.id)/cancel") }
+            work.removeAll { $0.id == item.id }
+            await load()
+        }
+    }
+
+    /// Yes to something Wingman offered. It starts now and tells you the result.
+    func accept(_ n: NoticeItem) {
+        notices.removeAll { $0.id == n.id }
+        guard !frozen else { return }
+        Task {
+            let r = try? await SharedConfig.post("/v1/notices/\(n.id)/do")
+            if r?["ok"] as? Bool != true { Brain.shared.notice = "That didn’t start. Ask for it out loud instead." }
+            await load()
+        }
+    }
+
+    func dismiss(_ list: [NoticeItem]) {
+        let ids = list.map(\.id)
+        notices.removeAll { ids.contains($0.id) }
+        guard !frozen, !ids.isEmpty else { return }
+        Task { _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": ids]); await load() }
+    }
+}
+
+/// How forward Wingman is, and when it stays quiet. Kept on the server, so it is the same on every device.
+@MainActor
+final class Prefs: ObservableObject {
+    static let shared = Prefs()
+    @Published private(set) var proactive = true
+    @Published private(set) var ask = "big"
+    @Published private(set) var quiet = "22-8"
+    @Published private(set) var loaded = Fixture.on
+    @Published private(set) var problem = ""
+
+    /// The usual nights, and the one that is set if you chose another by voice.
+    static func nights(_ now: String) -> [String] {
+        let usual = ["off", "21-7", "22-8", "0-9"]
+        return usual.contains(now) ? usual : usual + [now]
+    }
+    /// "22-8" as "10 PM to 8 AM".
+    static func night(_ v: String) -> String {
+        let hours = v.split(separator: "-").compactMap { Int($0) }
+        guard hours.count == 2 else { return "Off" }
+        func word(_ h: Int) -> String { h == 0 || h == 24 ? "Midnight" : h == 12 ? "Noon" : h > 12 ? "\(h - 12) PM" : "\(h) AM" }
+        return word(hours[0]) + " to " + word(hours[1])
+    }
+
+    func load() async { await run { try await SharedConfig.get("/v1/prefs") as? [String: Any] } }
+    func set(_ key: String, _ value: Any) { Task { await run { try await SharedConfig.post("/v1/prefs", [key: value]) } } }
+
+    private func run(_ ask: () async throws -> [String: Any]?) async {
+        guard !Fixture.on, SharedConfig.configured else { return }
+        do {
+            guard let r = try await ask() else { throw SharedConfig.APIError.invalid }
+            proactive = r["proactive"] as? Bool ?? proactive
+            self.ask = r["ask"] as? String ?? self.ask
+            quiet = r["quiet"] as? String ?? quiet
+            loaded = true; problem = ""
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+}

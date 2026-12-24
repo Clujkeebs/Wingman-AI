@@ -234,7 +234,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), changes: w.changelog().slice(0, 5) });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), fresh: w.freshId });
       if (p === "/v1/agents" && req.method === "GET") return json(res, 200, w.agentList());
       if (p === "/v1/agents" && req.method === "POST") {
         const b = z.object({ name: z.string().trim().min(1).max(40), role: z.string().trim().min(1).max(4000), kind: z.enum(["agent", "code"]).optional(), repo: z.string().max(200).optional(), schedule: z.string().max(200).optional(), start: z.boolean().optional() }).safeParse(JSON.parse(await body(req)));

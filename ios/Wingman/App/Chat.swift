@@ -185,7 +185,7 @@ struct TalkView: View {
 
     private var mood: Mood {
         if listening { return .listening }
-        if !brain.confirms.isEmpty { return .waiting }
+        if !brain.pressing.isEmpty { return .waiting }
         if working { return latest?.steps.isEmpty == false ? .working : .thinking }
         return latest?.failed == true && !voice.speaking ? .error : .idle
     }
@@ -217,7 +217,7 @@ struct TalkView: View {
                     } else if let latest, working || !latest.answer.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             Text(latest.text).font(.title3.weight(.semibold)).lineLimit(3)
-                            JobProgress(request: latest, page: page, aim: spot, resting: brain.aim == nil, waiting: !brain.confirms.isEmpty)
+                            JobProgress(request: latest, page: page, aim: spot, resting: brain.aim == nil, waiting: !brain.pressing.isEmpty)
                             if !latest.answer.isEmpty { Formatted(source: latest.answer) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -266,7 +266,7 @@ struct TalkView: View {
     private func resume(after delay: Double = 0.25) {
         Task {
             try? await Task.sleep(for: .seconds(delay))
-            guard voice.talkMode, !voice.speaking, voice.mode != .command, !working, brain.confirms.isEmpty else { return }
+            guard voice.talkMode, !voice.speaking, voice.mode != .command, !working, brain.pressing.isEmpty else { return }
             voice.talk()
         }
     }

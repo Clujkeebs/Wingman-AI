@@ -96,6 +96,12 @@ final class Vocabulary: ObservableObject {
         save()
     }
 
+    func forgetAll() {
+        memory = Memory()
+        apply()
+        save()
+    }
+
     func forget(_ lesson: Lesson) {
         memory.lessons.removeAll { $0.id == lesson.id }
         apply()

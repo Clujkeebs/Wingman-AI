@@ -18,6 +18,11 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             UNNotificationAction(identifier: "decline", title: "Decline", options: [.destructive]),
         ], intentIdentifiers: []), UNNotificationCategory(identifier: "runner", actions: [
             UNNotificationAction(identifier: "start", title: "Start", options: [.foreground]),
+        ], intentIdentifiers: []), UNNotificationCategory(identifier: "idea", actions: [
+            UNNotificationAction(identifier: "do", title: "Do it", options: [.authenticationRequired]),
+            UNNotificationAction(identifier: "no", title: "No thanks", options: [.destructive]),
+        ], intentIdentifiers: []), UNNotificationCategory(identifier: "agent", actions: [
+            UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send", textInputPlaceholder: "Tell it what to do"),
         ], intentIdentifiers: [])])
     }
 
@@ -26,7 +31,78 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     func allowed() async -> Bool { await center.notificationSettings().authorizationStatus != .denied }
 
     /// What shows while Wingman is in front too.
-    static func shows(category: String, active: Bool) -> Bool { category == "approval" || !active }
+    static func shows(category: String, active: Bool) -> Bool { !active || ["approval", "idea", "agent", "remind", "news"].contains(category) }
+
+    /// How a notice shows: an offer has Do it, an agent can be answered.
+    static func category(_ n: NoticeItem, several: Bool) -> String {
+        if several { return "news" }
+        return n.idea ? "idea" : n.kind == "remind" ? "remind" : n.agent.isEmpty ? "news" : "agent"
+    }
+
+    /// Something Wingman or an agent wants you to know. `job` is the reminder it is about.
+    @MainActor func notice(_ n: NoticeItem, job: Int?, several: Bool) {
+        Self.shown = max(Self.shown, n.id)
+        guard several || n.agent.isEmpty || n.agent != HomeFeed.shared.reading || UIApplication.shared.applicationState != .active else { return }
+        let kind = Self.category(n, several: several)
+        guard let job else { post("notice-\(n.id)", n.title, n.body, category: kind, info: ["notice": String(n.id), "agent": several ? "" : n.agent]); return }
+        // This device rings its own reminders, also when Wingman is closed. Only one that has not rung yet is shown here.
+        Task {
+            let mine = ReminderItem.prefix(job)
+            let rang = await center.deliveredNotifications().contains { $0.request.identifier.hasPrefix(mine) && $0.date.timeIntervalSinceNow > -120 }
+            guard !rang else { return }
+            let waiting = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(mine) }
+            center.removePendingNotificationRequests(withIdentifiers: waiting)
+            post(waiting.first ?? mine + "now", n.title, n.body, category: kind)
+        }
+    }
+
+    /// The newest notice this device has shown, so one is never shown again after a restart.
+    private static var shown: Int {
+        get { SharedConfig.defaults.integer(forKey: "noticeShown") }
+        set { SharedConfig.defaults.set(newValue, forKey: "noticeShown") }
+    }
+    /// They are on screen now.
+    @MainActor func caughtUp(_ list: [NoticeItem]) { Self.shown = max(Self.shown, list.map(\.id).max() ?? 0) }
+
+    /// Rings on this device at the right second, with or without the server or the app.
+    @MainActor func schedule(_ list: [ReminderItem]) async {
+        guard !Fixture.on else { return }
+        let now = Date(), due = list.filter { $0.at > now }.sorted { $0.at < $1.at }.prefix(30)
+        let keep = Set(due.map(\.key))
+        let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix("remind-") }
+        // One that is about to ring is left alone: the server may already have taken it off its list.
+        let over = pending.filter { r in
+            // Its name holds the moment: iOS counts nextTriggerDate from now, not from when it was set.
+            let moment = r.identifier.split(separator: "-").last.flatMap { Double($0) } ?? 0
+            return !keep.contains(r.identifier) && moment - now.timeIntervalSince1970 > 3
+        }
+        center.removePendingNotificationRequests(withIdentifiers: over.map(\.identifier))
+        let known = Set(pending.map(\.identifier))
+        for r in due where !known.contains(r.key) {
+            let content = UNMutableNotificationContent()
+            content.title = String(r.title.prefix(80))
+            content.body = r.body
+            content.sound = .default
+            content.categoryIdentifier = "remind"
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, r.at.timeIntervalSinceNow), repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: r.key, content: content, trigger: trigger))
+        }
+    }
+
+    /// iOS woke Wingman for a moment while it was closed: show what came in since.
+    @MainActor func catchUp() async {
+        guard SharedConfig.configured, let home = try? await SharedConfig.get("/v1/home") as? [String: Any] else { return }
+        await schedule((home["reminders"] as? [[String: Any]] ?? []).compactMap(ReminderItem.init))
+        let last = Self.shown
+        let new = (home["notices"] as? [[String: Any]] ?? []).compactMap(NoticeItem.init)
+            .filter { $0.id > last && !$0.seen && $0.at.timeIntervalSinceNow > -86_400 && $0.kind != "remind" }.sorted { $0.id < $1.id }
+        let there = Set(await center.deliveredNotifications().map(\.request.identifier))
+        for n in new.suffix(4) {
+            if n.approval.isEmpty { notice(n, job: nil, several: false) }
+            else if !there.contains("approval-" + n.approval) { approval(n.approval, n.body.isEmpty ? n.title : n.body) }
+            Self.shown = max(Self.shown, n.id)
+        }
+    }
 
     @MainActor func approval(_ id: String, _ text: String) { post("approval-" + id, "Needs your OK", text, category: "approval", info: ["confirm": id]) }
     @MainActor func finished(_ title: String, _ text: String) { post(UUID().uuidString, title, text) }
@@ -90,6 +166,22 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         if UIApplication.shared.applicationState == .active { Brain.shared.notice = title + ". " + text } else { finished(title, text) }
     }
 
+    @MainActor private func answered(_ id: Int, agent: String, action: String, words: String) async {
+        do {
+            switch action {
+            case "do":
+                let r = try await SharedConfig.post("/v1/notices/\(id)/do")
+                if r["ok"] as? Bool != true { tell("That didn’t start", "Ask Wingman for it instead.") }
+            case "reply" where !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                _ = try await SharedConfig.post("/v1/agents/\(agent)/say", ["text": words])
+            case "no": _ = try await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
+            case UNNotificationDefaultActionIdentifier: if !agent.isEmpty { HomeFeed.shared.wanted = agent }
+            default: break
+            }
+        } catch { tell("That didn’t reach Wingman", "Open the app and try again.") }
+        HomeFeed.shared.soon()
+    }
+
     /// Asked only while Wingman is in front.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -106,7 +198,16 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
-        guard let id = response.notification.request.content.userInfo["confirm"] as? String else { return done() }
+        let info = response.notification.request.content.userInfo
+        if let id = (info["notice"] as? String).flatMap({ Int($0) }) {
+            let agent = info["agent"] as? String ?? "", words = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+            Task { @MainActor in
+                await self.answered(id, agent: agent, action: action, words: words)
+                done()
+            }
+            return
+        }
+        guard let id = info["confirm"] as? String else { return done() }
         guard ["approve", "decline"].contains(action) else {
             Task { @MainActor in
                 // A tap on the notice itself opens the card. It never answers it.

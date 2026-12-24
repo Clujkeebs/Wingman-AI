@@ -4,6 +4,7 @@
 import SwiftUI
 import Combine
 import WidgetKit
+import BackgroundTasks
 
 @main
 struct WingmanApp: App {
@@ -44,6 +45,11 @@ struct WingmanApp: App {
                     if p == .active { Wiring.onActive() }
                     if p == .background { Wiring.onLeave() }
                 }
+        }
+        // iOS opens Wingman for a moment now and then while it is closed, so nothing waits until you open it.
+        .backgroundTask(.appRefresh(Wiring.refreshName)) {
+            await Wiring.lookAgain()
+            await Notify.shared.catchUp()
         }
         .commands {
             CommandMenu("Wingman") {
@@ -142,7 +148,7 @@ enum Wiring {
         guard booted, !Fixture.on, SharedConfig.configured else { return }
         let brain = Brain.shared, voice = Voice.shared
         let running = brain.requests.contains { !$0.finished && !$0.uncertain }
-        let state = shownState(confirm: !brain.confirms.isEmpty, listening: voice.mode == .command, running: running, brain: brain.state)
+        let state = shownState(confirm: !brain.pressing.isEmpty, listening: voice.mode == .command, running: running, brain: brain.state)
         Bubble.shared.update(state: state, text: state == "listening" ? Vocabulary.shared.fix(voice.transcript, others: []).text : "", ackMs: nil)
         LiveStatus.update(state: state, text: line(state), ackMs: nil)
         Notify.shared.watch(running)
@@ -166,7 +172,7 @@ enum Wiring {
         switch state {
         case "listening": return ""
         case "working": return brain.liveLine
-        case "needs-you": return brain.confirms.first?.text ?? brain.statusText
+        case "needs-you": return brain.pressing.first?.text ?? brain.statusText
         case "done": return BubbleFace.first(brain.lastSay)
         default: return Voice.shared.canTalkFromBackground ? "Ready" : "Mic off"
         }
@@ -179,7 +185,7 @@ enum Wiring {
         Relay.shared.revive(); Brain.shared.revive()
         DeviceControl.shared.holdLink()
         Bubble.shared.anchor()
-        if !Brain.shared.confirms.isEmpty { Brain.shared.showApproval = true }
+        if !Brain.shared.pressing.isEmpty { Brain.shared.showApproval = true }
         refresh()
         LiveStatus.cameToFront()
         Task { await Brain.shared.recover() }
@@ -187,8 +193,18 @@ enum Wiring {
         Task { await DeviceControl.shared.resume() }
     }
 
+    nonisolated static let refreshName = "wingman.refresh"
+    /// Asks iOS to open Wingman again later. iOS picks the moment.
+    static func lookAgain() {
+        guard SharedConfig.configured, !Fixture.on else { return }
+        let next = BGAppRefreshTaskRequest(identifier: refreshName)
+        next.earliestBeginDate = Date().addingTimeInterval(15 * 60)
+        try? BGTaskScheduler.shared.submit(next)
+    }
+
     static func onLeave() {
         refresh()
+        lookAgain()
         DeviceControl.shared.holdLink()
         Bubble.shared.leftFront()
     }

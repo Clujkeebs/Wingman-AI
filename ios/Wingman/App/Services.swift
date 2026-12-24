@@ -44,7 +44,7 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         loading = true
         defer { loading = false }
         do {
-            list = (try await SharedConfig.get("/v1/services") as? [[String: Any]] ?? []).compactMap(Service.init).filter { $0.id != "tact" } // works by itself; nothing for you to do
+            list = (try await SharedConfig.get("/v1/services") as? [[String: Any]] ?? []).compactMap(Service.init)
             problem = ""
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }

@@ -80,7 +80,7 @@ export type Event =
   | { type: "status"; task?: number; state: "listening" | "working" | "done" | "needs-you" | "idle"; text: string }
   | { type: "delta"; task: number; text: string }
   | { type: "done"; task: number; say: string; ok: boolean; ms: number; ackMs: number; lane: string; tokens: number }
-  | { type: "speak"; text: string }
+  | { type: "speak"; text: string; always?: boolean }
   | { type: "confirm-closed"; id: string }
   | { type: "confirm"; id: string; text: string; because: string[]; expiresAt: number }
   | { type: "rule-proposed"; id: number; text: string; effect: Effect }
@@ -1399,6 +1399,8 @@ export class Wingman {
     this.db.prepare("delete from memory where layer='episodic' and tags like '%outcome%' and id not in (select id from memory where layer='episodic' and tags like '%outcome%' order by id desc limit ?)").run(keep);
   }
   /** Self-improvement changelog: what Wingman changed about itself, newest first. */
+  /** Names the last time everything was cleared, so that every device forgets the same things once. */
+  get freshId(): string { return String((this.db.prepare("select k from kv where k like 'fresh:%' order by k desc limit 1").get() as any)?.k ?? "").slice(6); }
   changelog(): { ts: number; kind: string; text: string; url?: string; pass_rate?: number }[] { return safeJson(kvGet(this.db, "changelog") ?? "") ?? []; }
   addChangelog(e: { kind: string; text: string; url?: string; pass_rate?: number }) {
     const all = [{ ts: Date.now(), ...e }, ...this.changelog()].slice(0, 200);
@@ -1972,7 +1974,7 @@ export class Wingman {
     if (now - r.at > 6 * 3_600_000) return; // the server was away for hours: too late to be of use
     this.reminding = id;
     this.notices.add({ kind: "remind", title: r.kind === "timer" ? "Time's up" : r.kind === "alarm" ? r.text || "Alarm" : r.text, body: r.kind === "timer" && r.text ? r.text : "", key: `remind:${id}:${r.at}` });
-    this.reminding = 0; this.emit({ type: "speak", text: r.kind === "timer" ? `Time's up${r.text ? ` for ${r.text}` : ""}.` : r.text ? `Reminder: ${r.text}.` : "Alarm." });
+    this.reminding = 0; this.emit({ type: "speak", always: true, text: r.kind === "timer" ? `Time's up${r.text ? ` for ${r.text}` : ""}.` : r.text ? `Reminder: ${r.text}.` : "Alarm." });
     this.emit({ type: "reminders" });
   }
   private reminding = 0;

@@ -128,7 +128,7 @@ test("timers and reminders are Wingman's own: set without a model, on time, once
   const { w, events } = rig();
   const r = await w.handle("set a timer for 1 second", { tz: "America/New_York" }); assert.equal(r.say, "Timer set for 1 second."); assert.equal(r.model ?? "none", "none");
   await until(() => events.some(e => e.type === "notice" && e.kind === "remind"), 3000);
-  const n = events.find(e => e.type === "notice")!; assert.equal(n.title, "Time's up"); assert.ok(n.job); assert.equal(w.reminders().length, 0);
+  const n = events.find(e => e.type === "notice")!; assert.equal(n.title, "Time's up"); assert.ok(n.job); assert.equal(w.reminders().length, 0); assert.equal(events.find(e => e.type === "speak")?.always, true, "a timer is said out loud, whoever spoke last");
   assert.match((await w.handle("remind me every day at 7 am to drink water", { tz: "America/New_York" })).say, /^I'll remind you every day, next (?:tomorrow )?at 7 AM: drink water\.$/); assert.equal(w.reminders()[0]!.schedule, "daily 07:00");
 });
 
@@ -201,7 +201,7 @@ test("the fresh start empties the app once, keeps sign-ins and pairing, and leav
   const runner = new FakeRunner(), dir = mkdtempSync(join(tmpdir(), "wm-fresh-")), w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")), transport: new HttpTransport(await runner.listen()) });
   await w.pairDevice("ipad"); await w.handle("open calculator"); await w.memory.add("semantic", "old fact"); w.autopilot.upsert({ slug: "old", name: "Old", goal: "x", metric: "y" }); w.agents.create({ name: "Old", role: "x" }); kvSet(w.db, "paused", "1");
   kvSet(w.db, "oauth:tact", JSON.stringify({ url: "https://x", tokens: { access_token: "t" } })); w.mcpSet("mail", { type: "http", url: "https://mail.example/mcp" }); w.rules.add("my own", { words: ["x"] }, "confirm"); mkdirSync(join(dir, "work", "old"), { recursive: true }); writeFileSync(join(dir, "work", "old", "a.txt"), "x");
-  assert.equal(freshOnce(w), true);
+  assert.equal(freshOnce(w), true); assert.equal(w.freshId, "2026-12-24", "each device forgets the same things once");
   for (const t of ["tasks", "memory", "projects", "agents", "queue", "reports", "notices"]) assert.equal((w.db.prepare(`select count(*) n from ${t}`).get() as any).n, 0, t);
   assert.ok(w.hands.paired); assert.ok(w.tact.remote, "Tact stays signed in"); assert.ok(w.mcpAdded().mail); assert.equal(w.paused, false); assert.ok(!w.rules.list().some(r => r.text === "my own")); assert.ok(w.rules.list().length >= 6);
   assert.ok(!existsSync(join(dir, "work", "old", "a.txt"))); assert.ok(kvGet(w.db, "secret")); assert.ok((await w.handle("open calculator")).ok);

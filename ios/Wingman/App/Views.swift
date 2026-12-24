@@ -49,6 +49,7 @@ struct SetupView: View {
     @ObservedObject private var control = DeviceControl.shared
     @ObservedObject private var services = Services.shared
     @ObservedObject private var pairing = Pairing.shared
+    @ObservedObject private var prefs = Prefs.shared
     @State private var check = ""
     @State private var copied = false
     @State private var path: [String] = Fixture.scene == "connections" ? ["connections"] : []
@@ -66,9 +67,10 @@ struct SetupView: View {
                     if alwaysListen { Toggle("Keep listening after an answer", isOn: $followUp) }
                     go("voice", "Voice and names", "")
                 }
+                proactive
                 Section("Apps and accounts") {
                     go("apps", "Use my apps", apps)
-                    go("connections", "Connections", services.linked.isEmpty ? "Gmail, GitHub, Notion and more" : services.linked.map(\.name).joined(separator: ", "))
+                    go("connections", "Connections", services.linked.isEmpty ? "Tact, Gmail, GitHub and more" : services.linked.map(\.name).joined(separator: ", "))
                 }
                 Section {
                     Toggle("Floating bubble", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
@@ -83,9 +85,26 @@ struct SetupView: View {
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
             .task { await assistant.refresh(); await pairing.check() }
+            .task { await prefs.load() }
             .task { if SharedConfig.configured, services.list.isEmpty { await services.load() } }
         }
         .tint(Palette.signal)
+    }
+
+    /// How forward Wingman is. Money, access and public posts always need your yes.
+    private var proactive: some View {
+        Section {
+            Toggle("Look ahead for me", isOn: Binding(get: { prefs.proactive }, set: { prefs.set("proactive", $0) }))
+            Picker("Ask me first", selection: Binding(get: { prefs.ask }, set: { prefs.set("ask", $0) })) {
+                Text("Only for big things").tag("big")
+                Text("Before every send or delete").tag("everything")
+            }
+            Picker("Quiet at night", selection: Binding(get: { prefs.quiet }, set: { prefs.set("quiet", $0) })) {
+                ForEach(Prefs.nights(prefs.quiet), id: \.self) { Text(Prefs.night($0)).tag($0) }
+            }
+            if !prefs.problem.isEmpty { Text(prefs.problem).font(.callout).foregroundStyle(Palette.bad) }
+        } header: { Text("On its own") } footer: { Footnote("Looking ahead, Wingman checks what is going on a few times a day and offers to do what helps. Spending, sharing access and posting in public always need your yes. Reminders ring at night too.") }
+            .disabled(!prefs.loaded)
     }
 
     /// "On" only when all three links really hold.
@@ -99,7 +118,8 @@ struct SetupView: View {
         Task {
             do {
                 _ = try await SharedConfig.post("/v1/wipe", ["confirm": "wipe"])
-                Brain.shared.requests.removeAll(where: \.finished)
+                Brain.shared.forgetAll()
+                Vocabulary.shared.forgetAll()
                 await HomeFeed.shared.load()
                 wiped = "Done. You’re starting fresh."
             } catch { wiped = error.localizedDescription }
@@ -147,7 +167,7 @@ struct SetupView: View {
                 Button("Start fresh", role: .destructive) { wiping = true }
                     .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
                         Button("Start fresh", role: .destructive) { wipe() }
-                    } message: { Text("Memory, history, projects, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
+                    } message: { Text("Memory, history, agents, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
                 if !wiped.isEmpty { Text(wiped).font(.callout) }
             }
         }

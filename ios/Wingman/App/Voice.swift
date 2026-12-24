@@ -502,7 +502,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         Task {
             for _ in 0..<60 {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                guard mode != .command, !speaking, Brain.shared.state != "working", Brain.shared.confirms.isEmpty,
+                guard mode != .command, !speaking, Brain.shared.state != "working", Brain.shared.pressing.isEmpty,
                       UIApplication.shared.applicationState == .active else { continue }
                 await Vocabulary.shared.askForContacts()
                 return

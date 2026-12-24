@@ -11,7 +11,7 @@ struct HUDView: View {
     private var now: Brain.Request? { brain.requests.first { !$0.finished && !$0.uncertain } }
     private var mood: Mood {
         if voice.mode == .command { return .listening }
-        if !brain.confirms.isEmpty { return .waiting }
+        if !brain.pressing.isEmpty { return .waiting }
         if now != nil { return .working }
         return brain.connected ? .idle : brain.offline ? .paused : .connecting
     }

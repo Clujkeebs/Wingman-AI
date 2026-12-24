@@ -7,6 +7,8 @@ import UIKit
 struct PendingConfirm: Identifiable, Equatable {
     let id: String; let text: String; let because: [String]
     var expiresAt: Date?
+    /// An agent asks and goes on with other work: this waits for days and holds nothing up.
+    var lasting: Bool { id.wholeMatch(of: /a\d+/) != nil }
     init(id: String, text: String, because: [String], expiresAt: Date? = nil) { self.id = id; self.text = text; self.because = because; self.expiresAt = expiresAt }
     init?(_ e: [String: Any]) {
         guard let id = e["id"] as? String, let text = e["text"] as? String else { return nil }
@@ -67,6 +69,8 @@ final class Brain: ObservableObject {
     @Published var lastAckMs: Double?
     @Published var lastDoneMs: Double?
     @Published var confirms: [PendingConfirm] = []
+    /// What holds up the job in hand. The rest can wait.
+    var pressing: [PendingConfirm] { confirms.filter { !$0.lasting } }
     @Published var rules: [ProposedRule] = []
     /// Where it acted in the last moment. Empty again 1.5 s after the last action.
     @Published var aim: Aim?
@@ -143,7 +147,7 @@ final class Brain: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.frontAt = Date()
-                if !self.confirms.isEmpty { self.showApproval = true }
+                if !self.pressing.isEmpty { self.showApproval = true }
                 if self.ws != nil { self.revive() }
             }
         }
@@ -252,7 +256,11 @@ final class Brain: ObservableObject {
                         self?.connect()
                     }
                 case .success(let msg):
-                    if !self.connected { Task { await self.recover(); await self.restore() } }
+                    if !self.connected {
+                        Task { await self.recover(); await self.restore(); await HomeFeed.shared.load() }
+                        // Notifications are this app's job while it is connected, if iOS lets it.
+                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed()]) }
+                    }
                     self.connected = true; self.backoff = 0.5
                     if case .string(let s) = msg, let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(obj) }
                     self.receive(task)
@@ -355,13 +363,13 @@ final class Brain: ObservableObject {
             if let t = e["text"] as? String {
                 if let i = requests.firstIndex(where: { !$0.finished }) { requests[i].speech.alreadySaid(t) }
                 let mine = talking
-                onSpeak?(t, mine)
+                onSpeak?(t, mine || e["always"] as? Bool == true) // a timer you set is said out loud
                 if mine, !confirms.isEmpty { Voice.shared.invite(10) } // yes or no, from wherever you are
             }
         case "approvals":
             let items = e["items"] as? [[String: Any]] ?? []
             confirms = items.compactMap(PendingConfirm.init)
-            if !confirms.isEmpty, Date().timeIntervalSince(frontAt) < 5 { showApproval = true } // the bubble was tapped and the link had to reopen
+            if !pressing.isEmpty, Date().timeIntervalSince(frontAt) < 5 { showApproval = true } // the bubble was tapped and the link had to reopen
         case "confirm-closed":
             if let id = e["id"] as? String { confirms.removeAll { $0.id == id }; Notify.shared.closed(id) }
         case "confirm":
@@ -369,7 +377,11 @@ final class Brain: ObservableObject {
             confirms.append(c)
             Notify.shared.approval(c.id, c.text)
             // The question itself is read out by the server's "speak" that follows.
-            setState("needs-you", c.text)
+            if !c.lasting { setState("needs-you", c.text) }
+        case "notice":
+            HomeFeed.shared.soon()
+            if let n = NoticeItem(e) { Notify.shared.notice(n, job: e["job"] as? Int, several: (e["more"] as? Int ?? 0) > 0) }
+        case "agents", "reminders": HomeFeed.shared.soon()
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
         case "pointer":
@@ -498,6 +510,15 @@ final class Brain: ObservableObject {
                                  reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)))
         }
         requests += older
+    }
+
+    /// The server started over with nothing: what this device still shows from before goes too.
+    func forgetAll() {
+        requests.removeAll(where: \.finished)
+        jobSteps = [:]
+        lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
+        clearedAt = Date().timeIntervalSince1970 * 1000
+        if !requests.contains(where: \.running) { setState("idle", "Ready") }
     }
 
     /// Clears the conversation here and the brain's recent context. Memory, rules and History stay.

@@ -20,7 +20,7 @@ private struct RunItem: Identifiable {
     let detail: String
     var active: Bool { status == "running" || status == "queued" }
     init?(_ data: [String: Any]) {
-        guard let id = data["id"] as? Int, let status = data["status"] as? String else { return nil }
+        guard let id = data["id"] as? Int, let status = data["status"] as? String, data["lane"] as? String != "agent" else { return nil } // agents have their own page
         self.id = id
         self.status = status
         title = data["title"] as? String ?? "Background job"
@@ -63,8 +63,9 @@ struct RunsView: View {
                     }
                     NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
                     NavigationLink { HistoryView() } label: { Label("History", systemImage: "clock") }
+                    NavigationLink { ChangesView() } label: { Label("Improvements", systemImage: "wand.and.stars") }
                 } footer: {
-                    Footnote("Pause holds new background jobs. What you ask yourself still gets done.")
+                    Footnote("Pause holds your agents and other background work. What you ask yourself still gets done.")
                 }
                 if !routines.isEmpty {
                     Section("Scheduled") {

@@ -3,48 +3,6 @@
 import SwiftUI
 import PhotosUI
 
-// MARK: - Feed
-
-struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String }
-
-/// What waits for you and what runs in the background.
-@MainActor
-final class HomeFeed: ObservableObject {
-    static let shared = HomeFeed()
-    /// Open notes from Wingman, repeats counted once.
-    @Published var notes = 0
-    @Published var work: [WorkItem] = []
-    @Published var problem = ""
-    @Published var busy: Set<Int> = []
-    var frozen = false
-
-    func load() async {
-        guard !frozen, SharedConfig.configured else { return }
-        do {
-            let reports = try await SharedConfig.get("/v1/reports") as? [String: Any] ?? [:]
-            let queue = try await SharedConfig.get("/v1/queue?n=12&active=1") as? [[String: Any]] ?? []
-            notes = Set((reports["needs"] as? [[String: Any]] ?? []).compactMap { ($0["text"] as? String)?.lowercased() }).count
-            work = queue.compactMap { row in
-                guard let id = row["id"] as? Int, let status = row["status"] as? String, status == "running" || status == "queued" else { return nil }
-                let waiting = row["waiting"] as? String == "device" ? "Waiting for your device" : status == "queued" ? "Queued" : "Working"
-                return WorkItem(id: id, title: row["title"] as? String ?? "Background job", status: status,
-                                step: (row["last_step"] as? String).flatMap(OwnerStep.shown) ?? waiting)
-            }
-            problem = ""
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
-    }
-
-    func stop(_ item: WorkItem) {
-        busy.insert(item.id)
-        Task {
-            defer { busy.remove(item.id) }
-            if !frozen { _ = try? await SharedConfig.post("/v1/queue/\(item.id)/cancel") }
-            work.removeAll { $0.id == item.id }
-            await load()
-        }
-    }
-}
-
 // MARK: - Rich text
 
 enum Rich {
@@ -76,6 +34,8 @@ struct HomeView: View {
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var control = DeviceControl.shared
+    @ObservedObject private var services = Services.shared
+    @AppStorage("connectLater") private var connectLater = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var textSize
@@ -103,7 +63,11 @@ struct HomeView: View {
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @FocusState private var editing: Bool
 
-    enum Panel: String, Identifiable { case settings, device, review, activity; var id: String { rawValue } }
+    enum Panel: Hashable, Identifiable {
+        case settings, connections, device, review, activity, notices
+        case agent(String)
+        var id: Self { self }
+    }
 
     private var listening: Bool { voice.mode == .command }
     private var running: [Brain.Request] { brain.requests.filter(\.running) }
@@ -114,7 +78,7 @@ struct HomeView: View {
 
     private var mood: Mood {
         if listening { return .listening }
-        if !brain.confirms.isEmpty { return .waiting }
+        if !brain.pressing.isEmpty { return .waiting }
         if let now = running.first { return now.steps.isEmpty && now.reply.isEmpty ? .thinking : .working }
         if !brain.connected { return brain.offline ? .paused : .connecting }
         if let last = hero, let ended = last.ended, Date().timeIntervalSince(ended) < 60 { return last.failed ? .error : .done }
@@ -164,6 +128,12 @@ struct HomeView: View {
             brain.showApproval = false
             sheet = nil; showTalk = false; editing = false
         }
+        .onChange(of: feed.wanted, initial: true) { _, slug in
+            guard let slug else { return }
+            feed.wanted = nil
+            showTalk = false; editing = false; sheet = .agent(slug)
+        }
+        .onChange(of: brain.connected) { _, on in if on { Task { await loadLinks(refresh: false) } } }
     }
 
     // MARK: Header, 44 points
@@ -182,7 +152,7 @@ struct HomeView: View {
             Menu {
                 if brain.requests.contains(where: { !$0.running }) { Button("Start over", systemImage: "square.and.pencil") { withAnimation(Spring.snappy) { brain.startOver() } } }
                 Button("Activity", systemImage: "clock") { sheet = .activity }
-                if feed.notes > 0 { Button("Notes for you (\(feed.notes))", systemImage: "tray") { sheet = .review } }
+                Button(feed.unseen > 0 ? "Notifications (\(feed.unseen))" : "Notifications", systemImage: "bell") { sheet = .notices }
                 Button("Hands-free talk", systemImage: "waveform") { editing = false; showTalk = true }
                 Toggle(isOn: Binding(get: { speak != .never }, set: { speak = $0 ? .spoke : .never; if !$0 { voice.stopSpeaking() } })) { Label("Spoken answers", systemImage: "speaker.wave.2") }
                 Divider()
@@ -201,13 +171,17 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
                 if let hero {
-                    JobView(request: hero, page: page, aim: hero.id == running.first?.id ? spot : nil, resting: brain.aim == nil, waiting: !brain.confirms.isEmpty) { edit(hero, $0) }
+                    JobView(request: hero, page: page, aim: hero.id == running.first?.id ? spot : nil, resting: brain.aim == nil, waiting: !brain.pressing.isEmpty) { edit(hero, $0) }
                         .id(hero.id).transition(.opacity)
                 } else {
-                    let rest = older.isEmpty && running.isEmpty && feed.work.isEmpty
-                    welcome(page).frame(minHeight: rest ? max(0, page.height - Page.header - dockHeight - 48) : 0)
+                    let rest = older.isEmpty && running.isEmpty && feed.work.isEmpty && feed.agents.isEmpty && feed.open.isEmpty && missing.isEmpty
+                    welcome(page, calm: rest).frame(minHeight: rest ? max(0, page.height - Page.header - dockHeight - 48) : 0)
                 }
                 ForEach(running.filter { $0.id != hero?.id }) { r in JobView(request: r, page: page, waiting: false) { edit(r, $0) } }
+                offers
+                if !missing.isEmpty { ConnectCard(services: services, missing: missing, connect: connect) { withAnimation(Spring.snappy) { connectLater = true } } }
+                agents("Agents", feed.team)
+                agents("Coding", feed.sessions)
                 if !feed.work.isEmpty {
                     Rows(title: "In the background", items: feed.work) { item in
                         BackgroundRow(item: item, latest: latest(item), stop: feed.busy.contains(item.id) ? nil : { feed.stop(item) })
@@ -239,25 +213,64 @@ struct HomeView: View {
         brain.jobSteps[item.id]?.last.flatMap { OwnerStep.shown($0.text) }.map { Speech.plain($0).replacing("\n", with: " ") } ?? item.step
     }
 
-    private func welcome(_ page: Page) -> some View {
-        VStack(spacing: 24) {
-            if !page.short { Companion(mood: mood, level: voice.level, size: 72).accessibilityHidden(true) }
+    /// What Wingman offers or has to tell you, until you answer or clear it.
+    @ViewBuilder private var offers: some View {
+        if !feed.open.isEmpty {
+            Rows(title: "For you", items: feed.open) { n in
+                NoticeRow(notice: n, yes: { Haptics.tick(); withAnimation(Spring.snappy) { feed.accept(n) } },
+                          open: n.agent.isEmpty ? nil : { sheet = .agent(n.agent) }, clear: { withAnimation(Spring.snappy) { feed.dismiss([n]) } })
+            }
+        }
+    }
+    @ViewBuilder private func agents(_ title: String, _ list: [AgentItem]) -> some View {
+        if !list.isEmpty {
+            Rows(title: title, items: list) { a in AgentRow(agent: a, step: step(a)) { editing = false; sheet = .agent(a.slug) } }
+        }
+    }
+    private func step(_ a: AgentItem) -> String? {
+        a.run.flatMap { brain.jobSteps[$0]?.last }.flatMap { OwnerStep.shown($0.text) }.map { Speech.plain($0).replacing("\n", with: " ") }
+    }
+
+    /// The accounts still to be linked. Nothing until the server has said which work.
+    private var missing: [Service] { connectLater ? [] : ConnectCard.missing(services.list) }
+    private func connect(_ s: Service) {
+        if s.how == "code" { sheet = .connections } // the code to type shows there
+        services.connect(s)
+    }
+    private func loadLinks(refresh: Bool) async {
+        guard !Fixture.on, refresh || services.list.isEmpty, !services.loading else { return }
+        await services.load()
+    }
+
+    private struct Starter: Hashable { let text: String; var fill = "" }
+    /// One of each kind: right now, an agent that keeps going, a coding session, and making Wingman better.
+    private var starters: [Starter] {
+        [Starter(text: relay.connected && relay.runnerUp ? "What’s on my screen?" : "What can you do?"),
+         Starter(text: "Make an agent that…", fill: "Make an agent that "),
+         Starter(text: "Start a coding session to…", fill: "Start a coding session to "),
+         Starter(text: "Improve Wingman…", fill: "Improve yourself: ")]
+    }
+    private func start(_ s: Starter) {
+        Haptics.tick()
+        if s.fill.isEmpty { brain.say(s.text) } else { flowMode = false; typed = s.fill; editing = true }
+    }
+
+    private func welcome(_ page: Page, calm: Bool) -> some View {
+        VStack(spacing: calm ? 24 : 16) {
+            if !page.short { Companion(mood: mood, level: voice.level, size: calm ? 72 : 56).accessibilityHidden(true) }
             Text("What do you need?").font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-            VStack(spacing: 8) {
-                ForEach(examples, id: \.self) { example in
-                    Button { Haptics.tick(); brain.say(example) } label: {
-                        Text(example).font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
-                            .background(Palette.card, in: Capsule()).contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+            if calm || (feed.team.isEmpty && feed.sessions.isEmpty) {
+                VStack(spacing: 8) { ForEach(starters, id: \.self) { starter($0) } }
             }
         }
         .frame(maxWidth: .infinity)
     }
-    /// Only things that work right now.
-    private var examples: [String] {
-        relay.connected && relay.runnerUp ? ["Open Messages", "Open Safari", "What did you do today?"] : ["What did you do today?", "What can you do?"]
+    private func starter(_ s: Starter) -> some View {
+        Button { start(s) } label: {
+            Text(s.text).font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
+                .background(Palette.card, in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: Dock. One strip at most, then the input.
@@ -266,7 +279,7 @@ struct HomeView: View {
         VStack(spacing: 8) {
             if AttentionStrip.needed(brain) { AttentionStrip(brain: brain, page: page) } else { quietStrip }
             // No room for both, also with very large text: your OK comes first.
-            if brain.confirms.isEmpty || !(page.tight || page.short && textSize.isAccessibilitySize) { composer(page) }
+            if brain.pressing.isEmpty || !(page.tight || page.short && textSize.isAccessibilitySize) { composer(page) }
         }
         .padding(.top, 8).padding(.bottom, 12).modifier(Column(page: page))
         .background { Palette.page.ignoresSafeArea(edges: .bottom) }
@@ -364,6 +377,9 @@ struct HomeView: View {
         Group {
             switch p {
             case .settings: SetupView(close: { sheet = nil }, onDone: { Wiring.start() })
+            case .connections: closable { ServicesView() }
+            case .notices: closable { NoticesView { sheet = .agent($0) } }
+            case .agent(let slug): NavigationStack { AgentView(slug: slug) { sheet = nil } }.id(slug)
             case .activity: NavigationStack { RunsView(close: { sheet = nil }) }
             case .device: closable { DeviceControlView() }
             case .review: closable { ReviewView(groups: Fixture.review) }
@@ -406,7 +422,7 @@ struct HomeView: View {
         settled = last.id
     }
     private var atRest: Bool {
-        UIApplication.shared.applicationState == .active && control.busy.isEmpty && !busy && !listening && !voice.speaking && brain.confirms.isEmpty
+        UIApplication.shared.applicationState == .active && control.busy.isEmpty && !busy && !listening && !voice.speaking && brain.pressing.isEmpty
             && clean.isEmpty && jpeg == nil && !editing && sheet == nil && !showTalk
     }
     private func poll() async {
@@ -415,6 +431,7 @@ struct HomeView: View {
         muted = !(await Notify.shared.allowed())
         await Pairing.shared.check()
         await assistant.refresh()
+        Task { await loadLinks(refresh: true) }
         while !Task.isCancelled {
             await updates.check()
             updates.offer { atRest }
@@ -428,6 +445,9 @@ struct HomeView: View {
         case "device", "pair": sheet = .device
         case "settings", "connections": sheet = .settings
         case "review": sheet = .review
+        case "agent": sheet = .agent("scout")
+        case "code": sheet = .agent("shop-page")
+        case "notices": sheet = .notices
         default: break
         }
     }
@@ -682,11 +702,14 @@ enum Fixture {
         let brain = Brain.shared
         brain.connected = true
         if scene != "device" { Relay.shared.connected = true; Relay.shared.runnerUp = true }
+        // The sign-in card belongs to the first picture; the other scenes show a set-up Wingman.
+        let linked = scene == "empty" || scene == "connections" ? "available" : "connected"
         Services.shared.list = [
+            Service(id: "tact", name: "Tact", what: "Your memory: who you are, your goals and projects", state: linked),
             Service(id: "railway", name: "Railway", what: "", state: "broken", detail: "Not answering. Sign in again."),
             Service(id: "calendar", name: "Google Calendar", what: "Events and reminders", state: "connected"),
-            Service(id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", state: "available"),
-            Service(id: "github", name: "GitHub", what: "Repos, issues and pull requests", state: "available", how: "code"),
+            Service(id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", state: linked),
+            Service(id: "github", name: "GitHub", what: "Coding sessions, and Wingman improving itself", state: linked, how: "code"),
             Service(id: "notion", name: "Notion", what: "Docs and notes", state: "available"),
             Service(id: "stripe", name: "Stripe", what: "Payments", state: "available"),
             Service(id: "vercel", name: "Vercel", what: "", state: "blocked", how: "none", detail: "Vercel only lets apps it has approved sign in, and Wingman isn’t one."),
@@ -700,9 +723,9 @@ enum Fixture {
         if scene == "busy" {
             feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources"),
                          WorkItem(id: 8, title: "Write the product page for the walnut desk shelf", status: "queued", step: "Queued")]
-            feed.notes = 3
             return
         }
+        if ["team", "agent", "code", "notices"].contains(scene) { seedTeam(feed, brain); return }
         guard ["full", "talk", "answer", "long", "listen"].contains(scene) else { return }
         let t = Fixture.now ?? Date()
         func at(_ s: Double, _ text: String) -> StepLine { StepLine(text: text, at: t.addingTimeInterval(s)) }
@@ -732,5 +755,47 @@ enum Fixture {
             Voice.shared.mode = .command; Voice.shared.transcript = "Move my dentist appointment to Thursday and tell them why"; Voice.shared.level = 0.7
         }
         #endif
+    }
+
+    /// Two agents, a coding session, an offer and a reminder.
+    @MainActor private static func seedTeam(_ feed: HomeFeed, _ brain: Brain) {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
+        func last(_ text: String, _ ago: Double) -> [String: Any] { ["who": "agent", "text": text, "ts": now - ago * minute] }
+        let rows: [[String: Any]] = [
+            ["slug": "scout", "name": "Scout", "status": "working", "kind": "agent", "run": 41, "step": "Comparing prices in 3 stores", "unseen": 0, "at": now - 2 * minute, "next": now + 1340 * minute,
+             "role": "Watch the price of the 11-inch iPad Air at the big stores every morning and tell me when it drops below $500.", "last": last("On it.", 2)],
+            ["slug": "inbox", "name": "Inbox", "status": "idle", "kind": "agent", "unseen": 1, "at": now - 34 * minute, "next": now + 60 * minute,
+             "role": "Sort new mail every hour and draft answers.", "last": last("Two answers are drafted: the invoice question from Lena and the pickup time for Saturday.", 34)],
+            ["slug": "shop-page", "name": "Shop page", "status": "waiting", "kind": "code", "unseen": 0, "at": now - 6 * minute, "repo": "example/shop", "branch": "wingman/shop-page",
+             "role": "Make the product page load faster and add a size guide.", "last": last("The page now loads in 0.9 seconds instead of 3.4. The size guide is in, and all 48 tests pass.", 6)],
+        ]
+        feed.agents = rows.compactMap(AgentItem.init)
+        let news: [[String: Any]] = [
+            ["id": 9, "kind": "idea", "title": "Your train on Friday is 40 minutes late", "body": "There is an earlier one at 14:05 with seats. Say yes and I move your booking and tell Matt.", "ts": now - 12 * minute],
+            ["id": 8, "kind": "done", "title": "Scout found a lower price", "body": "$479 at one store, down from $549.", "agent": "scout", "ts": now - 90 * minute, "seen": 1],
+            ["id": 7, "kind": "problem", "title": "The shop page was down for 4 minutes", "body": "It is back since 08:52.", "ts": now - 49 * minute, "seen": 1],
+        ]
+        feed.notices = news.compactMap(NoticeItem.init)
+        let soon: [String: Any] = ["id": 3, "at": now + 200 * minute, "text": "Call the dentist", "kind": "reminder"]
+        feed.reminders = [ReminderItem(soon)].compactMap { $0 }
+        if scene == "team" || scene == "code" { brain.confirms = [PendingConfirm(id: "a5", text: "Shop page: Put the new product page live", because: [])] }
+        brain.jobSteps[41] = ["Read the last prices", "Opened the first store", "Comparing prices in 3 stores"].compactMap { Brain.JobStep(["qid": 41, "text": $0]) }
+    }
+
+    /// The conversation of a sample agent.
+    static func talk(_ slug: String) -> [AgentMessage] {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
+        func m(_ id: Int, _ who: String, _ ago: Double, _ text: String) -> [String: Any] { ["id": id, "who": who, "ts": now - ago * minute, "text": text] }
+        let rows: [[String: Any]] = slug == "shop-page" ? [
+            m(1, "owner", 95, "Make the product page load faster and add a size guide."),
+            m(2, "agent", 94, "I’m on it. I start with what makes it slow."),
+            m(3, "agent", 6, "The page now loads in **0.9 seconds** instead of 3.4.\n\n- The pictures are sent in the right size.\n- The size guide opens next to the price.\n- All 48 tests pass."),
+        ] : [
+            m(1, "owner", 1500, "Watch the price of the 11-inch iPad Air every morning and tell me when it drops below $500."),
+            m(2, "agent", 1499, "Will do. I check five stores every day at 8:00."),
+            m(3, "agent", 90, "It dropped to **$479** at one store this morning, down from $549. The others are still at $529 or more."),
+            m(4, "owner", 3, "Is that the 128 GB one? Check two more stores."),
+        ]
+        return rows.compactMap(AgentMessage.init)
     }
 }

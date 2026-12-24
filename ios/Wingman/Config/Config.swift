@@ -142,6 +142,15 @@ enum SharedConfig {
         return try checked(data, response)
     }
 
+    static func delete(_ path: String) async throws {
+        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = "DELETE"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        _ = try checked(data, response)
+    }
+
     static func post(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 330) async throws -> [String: Any] {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: timeout)

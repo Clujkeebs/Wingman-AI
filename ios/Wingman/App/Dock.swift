@@ -104,15 +104,20 @@ struct AttentionStrip: View {
     static func needed(_ brain: Brain) -> Bool { !brain.confirms.isEmpty || !brain.rules.isEmpty || brain.requests.contains(where: \.running) }
 
     var body: some View {
-        if let c = brain.confirms.first {
-            DecisionCard(kind: more("Approve this?", brain.confirms.count), text: c.text, detail: c.because.joined(separator: " "), yes: "Approve", no: "Decline", limit: page.decision,
-                         expires: c.expiresAt, stop: stop, approve: { brain.answer(c, true) }, decline: { brain.answer(c, false) }).id(c.id)
+        if let c = brain.pressing.first {
+            approval(c, of: brain.pressing.count)
         } else if let r = brain.rules.first {
             DecisionCard(kind: more("Keep this rule?", brain.rules.count), text: r.text, detail: r.effect == "block" ? "Wingman will refuse this from now on." : "Wingman will ask first from now on.",
                          yes: "Keep rule", no: "Discard", limit: page.decision, stop: stop, approve: { brain.answer(r, true) }, decline: { brain.answer(r, false) }).id(r.id)
         } else if let now = running.last {
             WorkStrip(count: running.count, started: now.started) { brain.stop() }
+        } else if let c = brain.confirms.first {
+            approval(c, of: brain.confirms.count)
         }
+    }
+    private func approval(_ c: PendingConfirm, of count: Int) -> some View {
+        DecisionCard(kind: more("Approve this?", count), text: c.text, detail: c.because.joined(separator: " "), yes: "Approve", no: "Decline", limit: page.decision,
+                     expires: c.lasting ? nil : c.expiresAt, stop: stop, approve: { brain.answer(c, true) }, decline: { brain.answer(c, false) }).id(c.id)
     }
     private func more(_ s: String, _ n: Int) -> String { n > 1 ? s + " 1 of \(n)" : s }
 }

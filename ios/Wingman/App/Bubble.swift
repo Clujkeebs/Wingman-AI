@@ -541,7 +541,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
         let brain = Brain.shared, voice = Voice.shared, now = Date()
         let request = brain.requests.first { !$0.finished && !$0.uncertain } ?? (state == "done" || voice.speaking ? brain.requests.first { $0.finished } : nil)
         let face = BubbleFace.make(.init(
-            state: state, live: brain.liveLine, request: request?.text ?? "", confirm: brain.confirms.first?.text, heard: text,
+            state: state, live: brain.liveLine, request: request?.text ?? "", confirm: brain.pressing.first?.text, heard: text,
             answer: brain.lastSay, status: brain.statusText, speaking: voice.speaking,
             micOff: !voice.canTalkFromBackground, level: voice.level, age: now.timeIntervalSince(changed), map: follow(now), beat: beat))
         if face != drawn, let new = face.image(drawSize) {
@@ -613,7 +613,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     }
     /// Tapped to come back. If something waits for your OK, go straight to it.
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        Task { @MainActor in if !Brain.shared.confirms.isEmpty { Brain.shared.showApproval = true } }
+        Task { @MainActor in if !Brain.shared.pressing.isEmpty { Brain.shared.showApproval = true } }
         completionHandler(true)
     }
 }

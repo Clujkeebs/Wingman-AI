@@ -27,7 +27,7 @@ export function connectorInfo(): ConnectorInfo[] {
 /** Services whose MCP server signs the owner in with no key. Each was checked against the live server
  *  (src/evals/signins.ts): it registers us and opens its own sign-in page. */
 export const SIGN_IN = [
-  { id: "tact", name: "Tact", what: "Your rules, skills and lessons", url: TACT_ENDPOINT },
+  { id: "tact", name: "Tact", what: "Your memory: who you are, your goals and projects", url: TACT_ENDPOINT },
   { id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", url: "https://connect.composio.dev/mcp" },
   { id: "railway", name: "Railway", what: "Deployments and logs", url: "https://mcp.railway.com" },
   { id: "notion", name: "Notion", what: "Docs and notes", url: "https://mcp.notion.com/mcp" },
@@ -52,7 +52,7 @@ export function serviceList(o: { linked: Record<string, Checked>; custom: Record
     return { id, name, what, how, state: c.ok ? "connected" : "broken", removable, detail: c.ok ? c.detail : `Not answering. ${how === "none" ? "Check it on the brain." : "Sign in again."}` };
   };
   const out = SIGN_IN.map(s => at(s.id, "page", s.name, s.what, !(s.id === "tact" ? env("TACT_MCP_TOKEN") : s.id === "railway" && env("RAILWAY_API_TOKEN"))));
-  const gh = at("github", env("GITHUB_TOKEN") ? "none" : "code", "GitHub", "Repos, issues and pull requests", !env("GITHUB_TOKEN"));
+  const gh = at("github", env("GITHUB_TOKEN") ? "none" : "code", "GitHub", "Coding sessions, and Wingman improving itself", !env("GITHUB_TOKEN"));
   if (gh.state === "available" && !o.githubCode) { gh.state = "blocked"; gh.how = "none"; gh.detail = "Sign-in isn't on this brain yet. Use Gmail, Slack and more, which includes GitHub."; }
   else if (gh.state === "available" && o.githubPending) gh.detail = `Waiting for code ${o.githubPending}`;
   else if (gh.state === "available" && o.githubError) gh.detail = o.githubError;
