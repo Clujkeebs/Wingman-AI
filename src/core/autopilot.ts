@@ -10,13 +10,15 @@ export interface Project { id: number; slug: string; name: string; goal: string;
 export interface Report { id: number; ts: number; project: string | null; kind: "done" | "needs" | "experiment" | "brief"; text: string; proof: string | null; status: string }
 
 export class Autopilot {
+  /** Set by Wingman: labels what a test run leaves behind. */
+  origin: () => string | null = () => null;
   constructor(private db: DB) {
     db.exec("create table if not exists experiments (id integer primary key, project text not null, change text not null, metric_before real, started integer not null, check_at integer not null, metric_after real, verdict text)");
   }
-  upsert(p: Partial<Project> & { slug: string; name: string; goal: string; metric: string }) {
-    this.db.prepare(`insert into projects(slug,name,goal,metric,budget_usd,resources,schedule,priority,created) values(?,?,?,?,?,?,?,?,?)
+  upsert(p: Partial<Project> & { slug: string; name: string; goal: string; metric: string }, by: "owner" | "wingman" = "owner") {
+    this.db.prepare(`insert into projects(slug,name,goal,metric,budget_usd,resources,schedule,priority,created,origin) values(?,?,?,?,?,?,?,?,?,?)
       on conflict(slug) do update set name=excluded.name, goal=excluded.goal, metric=excluded.metric, budget_usd=excluded.budget_usd, resources=excluded.resources, schedule=excluded.schedule, priority=excluded.priority`)
-      .run(p.slug, p.name, p.goal, p.metric, p.budget_usd ?? 0, JSON.stringify(p.resources ?? []), p.schedule ?? "daily 07:30", p.priority ?? 50, Date.now());
+      .run(p.slug, p.name, p.goal, p.metric, p.budget_usd ?? 0, JSON.stringify(p.resources ?? []), p.schedule ?? "daily 07:30", p.priority ?? 50, Date.now(), this.origin() ?? by);
     if (p.active !== undefined) this.db.prepare("update projects set active=? where slug=?").run(p.active ? 1 : 0, p.slug);
     const proj = this.get(p.slug)!;
     if (!this.db.prepare("select 1 from jobs where kind='project-day' and project=?").get(p.slug))
@@ -53,20 +55,20 @@ export class Autopilot {
   }
   experiments(slug: string) { return this.db.prepare("select * from experiments where project=? order by started desc limit 20").all(slug) as any[]; }
 
-  report(kind: Report["kind"], text: string, opts: { project?: string; proof?: string } = {}) {
+  report(kind: Report["kind"], text: string, opts: { project?: string; proof?: string; origin?: string } = {}) {
     if (kind === "needs") {
       // One open line per ask: repeats refresh the time instead of piling up.
       const dup = this.db.prepare("select id from reports where kind='needs' and status='open' and text=? and coalesce(project,'')=?").get(text.slice(0, 500), opts.project ?? "") as any;
       if (dup) { this.db.prepare("update reports set ts=? where id=?").run(Date.now(), dup.id); return Number(dup.id); }
     }
-    return Number(this.db.prepare("insert into reports(ts,project,kind,text,proof) values(?,?,?,?,?)").run(Date.now(), opts.project ?? null, kind, text.slice(0, 500), opts.proof ?? null).lastInsertRowid);
+    return Number(this.db.prepare("insert into reports(ts,project,kind,text,proof,origin) values(?,?,?,?,?,?)").run(Date.now(), opts.project ?? null, kind, text.slice(0, 500), opts.proof ?? null, this.origin() ?? opts.origin ?? null).lastInsertRowid);
   }
   resolve(id: number, status = "done") { this.db.prepare("update reports set status=? where id=?").run(status, id); }
   open(): { done: Report[]; needs: Report[] } {
     const since = Date.now() - 24 * 3_600_000;
     return {
-      done: this.db.prepare("select * from reports where kind='done' and ts>? order by ts desc limit 30").all(since) as any,
-      needs: this.db.prepare("select * from reports where kind='needs' and status='open' order by ts desc limit 30").all() as any,
+      done: this.db.prepare("select * from reports where kind='done' and ts>? and coalesce(origin,'') not in ('test','self') order by ts desc limit 30").all(since) as any,
+      needs: this.db.prepare("select * from reports where kind='needs' and status='open' and coalesce(origin,'')<>'test' order by ts desc limit 30").all() as any,
     };
   }
   /** Spoken brief: short. Details stay in the bubble. */

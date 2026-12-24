@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DB, openDb, kvGet, kvSet } from "../core/db.js";
-import { accessToken, refreshDue, signedIn } from "../core/oauth.js";
+import { accessToken, finishSignIn, refreshDue, signedIn, signOut, startSignIn } from "../core/oauth.js";
 import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
@@ -17,6 +17,9 @@ import { Autopilot, Project } from "../core/autopilot.js";
 import { Jobs } from "../core/jobs.js";
 import { runGPT, tactContext } from "./gpt.js";
 import { Tact, TACT_ENDPOINT, type TactRun } from "../core/tact.js";
+import { GitHubSignIn } from "../core/github.js";
+import { clear, expireCleared, purgeTests, review, undo, type Kind } from "../core/review.js";
+import { listSites } from "./sites.js";
 import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg } from "../core/models.js";
 import { route, Lane, Step } from "../core/router.js";
 import { screenLoop, LoopResult, Action, describe } from "../core/screenloop.js";
@@ -33,7 +36,7 @@ import { TeachSession, distill } from "../core/teach.js";
 import { flowClean, flowPolish, styleFor, Style } from "../core/flow.js";
 import { KeyRecord } from "../ictrl/crypto.js";
 import { WarmSession, runProject, AgentResult } from "./agent.js";
-import { buildConnectors, connectorInfo, testConnector } from "./connectors.js";
+import { buildConnectors, connectorInfo, serviceList, SIGN_IN, testConnector, type Checked } from "./connectors.js";
 import { transcribeProvider } from "./transcribe.js";
 
 const TEXT_ONLY_TAIL = 'You cannot call Wingman tools from here; end with lines "DONE: <thing> | <proof>" for anything finished and "NEEDS: <one line>" for anything only the owner can do.';
@@ -87,6 +90,7 @@ export class Wingman {
   get device(): Device { return this.deviceFor(this.scope.getStore()?.device); }
   get relay(): RelayTransport { return this.device.relay; }
   get hands(): Hands { return this.device.hands; }
+  github: GitHubSignIn;
   extraMcp: Record<string, any>;
   connectors: Record<string, any>;
   /** MCP servers the last Claude session reported at init (proof of what the agent can really use). */
@@ -95,6 +99,14 @@ export class Wingman {
   dataDir: string;
 
   private accountConnected = false;
+  /** Set while an acceptance test talks to this brain. Its rows are labelled, hidden and removed. */
+  private testRun = new AsyncLocalStorage<boolean>();
+  get testing(): boolean {
+    if (this.testRun.getStore()) return true;
+    // Tool calls from the warm session arrive outside the request that caused them.
+    const t = this.warmTask;
+    return t != null && (this.db.prepare("select origin from tasks where id=?").get(t) as any)?.origin === "test";
+  }
   private focus = new AsyncLocalStorage<{ signal: AbortSignal; tact?: TactRun }>();
   get contextSince() { return Math.max(Number(kvGet(this.db, "context:since") ?? 0), Date.now() - 8 * 3600000); }
   resetContext() {
@@ -161,6 +173,8 @@ export class Wingman {
     this.defaultTransport = opts.transport;
     this.addDevice("ipad");
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
+    this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
+    this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
     this.secret = kvGet(this.db, "secret") ?? (() => { const s = randomBytes(32).toString("hex"); kvSet(this.db, "secret", s); return s; })();
@@ -185,7 +199,7 @@ export class Wingman {
 
   // ---------- plumbing used by agent.ts ----------
   on(fn: (e: Event) => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
-  emit(e: Event) { for (const fn of this.listeners) { try { fn(e); } catch { /* a dead socket must not stop the others */ } } }
+  emit(e: Event) { if (this.testing) return; for (const fn of this.listeners) { try { fn(e); } catch { /* a dead socket must not stop the others */ } } }
   log(s: string) { if (process.env.WINGMAN_QUIET !== "1") console.log(`[wingman] ${s}`); }
   hookKey(id: number | string) { return createHmac("sha256", this.secret).update(`hook:${id}`).digest("hex").slice(0, 24); }
   derivedSecret(label: string) { return createHmac("sha256", this.secret).update(label).digest("hex"); }
@@ -201,7 +215,7 @@ export class Wingman {
   // ---------- trust: rule cards + double-verify ----------
   /** Double-verify: the owner taps yes/no on the bubble (or replies on Telegram/Slack). Unattended → Needs you. */
   askConfirm(text: string, because: string[], unattended: boolean, project?: string): Promise<boolean> {
-    if (unattended) {
+    if (unattended || this.testing) {
       this.autopilot.report("needs", `Approve: ${text}`, { project });
       return Promise.resolve(false);
     }
@@ -307,7 +321,7 @@ export class Wingman {
       context.unshift({ question: row.text, answer: String(row.reply ?? "").slice(0, 4000) });
       parent = Number(row.route);
     }
-    const task = Number(this.db.prepare("insert into tasks(ts,lane,text,client_ref,model,route) values(?,?,?,?,?,?)")
+    const task = Number(this.db.prepare("insert into tasks(ts,lane,text,client_ref,model,route,origin) values(?,?,?,?,?,?,'owner')")
       .run(Date.now(), lane, redactPrivate(text, false).slice(0, 4000), ref ?? null, "codex", previous ? String(previous) : null).lastInsertRowid);
     const ackMs = performance.now() - t0;
     this.running.set(task, { lane, text, started: Date.now() });
@@ -338,7 +352,13 @@ export class Wingman {
   }
 
   /** Handle one owner utterance. Acks in well under a second, then does the work. */
-  async handle(text: string, opts: { ref?: string; source?: Source; onText?: (t: string) => void; device?: string } = {}): Promise<HandleResult> {
+  async handle(text: string, opts: { ref?: string; source?: Source; onText?: (t: string) => void; device?: string; test?: boolean } = {}): Promise<HandleResult> {
+    if (opts.test && !this.testRun.getStore()) {
+      // An acceptance check, not the owner: label it and leave the owner's conversation as it was.
+      const history = [...this.history], goal = this.lastGoal;
+      try { return await this.testRun.run(true, () => this.handle(text, opts)); }
+      finally { this.history = history; this.lastGoal = goal; }
+    }
     const device = opts.device ?? deviceFromText(text);
     return this.onDevice(device, () => this.handleOn(text, opts));
   }
@@ -353,12 +373,12 @@ export class Wingman {
     if (this.meter.subscription && lane.lane === "screen" && !/\b(tap|swipe|scroll|my screen|the screen|on (?:my|the) (?:ipad|iphone|phone)|open (?:my |the )?\w+ and|in the app)\b/i.test(text)) {
       lane = { lane: "quick", goal: text.trim(), say: "" };
     }
-    const task = Number(this.db.prepare("insert into tasks(ts,lane,text,route,client_ref) values(?,?,?,?,?)").run(Date.now(), lane.lane, redactPrivate(text, false).slice(0, 500), JSON.stringify(lane).slice(0, 500), opts.ref ?? null).lastInsertRowid);
+    const task = Number(this.db.prepare("insert into tasks(ts,lane,text,route,client_ref,origin) values(?,?,?,?,?,?)").run(Date.now(), lane.lane, redactPrivate(text, false).slice(0, 500), JSON.stringify(lane).slice(0, 500), opts.ref ?? null, this.testing ? "test" : "owner").lastInsertRowid);
     const ack = lane.say || (lane.lane === "quick" ? "" : "On it.");
     const ackMs = performance.now() - t0;
     this.db.prepare("update tasks set ack_ms=? where id=?").run(ackMs, task);
     this.emit({ type: "ack", ref: opts.ref, task, say: ack, ms: ackMs, lane: lane.lane });
-    this.audit.log("owner", `say.${source}`, lane.lane, redactPrivate(text, false).slice(0, 200));
+    this.audit.log(this.testing ? "test" : "owner", `say.${source}`, lane.lane, redactPrivate(text, false).slice(0, 200));
     this.history.push({ role: "user", text, ts: Date.now() });
     this.running.set(task, { lane: lane.lane, text, started: Date.now() });
     if (lane.lane !== "control") { this.fg = new AbortController(); this.emit({ type: "status", task, state: "working", text: ack || "Thinking." }); }
@@ -846,6 +866,7 @@ export class Wingman {
   runProjectNow(slug: string, parentTask: number | null | undefined = this.parentTask.getStore()) {
     const p = this.autopilot.get(slug); if (!p) return null;
     const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "project-day", JSON.stringify({ project: p.slug, parentTask })).lastInsertRowid);
+    this.labelRun(id);
     setImmediate(() => this.runQueue().catch(e => this.log("runQueue: " + e.message)));
     return id;
   }
@@ -860,6 +881,40 @@ export class Wingman {
     return { ...this.connectors, ...this.extraMcp, ...added };
   }
   get oauthRedirect() { return `${this.publicUrl}/oauth/callback`; }
+  /** The page to open for a sign-in, or null when the server let us in at once. Nothing is saved as
+   *  connected until the sign-in finishes, so an abandoned one leaves no trace. */
+  async beginSignIn(name: string, url: string, app = false): Promise<string | null> {
+    const go = await startSignIn(this.db, name, url, this.oauthRedirect, app);
+    if (!go) this.signedIn(name, url);
+    return go;
+  }
+  async completeSignIn(state: string, code: string): Promise<{ name: string; app: boolean }> {
+    const r = await finishSignIn(this.db, state, code, this.oauthRedirect);
+    this.signedIn(r.name, r.url);
+    return r;
+  }
+  private signedIn(name: string, url: string) {
+    if (name !== "tact") this.mcpSet(name, { type: "http", url, oauth: true });
+    this.audit.log("owner", "mcp.signin", name);
+    this.oauthChanged([name]);
+  }
+  async disconnect(name: string) {
+    if (name === "github") await this.github.signOut();
+    signOut(this.db, name);
+    if (name in this.mcpAdded()) this.mcpSet(name, null);
+    this.oauthChanged([name]);
+    this.audit.log("owner", "mcp.signout", name);
+  }
+  /** Every service the owner can link, with its true state. Linked ones are called, not assumed. */
+  async services() {
+    const linked = Object.keys(this.mcpAll()), checks: Record<string, Checked> = {};
+    await Promise.all([...linked, ...(this.tact.remote ? ["tact"] : [])].map(async n => {
+      const r: any = n === "tact" ? await this.tact.ping() : await this.mcpTest(n);
+      const tools = Array.isArray(r.tools) ? r.tools.length : r.tools;
+      checks[n] = { ok: !!r.ok, detail: r.ok ? (r.note ?? (tools ? `${tools} tools ready` : "")) : String(r.error ?? "") };
+    }));
+    return serviceList({ linked: checks, custom: this.mcpAdded(), githubCode: await this.github.available(), githubPending: this.github.pending, githubError: this.github.error });
+  }
   /** Called after a sign-in or token refresh: reconnect Tact and restart the warm session with fresh headers. */
   oauthChanged(names: string[]) {
     if (!names.length) return;
@@ -878,14 +933,15 @@ export class Wingman {
   }
   async mcpTest(name: string) {
     const c = this.mcpAll()[name]; if (!c) return { ok: false, error: "not found" };
-    if (name in this.connectors && !c.url) { const r = await testConnector(name); return r.ok ? { ok: true, tools: [], note: r.detail } : { ok: false, error: r.detail }; }
+    if (name in this.connectors && !c.url) { const r = await testConnector(name, this.github.token); return r.ok ? { ok: true, tools: [], note: r.detail } : { ok: false, error: r.detail }; }
     if (!c.url) return { ok: true, tools: [], note: "stdio server: checked when an agent starts" };
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const client = new Client({ name: "wingman", version: "1" });
+    const limit = { timeout: 12_000 };
     try {
-      await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } }));
-      const t = await client.listTools();
+      await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } }), limit);
+      const t = await client.listTools(undefined, limit);
       return { ok: true, tools: t.tools.map((x: any) => x.name) };
     } catch (e: any) { return { ok: false, error: String(e.message ?? e).slice(0, 300) }; }
     finally { client.close().catch(() => {}); }
@@ -893,14 +949,38 @@ export class Wingman {
 
   enqueueAutopilot(goal: string, project?: string, parentTask: number | null | undefined = this.parentTask.getStore(), device = deviceFromText(goal) ?? this.device.name) {
     const id = Number(this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(Date.now(), "autopilot", JSON.stringify({ goal, device, parentTask, project: project ?? null, source: this.currentSource })).lastInsertRowid);
+    this.labelRun(id);
     this.audit.log("wingman", "autopilot.queued", goal.slice(0, 200), `#${id}`);
     setImmediate(() => this.tick().catch(e => this.log("tick: " + e.message)));
     return id;
   }
 
+  private labelRun(id: number) { if (this.testing) this.db.prepare("update queue set origin='test' where id=?").run(id); }
+
+  /** Projects run every day, so only the owner's own words may start one. */
+  mayCreateProject(scope: string): boolean {
+    if (scope !== "me") return false;
+    const id = this.parentTask.getStore() ?? this.warmTask;
+    const said = id == null ? "" : String((this.db.prepare("select text from tasks where id=?").get(id) as any)?.text ?? "");
+    return /\b(project|autopilot|every (day|morning|evening|night|week)|daily|weekly|each day|keep working on|ongoing)\b/i.test(said);
+  }
+
+  // ---------- who started what, and clearing it ----------
+  private get src() { return { db: this.db, dataDir: this.dataDir, sites: listSites(this.dataDir) }; }
+  review() { return review(this.src); }
+  clearItems(items: { kind: Kind; id: string }[]) {
+    const r = clear(this.src, items);
+    this.audit.log("owner", "review.clear", `${r.cleared} items`, r.batch);
+    this.warm?.close(); this.warm = null; // the session was told about the old items
+    return r;
+  }
+  undoClear(batch: string) { const n = undo(this.src, batch); this.audit.log("owner", "review.undo", `${n} items`, batch); return n; }
+  purgeTests(before?: number) { const n = purgeTests(this.src, before); if (n) { this.audit.log("test", "cleanup", `${n} rows`); this.warm?.close(); this.warm = null; } return n; }
+
   /** Scheduler heartbeat: briefs, project days, standing jobs, experiment verdicts, queued Autopilot work. */
   async tick(now = Date.now()) {
     if (signedIn(this.db).length) this.oauthChanged(await refreshDue(this.db, this.oauthRedirect).catch(() => []));
+    if (!this.testing) this.purgeTests(now - 3_600_000); // a test run that crashed before tidying up
     // briefs
     for (const [kind, at] of [["morning", process.env.WINGMAN_MORNING ?? "daily 07:00"], ["evening", process.env.WINGMAN_EVENING ?? "daily 21:00"]] as const) {
       const next = Number(kvGet(this.db, `brief:${kind}`) ?? 0);
@@ -908,7 +988,7 @@ export class Wingman {
       if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000))); this.sendBrief(kind); }
     }
     const day = new Date(now).toISOString().slice(0, 10);
-    if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
+    if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); expireCleared(this.src, now); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
     const nextNight = Number(kvGet(this.db, "nightly") ?? 0);
     if (!nextNight) kvSet(this.db, "nightly", String(nextRun(process.env.WINGMAN_NIGHTLY ?? "daily 03:00", now)));
     else if (nextNight <= now && process.env.WINGMAN_NIGHTLY !== "off") {
@@ -971,7 +1051,8 @@ export class Wingman {
       this.autopilotActive++;
       const worker = new AbortController();
       this.workers.set(it.id, worker);
-      this.runQueued(it, AbortSignal.any([worker.signal, this.kill.signal])).catch(e => {
+      const work = () => this.runQueued(it, AbortSignal.any([worker.signal, this.kill.signal]));
+      (it.origin === "test" ? this.testRun.run(true, work) : work()).catch(e => {
         this.db.prepare("update queue set status='failed' where id=? and status='running'").run(it.id);
         this.log(`autopilot #${it.id}: ${e.message}`);
       }).finally(() => {
@@ -1037,7 +1118,7 @@ export class Wingman {
     this.db.prepare("update queue set status=?, result=? where id=? and status='running'").run(ac.aborted ? "queued" : ok ? "done" : "failed", (r?.text ?? error ?? "no provider available").slice(0, 16000), it.id);
     if (!ok && !ac.aborted) this.autopilot.report("needs", `Autopilot couldn't finish "${(p?.name ?? t.goal).slice(0, 80)}": ${(error ?? (r ? "model error" : "no model available")).slice(0, 120)}`, { project: p?.slug });
     if (p && r) this.db.prepare("update projects set spent_usd=spent_usd+? where slug=?").run(r.costUsd && process.env.WINGMAN_COUNT_PLAN_COST === "1" ? r.costUsd : 0, p.slug);
-    this.db.prepare("insert into tasks(ts,lane,text,route,done_ms,ok,tokens_in,tokens_out,model,error) values(?,?,?,?,?,?,?,?,?,?)").run(Date.now(), it.lane, (p?.name ?? t.goal).slice(0, 200), "autopilot", r?.ms ?? 0, ok ? 1 : 0, r?.tokensIn ?? 0, r?.tokensOut ?? 0, r?.model ?? "none", error ?? null);
+    this.db.prepare("insert into tasks(ts,lane,text,route,done_ms,ok,tokens_in,tokens_out,model,error,origin) values(?,?,?,?,?,?,?,?,?,?,?)").run(Date.now(), it.lane, (p?.name ?? t.goal).slice(0, 200), "autopilot", r?.ms ?? 0, ok ? 1 : 0, r?.tokensIn ?? 0, r?.tokensOut ?? 0, r?.model ?? "none", error ?? null, this.testing ? "test" : "wingman");
     await this.tact.finish(tact.run, { outcome: ok ? "done" : "failed", summary: (r?.text ?? error ?? "").slice(0, 380) || "autopilot run", proof: `queue #${it.id}, ${r?.tokensIn ?? 0}+${r?.tokensOut ?? 0} tokens`, problems: ok ? undefined : [{ what: (error ?? "no result").slice(0, 190) }], worked: ok ? [`autopilot ${it.lane} via ${r?.model}`] : undefined });
     if (!ac.aborted) await this.learn(p ? `Autopilot day: ${p.name}` : t.goal, ok, ok ? `autopilot via ${r?.model}: ${(r?.text ?? "").slice(0, 160)}` : (error ?? "no result"), p?.slug ?? "me").catch(() => {});
     this.emit({ type: "status", state: "idle", text: ok ? `Autopilot finished: ${p?.name ?? t.goal.slice(0, 60)}` : "Autopilot stopped; see Needs you." });
@@ -1060,7 +1141,7 @@ export class Wingman {
     const p = await this.tact.ping(); tact.ok = p.ok; tact.tools = p.tools; tact.error = p.error ?? null;
     Object.assign(tact, this.tact.stats(), { builtIn: true, remote: this.tact.remote, ok: p.ok });
     const mcps = await Promise.all(this.mcpList().map(async m => ({ ...m, ...(test ? await this.mcpTest(m.name).then((r: any) => ({ ok: !!r.ok, detail: r.note ?? (r.tools ? `${r.tools.length} tools` : r.error) })).catch((e: any) => ({ ok: false, detail: e.message })) : {}) })));
-    return { paused: this.paused, hasModel: !!this.meter.choose("reason").length, claude, tact, mcps, connectors: connectorInfo(), session_mcp: this.sessionMcp, devices: this.listDevices(), transcription: ((p) => p === "local" ? "Whisper running on the brain" : p ?? null)(transcribeProvider()) };
+    return { paused: this.paused, hasModel: !!this.meter.choose("reason").length, claude, tact, mcps, connectors: connectorInfo(), services: test ? await this.services() : undefined, session_mcp: this.sessionMcp, devices: this.listDevices(), transcription: ((p) => p === "local" ? "Whisper running on the brain" : p ?? null)(transcribeProvider()) };
   }
 
   numbers() {
@@ -1093,10 +1174,9 @@ function buildSystem(w: Wingman) {
 export function connectedLine(w: Wingman): string {
   const linked = Object.keys(w.mcpAll());
   if (w.tact.remote) linked.push("tact");
-  const oneTap = ["tact", "railway", "vercel", "supabase", "stripe", "linear", "notion"].filter(n => !linked.includes(n));
+  const oneTap = [...SIGN_IN.map(x => x.id), "github"].filter(n => !linked.includes(n));
   return [`Linked accounts: ${linked.length ? linked.join(", ") : "none yet"}.`,
-    oneTap.length ? `Not linked: ${oneTap.join(", ")}. The owner links each with one tap in Settings, Connections (no key). Say that, and add it to needs_you.` : "",
-    process.env.GITHUB_TOKEN ? "" : "GitHub is not linked: the owner adds a fine-grained token as GITHUB_TOKEN on the brain.",
+    oneTap.length ? `Not linked: ${oneTap.join(", ")}. The owner links each with one sign-in in Settings, Connections (no key). Gmail and Slack come through composio. Say that, and add it to needs_you.` : "",
     "Never invent environment variable names or setup steps; only name the steps above."].filter(Boolean).join(" ");
 }
 

@@ -407,7 +407,6 @@ function draw(scroll) {
 }
 
 // ---------- settings ----------
-const KNOWN = [["railway", "https://mcp.railway.com", "Deploys, logs and variables"], ["vercel", "https://mcp.vercel.com", "Deployments and domains"], ["supabase", "https://mcp.supabase.com/mcp", "Databases"], ["stripe", "https://mcp.stripe.com", "Payments"], ["linear", "https://mcp.linear.app/mcp", "Issues"], ["notion", "https://mcp.notion.com/mcp", "Docs and notes"]];
 const TABS = [["connections", "Connections"], ["voice", "Voice"], ["you", "About you"], ["sites", "Your sites"], ["rules", "Rules"], ["devices", "Devices"], ["usage", "Usage"], ["history", "History"], ["account", "Account"]];
 function openSheet(kind, tab) { sheet = kind; if (tab) setTab = tab; $("sheetWrap").hidden = false; drawSheet(); loadSheet(); }
 function closeSheet() { sheet = null; openQ = null; $("sheetWrap").hidden = true; }
@@ -439,8 +438,8 @@ function settings() {
       item(c.tact.ok ? (c.tact.remote ? "ok" : "warn") : "bad", "Tact", esc(c.tact.ok ? (c.tact.remote ? "Built in, and linked to tactmcp.com" : "Built in. Link your tactmcp.com account so Wingman uses your memories, skills and lessons.") : (c.tact.error || "Not answering")), c.tact.remote ? "" : "<button class='btn small pri' data-signin='tact'>Link</button>") +
       item(c.transcription ? "ok" : "bad", "Speech to text", esc(c.transcription ? String(c.transcription) : "Off")) +
       c.mcps.filter(m => m.source === "app").map(m => item(m.ok === false ? "bad" : "ok", esc(m.name), esc(m.detail || host(m.url)), "<button class='btn small' data-signin='" + esc(m.name) + "'>Sign in again</button><button class='btn small stop' data-rm='" + esc(m.name) + "'>Remove</button>")).join(""));
-    const have = new Set(c.mcps.map(m => m.name)), more = KNOWN.filter(k => !have.has(k[0]));
-    if (more.length) h += "<p class='lbl'>Connect with one sign-in, no keys</p>" + group(more.map(k => item(null, esc(k[0][0].toUpperCase() + k[0].slice(1)), esc(k[2]), "<button class='btn small pri' data-signin='" + k[0] + "' data-url='" + esc(k[1]) + "'>Connect</button>")).join(""));
+    const more = (S.services || []).filter(k => k.state === 'available' && k.how === 'page' && k.id !== 'tact');
+    if (more.length) h += "<p class='lbl'>Connect with one sign-in, no keys</p>" + group(more.map(k => item(null, esc(k.name), esc(k.what), "<button class='btn small pri' data-signin='" + esc(k.id) + "'>Connect</button>")).join(""));
     h += "<p class='lbl'>Another MCP server</p><form class='form' id='mcpForm'><div class='line'><input id='mName' placeholder='Name' required><input id='mUrl' type='url' placeholder='https://' required></div><button class='btn'>Connect</button><span class='note' id='mMsg'></span></form>";
   } else if (setTab === "voice") {
     h += group(item(c && c.transcription ? "ok" : "bad", "Speech to text", esc(c && c.transcription ? "Runs on your brain, no key needed" : "Off"), "<button class='btn small' id='micTest'>Test</button>") +
@@ -472,7 +471,7 @@ async function loadSheet() {
   try {
     if (sheet !== "settings") return;
     if (setTab === "you") S.memory = await api("/v1/memory");
-    else if (setTab === "connections" || setTab === "voice") S.conn = await api("/v1/connections");
+    else if (setTab === "connections" || setTab === "voice") { S.conn = await api("/v1/connections"); S.services = await api("/v1/services").catch(() => []); }
     else if (setTab === "sites") S.products = await api("/v1/products");
     else if (setTab === "rules") S.rules = await api("/v1/rules");
     else if (setTab === "devices") S.devices = await api("/v1/devices");

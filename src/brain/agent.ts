@@ -8,6 +8,7 @@ import { z } from "zod";
 import { Hands } from "../hands/hands.js";
 import { HAND_TOOLS } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
+import { kvGet, kvSet } from "../core/db.js";
 import type { Wingman } from "./wingman.js";
 import { publishSite, siteName, listSites } from "./sites.js";
 
@@ -56,8 +57,18 @@ export function buildServers(w: Wingman, scope: string) {
       tool("screen_task", "Do a multi-step task on the iPad screen with the fast cheap screen model (not Claude). Give a concrete goal.", { goal: z.string() }, async a => { const r = await w.screenTask(a.goal, scope); return txt(`${r.ok ? "done" : "not done"}: ${r.summary} (${r.steps.length} steps)`); }),
       tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project, scope === "me" ? w.warmTask : null); return txt("queued on autopilot"); }),
       tool("project_list", "List Autopilot projects with goal, number and budget.", {}, async () => txt(w.autopilot.list().map(p => `${p.slug}: ${p.goal} | ${p.metric}=${p.metric_value ?? "?"} | budget $${p.budget_usd - p.spent_usd}`).join("\n") || "none")),
-      tool("project_upsert", "Create or update a project.", { slug: z.string(), name: z.string(), goal: z.string(), metric: z.string(), budget_usd: z.number().optional(), resources: z.array(z.string()).optional(), schedule: z.string().optional(), priority: z.number().optional() }, async a => txt(`saved ${w.autopilot.upsert(a).slug}`)),
+      tool("project_upsert", "Create or update a project.", { slug: z.string(), name: z.string(), goal: z.string(), metric: z.string(), budget_usd: z.number().optional(), resources: z.array(z.string()).optional(), schedule: z.string().optional(), priority: z.number().optional() }, async a => {
+        const known = !!w.autopilot.get(a.slug);
+        if (!known && !w.mayCreateProject(scope)) return txt("Not created: the owner did not ask for a project. Do the work now, or tell them they can say \"new project Name: goal\".");
+        const p = w.autopilot.upsert(a, "wingman");
+        w.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, known ? "project.update" : "project.create", p.slug);
+        return txt(`saved ${p.slug}`);
+      }),
       tool("publish_site", "Put a website online right now, with no keys: the brain hosts it at a public URL. Give html for a one-page site, or dir for a built folder with index.html (e.g. a dist/ folder you just built). Returns the live URL. Open the URL with WebFetch to check it before you report it.", { name: z.string(), html: z.string().optional(), dir: z.string().optional() }, async a => {
+        if (w.testing) { // never on top of a real page, and removed after the run
+          a = { ...a, name: `test-${a.name}` };
+          kvSet(w.db, "test:sites", JSON.stringify([...new Set([...JSON.parse(kvGet(w.db, "test:sites") ?? "[]"), siteName(a.name)])]));
+        }
         const n = publishSite(w.dataDir, a.name, { html: a.html, dir: a.dir });
         const url = `${w.publicUrl}/s/${siteName(a.name)}/`;
         w.audit.log(scope === "me" ? "owner" : "autopilot", "site.publish", siteName(a.name), `${n} files`);

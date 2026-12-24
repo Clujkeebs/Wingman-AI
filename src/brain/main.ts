@@ -43,7 +43,7 @@ export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
   const off: string[] = [];
   if (!w.meter.choose("reason").length) off.push("No model connected. Connect ChatGPT in Setup.");
-  for (const c of connectorInfo()) if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
+  for (const c of connectorInfo()) if (c.name in w.connectors) continue; else if (!c.ready) off.push(`MCP ${c.name}: off, needs ${c.needs.join(", ")}`);
   if (!transcribeProvider()) off.push("DICTATION: turned off (WINGMAN_STT=off)");
   w.log(line);
   w.log(`WINGMAN BOOT  mcps: ${Object.keys(w.mcpAll()).join(", ") || "none"}  tact: built in${w.tact.remote ? " + tactmcp.com" : ""}`);
@@ -58,6 +58,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
   cleanTestData(w);
+  await w.github.refresh();
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Setup."));
   bootBanner(w);
   startServer(w);

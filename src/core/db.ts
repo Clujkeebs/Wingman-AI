@@ -25,6 +25,7 @@ create table if not exists tasks (id integer primary key, ts integer not null, l
 create table if not exists evals (id integer primary key, ts integer not null, variant text not null, cases integer, passed integer, p50_ms real, p95_ms real, tokens_per_task real, promoted integer default 0, notes text);
 create table if not exists kv (k text primary key, v text not null);
 create table if not exists drafts (id integer primary key, ts integer not null, scope text not null, title text not null, body text not null);
+create table if not exists cleared (id integer primary key, batch text not null, ts integer not null, tbl text not null, row text not null);
 create table if not exists tact_runs (id integer primary key, ts integer not null, request text not null, project text not null, kind text not null, outcome text, summary text, proof text, problems text, worked text, done_ts integer);
 `;
 
@@ -33,7 +34,9 @@ export function openDb(path = process.env.WINGMAN_DB ?? "data/wingman.db"): DB {
   const db = new DatabaseSync(path);
   db.exec("pragma journal_mode=wal; pragma busy_timeout=3000;");
   db.exec(SCHEMA);
-  for (const col of ["tasks add column reply text", "tasks add column client_ref text"]) { try { db.exec(`alter table ${col}`); } catch { /* already there */ } }
+  for (const col of ["tasks add column reply text", "tasks add column client_ref text",
+    // Who started it: owner, wingman, test or self. Empty on rows from before labels existed.
+    ...["tasks", "reports", "memory", "projects", "queue"].map(t => `${t} add column origin text`)]) { try { db.exec(`alter table ${col}`); } catch { /* already there */ } }
   db.exec("create index if not exists task_ref on tasks(client_ref) where client_ref is not null");
   return db;
 }

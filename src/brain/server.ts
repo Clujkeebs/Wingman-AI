@@ -11,7 +11,9 @@
 import { TACT_ENDPOINT } from "../core/tact.js";
 import { redactPrivate } from "../core/redact.js";
 import { transcribe, SttError } from "./transcribe.js";
-import { startSignIn, finishSignIn, signOut } from "../core/oauth.js";
+import { startedInApp } from "../core/oauth.js";
+import { requestFrom, type Kind } from "../core/review.js";
+import { signInUrl } from "./connectors.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
@@ -108,13 +110,16 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/slack/events" && req.method === "POST") return slackEvent(w, req, res);
       if (p === "/oauth/callback" && req.method === "GET") {
         const page = (msg: string) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", "referrer-policy": "no-referrer" }); res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="background:#06080D;color:#EEF1F6;font:17px system-ui;display:grid;place-items:center;height:90vh;text-align:center"><div><p>${msg.replace(/[<&>]/g, "")}</p><p><a style="color:#62D0FF" href="/app">Back to Wingman</a></p></div>`); };
-        if (url.searchParams.get("error")) return page(`Sign-in was cancelled: ${url.searchParams.get("error_description") ?? url.searchParams.get("error")}`);
+        // A sign-in that began in the iPad app ends there: the app's sign-in sheet closes on this address.
+        const state = url.searchParams.get("state") ?? "", inApp = startedInApp(w.db, state);
+        const back = (q: string) => { res.writeHead(302, { location: `wingman://signed-in?${q}`, "referrer-policy": "no-referrer" }); res.end(); };
+        if (url.searchParams.get("error")) return inApp ? back("error=" + encodeURIComponent("Sign-in was cancelled.")) : page(`Sign-in was cancelled: ${url.searchParams.get("error_description") ?? url.searchParams.get("error")}`);
         try {
-          const name = await finishSignIn(w.db, url.searchParams.get("state") ?? "", url.searchParams.get("code") ?? "", w.oauthRedirect);
-          w.audit.log("owner", "mcp.signin", name); w.oauthChanged([name]);
+          const { name, app } = await w.completeSignIn(state, url.searchParams.get("code") ?? "");
+          if (app) return back("name=" + encodeURIComponent(name));
           if (name === "tact") return page("Tact is connected. Return to the Wingman app.");
           res.writeHead(302, { location: `/app#signedin=${encodeURIComponent(name)}` }); return res.end();
-        } catch (e: any) { w.log(`oauth callback: ${e.message}`); return page(e.message); }
+        } catch (e: any) { w.log(`oauth callback: ${e.message}`); return inApp ? back("error=" + encodeURIComponent("The sign-in didn't finish. Try again.")) : page(e.message); }
       }
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
       if (/^\/v1\/(assistant|context|tact|drafts|routines)(\/|$)/.test(p)) {
@@ -208,17 +213,18 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         }
         return json(res, 404, { error: "Unknown Codex action" });
       }
+      // Cheap to poll while the owner types the GitHub code.
+      if (p === "/v1/oauth/github/status" && req.method === "GET") return json(res, 200, { connected: !!w.github.token, code: w.github.pending, error: w.github.error });
       const om = p.match(/^\/v1\/oauth\/([a-z0-9_-]+)\/(start|signout)$/);
       if (om && req.method === "POST") {
         const name = om[1];
-        if (om[2] === "signout") { signOut(w.db, name); w.oauthChanged([name]); w.audit.log("owner", "mcp.signout", name); return json(res, 200, { ok: true }); }
+        if (om[2] === "signout") { await w.disconnect(name); return json(res, 200, { ok: true }); }
         const b = JSON.parse((await body(req)) || "{}");
-        const target = name === "tact" ? TACT_ENDPOINT : String(b.url ?? (w.mcpAdded()[name]?.url ?? ""));
+        if (name === "github" && !b.url) { try { return json(res, 200, await w.github.start()); } catch (e: any) { return json(res, 502, { error: e.message }); } }
+        const target = name === "tact" ? TACT_ENDPOINT : String(b.url ?? signInUrl(name) ?? (w.mcpAdded()[name]?.url ?? ""));
         if (!target || !/^https:\/\//.test(target)) return json(res, 400, { error: name === "tact" ? "TACT_MCP_URL is not set on the brain" : "an https URL is required" });
-        if (name !== "tact") w.mcpSet(name, { type: "http", url: target, oauth: true });
         try {
-          const go = await startSignIn(w.db, name, target, w.oauthRedirect);
-          if (!go) w.oauthChanged([name]);
+          const go = await w.beginSignIn(name, target, b.app === true);
           return json(res, 200, go ? { url: go } : { connected: true });
         } catch (e: any) { return json(res, 502, { error: `This server doesn't offer sign-in: ${String(e.message ?? e).slice(0, 200)}` }); }
       }
@@ -232,6 +238,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
             ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
             source: b.source === "shortcut" ? "shortcut" : "chat",
             device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
+            test: b.test === true,
           }));
         }
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -288,7 +295,15 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/changelog") return json(res, 200, w.changelog());
       { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { w.memory.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
-      if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)));
+      if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r) })));
+      if (p === "/v1/services") return json(res, 200, await w.services());
+      if (p === "/v1/review" && req.method === "GET") return json(res, 200, w.review());
+      if (p === "/v1/review/clear" && req.method === "POST") {
+        const b = z.object({ items: z.array(z.object({ kind: z.enum(["needs", "project", "request", "run", "memory", "site"]), id: z.string().min(1).max(80) })).min(1).max(2000) }).safeParse(JSON.parse(await body(req)));
+        return b.success ? json(res, 200, w.clearItems(b.data.items as { kind: Kind; id: string }[])) : json(res, 400, { error: "Pick at least one item." });
+      }
+      if (p === "/v1/review/undo" && req.method === "POST") return json(res, 200, { restored: w.undoClear(String(JSON.parse(await body(req)).batch ?? "")) });
+      if (p === "/v1/test/cleanup" && req.method === "POST") return json(res, 200, { removed: w.purgeTests() });
       if (p === "/v1/connector") return json(res, 200, { url: `${w.publicUrl}${connector}` });
       // Flow (dictation) and devices
       if (p === "/v1/flow" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, await w.flow(String(b.text ?? ""), { app: b.app, device: devName(b.device), submit: !!b.submit, insert: b.insert, style: b.style, polish: !!b.polish })); }

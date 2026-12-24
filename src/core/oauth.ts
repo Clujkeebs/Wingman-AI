@@ -6,7 +6,10 @@ import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { DB, kvGet, kvSet } from "./db.js";
 
-interface Saved { url: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; expiresAt?: number; verifier?: string; state?: string }
+interface Saved { url: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; expiresAt?: number; verifier?: string }
+/** A sign-in that has not finished. Kept apart so abandoning one never touches a working connection. */
+interface Pending extends Saved { name: string; at: number; app: boolean }
+const PENDING = "oauth-pending:", PENDING_MS = 15 * 60_000;
 
 const key = (name: string) => `oauth:${name}`;
 const load = (db: DB, name: string): Saved | undefined => { try { return JSON.parse(kvGet(db, key(name)) ?? ""); } catch { return undefined; } };
@@ -14,14 +17,13 @@ const store = (db: DB, name: string, s: Saved) => kvSet(db, key(name), JSON.stri
 
 class Provider implements OAuthClientProvider {
   authUrl?: URL;
-  constructor(private db: DB, private name: string, private url: string, private redirect: string) {}
-  private get s(): Saved { return load(this.db, this.name) ?? { url: this.url }; }
-  private set(p: Partial<Saved>) { store(this.db, this.name, { ...this.s, url: this.url, ...p }); }
+  constructor(private redirect: string, private s: Saved, private save: (s: Saved) => void, private st = "") {}
+  private set(p: Partial<Saved>) { this.s = { ...this.s, ...p }; this.save(this.s); }
   get redirectUrl() { return this.redirect; }
   get clientMetadata(): OAuthClientMetadata {
     return { client_name: "Wingman", redirect_uris: [this.redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
   }
-  state() { const st = randomBytes(24).toString("base64url"); this.set({ state: st }); return st; }
+  state() { return this.st; }
   clientInformation() { return this.s.client; }
   saveClientInformation(client: OAuthClientInformationMixed) { this.set({ client }); }
   tokens() { return this.s.tokens; }
@@ -37,26 +39,41 @@ class Provider implements OAuthClientProvider {
   }
 }
 
-/** Begin sign-in. Returns the page the owner opens, or null when the server already let us in. */
-export async function startSignIn(db: DB, name: string, url: string, redirect: string): Promise<string | null> {
-  const prev = load(db, name);
-  store(db, name, { url, client: prev?.url === url ? prev.client : undefined });
-  const p = new Provider(db, name, url, redirect);
-  const r = await auth(p, { serverUrl: url });
-  return r === "REDIRECT" ? String(p.authUrl) : null;
+/** Begin sign-in. Returns the page the owner opens, or null when the server already let us in.
+ *  `app` sends the owner back to the iPad app afterwards instead of the web page. */
+export async function startSignIn(db: DB, name: string, url: string, redirect: string, app = false): Promise<string | null> {
+  for (const r of db.prepare("select k, v from kv where k like 'oauth-pending:%'").all() as { k: string; v: string }[])
+    if (Date.now() - (JSON.parse(r.v).at ?? 0) > PENDING_MS) db.prepare("delete from kv where k=?").run(r.k);
+  const state = randomBytes(24).toString("base64url");
+  // A new registration each time: servers expire old ones, and the return address may have changed.
+  const p = new Provider(redirect, { url }, s => kvSet(db, PENDING + state, JSON.stringify({ ...s, name, app, at: Date.now() } satisfies Pending)), state);
+  if (await auth(p, { serverUrl: url }) === "REDIRECT") return String(p.authUrl);
+  commit(db, state);
+  return null;
 }
 
-/** Finish sign-in from the callback. The state names which server it was for. */
-export async function finishSignIn(db: DB, state: string, code: string, redirect: string): Promise<string> {
-  const row = db.prepare("select k, v from kv where k like 'oauth:%'").all() as { k: string; v: string }[];
-  const hit = row.find(r => { try { return JSON.parse(r.v).state === state; } catch { return false; } });
-  if (!state || !hit) throw new Error("This sign-in link expired. Start it again from Wingman.");
-  const name = hit.k.slice(6), s = JSON.parse(hit.v) as Saved;
-  const p = new Provider(db, name, s.url, redirect);
-  const r = await auth(p, { serverUrl: s.url, authorizationCode: code });
-  if (r !== "AUTHORIZED") throw new Error("The server did not finish the sign-in.");
-  store(db, name, { ...load(db, name)!, state: undefined, verifier: undefined });
-  return name;
+function pending(db: DB, state: string): Pending | undefined {
+  if (!state) return undefined;
+  try { const p = JSON.parse(kvGet(db, PENDING + state) ?? "") as Pending; return Date.now() - p.at < PENDING_MS ? p : undefined; } catch { return undefined; }
+}
+/** Did this sign-in start in the app? Lets a cancelled one return there too. */
+export const startedInApp = (db: DB, state: string) => !!pending(db, state)?.app;
+
+function commit(db: DB, state: string): Pending {
+  const p = pending(db, state)!;
+  store(db, p.name, { url: p.url, client: p.client, tokens: p.tokens, expiresAt: p.expiresAt });
+  db.prepare("delete from kv where k=?").run(PENDING + state);
+  return p;
+}
+
+/** Finish sign-in from the callback. The state names which server it was for, and works once. */
+export async function finishSignIn(db: DB, state: string, code: string, redirect: string): Promise<{ name: string; url: string; app: boolean }> {
+  const s = pending(db, state);
+  if (!s || !code) throw new Error("This sign-in link expired. Start it again from Wingman.");
+  const p = new Provider(redirect, s, n => kvSet(db, PENDING + state, JSON.stringify({ ...s, ...n })));
+  if (await auth(p, { serverUrl: s.url, authorizationCode: code }) !== "AUTHORIZED") throw new Error("The server did not finish the sign-in.");
+  const { name, url, app } = commit(db, state);
+  return { name, url, app };
 }
 
 /** The current access token for a signed-in server, if any. */
@@ -73,7 +90,7 @@ export async function refreshDue(db: DB, redirect: string): Promise<string[]> {
   for (const name of signedIn(db)) {
     const s = load(db, name)!;
     if (!s.tokens?.refresh_token || !s.expiresAt || s.expiresAt - Date.now() > 10 * 60_000) continue;
-    try { if (await auth(new Provider(db, name, s.url, redirect), { serverUrl: s.url }) === "AUTHORIZED") out.push(name); } catch { /* next tick tries again */ }
+    try { if (await auth(new Provider(redirect, s, n => store(db, name, n)), { serverUrl: s.url }) === "AUTHORIZED") out.push(name); } catch { /* next tick tries again */ }
   }
   return out;
 }

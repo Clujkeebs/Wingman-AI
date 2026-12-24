@@ -45,6 +45,8 @@ const cos = (a: Float32Array, b: Float32Array) => { let s = 0; const n = Math.mi
 const ftsQuery = (q: string) => (q.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []).map(w => `"${w}"*`).join(" OR ");
 
 export class Memory {
+  /** Set by Wingman: labels what a test run stores, so it never passes for the owner's. */
+  origin: () => string | null = () => null;
   constructor(private db: DB, private embedder: Embedder = new HashEmbedder(), private fallback: Embedder = new HashEmbedder()) {}
 
   async add(layer: Layer, body: string, opts: { scope?: string; key?: string; tags?: string[] } = {}): Promise<number> {
@@ -55,7 +57,7 @@ export class Memory {
       const ex = this.db.prepare("select id from memory where scope=? and key=?").get(scope, opts.key) as any;
       if (ex) { this.db.prepare("update memory set body=?, tags=?, vec=?, updated=? where id=?").run(clean, (opts.tags ?? []).join(" "), await this.vec(clean), now, ex.id); return ex.id; }
     }
-    return Number(this.db.prepare("insert into memory(layer,scope,key,body,tags,vec,created,updated) values(?,?,?,?,?,?,?,?)").run(layer, scope, opts.key ?? null, clean, (opts.tags ?? []).join(" "), await this.vec(clean), now, now).lastInsertRowid);
+    return Number(this.db.prepare("insert into memory(layer,scope,key,body,tags,vec,created,updated,origin) values(?,?,?,?,?,?,?,?,?)").run(layer, scope, opts.key ?? null, clean, (opts.tags ?? []).join(" "), await this.vec(clean), now, now, this.origin()).lastInsertRowid);
   }
 
   private async vec(text: string): Promise<Uint8Array | null> {

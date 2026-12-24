@@ -5,6 +5,7 @@
 // never treated as an instruction (see firewall.ts). Mutating tools go through Wingman's gate.
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { TACT_ENDPOINT } from "../core/tact.js";
 
 const txt = (text: string) => ({ content: [{ type: "text" as const, text: text.slice(0, 60_000) }] });
 const env = (k: string) => (process.env[k] ?? "").trim();
@@ -23,11 +24,51 @@ export function connectorInfo(): ConnectorInfo[] {
   ];
 }
 
+/** Services whose MCP server signs the owner in with no key. Each was checked against the live server
+ *  (src/evals/signins.ts): it registers us and opens its own sign-in page. */
+export const SIGN_IN = [
+  { id: "tact", name: "Tact", what: "Your rules, skills and lessons", url: TACT_ENDPOINT },
+  { id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", url: "https://connect.composio.dev/mcp" },
+  { id: "railway", name: "Railway", what: "Deployments and logs", url: "https://mcp.railway.com" },
+  { id: "notion", name: "Notion", what: "Docs and notes", url: "https://mcp.notion.com/mcp" },
+  { id: "stripe", name: "Stripe", what: "Payments", url: "https://mcp.stripe.com" },
+  { id: "supabase", name: "Supabase", what: "Databases", url: "https://mcp.supabase.com/mcp" },
+  { id: "netlify", name: "Netlify", what: "Sites and deploys", url: "https://netlify-mcp.netlify.app/mcp" },
+  { id: "cloudflare", name: "Cloudflare", what: "Domains and workers", url: "https://mcp.cloudflare.com/mcp" },
+  { id: "linear", name: "Linear", what: "Issues", url: "https://mcp.linear.app/mcp" },
+  { id: "sentry", name: "Sentry", what: "Errors", url: "https://mcp.sentry.dev/mcp" },
+  { id: "resend", name: "Resend", what: "Sending email", url: "https://mcp.resend.com/mcp" },
+];
+export const signInUrl = (id: string) => SIGN_IN.find(s => s.id === id)?.url;
+
+export interface Checked { ok: boolean; detail: string }
+/** state: connected (answered just now), broken (linked but failing), available (tapping works), blocked (it cannot). */
+export interface Service { id: string; name: string; what: string; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "none"; detail: string; removable: boolean }
+
+export function serviceList(o: { linked: Record<string, Checked>; custom: Record<string, any>; githubCode: boolean; githubPending: string; githubError: string }): Service[] {
+  const at = (id: string, how: Service["how"], name: string, what: string, removable: boolean): Service => {
+    const c = o.linked[id];
+    if (!c) return { id, name, what, how, state: "available", detail: "", removable: false };
+    return { id, name, what, how, state: c.ok ? "connected" : "broken", removable, detail: c.ok ? c.detail : `Not answering. ${how === "none" ? "Check it on the brain." : "Sign in again."}` };
+  };
+  const out = SIGN_IN.map(s => at(s.id, "page", s.name, s.what, !(s.id === "tact" ? env("TACT_MCP_TOKEN") : s.id === "railway" && env("RAILWAY_API_TOKEN"))));
+  const gh = at("github", env("GITHUB_TOKEN") ? "none" : "code", "GitHub", "Repos, issues and pull requests", !env("GITHUB_TOKEN"));
+  if (gh.state === "available" && !o.githubCode) { gh.state = "blocked"; gh.how = "none"; gh.detail = "Sign-in isn't on this brain yet. Use Gmail, Slack and more, which includes GitHub."; }
+  else if (gh.state === "available" && o.githubPending) gh.detail = `Waiting for code ${o.githubPending}`;
+  else if (gh.state === "available" && o.githubError) gh.detail = o.githubError;
+  out.splice(2, 0, gh);
+  const known = new Set(out.map(s => s.id));
+  for (const id of Object.keys(o.linked)) if (!known.has(id)) out.push(at(id, o.custom[id]?.oauth ? "page" : "none", id[0].toUpperCase() + id.slice(1), "", id in o.custom));
+  if (!o.linked.vercel) out.push({ id: "vercel", name: "Vercel", what: "", how: "none", state: "blocked", removable: false, detail: "Vercel only lets apps it has approved sign in, and Wingman isn't one." });
+  return out;
+}
+
 /** MCP server configs for every connector whose tokens are set. */
-export function buildConnectors(): Record<string, any> {
+export function buildConnectors(githubToken = env("GITHUB_TOKEN")): Record<string, any> {
   const out: Record<string, any> = {};
   const ready = new Set(connectorInfo().filter(c => c.ready).map(c => c.name));
-  if (ready.has("github")) out.github = { type: "http", url: env("GITHUB_MCP_URL") || "https://api.githubcopilot.com/mcp/", headers: { Authorization: `Bearer ${env("GITHUB_TOKEN")}` } };
+  const gh = env("GITHUB_TOKEN") || githubToken;
+  if (gh) out.github = { type: "http", url: env("GITHUB_MCP_URL") || "https://api.githubcopilot.com/mcp/", headers: { Authorization: `Bearer ${gh}` } };
   if (ready.has("railway")) out.railway = railwayServer();
   if (ready.has("slack")) out.slack = slackServer();
   if (ready.has("gmail")) out.gmail = gmailServer();
@@ -35,9 +76,9 @@ export function buildConnectors(): Record<string, any> {
 }
 
 /** A cheap live check per connector (one read call), for the Connections view. */
-export async function testConnector(name: string): Promise<{ ok: boolean; detail: string }> {
+export async function testConnector(name: string, githubToken = ""): Promise<{ ok: boolean; detail: string }> {
   try {
-    if (name === "github") { const r = await fetch("https://api.github.com/user", { headers: { authorization: `Bearer ${env("GITHUB_TOKEN")}`, "user-agent": "wingman" } }); const j: any = await r.json(); return r.ok ? { ok: true, detail: `signed in as ${j.login}` } : { ok: false, detail: `${r.status} ${j.message ?? ""}` }; }
+    if (name === "github") { const r = await fetch("https://api.github.com/user", { headers: { authorization: `Bearer ${env("GITHUB_TOKEN") || githubToken}`, "user-agent": "wingman" } }); const j: any = await r.json(); return r.ok ? { ok: true, detail: `signed in as ${j.login}` } : { ok: false, detail: `${r.status} ${j.message ?? ""}` }; }
     if (name === "railway") { const j = await railwayGql("query { me { name } projects { edges { node { id } } } }"); return { ok: true, detail: `${j.projects?.edges?.length ?? 0} projects` }; }
     if (name === "slack") { const j = await slackApi("auth.test", {}); return { ok: true, detail: `${j.team} as ${j.user}` }; }
     if (name === "gmail") { const j = await gmailApi("profile"); return { ok: true, detail: `${j.messagesTotal} messages` }; }

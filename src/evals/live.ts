@@ -1,6 +1,7 @@
 // Live acceptance: the real bar. Talks to a deployed brain the way the owner does and checks what came back.
 // Nothing here is faked: real model, real tools, real URLs. Usage:
 //   WINGMAN_URL=https://… WINGMAN_TOKEN=… npx tsx src/evals/live.ts [--only name,name] [--json out.json]
+// Every request is marked as a test: it is labelled, kept out of the owner's history and removed at the end.
 // Each check has a hard pass/fail rule on the reply (no model grades another model).
 
 export interface LiveResult { name: string; ok: boolean; ms: number; reply: string; why: string }
@@ -57,7 +58,7 @@ export const CHECKS: { name: string; run: (say: Say, get: Get) => Promise<{ ok: 
 export async function runLive(base: string, token: string, only?: string[]): Promise<LiveResult[]> {
   const H = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const say: Say = async text => {
-    const r = await fetch(`${base}/v1/say?json=1`, { method: "POST", headers: H, body: JSON.stringify({ text, source: "chat" }), signal: AbortSignal.timeout(600_000) });
+    const r = await fetch(`${base}/v1/say?json=1`, { method: "POST", headers: H, body: JSON.stringify({ text, source: "chat", test: true }), signal: AbortSignal.timeout(600_000) });
     if (!r.ok) return { ok: false, say: `HTTP ${r.status}`, doneMs: 0, lane: "" };
     return r.json();
   };
@@ -69,6 +70,8 @@ export async function runLive(base: string, token: string, only?: string[]): Pro
     try { const r = await c.run(say, get); out.push({ name: c.name, ok: r.ok, ms: Date.now() - t0, reply: r.reply.slice(0, 400), why: r.why }); }
     catch (e: any) { out.push({ name: c.name, ok: false, ms: Date.now() - t0, reply: "", why: `error: ${e.message}` }); }
   }
+  // Take the test's own traces out of the owner's account, whatever happened above.
+  await fetch(`${base}/v1/test/cleanup`, { method: "POST", headers: H }).catch(() => {});
   return out;
 }
 

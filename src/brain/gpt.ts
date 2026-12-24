@@ -66,7 +66,7 @@ export async function runGPT(w: Wingman, job: Job) {
   });
   const scopes = [...new Set(["me",scope])];
   const memories = await w.memory.recall(goal, scopes, 5, ["semantic","procedural"]).catch(() => []);
-  const history = background ? [] : w.db.prepare("select text,reply from tasks where ok=1 and lane in ('quick','screen','direct') and ts>=? order by id desc limit 5").all(w.contextSince).reverse();
+  const history = background ? [] : w.db.prepare("select text,reply from tasks where ok=1 and coalesce(origin,'')<>'test' and lane in ('quick','screen','direct') and ts>=? order by id desc limit 5").all(w.contextSince).reverse();
   const drafts = w.db.prepare("select id,title,scope from drafts where scope=? or ?=1 order by id desc limit 10").all(scope,Number(!background));
   const previousRuns = () => {
     const group = job.previousGroup;

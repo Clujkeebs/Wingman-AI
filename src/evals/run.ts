@@ -78,7 +78,8 @@ async function main() {
   const runner = new FakeRunner();
   const host = await runner.listen();
   const dir = mkdtempSync(join(tmpdir(), "wm-eval-"));
-  const w = new Wingman({ dataDir: dir, transport: new HttpTransport(host) });
+  // Its own database, always: WINGMAN_DB may name the live one when this runs on the brain.
+  const w = new Wingman({ dataDir: dir, db: openDb(join(dir, "wingman.db")), transport: new HttpTransport(host) });
   await w.hands.client.pair("eval");
   const acks: number[] = [], dones: number[] = [];
   const instant = ["open calculator", "go home", "open notes", "set a timer for 5 minutes", "search for keycaps on ebay", "open safari", "go home", "remind me to study at 7"];
