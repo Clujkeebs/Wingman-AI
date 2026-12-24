@@ -272,7 +272,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), tact: w.core.brief(), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), tact: w.core.brief(), mail: { linked: w.mail.linked, open: w.mail.open().length, problem: w.mail.problem || undefined }, minis: w.minis.list().slice(0, 12).map(a => w.minis.view(a, false)), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
       // ---------- Tact: who he is to every AI he uses, what is still open, and what the others left ----------
       if (p === "/v1/tact" && req.method === "GET") { if (url.searchParams.get("fresh") === "1") await w.core.sync(true); else void w.core.sync(); return json(res, 200, w.core.view()); }
       if (p === "/v1/tact/keep" && req.method === "POST") {
@@ -286,6 +286,43 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/tact/settle" && req.method === "POST") {
         const b = z.object({ id: z.string().min(1).max(40), how: z.enum(["done", "dropped"]) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say done or dropped." });
         try { await w.core.settle(b.data.id, b.data.how); return json(res, 200, w.core.view()); } catch (e: any) { return json(res, 502, { error: e.message }); }
+      }
+      // ---------- mail that is already answered ----------
+      if (p === "/v1/mail" && req.method === "GET") { if (url.searchParams.get("look") === "1") await w.mail.check().catch(() => 0); return json(res, 200, w.mail.view()); }
+      { const m = p.match(/^\/v1\/mail\/([\w-]{4,40})\/(change|send|back|done)$/); if (m && req.method === "POST") {
+        const b = z.object({ say: z.string().trim().max(2000).optional(), text: z.string().max(8000).optional() }).strict().safeParse(JSON.parse((await body(req)) || "{}")); if (!b.success) return json(res, 400, { error: "That text is too long." });
+        try {
+          if (m[2] === "change") await w.mail.change(m[1]!, b.data); else if (m[2] === "done") w.mail.done(m[1]!); else if (m[2] === "back") { if (!w.mail.back(m[1]!)) return json(res, 409, { error: "It is already sent." }); }
+          else return json(res, 200, { ...w.mail.view(), ...w.mail.send(m[1]!, b.data.text) });
+          return json(res, 200, w.mail.view());
+        } catch (e: any) { return json(res, 409, { error: e.message }); }
+      } }
+      { const m = p.match(/^\/v1\/owed\/(\d+)\/(keep|done|drop)$/); if (m && req.method === "POST") { try { w.mail.settle(Number(m[1]), m[2] as "keep"); return json(res, 200, w.mail.view()); } catch (e: any) { return json(res, 409, { error: e.message }); } } }
+      // ---------- the owner's small apps ----------
+      if (p === "/v1/minis" && req.method === "GET") return json(res, 200, w.minis.list().map(a => w.minis.view(a, false)));
+      { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})(?:\/(rows|undo)(?:\/(\d+))?)?$/); if (m) {
+        const a = w.minis.get(m[1]!); if (!a) return json(res, 404, { error: "That app is gone." }); const now = () => { w.emit({ type: "minis" }); return json(res, 200, w.minis.view(w.minis.get(a.slug)!)); };
+        try {
+          if (!m[2]) { if (req.method === "DELETE") { w.minis.remove(a.slug); w.audit.log("owner", "app.remove", a.slug); w.emit({ type: "minis" }); return json(res, 200, { ok: true }); } return json(res, 200, w.minis.view(a)); }
+          if (m[2] === "undo" && req.method === "POST") { w.minis.undo(a.slug); return now(); }
+          if (m[2] === "rows" && req.method === "DELETE" && m[3]) { w.minis.drop(a, Number(m[3])); return now(); }
+          if (m[2] === "rows" && req.method === "POST") { const d = z.record(z.string().max(40), z.union([z.string().max(4000), z.number(), z.boolean(), z.null()])).parse(JSON.parse(await body(req))); if (m[3]) w.minis.set(a, Number(m[3]), d); else w.minis.add(a, d); return now(); }
+        } catch (e: any) { return json(res, 400, { error: e instanceof z.ZodError ? "That entry can't be saved." : e.message }); }
+      } }
+      // ---------- cards and files ----------
+      { const m = p.match(/^\/v1\/cards\/(\d+)$/); if (m && req.method === "POST") { const b = z.object({ ticked: z.array(z.number().int()).max(60).optional(), picked: z.number().int().optional() }).strict().safeParse(JSON.parse(await body(req))); const c = b.success ? w.shelf.mark(Number(m[1]), b.data) : null; return c ? json(res, 200, c) : json(res, 404, { error: "That card is gone." }); } }
+      if (p === "/v1/picture" && req.method === "GET") { const f = await w.shelf.picture(url.searchParams.get("u") ?? ""); if (!f) return json(res, 404, { error: "no picture" }); res.writeHead(200, { "content-type": f.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" }); return void res.end(f.data); }
+      if (p === "/v1/files" && req.method === "GET") return json(res, 200, w.shelf.list());
+      { const m = p.match(/^\/v1\/files\/(\d+)$/); if (m) {
+        if (req.method === "DELETE") { w.shelf.drop(Number(m[1])); return json(res, 200, { ok: true }); }
+        const f = w.shelf.open(Number(m[1])); if (!f) return json(res, 404, { error: "That file is gone." });
+        res.writeHead(200, { "content-type": f.type, "content-length": f.size, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" }); return void f.stream().pipe(res);
+      } }
+      // Shared in from another app: words, a link, a picture or a file, for Wingman or one of the agents. The files come first, one by one.
+      if (p === "/v1/share/file" && req.method === "POST") { try { const name = decodeURIComponent(String(req.headers["x-name"] ?? "file")); const f = w.shelf.take(name, await rawBody(req, 40 * 1024 * 1024)); return json(res, 200, f); } catch (e: any) { return json(res, 400, { error: e.message }); } }
+      if (p === "/v1/share" && req.method === "POST") {
+        const b = z.object({ to: z.string().max(40).optional(), say: z.string().max(2000).default(""), text: z.string().max(40_000).optional(), link: z.string().url().max(2000).optional(), files: z.array(z.number().int()).max(10).default([]), ref: z.string().max(80).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "That can't be shared." });
+        try { return json(res, 200, await w.shared(b.data)); } catch (e: any) { return json(res, 409, { error: e.message }); }
       }
       // The owner's own AIs. A key goes in here and never comes out again.
       if (p === "/v1/ais") {
@@ -348,7 +385,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); w.tellAgent(a, t); return json(res, 200, { ok: true }); }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.text })) });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.text })), cards: w.shelf.ofAgent(a.id) });
         if (!m[2] && req.method === "DELETE") { w.removeAgent(a); return json(res, 200, { ok: true }); }
         if (!m[2] && req.method === "POST") {
           const b = z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
@@ -469,7 +506,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/changelog") return json(res, 200, w.changelog());
       { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { await w.core.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
-      if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r) })));
+      if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.
       if (p === "/v1/services") { const all = await w.services(); return json(res, 200, url.searchParams.get("v") === "2" ? all : all.map(s => s.id === "tact" ? { ...s, id: TACT_ROW } : s)); }
       const one = p.match(/^\/v1\/services\/([a-z0-9_-]+)$/); if (one) return json(res, 200, await w.accountState(one[1]!));

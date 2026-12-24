@@ -44,6 +44,10 @@ export function toolWords(name: string, input: any = {}, target?: string): Words
   if (name === "WebSearch") return both("Searching the web", "Searched the web");
   if (name === "WebFetch") { const h = site(input?.url); return h ? both(`Reading ${h}`, `Read ${h}`) : both("Reading a page", "Read a page"); }
   if (name === "mcp__wingman__publish_site") return both("Putting the page online", "Put the page online");
+  if (name === "mcp__wingman__make_app") return input?.changes ? both("Changing the app", "Changed the app") : both("Making the app", "Made the app");
+  if (name === "mcp__wingman__app_data" && /^(?:add|set|remove)$/.test(input?.do)) return both("Writing it down", "Wrote it down");
+  if (name === "mcp__wingman__mail") return input?.do === "write" ? both("Writing the reply", "Wrote the reply") : both("Looking at your mail", "Looked at your mail");
+  if (name.startsWith("mcp__composio__")) return both("Asking the service", "Asked the service");
   if (name.startsWith("mcp__hands__")) return deviceWords(name.slice(12), input ?? {}, target);
   return null;
 }

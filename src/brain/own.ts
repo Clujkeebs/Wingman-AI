@@ -6,7 +6,7 @@ import type { ChatMsg } from "../core/models.js";
 import { buildServers, noteContent, OWN_WORDS, type Taint } from "./agent.js";
 import type { Wingman } from "./wingman.js";
 
-const TOOLS = ["recall", "remember", "remind_me", "reminders", "lock_in", "agent_create", "agent_tell", "agent_list", "agent_read", "code_session", "my_day", "screen_task", "connect_account", "improve_wingman", "recent_tasks", "use_ai", "teach"];
+const TOOLS = ["recall", "remember", "remind_me", "reminders", "lock_in", "agent_create", "agent_tell", "agent_list", "agent_read", "code_session", "my_day", "screen_task", "connect_account", "show", "make_app", "app_data", "mail", "improve_wingman", "recent_tasks", "use_ai", "teach"];
 const ROUNDS = 8;
 /** It says that something was done. True only when a tool did it. */
 export const CLAIMS = /\b(?:i(?:'ve| have)?(?: just| already| now)? (?:set|saved|sent|created|added|scheduled|opened|booked|deleted|started|reminded|noted|stored|turned|locked|told)|(?:has|have) been (?:set|saved|sent|created|added|scheduled|booked|deleted|stored)|(?:is|are) (?:now )?(?:set|saved|scheduled|booked|on its way)|(?:timer|reminder|alarm|message|agent|event) (?:set|sent|created|added|saved)|i(?:'ll| will) remind you)\b/i;
@@ -18,7 +18,8 @@ const NOT_REALLY = "Nothing was done: no tool ran successfully. Call the right t
 
 export interface OwnAnswer { say: string; ok: boolean; tokens: number; model: string; /** A tool ran, so nobody else may start over. */ acted: boolean }
 
-export async function askOwn(w: Wingman, ai: Ai, o: { system: string; prompt: string; signal: AbortSignal; taint?: Taint; onText?: (t: string) => void; onStep?: (s: string) => void }): Promise<OwnAnswer> {
+export async function askOwn(w: Wingman, ai: Ai, o: { system: string; prompt: string; signal: AbortSignal; taint?: Taint; onText?: (t: string) => void; onStep?: (s: string) => void; /** Only a text for a text: no tools and nothing checked for claims. */ bare?: boolean }): Promise<OwnAnswer> {
+  if (o.bare) { const r = await w.ais.chat(ai, [{ role: "system", content: o.system }, { role: "user", content: o.prompt }], { maxTokens: 1500, signal: o.signal, firstMs: 45_000, totalMs: 120_000 }); w.meter.record("own", `${ai.name}: ${ai.model}`, r.input, r.output); const say = r.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim(); return { say, ok: !!say, tokens: r.input + r.output, model: ai.name, acted: false }; }
   const taint = o.taint ?? w.taint, own = (buildServers(w, "me", taint, { signal: o.signal, onStep: s => o.onStep?.(s) }) as any).wingman.instance._registeredTools as Record<string, any>;
   const tools = TOOLS.filter(n => own[n]).map(n => ({ name: n, description: String(own[n].description ?? ""), schema: schemaOf(own[n].inputSchema) }));
   const messages: ChatMsg[] = [{ role: "system", content: o.system }, { role: "user", content: o.prompt }];

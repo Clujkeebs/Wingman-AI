@@ -76,7 +76,7 @@ const MAX_ASKED = 150, MAX_AGE = 3 * 3600_000;
 /** Two processes kept warm: while one winds down after a reply, the next step goes to the other. */
 export class FastClaude {
   private lanes: Lane[] = [];
-  constructor(private system: string, private provider: () => Provider | null, private on: FastEvents = {}, private size = 2) {}
+  constructor(private system: string, private provider: () => Provider | null, private on: FastEvents = {}, private size = 2, private limitMs = 20_000) {}
   warm() {
     const p = this.provider();
     if (!p) return;
@@ -91,7 +91,7 @@ export class FastClaude {
     const words = said.map(m => typeof m.content === "string" ? m.content : m.content.filter(p => p.type === "text").map(p => p.text).join("\n")).join("\n\n"), text = seen.length ? [...seen, { type: "text", text: words }] : words;
     this.warm();
     const lane = this.lanes.find(l => l.free) ?? (() => { const l = new Lane(this.system, provider, this.on); this.lanes.push(l); return l; })();
-    try { return await lane.ask(text, onDelta, stop, signal); }
+    try { return await lane.ask(text, onDelta, stop, signal, this.limitMs); }
     finally { if (this.lanes.length > this.size) { const spare = this.lanes.find(l => l.free); if (spare) { spare.close(); this.lanes = this.lanes.filter(l => l !== spare); } } }
   }
   close() { for (const l of this.lanes.splice(0)) l.close(); }

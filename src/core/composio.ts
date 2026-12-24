@@ -90,6 +90,15 @@ export class Composio {
       throw new Error(String(entry(a, app)?.message ?? entry(a, app)?.error ?? "Composio sent no sign-in page").slice(0, 200));
     });
   }
+  /** One tool of a linked app, by its name. Throws with the app's own reason when it did not work. */
+  async run(tool: string, args: object): Promise<any> {
+    return this.with(async c => {
+      const a = answer(await c.callTool({ name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: tool, arguments: args }], sync_response_to_workbench: false } }, undefined, { timeout: 60_000 }));
+      const one = (a.data?.results ?? a.results)?.[0]?.response ?? a.data ?? a;
+      if (a.successful === false || one?.successful === false) throw new Error(String(one?.error ?? a.error ?? "it did not work").slice(0, 300));
+      return one?.data ?? one;
+    });
+  }
   async unlink(app: string): Promise<void> {
     await this.with(async c => {
       if (!this.actions) throw new Error("Remove it on composio.dev");

@@ -6,6 +6,8 @@
 import { Browsers } from "../hands/browser.js";
 import { query, createSdkMcpServer, tool, type SDKMessage, type SDKUserMessage, type Options, type CanUseTool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { Card } from "./shelf.js";
+import { MiniSpec } from "../core/minis.js";
 import { Hands } from "../hands/hands.js";
 import { HAND_TOOLS } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
@@ -21,6 +23,11 @@ import { inOwnFolder, strange, wroteItself } from "./team.js";
 import { publishSite, siteName, listSites } from "./sites.js";
 
 export type OnStep = (t: string, kind: "tool" | "text", phase?: OwnerStep["phase"]) => void;
+const MAKE_APP = `Make the owner a small app of their own, or change one: a list of entries they can add to, tick, search and sum up, drawn natively with their numbers on top. You only describe it.
+fields: key (lower case), label, type (text, long, number, money, date, choice, check, link), options for a choice, start for the first value, need when it cannot be empty. A field that is worked out has sum, a formula over the other fields: "price - paid - fees".
+totals: up to 6 numbers for the top, worst or most useful first, with sum(value, condition), count(condition), avg, min, max: {"label":"Profit","sum":"sum(profit, status == \"sold\")","type":"money"}, {"label":"To ship","sum":"count(sold && !shipped)"}. Also today(), days(a, b), month(date), round(x, 2), a ? b : c.
+show: title (the field that names an entry), under (up to 3 small ones), value (the number on the right), done (a check field), group, sort, down.
+one: what one entry is called ("card"). icon: an SF Symbol. Think about what they really need to see each day, keep it to the fields they will fill in, and never invent entries.`;
 /** What one background run brings along: its stop signal and where its steps go. */
 interface Run { signal: AbortSignal; onStep?: OnStep }
 
@@ -44,7 +51,7 @@ export function noteContent(taint: Taint, content: unknown, found: (what: { reas
   if (s.flagged) mark(s);
 }
 /** These only echo what the agent itself wrote, or are Wingman's own answers. What an agent read elsewhere is checked where it is handed over. */
-export const OWN_WORDS = /^(?:Write|Edit|MultiEdit|TodoWrite|ToolSearch|mcp__wingman__(?!screen_task|recall|ask_tact|browser|my_day).*)$/;
+export const OWN_WORDS = /^(?:Write|Edit|MultiEdit|TodoWrite|ToolSearch|mcp__wingman__(?!screen_task|recall|ask_tact|browser|my_day|mail|app_data).*)$/;
 /** Claude Code's own ways to wait, plan or ask do not reach the owner from here. Wingman has its own. */
 const NOT_HERE = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "SendUserFile"];
 
@@ -112,6 +119,27 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
         // Something suspicious was read: it stays here, and never reaches the memory his other AIs work from.
         if (taint.on) { await w.memory.add(a.layer ?? "semantic", a.text, { scope }); return txt("stored for this job only"); }
         await w.core.remember(a.text, { layer: a.layer, said: mine, project: agent ? w.core.projectOf(agent) : undefined }); return txt("stored"); }),
+      tool("show", "Put a card under your answer, drawn by their device. kinds: choices (title, note, value, picture or link as https addresses you really saw; they tap one and you hear which), checklist (items to tick), table (columns, rows), facts (label, value, trend), chart (line or bar; points as [label, number]). Real data only, never made-up numbers or pictures.", { card: Card }, async a => tryIt(() => {
+        const c = a.card as Card; if (c.kind === "mini" && !w.minis.get(c.slug)) throw new Error("there is no such app"); if (c.kind === "file" && !w.shelf.file(c.id)) throw new Error("there is no such file");
+        w.show(c, { task: mine ? w.warmTask : null, agent }); return "shown. Do not repeat what is on it."; })),
+      tool("give_file", "Hand the owner a file from your own folder: a PDF, a picture, a table, a recording. It appears in the conversation, to open, save and send on.", { path: z.string(), title: z.string().optional().describe("the file name they see") }, async a => tryIt(() => { const f = w.shelf.give(a.path, w.workdir(scope), agent?.id ?? null, a.title); w.show({ kind: "file", id: f.id }, { task: mine ? w.warmTask : null, agent }); return `handed over: ${f.name}`; })),
+      tool("make_app", MAKE_APP, { app: MiniSpec, changes: z.string().optional().describe("the title of the app this replaces, when it is a change") }, async a => tryIt(() => {
+        const was = a.changes ? w.minis.find(a.changes) : null; if (a.changes && !was) throw new Error(`there is no app called ${a.changes}`); const m = w.minis.save(a.app, was?.slug);
+        w.emit({ type: "minis" }); if (!was || m.made === m.at) w.show({ kind: "mini", slug: m.slug }, { task: mine ? w.warmTask : null, agent }); w.audit.log(mine ? "claude" : scope, was ? "app.change" : "app.make", m.slug); return `${was ? "changed" : "made"}: ${m.spec.title}, with ${m.rows} entries. Fill it with app_data if you know what goes in.`; })),
+      tool("app_data", "The entries of one of the owner's small apps. do: find (words; empty for all, newest first), add (data, or several in list), set (id, data: only what changes), remove (id), totals, undo (the last change of the app itself). Give plain values; sums fill themselves in.", { app: z.string(), do: z.enum(["find", "add", "set", "remove", "totals", "undo"]), words: z.string().optional(), id: z.number().optional(), data: z.record(z.string(), z.any()).optional(), list: z.array(z.record(z.string(), z.any())).max(200).optional() }, async a => tryIt(() => {
+        const m = w.minis.find(a.app); if (!m) throw new Error(`there is no app called ${a.app}. There are: ${w.minis.list().map(x => x.spec.title).join(", ") || "none"}`);
+        const line = (r: { id: number; data: object }) => `#${r.id} ${JSON.stringify(r.data)}`, sums = () => w.minis.totals(w.minis.get(m.slug)!).map(t => `${t.label}: ${t.value}`).join(", "), out = (s: string) => { w.emit({ type: "minis" }); return `${s}\nNow: ${sums() || `${w.minis.get(m.slug)!.rows} entries`}`; };
+        if (a.do === "totals") return `${m.rows} entries. ${sums()}`; if (a.do === "find") return asData(m.spec.title, w.minis.match(m, a.words ?? "").slice(0, 60).map(line).join("\n") || "nothing").text;
+        if (a.do === "undo") { w.minis.undo(m.slug); return out("The app is as it was before the last change."); }
+        if (a.do === "add") { const all = a.list ?? (a.data ? [a.data] : []); if (!all.length) throw new Error("say what goes in: data"); return out(all.map(d => `added ${line(w.minis.add(w.minis.get(m.slug)!, d))}`).slice(0, 20).join("\n")); }
+        if (a.id == null) throw new Error("say which entry: id, from find"); if (a.do === "set") return out(`changed ${line(w.minis.set(m, a.id, a.data ?? {}))}`);
+        const gone = w.minis.drop(m, a.id); return gone ? out(`removed ${line(gone)}`) : "that entry was gone already"; })),
+      ...(mine && w.mail.linked ? [tool("mail", "The owner's mail, already read for them. do: waiting (who waits for an answer, with the reply that is ready, and what was promised), look (check for new mail now), write (who, say: what the reply should say; makes or changes the draft), send (who; sends the ready reply), done (who; needs no answer). who is a name or a word from the mail. For anything else in their mailbox use the Gmail tools.", { do: z.enum(["waiting", "look", "write", "send", "done"]), who: z.string().optional(), say: z.string().optional() }, async a => tryIt(async () => {
+        if (a.do === "look") { const n = await w.mail.check(); if (w.mail.problem) throw new Error(w.mail.problem); return `${n} new to answer`; }
+        if (a.do === "waiting") { const v = w.mail.view(); return asData("their mail", [...v.mails.map(m => `${m.who}: ${m.summary}${m.draft ? `\n  ready to send: ${m.draft}` : m.ask ? `\n  needs to know: ${m.ask}` : ""}`), ...v.owed.map(o => `${o.owes === "me" ? "They promised" : `${o.who} promised`}: ${o.what}${o.due ? ` by ${o.due}` : ""}`)].join("\n") || "Nobody is waiting for an answer.").text; }
+        const m = w.mail.find(a.who ?? ""); if (!m) throw new Error("no mail that waits fits that"); if (a.do === "done") { w.mail.done(m.thread); return `${m.who}: off the list`; }
+        if (a.do === "write") { if (!a.say?.trim()) throw new Error("say what the reply should say"); const c = await w.mail.change(m.thread, { say: a.say }); w.show({ kind: "mail", thread: m.thread }, { task: w.warmTask }); return asData("the new draft", c.draft).text; }
+        if (!m.draft) throw new Error(m.ask || "nothing is written yet"); const d = await w.gateTool("mcp__gmail__send", { to: m.to, subject: m.subject, body: m.draft }, scope, taint); if (!d.allow) throw new Error(d.reason ?? "the owner has to say yes first"); w.mail.send(m.thread); return `on its way to ${m.who}; it can be taken back for a few seconds`; }))] : []),
       tool("say", "Speak a short line to the owner now (status or result). One sentence.", { text: z.string() }, async a => { w.emit({ type: "speak", text: a.text }); return txt("said"); }),
       tool("needs_you", "Add a one-line item to the owner's Needs-you list (finishable with one tap or word).", { text: z.string(), project: z.string().optional() }, async a => txt(`needs-you #${w.autopilot.report("needs", a.text, { project: a.project ?? (scope === "me" ? undefined : scope) })}`)),
       ...(mine || agent ? [tool("my_day", "The owner's own calendar, Reminders list and contacts on their iPad, directly and without touching the screen: always use this and never open those apps for it. do: events (from, to), add_event (title, start, end, place, notes, all_day, remind_minutes), change_event (id and what changes), remove_event (id), todos, add_todo (title, due, notes), finish_todo (id), contacts (name), copy (text, to the clipboard). Times are ISO with offset. For something that only has to ring, use remind_me.", { do: z.enum(["events", "add_event", "change_event", "remove_event", "todos", "add_todo", "finish_todo", "contacts", "copy"]), id: z.string().optional(), title: z.string().max(300).optional(), start: z.string().optional(), end: z.string().optional(), from: z.string().optional(), to: z.string().optional(), due: z.string().optional(), place: z.string().max(300).optional(), notes: z.string().max(2000).optional(), all_day: z.boolean().optional(), remind_minutes: z.number().min(0).max(20160).optional(), name: z.string().max(100).optional(), text: z.string().max(20_000).optional() }, async a => tryIt(async () => {
