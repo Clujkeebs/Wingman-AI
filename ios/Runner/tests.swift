@@ -1,5 +1,8 @@
 // Run by test.sh together with the patch's WingmanSafe.swift.
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics   // CGRect.null and .infinite
+#endif
 
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
     guard !ok else { return }
