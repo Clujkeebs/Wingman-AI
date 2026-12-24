@@ -13,7 +13,7 @@ struct HUDView: View {
         if voice.mode == .command { return .listening }
         if !brain.confirms.isEmpty { return .waiting }
         if now != nil { return .working }
-        return brain.connected ? .idle : .paused
+        return brain.connected ? .idle : brain.offline ? .paused : .connecting
     }
     var body: some View {
         GeometryReader { geo in

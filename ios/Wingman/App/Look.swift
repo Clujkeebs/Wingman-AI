@@ -42,7 +42,7 @@ struct Sky: View {
 }
 
 enum Mood: Equatable {
-    case idle, listening, thinking, working, waiting, paused, error, done
+    case idle, listening, thinking, working, waiting, connecting, paused, error, done
     var word: String {
         switch self {
         case .idle: return "Ready"
@@ -50,6 +50,7 @@ enum Mood: Equatable {
         case .thinking: return "Thinking"
         case .working: return "Working"
         case .waiting: return "Needs you"
+        case .connecting: return "Connecting"
         case .paused: return "Offline"
         case .error: return "Needs a look"
         case .done: return "Done"

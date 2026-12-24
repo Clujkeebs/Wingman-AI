@@ -195,7 +195,7 @@ final class DeviceControl: ObservableObject {
             if Relay.shared.runnerUp { return }
             try? await Task.sleep(for: .seconds(1))
         }
-        problem = "The helper did not start. Tap Start again, and if the iPad asks for your passcode, enter it before you leave that screen."
+        problem = "The helper did not start. Tap Start again, and if the \(UIDevice.current.model) asks for your passcode, enter it before you leave that screen."
     }
 
     /// Stops the notifications and asks the runner to end. The runner always checks with you first.
@@ -272,7 +272,7 @@ struct DeviceControlView: View {
                     if !control.busy.isEmpty { ControlProgress() }
                     else if !relay.runnerUp {
                         Button { control.startHelper() } label: { Text("Start").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
+                            .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
                         if control.available && control.mounted && !control.problem.isEmpty {
                             Button("Turn on control again") { Task { await control.turnOn(remount: true) } }.buttonStyle(.bordered)
                         }
@@ -281,7 +281,7 @@ struct DeviceControlView: View {
                     }
                     if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(.orange) }
                     if !control.note.isEmpty { Text(control.note).font(.footnote) }
-                    Text("While control is on, iPadOS shows “Automation Running” and may dim the screen. That is Apple’s safety notice. To stop control at any time, hold both volume buttons.")
+                    Text("While control is on, \(UIDevice.current.systemName) shows “Automation Running” and may dim the screen. That is Apple’s safety notice. To stop control at any time, hold both volume buttons.")
                         .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 4)
@@ -326,7 +326,7 @@ struct DeviceControlView: View {
     private var detail: String {
         if ready { return "Try “Open Notes and start a shopping list.”" }
         if relay.runnerUp { return pairing.paired ? "The helper is running. Wingman is connecting to your server." : "The helper is running. Pair it once below." }
-        return "Tap Start. The helper opens for a moment and brings you back. If the iPad asks for your passcode, enter it first. After a restart, do this again."
+        return "Tap Start. The helper opens for a moment and brings you back. If the \(UIDevice.current.model) asks for your passcode, enter it first. After a restart, do this again."
     }
 
     private func step<Actions: View>(done: Bool, _ title: String, _ detail: String, @ViewBuilder actions: () -> Actions) -> some View {
@@ -375,7 +375,7 @@ struct PairSection: View {
             else if !relay.runnerUp {
                 Text("The helper has stopped. Tap Start above.").font(.callout)
             } else if !pairing.paired {
-                Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).disabled(!brain.connected)
+                Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).tint(Palette.button).disabled(!brain.connected)
             }
             if !pairing.note.isEmpty { Text(pairing.note).font(.callout) }
         }

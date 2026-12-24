@@ -27,7 +27,10 @@ private final class CommandWindow {
 @MainActor
 final class Brain: ObservableObject {
     static let shared = Brain()
-    @Published var connected = false
+    @Published var connected = false { didSet { if connected != oldValue { connected ? reached() : opening() } } }
+    /// Trying for a while with no answer. Until then the app says "Connecting", not "Offline".
+    @Published private(set) var offline = false
+    private var late: Task<Void, Never>?
     @Published var state = "idle"           // listening | working | done | needs-you | idle
     @Published var statusText = "Idle"
     @Published var lastSay = ""
@@ -104,8 +107,20 @@ final class Brain: ObservableObject {
         }
     }
 
+    private func reached() { late?.cancel(); late = nil; offline = false }
+
+    private func opening() {
+        late?.cancel()
+        offline = false
+        late = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if let self, !self.connected { self.offline = true }
+        }
+    }
+
     func connect() {
         guard SharedConfig.configured, ws == nil else { return }
+        if late == nil { opening() }
         retry?.cancel(); retry = nil
         openedAt = Date()
         let wsURL = SharedConfig.wsBase + "/v1/dot?device=" + SharedConfig.deviceName
@@ -144,6 +159,7 @@ final class Brain: ObservableObject {
     /// Call when Wingman comes back to the front: a socket that died while it was away is replaced at once.
     func revive() {
         guard !Fixture.on, SharedConfig.configured else { return }
+        if !connected { opening() } // time spent in the background does not count
         guard let task = ws else { backoff = 0.5; connect(); return }
         // One that is still opening gets a fair chance first.
         if !connected && Date().timeIntervalSince(openedAt) < 5 { return }

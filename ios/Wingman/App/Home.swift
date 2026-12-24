@@ -136,7 +136,7 @@ struct HomeView: View {
         if listening { return .listening }
         if !brain.confirms.isEmpty { return .waiting }
         if let now = running.first { return now.steps.count > (now.spoken ? 1 : 0) ? .working : .thinking }
-        if !brain.connected { return .paused }
+        if !brain.connected { return brain.offline ? .paused : .connecting }
         if feed.work.contains(where: { $0.status == "running" }) { return .working }
         if let last = brain.requests.first, let ended = last.ended, Date().timeIntervalSince(ended) < 60 { return last.failed ? .error : .done }
         return .idle
@@ -764,6 +764,15 @@ enum Fixture {
                 item("request", 3, "What’s on my calendar?", "Not sent from this app. It may be from the web page or a test.", false)]),
             ReviewGroup(kind: "site", title: "Web pages", note: "Clearing a page takes it offline.", items: [item("site", 1, "good-boy-walks", "Published by a test run. It is public.", true)]),
         ]
+    }
+
+    /// Tells the screenshot job that this scene is in front and drawn.
+    @MainActor static func ready() async {
+        #if DEBUG
+        while UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
+        try? await Task.sleep(for: .seconds(3))
+        try? (scene ?? "").write(to: URL.documentsDirectory.appending(path: "scene-ready"), atomically: true, encoding: .utf8)
+        #endif
     }
 
     @MainActor static func seed() {

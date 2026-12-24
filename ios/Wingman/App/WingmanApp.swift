@@ -16,7 +16,7 @@ struct WingmanApp: App {
 
     init() {
         Notify.shared.setup()
-        MainActor.assumeIsolated { Wiring.hooks() }
+        MainActor.assumeIsolated { Wiring.hooks(); if Fixture.on { Fixture.seed() } }
     }
 
     var body: some Scene {
@@ -77,7 +77,7 @@ enum Wiring {
     static func boot() async {
         guard !booted else { return }
         booted = true
-        if Fixture.on { Fixture.seed(); return }
+        if Fixture.on { await Fixture.ready(); return }
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
         brain.onSpeak = { line, spoken in if Speech.When.current.allows(spoken: spoken) { voice.say(line) } }
         brain.onState = { _, _ in refresh() }
