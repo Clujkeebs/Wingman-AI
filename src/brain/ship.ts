@@ -3,7 +3,8 @@
 // copy, the project's own tests and the eval gate, no secrets in the change, and the files that keep the owner safe
 // untouched unless he says yes. A bad change is taken back with one sentence.
 import { execFile } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { agentEnv } from "../core/agent-env.js";
@@ -27,10 +28,11 @@ export interface Shipped { ok: boolean; say: string; sha?: string; base?: string
 /** Runs the checks of a copy, apart from the session that wrote the change. Replaceable in tests. */
 export type Check = (dir: string) => Promise<{ ok: boolean; log: string }>;
 export const checks: Check = async dir => {
-  const env = { ...agentEnv(), NODE_ENV: "test", WINGMAN_DATA: join(dir, ".evaldata"), WINGMAN_QUIET: "1" }; for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]) delete (env as any)[k];
+  const env = { ...agentEnv(), NODE_ENV: "test", npm_config_cache: join(tmpdir(), "npm-cache"), WINGMAN_DATA: join(dir, ".evaldata"), WINGMAN_QUIET: "1" }; for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]) delete (env as any)[k];
   let log = "";
   for (const [cmd, args] of [["npm", ["ci", "--include=dev", "--no-audit", "--no-fund"]], ["npx", ["tsc", "--noEmit", "-p", "."]], ["npm", ["test"]], ["npx", ["tsx", "src/evals/run.ts", "--gate"]]] as [string, string[]][]) {
-    try { log += (await sh(cmd, args, { cwd: dir, env, timeout: 900_000, maxBuffer: 64 << 20 })).stdout.slice(-1500); }
+    // Behind the voice and the hands: he may be talking to it right now.
+    try { log += (await sh("nice", ["-n", "10", cmd, ...args], { cwd: dir, env, timeout: 900_000, maxBuffer: 64 << 20 })).stdout.slice(-1500); }
     catch (e: any) { return { ok: false, log: `${cmd} ${args.join(" ")} failed\n${`${e.stdout ?? ""}\n${e.stderr ?? e.message}`.slice(-4000)}` }; }
   }
   return { ok: true, log };
@@ -39,7 +41,7 @@ export const checks: Check = async dir => {
 /** Commits the session made that are not live yet, checked in a copy and put live. `approved`: he said yes to a guarded change.
  *  `doubt`: the session read something from outside that looks like orders, so nothing goes live without a yes. */
 export async function shipSelf(w: Wingman, a: Agent, approved = false, check: Check = checks, doubt = false): Promise<Shipped> {
-  const dir = await workspace(w, a), base = a.base ?? selfBranch(), copy = join(w.workdir("self-check"), "repo");
+  const dir = await workspace(w, a), base = a.base ?? selfBranch();
   await git(w, dir, "fetch", "origin", base);
   if (await git(w, dir, "status", "--porcelain")) return { ok: false, say: "There are changes that are not committed yet." };
   const live = await git(w, dir, "rev-parse", `origin/${base}`);
@@ -54,11 +56,10 @@ export async function shipSelf(w: Wingman, a: Agent, approved = false, check: Ch
   if (redact(added) !== added || redact(said) !== said) return { ok: false, sha, files, say: "The change has something in it that looks like a key or a password. Take it out." };
   const needs = guarded(files);
   if ((needs.length || doubt) && !approved) return { ok: false, sha, files, needs, say: needs.length ? "This changes files that protect you, so it needs your OK." : "Something I read while making this tried to give me orders, so it needs your OK." };
-  if (existsSync(copy)) rmSync(copy, { recursive: true, force: true });
-  await git(w, w.workdir("self-check"), "clone", "--quiet", "--no-hardlinks", dir, "repo");
+  const home = mkdtempSync(join(tmpdir(), "wm-check-")), copy = join(home, "repo"); // not on the disk that holds the owner's data
+  await git(w, home, "clone", "--quiet", "--no-hardlinks", dir, "repo");
   await git(w, copy, "checkout", "--quiet", "--detach", sha);
-  const r = await check(copy);
-  rmSync(copy, { recursive: true, force: true });
+  const r = await check(copy).finally(() => rmSync(home, { recursive: true, force: true }));
   if (!r.ok) return { ok: false, sha, files, log: r.log, say: "The checks failed, so nothing went live." };
   try { await git(w, dir, "push", "origin", `${sha}:refs/heads/${base}`); }
   catch (e: any) {

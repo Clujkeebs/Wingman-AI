@@ -2,7 +2,8 @@
 // while it works reach it between two steps, a restart of the brain resumes it, and what needs the owner is asked once and
 // waits while the agent goes on with something else. Coding sessions get a clone of their repository to work in.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statfsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -22,11 +23,23 @@ export const repoName = (s: string) => s.trim().match(/(?:github\.com[/:])?([\w.
 /** What GitHub needs, for this process only. It is never written to a file of the repository. */
 export function gitEnv(w: Wingman): Record<string, string> {
   const token = process.env.GITHUB_TOKEN || w.github.token;
-  return { GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Wingman", GIT_AUTHOR_EMAIL: "wingman@users.noreply.github.com", GIT_COMMITTER_NAME: "Wingman", GIT_COMMITTER_EMAIL: "wingman@users.noreply.github.com",
+  return { npm_config_cache: join(tmpdir(), "npm-cache"), GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Wingman", GIT_AUTHOR_EMAIL: "wingman@users.noreply.github.com", GIT_COMMITTER_NAME: "Wingman", GIT_COMMITTER_EMAIL: "wingman@users.noreply.github.com",
     ...(token ? { GH_TOKEN: token, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.https://github.com.helper", GIT_CONFIG_VALUE_0: "!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f" } : {}) };
 }
 export async function git(w: Wingman, cwd: string, ...args: string[]): Promise<string> {
   return (await sh("git", args, { cwd, env: { ...agentEnv(), ...gitEnv(w) }, timeout: 300_000, maxBuffer: 32 << 20 })).stdout.trim();
+}
+const GB = 1 << 30;
+/** Bytes free where Wingman keeps everything it knows. */
+export const room = (w: Wingman): number => { try { const s = statfsSync(w.dataDir); return s.bavail * s.bsize; } catch { return Infinity; } };
+/** Downloaded packages are the only big thing in an agent's folder and come back with one command. When the disk they share
+ *  with Wingman's own memory gets short, the ones nobody is using go. Returns what was removed. */
+export function tidy(w: Wingman, free = room(w), want = 2 * GB): string[] {
+  if (free >= want) return [];
+  const busy = new Set(w.agents.list().filter(a => a.status === "working").map(scopeOf)), gone: string[] = [], work = resolve(w.workdir("x"), "..");
+  const walk = (dir: string, depth: number) => { for (const d of readdirSync(dir, { withFileTypes: true })) { if (!d.isDirectory() || d.name === ".git") continue; const at = join(dir, d.name); if (d.name === "node_modules") { rmSync(at, { recursive: true, force: true }); gone.push(at); } else if (depth) walk(at, depth - 1); } };
+  for (const d of readdirSync(work, { withFileTypes: true })) if (d.isDirectory() && d.name.startsWith("agent-") && !busy.has(d.name)) walk(join(work, d.name), 4);
+  return gone;
 }
 /** The folder an agent works in, with its repository in it when it has one. */
 export async function workspace(w: Wingman, a: Agent): Promise<string> {

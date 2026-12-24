@@ -16,7 +16,7 @@ import { buildServers } from "../src/brain/agent.ts";
 import { freshOnce } from "../src/brain/main.ts";
 import { subscribe } from "../src/brain/push.ts";
 import { evidence, guarded, shipSelf, undoSelf } from "../src/brain/ship.ts";
-import { ownSource } from "../src/brain/team.ts";
+import { ownSource, tidy } from "../src/brain/team.ts";
 import { FakeRunner } from "../src/ictrl/fake-runner.ts";
 import { HttpTransport } from "../src/ictrl/client.ts";
 
@@ -240,6 +240,20 @@ test("'connect my Gmail' opens that sign-in on the iPad, and says so when it can
   assert.match(await go("composio"), /isn't open on a device/); w.audience = 1;
   assert.match(await go("composio"), /sign-in page is open/); assert.deepEqual(events.filter(e => e.type === "connect"), [{ type: "connect", service: "composio" }]);
   assert.ok(!Object.keys((buildServers(w, "agent-x", { on: false }) as any).wingman.instance._registeredTools).includes("connect_account"), "only the owner's own session");
+});
+
+test("a change that only missed GitHub goes live by itself once it is connected", async () => {
+  const { w } = rig(), r = repo(w); w.shipCheck = pass; r.change("src/core/router.ts", "two\n");
+  g(r.dir, "remote", "set-url", "--push", "origin", "/nowhere/403"); await (w as any).ship(r.a); assert.equal(r.live("src/core/router.ts"), "one"); assert.ok(w.notices.list().some(n => /ready to improve/.test(n.title)) || kvGet(w.db, "self:waits") !== "1");
+  kvSet(w.db, "self:waits", "1"); g(r.dir, "remote", "set-url", "--push", "origin", r.far); (w.github as any).cached = "t"; w.oauthChanged(["github"]); await until(() => r.live("src/core/router.ts") === "two"); assert.equal(kvGet(w.db, "self:waits"), "0");
+});
+
+test("when the disk gets short, downloaded packages of idle agents go and nothing else", () => {
+  const { w } = rig(), at = (n: string, p: string) => { const f = join(w.workdir(`agent-${n}`), p); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, "x"); return f; };
+  const a = w.agents.create({ name: "Idle", role: "x" }), b = w.agents.create({ name: "Busy", role: "x" }); w.agents.set(b.id, { status: "working" });
+  const big = at(a.slug, "repo/node_modules/p/i.js"), deep = at(a.slug, "repo/web/node_modules/p/i.js"), own = at(a.slug, "repo/src/a.ts"), used = at(b.slug, "repo/node_modules/p/i.js");
+  assert.deepEqual(tidy(w, 10, 5), []); assert.ok(existsSync(big)); assert.equal(tidy(w, 1, 5).length, 2);
+  assert.ok(!existsSync(big) && !existsSync(deep)); assert.ok(existsSync(own) && existsSync(used));
 });
 
 test("once a week Wingman looks into its own failures, only when there are some and it can act on them", async () => {

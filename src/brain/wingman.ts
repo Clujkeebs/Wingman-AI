@@ -46,7 +46,7 @@ import { openThread } from "./messages.js";
 import { Agents, type Agent, type AgentKind } from "../core/agents.js";
 import { Notices, type Notice } from "../core/notices.js";
 import { duration, sayWhen, when } from "../core/when.js";
-import { NOTHING, nudge, repoName, runAgent, scopeOf, inOwnFolder } from "./team.js";
+import { NOTHING, nudge, repoName, runAgent, scopeOf, inOwnFolder, room, tidy } from "./team.js";
 import { evidence, IMPROVE_ROLE, releaseApp, SELF, selfBranch, selfRepo, shipSelf, undoSelf, type Check } from "./ship.js";
 
 const TEXT_ONLY_TAIL = 'You cannot call Wingman tools from here; end with lines "DONE: <thing> | <proof>" for anything finished and "NEEDS: <one line>" for anything only the owner can do.';
@@ -1534,6 +1534,9 @@ export class Wingman {
   oauthChanged(names: string[]) {
     if (!names.length) return;
     if (names.includes("tact")) { this.tact.reset(); void this.refreshProfile(true); }
+    // A change that was ready and only missed GitHub goes on by itself.
+    const me = names.includes("github") && this.github.token && kvGet(this.db, "self:waits") === "1" ? this.agents.get(SELF) : null;
+    if (me) { kvSet(this.db, "self:waits", "0"); void this.ship(me).catch(e => this.log("ship: " + e.message)); }
     this.refreshWarm();
   }
   mcpList() {
@@ -1911,6 +1914,8 @@ export class Wingman {
     if (!ok) { this.agents.say(a.id, "agent", `I stopped: ${r.error ?? "no result"}.`); if (!quiet) this.notices.add({ kind: "problem", title: `${a.name} stopped`, body: (r.error ?? "It could not finish.").slice(0, 200), agent: a.slug, key: `agent:${a.slug}:stopped` }); }
     this.emit({ type: "agents" });
     if (this.agents.hasNew(a.id)) this.startAgent(a, "message");
+    for (const g of tidy(this)) this.log(`disk: removed ${g}`);
+    if (room(this) < 300 << 20) this.notices.add({ kind: "problem", title: "The server's disk is almost full", body: "Agents may stop. Ask me to remove one you no longer need.", key: "disk", urgent: true });
     if (ok && me && !asked) await this.ship(a, false, taint.on).catch(e => this.log("ship: " + e.message));
   }
 
@@ -1941,7 +1946,7 @@ export class Wingman {
       this.agents.say(a.id, "note", `${r.say} (${r.sha!.slice(0, 7)})`);
       this.notices.add({ kind: "done", title: "Wingman improved itself", body: `${what.slice(0, 200)} ${r.say} Say "undo that change" to take it back.`, agent: a.slug, key: `ship:${r.sha}` });
     } else if (r.log && !/connect GitHub/.test(r.say)) this.shipAgain(a, `${r.say}\n${r.log.slice(-3500)}`);
-    else { this.agents.say(a.id, "agent", r.say); this.notices.add({ kind: "needs", title: "Wingman is ready to improve itself", body: r.say, agent: a.slug, key: "self:github" }); }
+    else { kvSet(this.db, "self:waits", "1"); this.agents.say(a.id, "agent", r.say); this.notices.add({ kind: "needs", title: "Wingman is ready to improve itself", body: r.say, agent: a.slug, key: "self:github" }); }
     this.emit({ type: "agents" });
   }
   private shipAgain(a: Agent, why: string) {
