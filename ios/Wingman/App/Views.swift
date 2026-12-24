@@ -26,7 +26,10 @@ struct SetupView: View {
     @State private var url = SharedConfig.brainURL.isEmpty ? "https://wingman-brain-production.up.railway.app" : SharedConfig.brainURL
     @State private var token = SharedConfig.token
     @AppStorage("alwaysListen") private var alwaysListen = true
-    @AppStorage("speakReplies") private var speakReplies = true
+    @AppStorage("speakWhen") private var speak = Speech.When.spoke
+    @ObservedObject private var assistant = AssistantState.shared
+    @State private var wiping = false
+    @State private var wiped = ""
     @AppStorage("airpodsControl") private var airpods = false
     @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
@@ -50,8 +53,9 @@ struct SetupView: View {
                     go("apps", "Use my apps", relay.runnerUp ? "On" : control.busy.isEmpty ? control.mounted ? "Open iCTRL Runner to finish" : "Off" : control.busy)
                 }
                 Section {
-                    Toggle(isOn: $speakReplies) { label("Speak replies", "Every answer out loud, typed or spoken") }
-                    if speakReplies {
+                    Picker("Speak answers", selection: $speak) { ForEach(Speech.When.allCases) { Text($0.title).tag($0) } }
+                        .onChange(of: speak) { _, now in if now == .never { voice.stopSpeaking() } }
+                    if speak != .never {
                         NavigationLink { VoicePicker() } label: { LabeledContent("Voice", value: Speech.voice()?.name ?? "") }
                         Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
                         if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(.orange) }
@@ -65,6 +69,11 @@ struct SetupView: View {
                     go("review", "Not started by you", "See what Wingman did on its own and clear it")
                     NavigationLink("Memory") { MemoryView() }
                     NavigationLink("Rules") { RulesView() }
+                    Button("Start fresh", role: .destructive) { wiping = true }
+                        .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
+                            Button("Start fresh", role: .destructive) { wipe() }
+                        } message: { Text("Memory, history, projects, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your brain first.") }
+                    if !wiped.isEmpty { Text(wiped).font(.callout) }
                 }
                 Section {
                     go("chatgpt", "ChatGPT", codex ? "Answering your questions" : "")
@@ -77,6 +86,17 @@ struct SetupView: View {
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).tint(Palette.signal)
             .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
             .task { if SharedConfig.configured, services.list.isEmpty { await services.load() } }
+        }
+    }
+
+    private func wipe() {
+        Task {
+            do {
+                _ = try await SharedConfig.post("/v1/wipe", ["confirm": "wipe"])
+                Brain.shared.requests.removeAll(where: \.finished)
+                await HomeFeed.shared.load()
+                wiped = "Done. You’re starting fresh."
+            } catch { wiped = error.localizedDescription }
         }
     }
 
@@ -97,9 +117,11 @@ struct SetupView: View {
         case "review": ReviewView(groups: Fixture.review)
         case "chatgpt":
             Form {
-                Section { Toggle("Answer with ChatGPT", isOn: $codex) } footer: { Text("Read-only answers that can include a photo. Wingman does no work for you in this mode.") }
                 ChatGPTSection()
-                AssistantSection()
+                if assistant.connected {
+                    Section { Toggle("Answer with ChatGPT", isOn: $codex) } footer: { Text("Read-only answers that can include a photo. Wingman does no work for you in this mode.") }
+                    AssistantSection()
+                }
             }.navigationTitle("ChatGPT")
         case "typing":
             Form {

@@ -37,7 +37,8 @@ final class Brain: ObservableObject {
     @Published var rules: [ProposedRule] = []
     @Published var lastFlow = ""             // last Flow dictation, cleaned
     @Published var lastFlowNote = ""         // "Typed on ipad" / "Copied"
-    var onSpeak: ((String) -> Void)?
+    /// The line, and whether it answers something you said out loud.
+    var onSpeak: ((String, Bool) -> Void)?
     var onState: ((String, String) -> Void)?
 
     private var ws: URLSessionWebSocketTask?
@@ -49,6 +50,7 @@ final class Brain: ObservableObject {
         let id: String
         let text: String
         let codex: Bool
+        var spoken = false
         var task: Int?
         var progress = "Sending…"
         var reply = ""
@@ -111,6 +113,9 @@ final class Brain: ObservableObject {
         }
     }
 
+    /// You are in a spoken exchange right now.
+    private var talking: Bool { requests.first { !$0.finished }?.spoken ?? false }
+
     private func setState(_ s: String, _ text: String) {
         state = s; statusText = text; SharedConfig.lastStatus = text
         onState?(s, text)
@@ -138,7 +143,7 @@ final class Brain: ObservableObject {
                 else { requests[i].progress = text; setState("working", text) }
             }
         case "speak":
-            if let t = e["text"] as? String { onSpeak?(t) }
+            if let t = e["text"] as? String { onSpeak?(t, talking) }
         case "approvals":
             let items = e["items"] as? [[String: Any]] ?? []
             confirms = items.compactMap { item in
@@ -150,14 +155,14 @@ final class Brain: ObservableObject {
         case "confirm":
             confirms.append(PendingConfirm(id: e["id"] as? String ?? "", text: e["text"] as? String ?? "", because: e["because"] as? [String] ?? []))
             Notify.shared.approval(e["id"] as? String ?? "", e["text"] as? String ?? "")
-            onSpeak?("Needs your OK.")
+            onSpeak?("Needs your OK.", talking)
             setState("needs-you", e["text"] as? String ?? "")
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
         case "flow":
             onFlow(e)
         case "brief":
-            if let s = e["spoken"] as? String { onSpeak?(s) }
+            if let s = e["spoken"] as? String { onSpeak?(s, false) }
         default: break
         }
     }
@@ -173,7 +178,7 @@ final class Brain: ObservableObject {
         setState("idle", "New ChatGPT conversation")
     }
 
-    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil) {
+    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         let id = UUID().uuidString
@@ -184,7 +189,7 @@ final class Brain: ObservableObject {
                 payload["previous"] = previous
             }
         }
-        requests.insert(Request(id: id, text: t, codex: codex), at: 0)
+        requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken), at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT…" : "Working…")
         // One POST owns delivery. The socket supplies progress, never a second attempt.
@@ -217,7 +222,7 @@ final class Brain: ObservableObject {
         requests[i].progress = ok ? "Done" : "Needs attention"
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
         lastSay = requests[i].reply
-        if speak, let line = Speech.reply(say) { onSpeak?(line) }
+        if speak, let line = Speech.reply(say) { onSpeak?(line, requests[i].spoken) }
         if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
         else { setState(ok ? "done" : "needs-you", lastSay) }

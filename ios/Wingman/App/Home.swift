@@ -137,6 +137,7 @@ struct HomeView: View {
     @State private var preparing = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
+    @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @FocusState private var editing: Bool
 
     private var listening: Bool { voice.mode == .command }
@@ -341,6 +342,11 @@ struct HomeView: View {
                     .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
                     .accessibilityLabel("Stop everything and pause Autopilot")
             }
+            Button {
+                speak = speak == .never ? .spoke : .never
+                if speak == .never { voice.stopSpeaking() }
+            } label: { Image(systemName: speak == .never ? "speaker.slash" : "speaker.wave.2") }.tint(.white)
+                .accessibilityLabel(speak == .never ? "Spoken answers are off" : "Mute spoken answers")
             Button { showSettings = true } label: { Image(systemName: "gearshape") }.tint(.white).accessibilityLabel("Settings")
         }
     }

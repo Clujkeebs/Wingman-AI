@@ -53,7 +53,7 @@ enum Wiring {
         booted = true
         if Fixture.on { Fixture.seed(); return }
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
-        brain.onSpeak = { if UserDefaults.standard.object(forKey: "speakReplies") as? Bool ?? true { voice.say($0) } }
+        brain.onSpeak = { line, spoken in if Speech.When.current.allows(spoken: spoken) { voice.say(line) } }
         brain.onState = { s, t in
             bubble.update(state: s, text: t, ackMs: brain.lastAckMs)
             LiveStatus.update(state: s, text: t, ackMs: brain.lastAckMs)
@@ -67,7 +67,7 @@ enum Wiring {
             let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
             if phrase == "stop everything" { brain.kill() }
             else if SharedConfig.flowMode { brain.dictate(t) }
-            else { brain.say(t, codex: SharedConfig.useChatGPT) }
+            else { brain.say(t, codex: SharedConfig.useChatGPT, spoken: true) }
         }
         bubble.onTalk = { voice.talk() }
         bubble.onStop = { brain.kill() }

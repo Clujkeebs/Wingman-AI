@@ -117,6 +117,15 @@ struct Exchange: View {
 // MARK: - Speech
 
 enum Speech {
+    /// When answers are read out. Out of the box: only when you asked out loud.
+    enum When: String, CaseIterable, Identifiable {
+        case spoke, always, never
+        var id: String { rawValue }
+        var title: String { self == .spoke ? "When I talk to it" : self == .always ? "Always" : "Never" }
+        func allows(spoken: Bool) -> Bool { self == .always || (self == .spoke && spoken) }
+        static var current: When { When(rawValue: UserDefaults.standard.string(forKey: "speakWhen") ?? "") ?? .spoke }
+    }
+
     /// What a person would read out: no markup, no addresses.
     static func plain(_ s: String) -> String {
         s.replacing(/\[([^\]]+)\]\([^)]+\)/) { String($0.1) }
