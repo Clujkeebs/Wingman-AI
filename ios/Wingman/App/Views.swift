@@ -15,6 +15,7 @@ struct RootView: View {
     }
     @ViewBuilder private var content: some View {
         if Fixture.scene == "bubble" { BubbleGallery() }
+        else if Fixture.scene == "hud" { HUDView() }
         else if Fixture.scene == "setup" || (!configured && !Fixture.on) {
             WelcomeView(onDone: { configured = true; Wiring.start() })
         } else {

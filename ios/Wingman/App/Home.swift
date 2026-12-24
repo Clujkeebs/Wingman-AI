@@ -731,7 +731,7 @@ enum Fixture {
                          WorkItem(id: 8, title: "Write the product page for the walnut desk shelf", status: "queued", step: "Queued")]
             return
         }
-        if ["team", "agent", "code", "notices"].contains(scene) { seedTeam(feed, brain); return }
+        if ["team", "agent", "code", "notices", "hud"].contains(scene) { seedTeam(feed, brain); return }
         guard ["full", "talk", "answer", "long", "listen"].contains(scene) else { return }
         let t = Fixture.now ?? Date()
         func at(_ s: Double, _ text: String) -> StepLine { StepLine(text: text, at: t.addingTimeInterval(s)) }

@@ -8,6 +8,7 @@ struct HUDView: View {
     @ObservedObject var brain = Brain.shared
     @ObservedObject var voice = Voice.shared
     @ObservedObject var relay = Relay.shared
+    @ObservedObject private var feed = HomeFeed.shared
     private var now: Brain.Request? { brain.requests.first { !$0.finished && !$0.uncertain } }
     private var mood: Mood {
         if voice.mode == .command { return .listening }
@@ -31,8 +32,30 @@ struct HUDView: View {
                 .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(side * 0.08).frame(width: geo.size.width, height: geo.size.height)
+            .overlay(alignment: .bottom) { team(side).padding(side * 0.05) }
         }
         .background { Sky() }.preferredColorScheme(.dark)
+    }
+
+    /// Your agents along the bottom: who is working, and on what.
+    @ViewBuilder private func team(_ side: CGFloat) -> some View {
+        if !feed.agents.isEmpty {
+            HStack(spacing: side * 0.03) {
+                ForEach(feed.agents.prefix(3)) { a in
+                    HStack(spacing: side * 0.02) {
+                        Circle().fill(a.waiting ? Palette.hold : a.working ? Palette.good : Color.white.opacity(0.4)).frame(width: side * 0.018, height: side * 0.018)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(a.name).font(.system(size: side * 0.03, weight: .semibold))
+                            Text(a.line).font(.system(size: side * 0.024)).foregroundStyle(.white.opacity(0.75))
+                        }
+                        .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .foregroundStyle(.white).padding(.horizontal, side * 0.04).padding(.vertical, side * 0.025)
+            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: side * 0.03, style: .continuous))
+        }
     }
 }
 

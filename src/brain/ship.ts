@@ -46,6 +46,9 @@ export async function shipSelf(w: Wingman, a: Agent, approved = false, check: Ch
   if (await git(w, dir, "rev-parse", "HEAD") === live || !Number(await git(w, dir, "rev-list", "--count", `${live}..HEAD`))) return { ok: false, say: "There is nothing new to put live." };
   // Someone else's work comes first: the change is put on top of what is live now.
   try { await git(w, dir, "rebase", live); } catch { await git(w, dir, "rebase", "--abort").catch(() => {}); return { ok: false, say: `The live version changed in the same place. Rebase onto origin/${base}, solve it, and commit.` }; }
+  // Names of tools and models have no place in a public history, whoever wrote them there.
+  if (/^(?:co-authored-by|claude-session|generated with)/im.test(await git(w, dir, "log", "--format=%B", `${live}..HEAD`)))
+    await git(w, dir, "-c", "core.hooksPath=/dev/null", "rebase", live, "--exec", "git log -1 --format=%B | grep -viE '^(co-authored-by|claude-session|.*generated with)' | git commit -q --amend -F -");
   const sha = await git(w, dir, "rev-parse", "HEAD"), files = (await git(w, dir, "diff", "--name-only", live, sha)).split("\n").filter(Boolean);
   const added = (await git(w, dir, "diff", "-U0", live, sha)).split("\n").filter(l => l.startsWith("+") && !l.startsWith("+++")).join("\n"), said = await git(w, dir, "log", "--format=%B", `${live}..${sha}`);
   if (redact(added) !== added || redact(said) !== said) return { ok: false, sha, files, say: "The change has something in it that looks like a key or a password. Take it out." };

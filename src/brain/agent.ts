@@ -180,6 +180,7 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
     // Never "project": a cloned repo's settings could run its own hooks here without asking.
     settingSources: process.env.WINGMAN_SEALED ? [] : ["user"],
     ...(process.env.WINGMAN_SEALED && process.env.WINGMAN_SEALED !== "tools" ? { disallowedTools: [...NOT_HERE, "Bash", "Write", "Edit", "NotebookEdit", "Task", "Agent", "Skill"] } : { disallowedTools: NOT_HERE }),
+    settings: { attribution: { commit: "", pr: "", sessionUrl: false } }, // no model names or session links in the owner's repositories
     strictMcpConfig: true, // only the servers listed here, never ones the machine happens to have
     plugins: existsSync(w.skillsDir) ? [{ type: "local", path: w.skillsDir, skipMcpDiscovery: true }] : [],
     hooks: { PostToolUse: [{ hooks: [saw] }], PostToolUseFailure: [{ hooks: [saw] }] },

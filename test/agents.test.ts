@@ -210,8 +210,10 @@ test("its own change goes live only after the checks of a fresh copy, and can be
   assert.match((await shipSelf(w, r.a, false, pass)).say, /nothing new/);
   r.change("src/core/router.ts", "two\n");
   const bad = await shipSelf(w, r.a, false, async () => ({ ok: false, log: "1 test failed" })); assert.equal(bad.ok, false); assert.equal(r.live("src/core/router.ts"), "one");
+  g(r.dir, "commit", "-q", "--amend", "-m", "Better\n\nWhy it is.\n\nCo-Authored-By: Some Model 9 <x@example.com>\nClaude-Session: https://example.com/s");
   const good = await shipSelf(w, r.a, false, async d => { where = d; assert.equal(readFileSync(join(d, "src/core/router.ts"), "utf8"), "two\n"); return { ok: true, log: "" }; });
   assert.ok(good.ok, good.say); assert.notEqual(where, r.dir); assert.ok(!existsSync(where)); assert.equal(r.live("src/core/router.ts"), "two");
+  assert.equal(g(r.far, "log", "-1", "--format=%B", "live"), "Better\n\nWhy it is.");
   assert.ok((await undoSelf(w, r.a, pass)).ok); assert.equal(r.live("src/core/router.ts"), "one"); assert.match((await undoSelf(w, r.a, pass)).say, /nothing to undo/);
 });
 

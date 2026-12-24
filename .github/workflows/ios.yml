@@ -112,7 +112,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 40
     env:
-      ALL: empty team agent code notices busy full answer long talk listen setup device pair settings connections bubble
+      ALL: empty team agent code notices hud busy full answer long talk listen setup device pair settings connections bubble
     strategy:
       fail-fast: false
       matrix:
