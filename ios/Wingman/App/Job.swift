@@ -96,6 +96,7 @@ struct StepList: View {
     var failed = false
     var keep = 5
     @Binding var expanded: Bool
+    @ScaledMetric(relativeTo: .caption) private var markWidth: CGFloat = 16
     private var visible: [StepLine] { expanded ? steps : live != nil ? Array(steps.suffix(keep)) : [] }
 
     var body: some View {
@@ -116,7 +117,7 @@ struct StepList: View {
             }
             if let live {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: waiting ? "pause.fill" : "circle.fill").font(.caption2).foregroundStyle(waiting ? Palette.hold : Palette.accent).frame(width: 16).accessibilityHidden(true)
+                    Image(systemName: waiting ? "pause.fill" : "circle.fill").font(.caption2).foregroundStyle(waiting ? Palette.hold : Palette.accent).frame(width: markWidth).accessibilityHidden(true)
                     Text(live).font(.body.weight(.medium)).shimmer(!waiting).fixedSize(horizontal: false, vertical: true)
                         .contentTransition(.opacity).animation(Spring.snappy, value: live)
                 }
@@ -127,7 +128,7 @@ struct StepList: View {
     }
     private func row<Mark: View>(_ text: String, @ViewBuilder mark: () -> Mark) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            mark().frame(width: 16).accessibilityHidden(true)
+            mark().frame(width: markWidth).accessibilityHidden(true)
             Text(text).fixedSize(horizontal: false, vertical: true)
         }
         .transition(.opacity)

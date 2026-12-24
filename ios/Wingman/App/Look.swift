@@ -127,13 +127,17 @@ struct Companion: View {
             let t = Fixture.on ? 0.9 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10_000)
             let still = reduceMotion, k = size / 28
             let loud = CGFloat(min(max(level, 0), 1))
+            // In the header the rings stay off the title. Kept in small steps: the compiler gives up on one long sum.
+            let swell: CGFloat = still ? 0.1 : loud * 0.28
+            let reach: CGFloat = size < 32 ? 0.55 : 1
+            let spread: CGFloat = (0.16 + swell) * reach
             let flying = mood == .working && !still
             let sway = flying ? CGFloat(sin(t * 1.7)) : 0, lift = flying ? CGFloat(cos(t * 2.3)) : 0
             ZStack {
                 if mood == .listening {
                     ForEach([1, 2], id: \.self) { n in
                         Circle().stroke(Palette.accent.opacity(n == 1 ? 0.65 : 0.3), lineWidth: 2 * k)
-                            .scaleEffect(1 + CGFloat(n) * (0.16 + (still ? 0.1 : loud * 0.28)) * (size < 32 ? 0.55 : 1)) // in the header the rings stay off the title
+                            .scaleEffect(1 + CGFloat(n) * spread)
                     }
                 }
                 if mood == .working {
