@@ -3,7 +3,7 @@
 // "already handled" digest. Tokens per task are measured, not guessed.
 import { Memory, Mem } from "./memory.js";
 
-export interface Turn { role: "user" | "assistant"; text: string; ts: number }
+export interface Turn { role: "user" | "assistant"; text: string; ts: number; /** What was done on the device for it. */ did?: string[] }
 
 export const KEEP_VERBATIM = 6;
 export const OLDER_BUDGET = 1200; // chars of digest

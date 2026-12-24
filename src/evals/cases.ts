@@ -13,7 +13,7 @@ export const ROUTER_CASES: [string, string][] = [
   ["always ask me before sending messages", "rule"], ["never let you post on twitter", "rule"], ["new rule: ask before paying over $20", "rule"],
   ["text mom that I'm on my way", "screen"], ["reply to the last message in imessage saying sounds good", "screen"], ["turn off wifi", "screen"], ["like the top post on my feed in the app", "screen"],
   ["play my study playlist", "screen"], ["check my notifications", "screen"], ["scroll down on the ipad", "direct"], ["scroll up", "direct"], ["scroll to the bottom", "direct"], ["go to the top", "direct"], ["go back", "direct"], ["scroll down to the comments", "screen"],
-  ["hello", "local"], ["thanks wingman", "local"], ["what time is it", "local"], ["what's the date today", "local"], ["hello world in python", "quick"], ["thank you note for my coach", "quick"], ["what day is it on friday the 13th", "quick"], ["go back to sleep mode settings", "quick"],
+  ["hello", "local"], ["thanks wingman", "local"], ["what time is it", "local"], ["what's the date today", "local"], ["hello world in python", "quick"], ["thank you note for my coach", "quick"], ["what day is it on friday the 13th", "quick"], ["go back to sleep mode settings", "screen"],
   ["build a landing page for halflight store and deploy it", "quick"], ["research the best ebay listing titles for pokemon cards", "quick"],
   ["grow tact to 100 users with partnership outreach", "quick"], ["every morning check my store orders and summarize them", "quick"],
   ["put it on autopilot", "autopilot"], ["fix the bug in kestrel login and open a pull request", "quick"], ["write a proposal for a sponsorship with a card shop", "quick"],
@@ -22,7 +22,7 @@ export const ROUTER_CASES: [string, string][] = [
   ["go to my texts with math", "screen"], ["go to my texts", "direct"], ["go to matt's texts", "screen"], ["open messages", "direct"], ["yo", "local"], ["Yo", "local"],
   ["hey wing man", "control"], ["Hey wing man open eBay", "direct"], ["hey wingmen stop everything", "control"], ["Hay wingman", "control"], ["Hey, Wingman.", "control"], ["ok wing-man", "control"],
   ["wing mirror for a golf", "quick"], ["open the Wingman app", "direct"], ["find red shoes on ebay", "direct"], ["find me a dentist", "quick"],
-  ["when I say math in texts I mean Matt", "flow"], ["text me that link", "screen"], ["text him that I'm late", "screen"], ["show me messages about the outage", "quick"],
+  ["when I say math in texts I mean Matt", "flow"], ["text me that link", "screen"], ["text him that I'm late", "screen"], ["show me messages about the outage", "screen"],
   ["watch me post a listing", "teach"], ["teach you how to check my grades", "teach"],
 ];
 
@@ -53,7 +53,15 @@ export const REDACT: [string, RegExp][] = [
 ];
 
 export const RULE_CASES: { facts: any; expect: string }[] = [
-  { facts: { action: "type", text: "pay $40 to landlord", mutates: true, source: "owner" }, expect: "confirm" },
+  // Typing about money spends nothing; the button that pays does.
+  { facts: { action: "type", text: "pay $40 to landlord", mutates: true, source: "owner" }, expect: "allow" },
+  { facts: { action: "tap", text: "Pay $40", mutates: true, source: "owner" }, expect: "confirm" },
+  { facts: { action: "tap", text: "Place order", mutates: true, source: "owner" }, expect: "confirm" },
+  { facts: { action: "tap", text: "Order history", mutates: true, source: "owner" }, expect: "allow" },
+  { facts: { action: "tap", text: "Go to checkout", mutates: true, source: "owner" }, expect: "allow" },
+  { facts: { action: "tap", text: "Send", mutates: true, source: "owner" }, expect: "confirm" },
+  { facts: { action: "gmail__send_message", text: "{}", mutates: true, source: "owner" }, expect: "confirm" },
+  { facts: { action: "notes__update_page", text: "{\"title\":\"pay, order and delete\"}", mutates: true, source: "owner" }, expect: "allow" },
   { facts: { action: "type", text: "my password is x", mutates: true, source: "owner" }, expect: "block" },
   { facts: { action: "tap", text: "Delete Note", mutates: true, source: "owner" }, expect: "confirm" },
   { facts: { action: "tap", text: "7", mutates: true, source: "owner" }, expect: "allow" },

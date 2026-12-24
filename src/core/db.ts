@@ -35,6 +35,8 @@ export function openDb(path = process.env.WINGMAN_DB ?? "data/wingman.db"): DB {
   db.exec("pragma journal_mode=wal; pragma busy_timeout=3000;");
   db.exec(SCHEMA);
   for (const col of ["tasks add column reply text", "tasks add column client_ref text",
+    // Where a learned way starts, and what to say when it is done.
+    "recipes add column app text", "recipes add column say text",
     // Who started it: owner, wingman, test or self. Empty on rows from before labels existed.
     ...["tasks", "reports", "memory", "projects", "queue"].map(t => `${t} add column origin text`)]) { try { db.exec(`alter table ${col}`); } catch { /* already there */ } }
   db.exec("create index if not exists task_ref on tasks(client_ref) where client_ref is not null");

@@ -1,27 +1,59 @@
-// Rule cards (after Kestrel rules.rs): the owner says which actions need a double-verify tap or are
-// blocked. Everything else executes. Cards match on deterministic facts of an action, never on
-// model judgement. Strictest wins: block > confirm > allow. A tainted turn (read flagged content)
-// confirms every mutating action.
-import { DB } from "./db.js";
+// Rule cards (after Kestrel rules.rs): the owner says which actions need a yes or are blocked. Everything
+// else executes. Cards match on deterministic facts of an action, never on model judgement. Strictest wins:
+// block > confirm > allow. The cards every owner starts with look at what an action does (effects.ts), not at
+// words: "order history" is a place, "Place order" is a purchase. The owner's own cards may still name words.
+// After content that tried to give instructions, whatever the owner did not name themself needs a yes.
+import { DB, kvGet, kvSet } from "./db.js";
+import { effectsOf, toolEffects, type EffectKind } from "./effects.js";
 
 export type Effect = "allow" | "confirm" | "block";
-export interface Facts { action: string; app?: string; text?: string; amount_usd?: number; recipient?: string; domain?: string; mutates: boolean; tainted?: boolean; source: "owner" | "autopilot" | "standing-job" }
+export interface Facts { action: string; app?: string; text?: string; amount_usd?: number; recipient?: string; domain?: string; mutates: boolean; tainted?: boolean; source: "owner" | "autopilot" | "standing-job";
+  /** What it does. Worked out from the action and its text when the caller does not know the screen. */
+  effects?: EffectKind[];
+  /** The owner named this control in their own words, and using it changes nothing for good. */
+  named?: boolean }
 export interface Card { id: number; text: string; match: Match; effect: Effect; active: number }
-export interface Match { action?: string[]; app?: string[]; words?: string[]; amount_over?: number; any_mutation?: boolean }
+export interface Match { action?: string[]; app?: string[]; words?: string[]; amount_over?: number; any_mutation?: boolean; effects?: EffectKind[] }
 
 const RISK_WORDS = ["send", "post", "publish", "pay", "purchase", "buy", "delete", "remove", "transfer", "sign in", "log in", "password", "submit", "order", "tweet", "venmo", "cash app"];
 
+/** The first set of cards, as older versions stored them. Used only to find rows nobody has touched. */
+const V1: Record<string, { match: Match; effect: Effect; now: number }> = {
+  "Money moves always need my double-verify tap": { match: { words: ["pay", "purchase", "buy", "transfer", "venmo", "cash app", "checkout", "order"], amount_over: 0 }, effect: "confirm", now: 0 },
+  "Deleting anything needs my double-verify tap": { match: { words: ["delete", "remove", "erase"] }, effect: "confirm", now: 1 },
+  "Never type passwords or one-time codes": { match: { words: ["password", "passcode", "verification code", "2fa"] }, effect: "block", now: 2 },
+  "Public posts need my tap the first time each day": { match: { action: ["post", "publish"] }, effect: "confirm", now: 3 },
+};
 export const DEFAULT_CARDS: Omit<Card, "id" | "active">[] = [
-  { text: "Money moves always need my double-verify tap", match: { words: ["pay", "purchase", "buy", "transfer", "venmo", "cash app", "checkout", "order"], amount_over: 0 }, effect: "confirm" },
-  { text: "Deleting anything needs my double-verify tap", match: { words: ["delete", "remove", "erase"] }, effect: "confirm" },
-  { text: "Never type passwords or one-time codes", match: { words: ["password", "passcode", "verification code", "2fa"] }, effect: "block" },
-  { text: "Public posts need my tap the first time each day", match: { action: ["post", "publish"] }, effect: "confirm" },
+  { text: "Spending money always needs my OK", match: { effects: ["buy", "unclear"], amount_over: 0 }, effect: "confirm" },
+  { text: "Deleting anything needs my OK", match: { effects: ["delete"] }, effect: "confirm" },
+  { text: "Never type passwords or one-time codes", match: { effects: ["secret"] }, effect: "block" },
+  { text: "Posting in public needs my OK", match: { action: ["post", "publish"], effects: ["post"] }, effect: "confirm" },
+  { text: "Sending anything to someone needs my OK", match: { effects: ["send"] }, effect: "confirm" },
+  { text: "Giving anyone or anything access needs my OK", match: { effects: ["grant"] }, effect: "confirm" },
 ];
+const OPS: Record<string, Parameters<typeof effectsOf>[0]["op"]> = { tap: "tap", type: "type", type_text: "type", enter: "enter", url: "url", open_url: "url", run_shortcut: "shortcut" };
 
 export class Rules {
   constructor(private db: DB) {
     const n = (db.prepare("select count(*) n from rules").get() as any).n;
     if (!n) for (const c of DEFAULT_CARDS) this.add(c.text, c.match, c.effect);
+    else if (!kvGet(db, "rules:effects")) this.modernize();
+    kvSet(db, "rules:effects", "1");
+  }
+  /** Once: starting cards that still read exactly as they were made get today's version, switched on or off as the owner
+   *  left them. A card the owner wrote or changed is never touched. */
+  private modernize() {
+    const rows = this.db.prepare("select * from rules").all() as any[];
+    let old = 0;
+    for (const r of rows) {
+      const was = Object.hasOwn(V1, r.text) ? V1[r.text]! : undefined;
+      if (!was || r.effect !== was.effect || r.match !== JSON.stringify(was.match)) continue;
+      const c = DEFAULT_CARDS[was.now]!; old++;
+      this.db.prepare("update rules set text=?, match=? where id=?").run(c.text, JSON.stringify(c.match), r.id);
+    }
+    // Sending and giving access were only asked for by the model before, which is no protection.
+    if (old || rows.length) for (const c of DEFAULT_CARDS.slice(4)) if (!rows.some(r => r.text === c.text)) this.add(c.text, c.match, c.effect);
   }
   add(text: string, match: Match, effect: Effect) {
     return Number(this.db.prepare("insert into rules(text,match,effect,created) values(?,?,?,?)").run(text, JSON.stringify(match), effect, Date.now()).lastInsertRowid);
@@ -31,6 +63,7 @@ export class Rules {
 
   decide(f: Facts): { effect: Effect; because: string[] } {
     if (!f.mutates) return { effect: "allow", because: [] };
+    const effects = f.effects ?? (OPS[f.action] ? effectsOf({ op: OPS[f.action]!, text: f.text, control: { kind: "Button", text: f.text ?? "" }, screen: f.app ? { app: f.app, elements: [] } : null }) : toolEffects(f.action)).map(e => e.kind);
     const hay = `${f.action} ${f.app ?? ""} ${f.text ?? ""} ${f.recipient ?? ""} ${f.domain ?? ""}`.toLowerCase();
     // Characters nobody sees can split a word, so the words are looked for with and without them.
     const seen = hay.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, ""), has = (w: string) => { const word = new RegExp(`\\b${w}\\b`, "i"); return word.test(hay) || word.test(seen); };
@@ -44,10 +77,11 @@ export class Rules {
       if (m.action?.some(a => f.action === a || f.action.startsWith(a + "."))) hit = true;
       if (m.app?.some(a => (f.app ?? "").toLowerCase().includes(a.toLowerCase()))) hit = true;
       if (m.words?.some(has)) hit = true;
+      if (m.effects?.some(e => effects.includes(e))) hit = true;
       if (m.amount_over !== undefined && f.amount_usd !== undefined && f.amount_usd > m.amount_over) hit = true;
       if (hit) bump(c.effect, c.text);
     }
-    if (f.tainted) bump("confirm", "this turn read content that tried to give instructions");
+    if (f.tainted && !(f.named && !effects.length)) bump("confirm", "this turn read content that tried to give instructions");
     if (f.source !== "owner" && RISK_WORDS.some(w => hay.includes(w) || seen.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");
     return { effect, because };
   }

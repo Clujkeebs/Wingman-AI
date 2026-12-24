@@ -48,6 +48,9 @@ export class RelayTransport implements Transport {
   session = 0;
   /** The app's own bundle id. Sideloading can change it, so the app says what it is. */
   bundle = "";
+  /** What the app says about a second display. Null when it has not said (older builds). */
+  display: { external: boolean; size?: string; role?: string } | null = null;
+  onDisplay?: () => void;
   /** When the helper went away, and whether the socket went with it. Whoever handles onUp clears it. */
   down: { at: number; socket: boolean } | null = null;
   onUp?: () => void;
@@ -81,6 +84,7 @@ export class RelayTransport implements Transport {
       let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
       if (!m || typeof m !== "object") return;
       if (typeof m.bundle === "string" && BUNDLE.test(m.bundle) && (m.type === "runner" || m.type === "hello")) this.bundle = m.bundle;
+      if (m.type === "display") return this.sawDisplay(m);
       if (m.type === "hello") return;
       if (m.type === "diary") { const items = diaryItems(m.items); if (items.length) this.onDiary?.(items); return ws.send(JSON.stringify({ type: "diary-ok" })); }
       if (m.type === "runner" && typeof m.up === "boolean") { this.legacy = false; return this.setRunner(m.up); }
@@ -103,6 +107,14 @@ export class RelayTransport implements Transport {
       this.onClosed?.({ id, ageMs: Date.now() - since, code, current });
     });
     return id;
+  }
+
+  /** The app says whether a monitor is connected. Numbers and two known words only. */
+  sawDisplay(m: any) {
+    if (typeof m?.external !== "boolean") return;
+    const n = (v: unknown) => Number.isFinite(v) && Number(v) > 0 && Number(v) < 20_000 ? Math.round(Number(v)) : 0;
+    this.display = { external: m.external, ...(n(m.w) && n(m.h) ? { size: `${n(m.w)} by ${n(m.h)}` } : {}), ...(m.role === "extended" || m.role === "mirrored" ? { role: m.role } : {}) };
+    this.onDisplay?.();
   }
 
   private setRunner(up: boolean) {

@@ -30,9 +30,9 @@ type Suite = { name: string; cases: number; passed: number; failures: string[]; 
 /** Deterministic stand-in for the fast model: solves the fake-iPad goals so the loop mechanics are measured. */
 function oracle(messages: ChatMsg[]): string {
   const u = String(messages[1].content);
-  const goal = u.match(/Goal: (.*)/)?.[1] ?? "";
+  const goal = u.match(/Owner now: (.*)/)?.[1] ?? "";
   const app = u.match(/app (\S+)/)?.[1] ?? "";
-  const el = (label: string) => u.match(new RegExp(`(\\d+) \\w+ "${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))?.[1];
+  const el = (label: string) => u.match(new RegExp(`(\\d+) (?:[a-z][a-z ]* )?"${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))?.[1];
   const calc = goal.match(/compute (\d+) times (\d+)/);
   if (calc) {
     if (!app.includes("calculator")) return `open "Calculator"`;
@@ -44,7 +44,7 @@ function oracle(messages: ChatMsg[]): string {
   const note = goal.match(/note saying (.+)$/);
   if (note) {
     if (!app.includes("notes")) return `open "Notes"`;
-    if (u.includes(`Cell "${note[1]}`)) return `done "Added the note"`;
+    if (u.includes(`row "${note[1]}`)) return `done "Added the note"`;
     if (u.includes(`"Note = ${note[1]}"`)) return `tap ${el("Done")}`;
     if (el("Note")) return `type "${note[1]}"`;
     return `tap ${el("New Note")}`;

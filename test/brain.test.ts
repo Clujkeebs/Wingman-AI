@@ -57,7 +57,8 @@ test("instant lane: direct steps ack fast and run on the iPad; rules, memory, ki
   assert.equal(w.rules.list().length, before + 1);
 
   // double verify: a money move asks; the owner's "yes" lets it run
-  const p = w.gateHand("type", { text: "pay $40 to the landlord" }, "me");
+  assert.equal((await w.gateHand("type", { text: "pay $40 to the landlord" }, "me")).allow, true, "typing spends nothing");
+  const p = w.gateHand("tap", { targets: [{ x: 1, y: 1 }] }, "me", w.taint, "Pay $40");
   await wait(10);
   const c = events.find(e => e.type === "confirm");
   assert.ok(c, "confirm event");
@@ -90,7 +91,7 @@ test("screen lane runs the fast-model loop, records a recipe, and replays it wit
   w.fastChat = async (messages, onDelta) => {
     calls++;
     const u = String(messages[1].content);
-    const el = (label: string) => u.match(new RegExp(`(\\d+) \\w+ "${label}"`))?.[1];
+    const el = (label: string) => u.match(new RegExp(`(\\d+) (?:\\w+ )?"${label}"`))?.[1];
     const out = !/calculator/i.test(u.split("\n").find(l => l.startsWith("app")) ?? "") ? `open "Calculator"\n` : /Result = 56/.test(u) ? `done "7 times 8 is 56"\n` : `tap ${el("7")} ${el("Multiply")} ${el("8")} ${el("Equals")}\n`;
     onDelta(out);
     return { text: out, input: 300, output: 10, model: "fake", ms: 1, firstTokenMs: 1 };

@@ -252,11 +252,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
           return;
         }
         if (url.searchParams.get("json")) {
+          if (b.listen && typeof b.listen === "object" && !b.test) w.noteListening(b.listen);
           return json(res, 200, await w.handle(text, {
             ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
-            source: b.source === "shortcut" ? "shortcut" : "chat",
+            source: b.source === "shortcut" ? "shortcut" : b.source === "voice" ? "voice" : "chat",
             device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
-            test: b.test === true, tz,
+            test: b.test === true, tz, others: Array.isArray(b.others) ? b.others.slice(0, 3).map(String) : undefined,
           }));
         }
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -375,6 +376,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string) {
   ws.on("message", async raw => {
     let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
+    if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
     if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
     if (m.type === "dictate") {

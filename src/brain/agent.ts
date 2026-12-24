@@ -51,12 +51,12 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
   // The owner's session outlives each request, so its tools act on the device of the request being answered.
   const onTaskDevice = <T>(fn: () => Promise<T>) => run ? w.under(run.signal, fn) : w.onDevice(scope === "me" ? w.warmDevice : undefined, fn);
   const handsServer = createSdkMcpServer({
-    name: "hands", version: "0.1.0",
+    name: "hands", version: "0.1.0", alwaysLoad: true, // his iPad and his memory are never something to search for first
     tools: HAND_TOOLS.map(t => tool(t.name, t.description, t.shape, async (args: any) => onTaskDevice(() => runTool(w.hands, t, args, async (spec, a) => w.gateHand(spec.name, a, scope, taint))) as any)),
   });
   const txt = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const wingmanServer = createSdkMcpServer({
-    name: "wingman", version: "0.1.0",
+    name: "wingman", version: "0.1.0", alwaysLoad: true,
     tools: [
       tool("recall", "Search Wingman's memory (about the owner, their apps, accounts, projects, past runs).", { query: z.string() }, async a => txt((await w.memory.recall(a.query, ["me", scope], 8)).map(m => `- (${m.layer}) ${m.body}`).join("\n") || "nothing stored")),
       tool("remember", "Store a durable fact/preference about the owner (semantic) or how to do something (procedural).", { text: z.string(), layer: z.enum(["semantic", "procedural", "episodic"]).optional() }, async a => { await w.memory.add(a.layer ?? "semantic", a.text, { scope: a.layer === "episodic" ? scope : "me" }); return txt("stored"); }),
@@ -136,7 +136,9 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
     canUseTool,
     permissionMode: "default",
     // Never "project": a cloned repo's settings could run its own hooks here without asking.
-    settingSources: ["user"],
+    settingSources: process.env.WINGMAN_SEALED ? [] : ["user"],
+    ...(process.env.WINGMAN_SEALED ? { disallowedTools: ["Bash", "Write", "Edit", "NotebookEdit", "Task", "Agent", "Skill"] } : {}),
+    strictMcpConfig: true, // only the servers listed here, never ones the machine happens to have
     plugins: existsSync(w.skillsDir) ? [{ type: "local", path: w.skillsDir, skipMcpDiscovery: true }] : [],
     hooks: { PostToolUse: [{ hooks: [saw] }], PostToolUseFailure: [{ hooks: [saw] }] },
     includePartialMessages: true,

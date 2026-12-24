@@ -65,7 +65,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   startServer(w);
   startTelegram(w);
   if (process.env.WINGMAN_WARM !== "0") {
-    w.ensureWarm();
+    w.ensureWarm(); w.warmUp();
     if (transcribeProvider() === "local") { const t0 = Date.now(); localAsr().then(() => w.log(`speech model ready in ${Date.now() - t0}ms`), e => w.log(`speech model failed to load: ${e.message}`)); }
     if (speechEnabled()) warmSpeech(m => w.log(m));
   }

@@ -173,7 +173,7 @@ test("background steps reach the app live, typed, timed and redacted", () => {
 test("a stop reaches every request in progress and closes their open questions", async () => {
   const w = fresh(), seen: any[] = []; w.on(e => seen.push(e));
   (w as any).runLane = () => w.askConfirm("Send it?", ["rule"], false).then(a => ({ say: a === "approved" ? "Sent." : "Not sent.", ok: a === "approved", tokens: 0, model: "none" }));
-  const a = w.handle("open notes"), b = w.handle("open maps");
+  const a = w.handle("why is the sky blue"), b = w.handle("who wrote hamlet");
   await until(() => w.pendingApprovals().length === 2);
   const [first] = w.pendingApprovals();
   delete (w as any).runLane;

@@ -22,7 +22,7 @@ const ON_SCREEN = new Set(["tap", "tap_points", "type", "page", "swipe"]);
 const HOME = "com.apple.springboard", DAY = 86_400_000;
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-export interface Screen { app: string; elements: Element[]; text: string; fingerprint: string; keyboard: boolean; at: number;
+export interface Screen { app: string; /** What the app calls itself. */ name?: string; elements: Element[]; text: string; fingerprint: string; keyboard: boolean; at: number;
   /** The title of a system prompt on top of the app. */
   alert?: string;
   /** Only the browser's own controls could be read, not the page. */
@@ -48,6 +48,10 @@ export class Hands {
   stats: HandsStats = { calls: 0, ms: 0, lastLatencyMs: 0 };
   /** Actions that ran or may have run. Compare before and after to know if a goal already touched the screen. */
   acts = 0;
+  /** When something was last done, so a read from before it is never taken for the screen now. */
+  private actedAt = 0;
+  /** The last read, if nothing was done since and it is at most this old. */
+  fresh(ms: number): Screen | null { return this.last && this.last.at > this.actedAt && Date.now() - this.last.at < ms ? this.last : null; }
   onAction?: (method: string, params: object, ms: number) => void;
   onAim?: (a: Aim) => void;
   /** Called once just before another app, a link or the Home Screen comes to the front. */
@@ -59,6 +63,11 @@ export class Hands {
   /** Wingman's own bundle id, as its app reported it. */
   ownBundle: () => string = () => "";
   notes: Notes = inMemory();
+  /** What each app seen here calls itself. */
+  names = new Map<string, string>();
+  /** Bundle ids in the order they came to the front, the newest last. */
+  fronts: string[] = [];
+  private front(app: string) { if (app && app !== "unknown" && app !== this.fronts.at(-1) && app !== this.ownBundle()) { this.fronts.push(app); if (this.fronts.length > 12) this.fronts.shift(); } }
   /** How the screen answered the last single tap, when it was asked to watch. */
   settled?: { stable?: boolean; changed?: boolean };
 
@@ -79,6 +88,9 @@ export class Hands {
   get paired() { return !!this.client.record; }
   /** A new job: the floating window may be asked to move away once more. */
   newJob() { this.freed = false; this.tappedIn = ""; }
+
+  /** Ask for what the runner can do as soon as it is there, so the first command already goes the fast way. */
+  prepare() { if (this.paired) this.learn(); }
 
   /** Learns once per connection what the runner can do and how big the screen is. Never in the way of a step. */
   private learn() {
@@ -103,7 +115,7 @@ export class Hands {
     try {
       const r = await this.client.call<T>(method, params, timeoutMs);
       const ms = performance.now() - t0;
-      if (!READS.has(method)) this.acts++;
+      if (!READS.has(method)) { this.acts++; this.actedAt = Date.now(); }
       this.stats.calls++; this.stats.ms += ms; this.stats.lastLatencyMs = ms;
       this.onAction?.(method, params, ms);
       return r;
@@ -112,7 +124,7 @@ export class Hands {
       // A relayed failure is a plain Error: its message is the only thing that says what broke.
       const code = String(e?.cause?.code ?? (e?.name === "Error" ? redact(String(e.message)).slice(0, 200) : e?.name) ?? e);
       const sent = !READS.has(method) && !NOT_SENT.test(code);
-      if (sent) this.acts++;
+      if (sent) { this.acts++; this.actedAt = Date.now(); }
       throw new DeviceOffline(code, sent);
     }
   }
@@ -128,11 +140,12 @@ export class Hands {
   async online(): Promise<boolean> { try { return !!(await this.client.whoami()); } catch { return false; } }
 
   private async look(): Promise<Screen> {
-    const r = await this.rpc<any>("page_source", { visible_only: true, max_children: 60, ...(this.lean ? { lean: true } : {}) });
+    const asked = Date.now(), r = await this.rpc<any>("page_source", { visible_only: true, max_children: 60, ...(this.lean ? { lean: true } : {}) });
     const nodes = parsePageSource(String(r.source ?? ""));
     const root = nodes.find(n => n.kind === "Application")?.frame;
     // After a turn the screen has the same sides the other way round.
     if (root && this.size && root.w === this.size.h && root.h === this.size.w) this.size = { w: root.w, h: root.h };
+    if (root && this.size) { const now = `${Math.round(root.w)}x${Math.round(root.h)}+${Math.round(root.x)}+${Math.round(root.y)} of ${this.size.w}x${this.size.h}`; if (now !== this.window) { this.window = now; this.onWindow?.(now); } }
     const elements = compactElements(nodes, root);
     const warning = String(r.warning ?? "");
     // The runner names the Home Screen when it cannot tell which app is in front.
@@ -140,7 +153,9 @@ export class Hands {
     const app = unknown ? "unknown" : String(r.bundle_id ?? nodes.find(n => n.kind === "Application")?.label ?? "");
     const alert = r.system_alert ? String(r.system_alert_title ?? "").replace(/\s+/g, " ").slice(0, 120) : undefined;
     const text = (alert === undefined ? "" : `A system prompt is on top${alert ? `: ${alert}` : ""}\n`) + renderElements(elements);
-    return { app, elements, text, fingerprint: screenFingerprint(app, elements), keyboard: !!r.keyboard?.visible, at: Date.now(), alert, chromeOnly: /browser chrome only/i.test(warning) || undefined };
+    const title = nodes.find(n => n.kind === "Application")?.label.replace(/\p{Cf}/gu, "").trim().slice(0, 40);
+    if (title && app && !unknown) this.names.set(app, title);
+    return { app, ...(title && !unknown ? { name: title } : {}), elements, text, fingerprint: screenFingerprint(app, elements), keyboard: !!r.keyboard?.visible, at: Math.max(asked, this.actedAt < asked ? Date.now() : 0), alert, chromeOnly: /browser chrome only/i.test(warning) || undefined };
   }
 
   /** Compact accessibility read + diff against the previous read. */
@@ -162,7 +177,7 @@ export class Hands {
       screen = { ...screen, note: "The floating window was in the way. Nothing was tapped. Choose again." };
     }
     const diff = prev && prev.app === screen.app ? diffElements(prev.elements, screen.elements) : null;
-    this.last = screen;
+    this.last = screen; this.front(screen.app);
     return { screen, diff };
   }
 
@@ -202,10 +217,13 @@ export class Hands {
     return { data: String(r.data), mime: "image/jpeg" };
   }
 
-  /** The words on what lies at a point of the last screen read. */
-  textAt(p: Point): string | undefined {
-    return this.last?.elements.filter(e => e.text && Math.abs(p.x - e.x) * 2 <= e.w && Math.abs(p.y - e.y) * 2 <= e.h).sort((a, b) => a.w * a.h - b.w * b.h)[0]?.text;
+  /** What lies at a point of the last screen read, and the words on it. */
+  elementAt(p: Point): Element | undefined {
+    return this.last?.elements.filter(e => e.text && Math.abs(p.x - e.x) * 2 <= e.w && Math.abs(p.y - e.y) * 2 <= e.h).sort((a, b) => a.w * a.h - b.w * b.h)[0];
   }
+  textAt(p: Point): string | undefined { return this.elementAt(p)?.text; }
+  /** The name of the field that was tapped last, while it is still in use. */
+  field?: string;
 
   private elementPoint(n: number): Point {
     const e = this.last?.elements.find(x => x.n === n);
@@ -227,6 +245,8 @@ export class Hands {
   async tap(targets: Array<number | Point>, opts: { watch?: number; fresh?: boolean } = {}): Promise<string> {
     const pts = targets.map(t => (typeof t === "number" ? this.elementPoint(t) : t));
     this.settled = undefined; this.learn();
+    const into = pts.length === 1 ? this.elementAt(pts[0]!) : undefined;
+    this.field = into && /^(?:TextField|TextView|SecureTextField|SearchField)$/.test(into.kind) ? (into.kind === "SecureTextField" ? "password " : "") + into.text.split(" = ")[0]! || into.kind : undefined;
     const app = this.last?.app ?? "";
     this.tappedIn = app.includes(".") && app !== HOME ? app : ""; // the Home Screen has Wingman's own icon
     if (pts.length === 1) {
@@ -268,6 +288,9 @@ export class Hands {
 
   async home() { this.onLeaving?.(); await this.rpc("home"); return "home screen"; }
 
+  /** Size and place of the app in front, against the iPad's own screen. Tells a window, or one on a monitor, from a full screen. */
+  window = ""; onWindow?: (now: string) => void;
+
   /** Which app a name means. The device searches its own list and the App Store. */
   private async resolve(name: string): Promise<string> {
     const r = await this.rpc<any>("resolve_app", { text: name });
@@ -276,7 +299,11 @@ export class Hands {
     return id;
   }
 
+  /** The app this name opens here, when that is already known: it came with the device, or it was opened before. */
+  knows(name: string): string | undefined { return builtIn(name) ?? (this.notes.get(`app:${appKey(name)}`) || undefined); }
+
   private async launch(name: string): Promise<string> {
+    this.field = undefined;
     const key = appKey(name), sure = isBundle(name.trim());
     const known = sure ? name.trim() : builtIn(name) ?? this.notes.get(`app:${key}`);
     let bundle = known || await this.resolve(name);
@@ -296,6 +323,7 @@ export class Hands {
       bundle = again; r = await go();
     }
     const front = typeof r?.foreground_app === "string" ? r.foreground_app : "";
+    this.front(bundle);
     if (!sure && !builtIn(name)) this.opening = { key, bundle };
     // A launch that did not wait cannot know yet what ends up in front; the next read does.
     return front && front !== bundle && !this.lean ? `opened ${bundle}, but ${front} is in front` : `opened ${bundle}`;
@@ -305,6 +333,15 @@ export class Hands {
     this.before = this.last; this.tappedIn = "";
     await this.rpc("open_url", { url, settle: false });
     return `opened ${url}`;
+  }
+
+  /** Bring back the app that was in front before this one. Null when there was none. */
+  async previousApp(): Promise<string | null> {
+    const now = this.last?.app ?? this.fronts.at(-1), was = [...this.fronts].reverse().find(a => a !== now && a !== HOME);
+    if (!was) return null;
+    this.onLeaving?.();
+    await this.launch(was);
+    return was;
   }
 
   async openApp(name: string): Promise<string> { this.onLeaving?.(); return this.launch(name); }

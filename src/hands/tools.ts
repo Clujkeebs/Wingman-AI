@@ -35,7 +35,7 @@ export const HAND_TOOLS: ToolSpec[] = [
   {
     name: "tap", device: true, mutates: true,
     description: "Tap elements by number (from the last screen_read) or points {x,y}. Several targets are sent as one fast gesture.",
-    shape: { targets: z.array(target).min(1) },
+    shape: { targets: z.array(target).min(1), does: z.enum(["buy", "send", "post", "delete", "grant"]).optional().describe("set it when this tap itself spends money, sends, posts, deletes or gives access; the owner is then asked") },
     run: async (h, a) => ({ text: await h.tap(a.targets) }),
   },
   {

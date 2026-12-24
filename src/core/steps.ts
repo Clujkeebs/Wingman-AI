@@ -33,6 +33,7 @@ export function deviceWords(op: string, args: any = {}, target?: string): Words 
     case "open": case "open_app": { const a = appName(args.app); return both(`Opening ${a}`, `Opened ${a}`); }
     case "url": case "open_url": { const h = site(args.url); return h ? both(`Opening ${h}`, `Opened ${h}`) : both("Opening a link", "Opened a link"); }
     case "swipe": return both("Scrolling", "Scrolled");
+    case "back": return both("Going back", "Went back");
     case "home": return both("Going to the Home Screen", "Went to the Home Screen");
     case "run_shortcut": { const n = label(args.name); return n ? both(`Running ${n}`, `Ran ${n}`) : both("Running a shortcut", "Ran a shortcut"); }
     default: return null;
@@ -98,6 +99,27 @@ export function cardWords(op: string, target?: string, app?: string, submit = fa
   }[{ type_text: "type", open_app: "open", open_url: "url" }[op] ?? op];
   const words = deviceWords(op, { app: target, url: target, name: target, text: target }, target);
   return { text: text ?? `Do this on the device: ${plain(op.replace(/_/g, " "))} ${t}`.trim(), doing: words ? lower(words.doing) : "doing that" };
+}
+/** The question before something that lasts, in the words that matter: what is sent and to whom, or what it costs. All of it comes
+ *  from the screen about to be used, never from a model's description of it. Null when nothing better than the control is known. */
+export function effectCard(does: string[], target: string | undefined, app: string | undefined, screen: { app: string; elements: Array<{ kind: string; text: string; x: number; y: number; w: number }> } | null | undefined): Card | null {
+  if (!screen || !does.length) return null;
+  const els = screen.elements, name = appName(app), where = name !== "the app" ? ` in ${name}` : "", t = plain(target, 80);
+  if (does.includes("buy")) {
+    const total = els.map(e => plain(e.text, 120)).find(x => /\b(?:total|due|amount)\b/i.test(x) && /[$€£¥]\s?\d/.test(x))?.match(/[$€£¥]\s?\d[\d.,]*/)?.[0] ?? t.match(/[$€£¥]\s?\d[\d.,]*/)?.[0];
+    return total ? { text: `Spend ${total}${where}? The button says ${t}`, doing: "paying" } : null;
+  }
+  if (does.includes("send")) {
+    const box = els.filter(e => /^(?:TextField|TextView)$/.test(e.kind) && / = \S/.test(e.text)).sort((a, b) => b.text.length - a.text.length)[0];
+    if (!box) return null;
+    const body = plain(box.text.slice(box.text.indexOf(" = ") + 3), 200);
+    const to = els.find(e => /^to:? = /i.test(e.text))?.text.split(" = ")[1] ?? (() => { // the name on top of this conversation, when there is exactly one
+      const top = els.filter(e => /^(?:StaticText|Button)$/.test(e.kind) && e.y < 90 && Math.abs(e.x - box.x) < box.w / 2 && !/^(?:new message|messages?|back|edit|search|info|details|call|facetime|video|compose|done|cancel)$/i.test(e.text));
+      return top.length === 1 ? top[0]!.text : "";
+    })();
+    return { text: `Send${to && box.text.split(" = ")[1] !== to ? ` to ${plain(to, 60)}` : ""}${where}: “${body}”`, doing: "sending it" };
+  }
+  return null;
 }
 /** The question before an agent tool runs. */
 export function toolCard(name: string, input: any): Card {

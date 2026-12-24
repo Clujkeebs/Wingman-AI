@@ -1,12 +1,15 @@
-// The fast router: decides the lane for an utterance with no model call (deterministic word matching,
-// after Kestrel router.rs/context.rs and Freefall instant.py). Trivial intents compile straight to
-// hand steps; only real reasoning reaches a big model.
+// The fast router: what needs no model at all (deterministic word matching, after Kestrel router.rs/context.rs and
+// Freefall instant.py). It only takes a sentence it cannot get wrong: "open Safari" is an app, "go to my orders" is not.
+// Everything about the iPad that needs understanding goes to the screen model with the conversation and the screen,
+// and only real reasoning reaches a big model. A lane that turns out wrong hands over to the next one; it never ends
+// the request.
 export type Lane =
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status"; say: string }
+  | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
   | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
-  | { lane: "screen"; goal: string; say: string; op?: "thread"; name?: string } // cheap fast model drives the screen; "thread" opens one person's texts with no model
+  | { lane: "screen"; goal: string; say: string; op?: "thread"; name?: string; /** Nothing in the words says it is about the iPad. */ guess?: boolean } // the small model drives the screen; "thread" opens one person's texts with no model
   | { lane: "quick"; goal: string; say: string }             // short answer / small tool use, Claude or fast model
   | { lane: "autopilot"; goal: string; say: string }         // big: hand off
   | { lane: "memory"; op: "remember" | "forget"; text: string; say: string }
@@ -22,6 +25,9 @@ export type Step = { tool: string; args: Record<string, unknown> };
 /** His name at the start, in the spellings speech recognition gives it. */
 const WAKE = /^[\s,.!?]*(?:(?:hey|hay|hi|ok|okay|yo)[\s,.!]+)?wing[\s-]?(?:man|men|mann)\b[\s,.!?:]*/i;
 export const unwake = (s: string) => s.replace(WAKE, "");
+/** Sounds people make before they start. They mean nothing, and they hide the first real word. */
+const FILLER = /^(?:(?:um+|uh+|er+|hmm+|oh|ah|so|well|okay|ok|alright|all right|hey|right|yeah|and|then|now|please|like|you know what|you know|let's see|i want you to|i need you to|i'd like you to|can you|could you|would you|will you|just|go ahead and)\b[\s,.]*)+(?=\S)/i;
+const unfill = (s: string) => s.replace(/(?<=\s),?\s*\b(?:um+|uh+|er+|hmm+)\b,?/gi, "").replace(FILLER, "").replace(/\s+/g, " ").trim() || s;
 const norm = (s: string) => unwake(s).toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").replace(/[.!?]+$/, "").trim();
 
 const SITE: Record<string, string> = {
@@ -31,16 +37,76 @@ const SITE_NAME: Record<string, string> = { youtube: "YouTube", github: "GitHub"
 /** Words after "texts with" that are not a person. */
 const NOT_NAME = /^(?:today|yesterday|this|last|the|a|an|my|me|you|him|her|them|it|us|that|these|those|someone|somebody|anyone|everyone|everybody|claude|chatgpt|wingman|slack|telegram|whatsapp|instagram|discord|unread|new|both|all|every|people)\b/i;
 const NOT_IN_NAME = / (?:and|about|on|regarding|to|for|in|at|that|saying)(?: |$)/i;
+/** Names that are an app and nothing else, so opening them needs no look at the screen first. */
+const APPS = ["Spotify", "Netflix", "Instagram", "Facebook", "Messenger", "WhatsApp", "Telegram", "Discord", "Slack", "TikTok", "Snapchat", "Twitter", "Pinterest", "LinkedIn", "Zoom", "Uber", "Uber Eats", "Lyft", "DoorDash", "Instacart", "Venmo", "PayPal", "Cash App", "Etsy", "Walmart", "Target", "Temu", "Shein", "Best Buy", "Notion", "Goodnotes", "Notability", "Procreate", "Canva", "Figma", "Duolingo", "Quizlet", "Canvas Student", "Google Classroom", "Google Maps", "Google Drive", "Google Calendar", "Google Photos", "Google Chrome", "Chrome", "Firefox", "Outlook", "OneNote", "Microsoft Teams", "Twitch", "Hulu", "Disney Plus", "Max", "Prime Video", "Audible", "Kindle", "Goodreads", "Strava", "Airbnb", "Expedia", "Waze", "ChatGPT", "Perplexity", "Roblox", "Minecraft", "Steam", "Robinhood", "Coinbase", "FaceTime", "App Store", "Apple TV", "Podcasts", "Books", "News", "Stocks", "Weather", "Voice Memos", "Freeform", "Find My", "Home", "Health", "Contacts", "Freefall", "SideStore", "Wingman", "WireGuard"];
+/** App names that are also the name of a page in many apps. "Go to messages" while in eBay means eBay's. */
+const PLACES = /^(?:settings|messages|home|search|calendar|news|health|books|photos|files|music|notes|contacts|canvas|target|max|shortcuts|clock|reminders|maps|mail|stocks|weather|podcasts|slack channel)$/;
+const APP_NAMES = new Map(APPS.map(a => [a.toLowerCase().replace(/ /g, ""), a]));
 const APP_ALIASES: Record<string, string> = { settings: "Settings", camera: "Camera", photos: "Photos", notes: "Notes", safari: "Safari", mail: "Mail", messages: "Messages", music: "Music", maps: "Maps", calendar: "Calendar", files: "Files", shortcuts: "Shortcuts", calculator: "Calculator", clock: "Clock", reminders: "Reminders" };
 
 const BIG = /\b(build|make me|create (a|an|my)|design|launch|grow|advertis|market(ing)?|landing page|website|research|write (a|an|my) (plan|post|blog|essay|report|proposal)|every (day|morning|night|week)|each (day|week)|until|campaign|outreach|sponsor|partnership|deploy|refactor|fix the bug|pull request|\bpr\b|ship)\b/;
 const DEVICE = /\b(on (my|the) (iphone|phone)|tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
 
-export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { name: string; intent: string }[]; teaching?: boolean } = {}): Lane {
+/** What is going on around a sentence. */
+export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent: string }[]; teaching?: boolean;
+  /** The app in front, when it was seen lately. */
+  app?: string;
+  /** Something was done on the iPad in the last few minutes, so a short sentence is probably about that. */
+  active?: boolean;
+  /** A question to the owner is open: what it asks. */
+  question?: string;
+  /** Is this the name of an app that is known to be here? */
+  knownApp?: (name: string) => boolean }
+
+const tight = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** The app or site this name certainly means. Speech spells names in its own ways: "e bay", "you tube". */
+export function certainApp(target: string, known?: (name: string) => boolean): { site: string } | { app: string } | null {
+  const t = target.toLowerCase().trim(), k = tight(t);
+  const site = Object.keys(SITE).find(s => tight(s) === k);
+  if (site) return { site };
+  if (Object.hasOwn(APP_ALIASES, t)) return { app: APP_ALIASES[t]! };
+  const name = APP_NAMES.get(k);
+  if (name) return { app: name };
+  return known?.(t) ? { app: titleCase(t) } : null;
+}
+/** In an app that did not come with the iPad, one with pages of its own. */
+const inApp = (ctx: RouteCtx) => !!ctx.app && ctx.app.includes(".") && ctx.app !== "com.apple.springboard";
+const inside = (ctx: RouteCtx) => !!ctx.app && !/^com\.apple\./.test(ctx.app) && ctx.app.includes(".");
+const openIt = (a: { site: string } | { app: string }): Lane => {
+  if ("app" in a) return { lane: "direct", steps: [{ tool: "open_app", args: { app: a.app } }], say: `Opening ${a.app}.` };
+  const name = SITE_NAME[a.site] ?? titleCase(a.site);
+  return { lane: "direct", steps: [{ tool: "open_site", args: { name, url: SITE[a.site] } }], say: `Opening ${name}.` };
+};
+
+const YES = /^(?:(?:yes|yeah|yep|yup|yea|sure|ok|okay|approved?|allow(?: it)?|go ahead|go for it|do it|confirm(?:ed)?|correct|right|please do|absolutely|sounds good|that's (?:right|fine|ok)|it's (?:fine|ok))(?:,? (?:please|go ahead|do it|that's fine|sure|yes|wingman))*)$/;
+const NO = /^(?:no|nope|nah|don't|do not|no thanks|no thank you|deny|decline|not now|don't do (?:it|that)|no don't|not that|leave it|skip it)$/;
+/** He takes back what was just done or asked for. */
+export const CORRECTS = /^(?:no\b|nope\b|wait\b|not (?:that|this|the)\b|wrong\b|that's (?:wrong|not)|i (?:said|meant)\b|actually\b|instead\b|stop\b)/i;
+const ACT = /^(?:also )*(?:open|get rid|go|goto|show|take me|bring|pull up|get me to|navigate|switch|jump|move|tap|press|click|hit|select|choose|pick|scroll|swipe|close|find|search|look for|look up|sort|filter|order (?:by|them|these|it by)|put (?:it|them|these|those|this|that)|turn|toggle|enable|disable|set|change|make it|add|save|delete|remove|clear|archive|mark|check|read|play|pause|skip|reply|answer|send|text|write (?:him|her|them|back)|type|copy|paste|share|post|buy|pay|check ?out|get|let|log|track|view|see|expand|zoom|rotate|refresh|reload|undo|redo|mute|unmute|star|flag|pin|tell (?!me\b)|ask (?!me\b)|email|message|call|facetime|track|log)\b/;
+const ASKS = /^(?:what|what's|whats|who|who's|whose|why|how|how's|when|when's|where|where's|which|is|are|was|were|do|does|did|has|have|can|could|should|will|would|am|any)\b/;
+const POINTS = /\b(?:this|that|these|those|here|there|screen|page|it|its|it's|they|them|their|he|she|him|her|his|the (?:first|second|third|last|top|other|next) one|one|ones|do i have|in (?:the|this) app)\b/;
+/** Making, writing or working something out: not a matter of tapping. */
+const WRITES = /^(?:please )?(?:write|draft|compose|summari[sz]e|translate|calculate|research|brainstorm|explain|define|convert|recommend|suggest)\b/;
+const MAKES = /^(?:please |can you |could you )*(?:write|draft|compose|create|build|design|summari[sz]e|translate|calculate|plan|research|brainstorm|explain|tell me|give me|list|compare|recommend|suggest|define|convert|find me|work on|help me)\b/;
+
+export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
+  if (ctx.question !== undefined) {
+    if (YES.test(u.replace(/,/g, "")) || sameVerb(u, ctx.question)) return { lane: "control", op: "yes", say: "" };
+    if (NO.test(u.replace(/,/g, ""))) return { lane: "control", op: "no", say: "" };
+    const more = unwake(utterance).trim().match(/^(?:no|nope|nah|wait|actually)\b[\s,.]+(.{3,})$/i);
+    if (more) return { lane: "control", op: "no", say: "", then: more[1]! };
+  }
+  // The same without "um", "okay" and "can you", when what is left is plain by itself.
+  const bare = unfill(u);
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local") return l; }
+  // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
+  const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
+  if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
+  if (/^(?:pause|resume|continue)$/.test(u) && inside(ctx)) return { lane: "screen", goal: utterance.trim(), say: "On it.", guess: true }; // the music, not Wingman's own work
   if (/^(pause( autopilot)?|hold on)$/.test(u)) return { lane: "control", op: "pause", say: "Paused." };
   if (/^(resume|continue|go on|keep going)( autopilot)?$/.test(u)) return { lane: "control", op: "resume", say: "Resuming." };
   if (/^(status|what are you doing|what's (running|going on)|how's it going)$/.test(u)) return { lane: "control", op: "status", say: "" };
@@ -70,27 +136,33 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
   if ((m = u.match(/^(?:scroll|page) (down|up)(?: a (?:bit|little))?$/))) return { lane: "direct", steps: [{ tool: "swipe", args: { direction: m[1] === "down" ? "up" : "down" } }], say: "Scrolled." };
   if ((m = u.match(/^(?:scroll|go|jump) (?:all the way )?(?:to )?(?:the )?(top|bottom)(?: of (?:the|this) (?:page|screen))?$/)) || (m = u.match(/^scroll all the way (up|down)$/)))
     return { lane: "direct", steps: [{ tool: "scroll_end", args: { edge: /top|up/.test(m[1]) ? "top" : "bottom" } }], say: /top|up/.test(m[1]) ? "Top." : "Bottom." };
-  if (/^(go )?back( (a|one) (page|screen))?$/.test(u)) return { lane: "direct", steps: [{ tool: "go_back", args: {} }], say: "Back." };
+  if (/^(?:please )?(?:(?:go|take me|head) )?back(?: (?:a|one) (?:page|screen|step))?(?: please| now)?$|^(?:go to )?(?:the )?previous (?:page|screen)$/.test(u)) return { lane: "direct", steps: [{ tool: "go_back", args: {} }], say: "Back." };
   // Texts, or one person's texts. Only opening: anything else to do there goes to the screen model with its approvals.
   const cased = raw.replace(/’/g, "'").replace(/\s+/g, " ").replace(/,? please[.!?]*$/i, "").replace(/[.!?]+$/, "").trim();
   const thread = (name: string): Lane => ({ lane: "screen", op: "thread", name, goal: cased, say: `Opening your texts with ${/[A-Z]/.test(name) ? name : titleCase(name)}.` });
   if ((m = cased.match(/^(?:go to|open|show me|pull up) (?:my |the )?(?:texts?|text messages|messages?|imessages?)(?: (?:with|from) ([a-z][\w'.-]*(?: [a-z][\w'.-]*){0,2}))?$/i))) {
+    if (!m[1] && inside(ctx) && /^go/i.test(cased) && !/text/i.test(cased)) return { lane: "screen", goal: utterance.trim(), say: "On it." };
     if (!m[1]) return { lane: "direct", steps: [{ tool: "open_app", args: { app: "Messages" } }], say: "Opening Messages." };
     if (!NOT_NAME.test(m[1]) && !NOT_IN_NAME.test(m[1])) return thread(m[1]);
   }
   if ((m = cased.match(/^(?:go to|open|show me|pull up) ([a-z]+(?: [a-z]+)?)'s (?:texts?|messages?)$/i))) return NOT_NAME.test(m[1]) ? { lane: "quick", goal: raw, say: "" } : thread(m[1]);
-  if ((m = u.match(/^(open|launch|start|go to|pull up) (the )?(.+?)( app)?$/))) {
-    const target = m[3];
-    if (Object.hasOwn(SITE, target)) { const name = SITE_NAME[target] ?? titleCase(target); return { lane: "direct", steps: [{ tool: "open_site", args: { name, url: SITE[target] } }], say: `Opening ${name}.` }; }
-    if (/^https?:\/\/|\.(com|org|io|app|dev|net)\b/.test(target)) return { lane: "direct", steps: [{ tool: "open_url", args: { url: target.startsWith("http") ? target : `https://${target}` } }], say: "Opening it." };
-    if (target.split(" ").length <= 3 && !DEVICE.test(target) && !BIG.test(target)) return { lane: "direct", steps: [{ tool: "open_app", args: { app: APP_ALIASES[target] ?? titleCase(target) } }], say: `Opening ${titleCase(target)}.` };
+  if ((m = u.match(/^(?:(?:please|now|then|and|okay|ok|just) )*(?:open(?: up)?|launch|start|go (?:back |over )?to|go into|pull up|switch (?:back |over )?to|bring up|take me (?:back )?to|jump to|show me|get back to|back to) (?:the |my )?(.+?)( app)?(?: (?:please|now|for me|again))*$/))) {
+    const target = m[1]!, sure = certainApp(target, ctx.knownApp);
+    if (sure && !(inside(ctx) && PLACES.test(target) && !m[2] && !/^(?:\w+ )*(?:open|launch|switch)/.test(u))) return openIt(sure);
+    if (/^https?:\/\/|^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(com|org|io|app|dev|net|edu|gov)\b/.test(target)) return { lane: "direct", steps: [{ tool: "open_url", args: { url: target.startsWith("http") ? target : `https://${target}` } }], say: "Opening it." };
+    // "the X app" says so itself. Anything else may be a place in the app in front, so the screen decides.
+    if (m[2] && target.split(" ").length <= 3) return { lane: "direct", steps: [{ tool: "open_app", args: { app: titleCase(target) } }], say: `Opening ${titleCase(target)}.` };
   }
   if ((m = u.match(/^(set (a |an )?)?timer (for )?(.+)$/)) || (m = u.match(/^(.+) timer$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Timer", input: (m[4] ?? m[1]).trim() } }], say: "Timer set." };
   if ((m = u.match(/^(set (an |my )?)?alarm (for )?(.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Alarm", input: m[4] } }], say: "Alarm set." };
   if ((m = u.match(/^remind me (to )?(.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Reminder", input: m[2] } }], say: "I'll remind you." };
   if ((m = u.match(/^(turn (on|off) )?(do not disturb|focus|dnd)( (on|off))?$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Focus", input: m[2] ?? m[5] ?? "toggle" } }], say: "Done." };
-  if ((m = u.match(/^(directions|navigate|take me) to (.+)$/))) return { lane: "direct", steps: [{ tool: "open_url", args: { url: `maps://?daddr=${encodeURIComponent(m[2])}` } }], say: "Directions up." };
-  if ((m = u.match(/^(search|google) (for )?(.+?)( on (youtube|ebay|amazon|reddit))?$/)) || (m = u.match(/^(find|look up|look for)( me)? (?!(?:my|our|out|what|how|who|why|where|when|if|whether)\b)(.+?)( on (youtube|ebay|amazon|reddit))$/))) {
+  // "Take me to my badges" is a page. Directions are for the open road: asked for by that name, or with nothing open.
+  if ((m = u.match(/^(directions|navigate|drive me|drive) to (.+)$/)) || (!ctx.app && (m = u.match(/^(take me) to (.+)$/)))) return { lane: "direct", steps: [{ tool: "open_url", args: { url: `maps://?daddr=${encodeURIComponent(m[2])}` } }], say: "Directions up." };
+  const web = !ctx.app || /mobilesafari|chrome|springboard/i.test(ctx.app);
+  // "Search for keycaps" while eBay is open means in eBay.
+  if ((m = u.match(/^(search|google) (for )?(.+?)( on (youtube|ebay|amazon|reddit))?$/)) && !web && m[1] === "search" && !m[5]) return { lane: "screen", goal: utterance.trim(), say: "On it." };
+  if ((m = u.match(/^(search|google) (?:the web )?(for )?(.+?)( on (youtube|ebay|amazon|reddit))?$/)) || (/mobilesafari/i.test(ctx.app ?? "") && (m = u.match(/^(look up|look for|find) ()(.+?)()()$/)) && !POINTS.test(m[3]!)) || (m = u.match(/^(find|look up|look for)( me)? (?!(?:my|our|out|what|how|who|why|where|when|if|whether)\b)(.+?)( on (youtube|ebay|amazon|reddit))$/))) {
     const q = encodeURIComponent(m[3]); const site = m[5];
     const url = site === "youtube" ? `https://m.youtube.com/results?search_query=${q}` : site === "ebay" ? `https://www.ebay.com/sch/i.html?_nkw=${q}` : site === "amazon" ? `https://www.amazon.com/s?k=${q}` : site === "reddit" ? `https://www.reddit.com/search/?q=${q}` : `https://www.google.com/search?q=${q}`;
     return { lane: "direct", steps: [{ tool: "open_url", args: { url } }], say: "Searching." };
@@ -101,10 +173,10 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
   if ((m = u.match(/^(do (that|it) again|again|same thing)( but (for|with|on) (.+))?$/)) && ctx.lastGoal) {
     const swap = m[5];
     const goal = swap ? substitute(ctx.lastGoal, swap) : ctx.lastGoal;
-    return route(goal, { ...ctx, lastGoal: undefined }).lane === "direct" ? route(goal, {}) : { lane: DEVICE.test(goal) ? "screen" : "quick", goal, say: "On it." };
+    return route(goal, { ...ctx, lastGoal: undefined }).lane === "direct" ? route(goal, { knownApp: ctx.knownApp }) : { lane: DEVICE.test(goal) ? "screen" : "quick", goal, say: "On it." };
   }
 
-  const recipe = ctx.recipes?.find(r => r.intent === u);
+  const recipe = ctx.recipes?.find(r => r.intent === u.replace(/[^a-z0-9 ]/g, ""));
   if (recipe) return { lane: "replay", recipe: recipe.name, params: {}, say: "On it." };
 
   const small = u.replace(/,? (?:wingman|please)$/, ""), op = /^(hi|hello|hey|hi there|hello there|hey there|good (morning|afternoon|evening)|yo|sup|hiya|what's up)$/.test(small) ? "hello"
@@ -115,8 +187,22 @@ export function route(utterance: string, ctx: { lastGoal?: string; recipes?: { n
 
   if ((m = said.match(/^(?:put (?:it|this) on autopilot|autopilot)\b[: ,]*([\s\S]*)$/i))) return { lane: "autopilot", goal: m[1].trim() || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
   // Big requests are not routed by keyword: the main Claude session decides whether to do it now or hand it off.
-  if (DEVICE.test(u)) return { lane: "screen", goal: utterance.trim(), say: "On it." };
-  return { lane: "quick", goal: utterance.trim(), say: "" };
+  const goal = utterance.trim(), screen = (guess?: boolean): Lane => ({ lane: "screen", goal, say: "On it.", ...(guess ? { guess } : {}) }), quick: Lane = { lane: "quick", goal, say: "" };
+  if (BIG.test(u) && !(ctx.active && ACT.test(bare))) return DEVICE.test(u) ? screen() : quick;
+  if (WRITES.test(bare) && !POINTS.test(bare)) return DEVICE.test(u) ? screen() : quick;
+  if (DEVICE.test(u) && !ASKS.test(bare)) return screen();
+  const home = !ctx.app || ctx.app === "com.apple.springboard";
+  // With an app open, a question is about that app until the screen model says otherwise. It hands over in half a second.
+  if (ASKS.test(bare)) return /\b(?:time is it|it (?:going to|gonna) (?:rain|snow)|the weather)\b/.test(u) ? quick : DEVICE.test(u) || !home || (ctx.active && POINTS.test(bare)) ? screen(true) : quick;
+  if (!ctx.app && MAKES.test(bare)) return quick;
+  if (ACT.test(bare) || CORRECTS.test(u)) return screen(!ctx.active);
+  // He is holding the iPad: anything else short enough to be about it goes there first too.
+  return ctx.app && !MAKES.test(bare) && u.split(" ").length <= 14 ? screen(true) : !home && u.split(" ").length <= 20 ? screen(true) : quick;
+}
+/** "Send it" is a yes to a question about sending, and to nothing else. */
+function sameVerb(u: string, question: string) {
+  const m = u.match(/^(?:yes,? |yeah,? |ok,? |okay,? )?(send|post|buy|pay|delete|remove|share|publish|order|allow|confirm|tap|subscribe)(?: (?:it|that|this|for it|them|now))?(?: please)?$/);
+  return !!m && new RegExp(`\\b${m[1]}`, "i").test(question);
 }
 
 const titleCase = (s: string) => s.replace(/(^|[\s-])\w/g, c => c.toUpperCase());

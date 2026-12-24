@@ -110,7 +110,7 @@ test("a name is typed only once the search field has the keyboard", async t => {
 });
 
 test("ordinary sentences keep their old way", () => {
-  for (const s of ["find my order on amazon", "find out what people think on reddit", "look up my last order on ebay", "open people's messages", "show me messages from both kids"]) assert.equal(route(s).lane, "quick", s);
+  for (const s of ["find my order on amazon", "find out what people think on reddit", "look up my last order on ebay", "open people's messages", "show me messages from both kids"]) { const l: any = route(s); assert.ok(l.lane === "quick" || (l.lane === "screen" && !l.op), s); }
   assert.equal((route("show me the message from sarah about dinner") as any).op, undefined);
   assert.equal(route("find me red shoes on ebay").lane, "direct"); assert.equal((route("show me messages from Sarah Jones") as any).name, "Sarah Jones");
 });

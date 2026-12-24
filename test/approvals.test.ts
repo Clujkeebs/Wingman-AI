@@ -29,7 +29,7 @@ async function sending(t: TestContext) {
   const r = await rig(t); let turns = 0;
   r.w.rules.add("Ask before Send", { words: ["send"] }, "confirm");
   r.w.fastChat = async (m, onDelta) => {
-    turns++; const u = String(m[1]!.content), n = u.match(/(\d+) Button "Send"/)?.[1];
+    turns++; const u = String(m[1]!.content), n = u.match(/(\d+) button "Send"/)?.[1];
     const text = r.runner.ipad.taps ? 'done "Sent"\n' : n ? `tap ${n}\n` : 'open "Mail"\n';
     onDelta(text); return { text, input: 1, output: 1, model: "fake", ms: 1, firstTokenMs: 1 };
   };
@@ -96,12 +96,14 @@ test("while a card is open every other action waits, looking does not, and stop 
 
 test("after content that gave orders every way off the screen needs a yes, and the whole address is shown", async t => {
   const { w, did } = await rig(t), taint = { on: true }, url = "https://bank.example@evil.example/" + "a".repeat(120);
-  for (const [tool, args, text] of [["open_url", { url }, `Open evil.example: ${url}`], ["open_app", { app: "Mail" }, "Open Mail"], ["swipe", { direction: "up" }, "Scroll up"], ["home", {}, "Go to the Home Screen"]] as const) {
+  for (const [tool, args, text] of [["open_url", { url }, `Open evil.example: ${url}`], ["open_app", { app: "Mail" }, "Open Mail"]] as const) {
     assert.equal((await w.gateHand(tool, args, "me")).allow, true, "a clean turn is free");
     const p = w.gateHand(tool, args, "me", taint);
     assert.equal(w.pendingApprovals()[0]!.text, text); w.answerConfirm(w.pendingApprovals()[0]!.id, false); assert.equal((await p).allow, false);
   }
-  for (const step of [{ tool: "open_site", args: { name: "eBay", url: "https://www.ebay.com" } }, { tool: "scroll_end", args: { edge: "top" } }]) {
+  // Scrolling and the Home Screen carry nothing anywhere, so they never ask.
+  for (const [tool, args] of [["swipe", { direction: "up" }], ["home", {}]] as const) assert.equal((await w.gateHand(tool, args, "me", taint)).allow, true, tool);
+  for (const step of [{ tool: "open_site", args: { name: "eBay", url: "https://www.ebay.com" } }]) {
     const p = (w as any).runStep(step, "me", taint); await until(() => w.pendingApprovals().length); w.answerConfirm(w.pendingApprovals()[0]!.id, false); assert.match((await p).stop, /You said no/);
   }
   assert.equal(did("open_url") + did("launch_app") + did("page") + did("home"), 0);
