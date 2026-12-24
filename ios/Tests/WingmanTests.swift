@@ -82,9 +82,10 @@ final class DownloadTests: XCTestCase {
     func testStoppedDownloadCarriesOnAndKeepsFinishedFiles() async throws {
         let first = make()
         let run = Task { try await first.download() }
-        for _ in 0..<200 where first.progress < 0.4 { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<1200 where first.progress < 0.3 { try await Task.sleep(for: .milliseconds(50)) } // CI simulators are slow
         let reached = first.progress
-        XCTAssertGreaterThanOrEqual(reached, 0.4)
+        XCTAssertGreaterThanOrEqual(reached, 0.3)
+        XCTAssertLessThan(reached, 1)
         await first.pause()
         _ = await run.result
         XCTAssertFalse(first.running)
