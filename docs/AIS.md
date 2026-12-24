@@ -14,12 +14,26 @@ One agent can have its own AI ("run Scout on DeepSeek"). It starts a new session
 the old one, and gets its last messages as text.
 
 - A key goes in through the app and never comes out: lists show its last four characters, errors are written in our own words
-  and redacted, and only the process of an agent that runs on that AI gets it.
+  and redacted. An agent that runs on that AI does not get it either: it holds a word that works for one run and only on this
+  machine, and the server puts the key in its place on the way out (`Relay` in `brain/apart.ts`).
 - A typed address must be https and public. The server refuses addresses inside its own network.
 - `brain/own.ts` gives such a model a small set of Wingman's tools (memory, reminders, agents, the iPad). Every call passes
   `gateTool`, the same gate as for every other model, so changing the AI never changes what is allowed.
-- When Wingman has no model of its own at all, the first working AI of the owner is used. That is how someone without a plan
-  sign-in runs Wingman.
+- What a tool shows such a model is scanned for orders from strangers too. After a find, that request asks before it acts and
+  nothing can be taught.
+- When Wingman has no model of its own at all, the first working AI of the owner is used, for agents as well. That is how someone
+  without a plan sign-in runs Wingman.
+
+### Who can read a key on the server
+
+Keys are in the database, which is closed to every system user but the one Wingman runs as. The owner's agents have a user each
+(docs/AGENTS.md), so their shells can't read it. Two things are not covered:
+
+- A Wingman of someone who was invited is one ordinary user, and a server only root can run agents under others. Its agents
+  can read that person's own database, with that person's own keys in it. They reach nobody else's: not the owner's, not
+  another guest's. Whoever adds a key there should know that an agent of theirs could be tricked into reading it.
+- An agent on the owner's Claude plan is started with the plan's sign-in, because Claude Code needs it. Claude Code takes it out
+  of what its shell commands see, but a command can still read it from the running process.
 
 ## At home
 

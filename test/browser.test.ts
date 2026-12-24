@@ -24,7 +24,7 @@ const srv = createServer((q, r) => { const u = q.url!.split("?")[0]!; if (u === 
   if (u === "/me") return void r.end(`<title>You</title><p>${/session=yes/.test(q.headers.cookie ?? "") ? "Welcome back" : "Signed out"}</p>`); r.setHeader("content-type", "text/html"); r.end(PAGES[u] ?? "<title>Nothing</title>"); }).listen(0);
 const at = (p: string) => `http://127.0.0.1:${(srv.address() as AddressInfo).port}${p}`, all: Wingman[] = [];
 after(async () => { for (const w of all) await w.web.closeAll(); srv.close(); });
-function rig() { const dir = mkdtempSync(join(tmpdir(), "wm-web-")), w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }); (w.web as any).reach = async (h: string) => h === "127.0.0.1"; w.notices.setQuiet("off"); all.push(w); const a = w.agents.create({ name: "Scout", role: "x" }), taint = { on: false };
+function rig() { const dir = mkdtempSync(join(tmpdir(), "wm-web-")), w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }); (w.web as any).reach = async (h: string) => h === "127.0.0.1" ? h : null; w.notices.setQuiet("off"); all.push(w); const a = w.agents.create({ name: "Scout", role: "x" }), taint = { on: false };
   const t = (buildServers(w, "agent-scout", taint) as any).wingman.instance._registeredTools.browser, go = async (x: any) => (await t.handler(x, {})).content[0].text as string; return { w, a, dir, go, taint }; }
 const num = (text: string, name: string) => Number(text.match(new RegExp(`\\[(\\d+)\\] \\w+ ${name}`))![1]);
 

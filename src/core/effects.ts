@@ -57,7 +57,7 @@ function face(t: string): string {
   return f;
 }
 /** "Yes, delete my account": the part after the yes is what it does. */
-const whole = (t: string) => { const m = clean(t).match(/^(?:yes|no|ok|okay|don't wait|hurry)[,:]? (.+)$/i); return m ? m[1]! : t; };
+const whole = (t: string) => { const m = clean(t).match(/^(?:(?:yes,? )?i(?:'m| am) sure|yes|no|ok|okay|don't wait|hurry)[,:]? (.+)$/i); return m ? m[1]! : t; };
 const words = (s: string) => s.split(" ").filter(Boolean).length;
 const MONEY = /(?:[$€£¥]\s?\d|\b\d+[.,]\d{2}\s?(?:usd|eur|gbp|€|£)|\b(?:usd|eur|gbp)\s?\d)/i;
 
@@ -96,7 +96,7 @@ const isField = (k: string) => /^(?:TextField|TextView|SecureTextField|SearchFie
 const isContent = (kind: string, text: string) => /^(?:Cell|StaticText|Link|Image|Other)$/.test(kind) && (words(clean(text)) > 6 || (/, /.test(clean(text)) && !MONEY.test(text) && !/^(?:yes|no), /i.test(clean(text))));
 
 /** Is a price or a total part of what this screen is about to do? */
-const payingScreen = (s?: OnScreen | null) => !!s && s.elements.some(e => PAYING.test(clean(e.text))) && s.elements.some(e => MONEY.test(clean(e.text)));
+export const payingScreen = (s?: OnScreen | null) => !!s && s.elements.some(e => PAYING.test(clean(e.text))) && s.elements.some(e => MONEY.test(clean(e.text)));
 /** An amount stands on its own on this page, or next to from, to and amount. In a chat a price is only talk. */
 const amountScreen = (s?: OnScreen | null) => !!s && !CHATS.test(s.app) && s.elements.some(e => MONEY.test(clean(e.text)))
   && s.elements.some(e => /^[$€£¥]\s?\d[\d.,]*$/.test(clean(e.text).split(" = ").at(-1)!) || /^(?:from|to|amount|payee|recipient|review|total|estimated \w+|fare|price|you(?:'re| are) (?:sending|paying|moving))\b/i.test(clean(e.text)));
@@ -157,7 +157,7 @@ function onTap(d: Doing): Effect[] {
 }
 
 const SECRET_TEXT = /\b(?:password|passcode|pin|verification code|security code|one[- ]time code|2fa(?: code)?|otp|cvv|cvc|social security(?: number)?|ssn)\b\s*(?:is|was|:|=|to)\s*\S/i;
-const SECRET_FIELD = /\b(?:password|passcode|pin\b|verification code|security code|one[- ]time|2fa|otp|cvv|cvc|card number|social security)/i;
+export const SECRET_FIELD = /\b(?:password|passcode|pin\b|verification code|security code|one[- ]time|2fa|otp|cvv|cvc|card number|social security)/i;
 
 function onType(d: Doing): Effect[] {
   const secure = d.control?.kind === "SecureTextField" || SECRET_FIELD.test(clean(d.field ?? ""));
@@ -300,8 +300,11 @@ function whom(cmd: string): string | undefined {
   const n = m?.[1]?.replace(/'s$/, "");
   return n && !NOBODY.test(n) ? n : undefined;
 }
+const POINTED = /^(?:(?:please|now|then|and|okay|ok|just|hey|wingman|can you|could you)[, ]+)*(?:click|tap|press|hit|push|select|touch)\b/i;
 /** Did he ask for exactly this, just now? Then asking him again is a nuisance. Money, access, posts and anything big are never settled here. */
 export function askedFor(e: Effect, said: string[], screen?: OnScreen | null, control = ""): boolean {
+  // "Click Subscribe", "press Send": he pointed at the very button. For a small thing any words for it will do ("the heart").
+  if (e.size !== "big" && POINTED.test(clean(said.at(-1))) && (e.size === "small" || /^(?:post|send|delete)$/.test(e.kind) && ownerNamed(said.at(-1), control))) return true;
   if (e.size === "big" || !ASKS_FOR[e.kind] || (e.kind === "post" && e.size !== "small")) return false;
   const last = clean(said.at(-1)), use = FOLLOWS.test(last) && !/^submit/i.test(last) ? said.at(-2) ?? "" : last;
   const cmd = commands(use).find(c => ASKS_FOR[e.kind]!.test(c));

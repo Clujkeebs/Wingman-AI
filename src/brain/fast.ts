@@ -26,7 +26,7 @@ class Lane {
   get alive() { return !!this.q; }
   get free() { return !!this.q && !this.now; }
   private async *input(): AsyncGenerator<SDKUserMessage> { while (true) { while (this.queue.length) yield this.queue.shift()!; await new Promise<void>(r => (this.wake = r)); } }
-  private push(content: string) { this.queue.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null } as SDKUserMessage); this.wake?.(); }
+  private push(content: string | any[]) { this.queue.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null } as SDKUserMessage); this.wake?.(); }
   private open() {
     const cwd = join(tmpdir(), "wingman-fast"); mkdirSync(cwd, { recursive: true });
     this.q = query({ prompt: this.input(), options: { model: SMALL_MODEL(), systemPrompt: this.system, cwd, tools: [], settingSources: [], mcpServers: {}, strictMcpConfig: true, includePartialMessages: true, persistSession: false, thinking: { type: "disabled" },
@@ -53,8 +53,10 @@ class Lane {
     if (m.is_error) return w.reject(Object.assign(new Error(String(m.errors?.join("; ") || m.result || m.subtype).slice(0, 200)), { rateLimited: m.api_error_status === 429 }));
     w.resolve({ text: w.text, input, output, model: SMALL_MODEL(), ms: performance.now() - w.t0, firstTokenMs: w.first, ...(w.stopped ? { stopped: true } : {}) });
   }
-  ask(text: string, onDelta: (t: string) => void, stop?: AbortSignal, signal?: AbortSignal, limitMs = 20_000): Promise<ChatOut> {
+  ask(asked: string | any[], onDelta: (t: string) => void, stop?: AbortSignal, signal?: AbortSignal, limitMs = 20_000): Promise<ChatOut> {
     this.asked++;
+    const text = typeof asked === "string" ? asked : asked.map(p => p.type === "text" ? p.text : "").join("\n");
+    const content = typeof asked === "string" ? asked : asked.map(p => p.type === "image" ? { type: "image", source: { type: "base64", media_type: p.mime, data: p.data } } : p);
     return new Promise((resolve, reject) => {
       const w: Wait = { onDelta, t0: performance.now(), first: 0, text: "", resolve: o => { done(); resolve(o); }, reject: e => { done(); reject(e); } };
       // The caller has its answer: it goes on at once, and the rest of the reply runs out in the background.
@@ -64,7 +66,7 @@ class Lane {
       const done = () => { clearTimeout(late); stop?.removeEventListener("abort", enough); signal?.removeEventListener("abort", cancel); };
       if (signal?.aborted) return cancel();
       stop?.addEventListener("abort", enough, { once: true }); signal?.addEventListener("abort", cancel, { once: true });
-      this.now = w; this.push(text);
+      this.now = w; this.push(content);
     });
   }
   close() { const q = this.q; this.q = null; try { q?.close(); } catch { /* already gone */ } }
@@ -85,7 +87,8 @@ export class FastClaude {
     const provider = this.provider();
     if (!provider) throw new Error("no Claude sign-in for the fast model");
     // The system text is fixed when the process starts. Anything else a caller puts there travels with the question.
-    const text = messages.filter(m => !(m.role === "system" && m.content === this.system)).map(m => String(m.content)).join("\n\n");
+    const said = messages.filter(m => !(m.role === "system" && m.content === this.system)), seen = said.flatMap(m => Array.isArray(m.content) ? m.content.filter(p => p.type === "image") : []);
+    const words = said.map(m => typeof m.content === "string" ? m.content : m.content.filter(p => p.type === "text").map(p => p.text).join("\n")).join("\n\n"), text = seen.length ? [...seen, { type: "text", text: words }] : words;
     this.warm();
     const lane = this.lanes.find(l => l.free) ?? (() => { const l = new Lane(this.system, provider, this.on); this.lanes.push(l); return l; })();
     try { return await lane.ask(text, onDelta, stop, signal); }

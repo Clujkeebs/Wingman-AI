@@ -1,34 +1,65 @@
-// Wingman's look: one small companion with clear states on a plain page, and a map of where it is acting.
-// Colours, radii and springs are adapted from Freefall (MIT, Copyright (c) 2026 Freefall contributors,
-// github.com/walidboulanouar/freefall); see NOTICE. The companion's shape and drawing are ours.
+// Wingman's look: ink on white, one deep blue for Wingman, and a map of where it is acting.
+// The springs and the 4-point grid are adapted from Freefall (MIT, Copyright (c) 2026 Freefall contributors,
+// github.com/walidboulanouar/freefall); see NOTICE. Colours, marks and drawing are ours.
 import SwiftUI
 
-enum Palette {
-    private static func pair(_ light: UInt32, _ dark: UInt32, _ la: CGFloat = 1, _ da: CGFloat = 1) -> Color {
+extension Color {
+    init(hex v: UInt32, _ alpha: Double = 1) {
+        self.init(.sRGB, red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255, opacity: alpha)
+    }
+    /// One colour by day, another by night.
+    static func pair(_ light: UInt32, _ dark: UInt32, _ la: CGFloat = 1, _ da: CGFloat = 1) -> Color {
         Color(uiColor: UIColor { t in
             let d = t.userInterfaceStyle == .dark, v = d ? dark : light
             return UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: d ? da : la)
         })
     }
-    static let accent = pair(0xFF6233, 0xFF7246)
-    static let accentHi = pair(0xFF8F61, 0xFF9C73)
-    static let accentDeep = pair(0xE34A1C, 0xF0582B)
+}
+
+/// Night-sky ink on white, and one deep blue that is Wingman itself. Everyone else has a colour of their own (see Kin).
+enum Palette {
+    static let accent = Color.pair(0x2742D0, 0x7088FF)
+    static let accentHi = Color.pair(0x4D67EE, 0x93A6FF)
+    static let accentDeep = Color.pair(0x1E36B4, 0x4D67EE)
     /// Behind white button text: dark enough to read in both modes.
-    static let button = pair(0xC63D12, 0xCC4218)
-    /// Accent-coloured words: darker in light mode so they stay readable.
-    static let signal = pair(0xC63D12, 0xFF8A62)
-    static let hold = pair(0xF2A600, 0xFFBB2E)
-    static let holdText = pair(0x8A5B00, 0xFFBB2E)
-    static let bad = pair(0xE3365A, 0xFF5577)
-    static let good = pair(0x1FA971, 0x38C98B)
-    static let ink = pair(0x15171C, 0xF3F4F7)
-    static let ink2 = pair(0x5A606C, 0xA4A9B5)
-    static let line = pair(0x15171C, 0xFFFFFF, 0.10, 0.10)
-    /// The page is the furthest back in both modes; cards, then raised controls, come forward from it.
-    static let page = pair(0xFFFFFF, 0x121317)
-    static let card = pair(0xF2F3F5, 0x1D1F26)
-    static let raised = pair(0xFFFFFF, 0x282B34)
-    static let sky: [Color] = [pair(0x8DB3EC, 0x0E1222), pair(0xC9D3EA, 0x1F2140), pair(0xF6C9A8, 0x5B3A4A), pair(0xF4A27C, 0x9A5440)]
+    static let button = Color.pair(0x2742D0, 0x3A56E4)
+    /// Blue words.
+    static let signal = Color.pair(0x2742D0, 0x9DB1FF)
+    static let hold = Color.pair(0xFFC53F, 0xFFC53F)
+    static let holdText = Color.pair(0x7A5000, 0xFFC53F)
+    static let bad = Color.pair(0xC62348, 0xFF7E97)
+    static let good = Color.pair(0x0B7A50, 0x66D2A3)
+    static let ink = Color.pair(0x0F1538, 0xEEF1FF)
+    static let ink2 = Color.pair(0x545C84, 0xA6B0DA)
+    static let line = Color.pair(0x0F1538, 0xEEF1FF, 0.10, 0.14)
+    static let page = Color.pair(0xFFFFFF, 0x0B1130)
+    /// The list of who is there.
+    static let side = Color.pair(0xF2F5FD, 0x111840)
+    static let card = Color.pair(0xF2F5FD, 0x18214E)
+    static let raised = Color.pair(0xFFFFFF, 0x212A5B)
+    /// What you said, and round keys.
+    static let you = Color.pair(0xE4E9FB, 0x263066)
+    /// The calm room: your day, settings.
+    static let room = Color.pair(0xE6ECFC, 0x141C47)
+    static let sky: [Color] = [Color.pair(0x1E36B4, 0x0B1130), Color.pair(0x2742D0, 0x162782), Color.pair(0x5B78F5, 0x2742D0)]
+}
+
+/// Wingman's own sizes of type. They grow with the size you set in iPadOS.
+struct Sized: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    private let weight: Font.Weight, tight: CGFloat
+    init(_ size: CGFloat, _ weight: Font.Weight, _ style: Font.TextStyle, tight: CGFloat) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: style)
+        self.weight = weight; self.tight = tight
+    }
+    func body(content: Content) -> some View { content.font(.system(size: size, weight: weight)).tracking(-size * tight) }
+}
+extension View {
+    /// The one thing on the screen.
+    func giant(_ size: CGFloat = 60) -> some View { modifier(Sized(size, .bold, .largeTitle, tight: 0.034)) }
+    func headline1() -> some View { modifier(Sized(44, .bold, .largeTitle, tight: 0.03)) }
+    func headline2() -> some View { modifier(Sized(30, .bold, .title, tight: 0.026)) }
+    func headline3() -> some View { modifier(Sized(21, .semibold, .title3, tight: 0.018)) }
 }
 
 enum Spring {
@@ -41,18 +72,20 @@ struct Page: Equatable {
     var width: CGFloat, height: CGFloat
     static let column: CGFloat = 640
     static let header: CGFloat = 44
+    /// Who, what was said, and what is happening, side by side.
+    var three: Bool { width >= 900 && width > height * 0.95 }
+    /// The list beside the talk, with the room above it.
+    var two: Bool { !three && width >= 620 }
     var wide: Bool { width >= 600 }
     var gutter: CGFloat { wide ? 24 : 16 }
-    /// Too short for the large companion: a small window, or the keyboard is up.
+    /// A small window, or the keyboard is up.
     var short: Bool { height < 560 }
-    /// How tall an approval's words may grow before they scroll. Its frame, the header and the input take the other 272.
-    var decision: CGFloat { max(72, min(height * 0.4, height - 272)) }
-    /// No room for an approval and the input: the approval wins.
-    var tight: Bool { height < 344 }
+    /// How tall the words of a question may grow before they scroll, so both its buttons are always in sight.
+    var decision: CGFloat { max(72, min(height * 0.34, height - 300)) }
     /// The room for the map of the screen.
     var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(400, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
 }
-enum Radius { static let small: CGFloat = 12, card: CGFloat = 20, field: CGFloat = 26 }
+enum Radius { static let small: CGFloat = 12, card: CGFloat = 24, field: CGFloat = 28, block: CGFloat = 28, room: CGFloat = 40 }
 
 /// One centred column with the same side margins for the header, the work and the input.
 struct Column: ViewModifier {
@@ -84,7 +117,7 @@ enum Mood: Equatable {
     }
 }
 
-/// A swept wing in a 28-point box, nose up and to the left.
+/// The pointer that shows where Wingman acts: a swept wing in a 28-point box, nose up and to the left.
 struct Wing: Shape {
     func path(in r: CGRect) -> Path {
         let k = r.width / 28
@@ -97,8 +130,7 @@ struct Wing: Shape {
     }
 }
 
-/// Breathes when idle, rings with your voice, shimmers while it thinks, flies with a trail while it works,
-/// goes amber and still when it needs you, shakes once when something failed.
+/// Wingman itself, with what it is doing: rings with your voice, a turning ring while it works, a badge when it needs you.
 struct Companion: View {
     var mood: Mood
     var level: Float = 0
@@ -106,65 +138,31 @@ struct Companion: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shakes: CGFloat = 0
 
-    private var colors: [Color] {
+    private var state: Mark.State {
         switch mood {
-        case .waiting, .paused: return [Palette.hold.opacity(0.9), Palette.hold]
-        case .error: return [Palette.bad.opacity(0.9), Palette.bad]
-        default: return [Palette.accentHi, Palette.accent, Palette.accentDeep]
+        case .thinking, .working, .connecting: return .working
+        case .waiting: return .asks
+        case .paused: return .resting
+        default: return .still
         }
     }
-    private var glyph: String? {
-        switch mood {
-        case .waiting, .paused: return "pause.fill"
-        case .error: return "exclamationmark"
-        case .done: return "checkmark"
-        default: return nil
-        }
-    }
+    private var glyph: String? { mood == .error ? "exclamationmark" : mood == .done ? "checkmark" : nil }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || Fixture.on || mood == .waiting || mood == .paused)) { context in
-            let t = Fixture.on ? 0.9 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10_000)
-            let still = reduceMotion, k = size / 28
-            let loud = CGFloat(min(max(level, 0), 1))
-            // In the header the rings stay off the title. Kept in small steps: the compiler gives up on one long sum.
-            let swell: CGFloat = still ? 0.1 : loud * 0.28
-            let reach: CGFloat = size < 32 ? 0.55 : 1
-            let spread: CGFloat = (0.16 + swell) * reach
-            let flying = mood == .working && !still
-            let sway = flying ? CGFloat(sin(t * 1.7)) : 0, lift = flying ? CGFloat(cos(t * 2.3)) : 0
-            ZStack {
-                if mood == .listening {
-                    ForEach([1, 2], id: \.self) { n in
-                        Circle().stroke(Palette.accent.opacity(n == 1 ? 0.65 : 0.3), lineWidth: 2 * k)
-                            .scaleEffect(1 + CGFloat(n) * spread)
-                    }
-                }
-                if mood == .working {
-                    ForEach([3, 2, 1], id: \.self) { n in
-                        Wing().fill(Palette.accent.opacity(0.26 - Double(n) * 0.06))
-                            .offset(x: CGFloat(n) * (4 + sway) * k, y: CGFloat(n) * (4 - lift) * k).scaleEffect(1 - CGFloat(n) * 0.09)
-                    }
-                }
-                Wing().fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay {
-                        if mood == .thinking {
-                            let at = still ? 0.5 : (t * 0.8).truncatingRemainder(dividingBy: 1)
-                            LinearGradient(stops: [.init(color: .clear, location: max(0, at - 0.22)), .init(color: .white.opacity(0.75), location: at), .init(color: .clear, location: min(1, at + 0.22))],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing).mask(Wing())
-                        }
-                    }
-                    .overlay(Wing().stroke(.white, style: StrokeStyle(lineWidth: 1.8 * k, lineJoin: .round)))
-                    .overlay {
-                        if let glyph { Image(systemName: glyph).font(.system(size: 6 * k, weight: .heavy)).foregroundStyle(.white).position(x: 11.4 * k, y: 11.4 * k) }
-                    }
-                    .shadow(color: colors.last!.opacity(0.45), radius: 5 * k, y: 2 * k)
-                    .scaleEffect(mood == .idle && !still ? 1 + CGFloat(sin(t * 1.75)) * 0.03 : 1)
-                    .rotationEffect(.degrees(Double(sway) * 9))
-                    .offset(x: sway * 3 * k, y: lift * 2 * k)
+        let loud = CGFloat(min(max(level, 0), 1))
+        let inner: CGFloat = 1.16 + loud * 0.2, outer: CGFloat = 1.32 + loud * 0.45
+        ZStack {
+            if mood == .listening {
+                Circle().fill(Palette.accent.opacity(0.14)).scaleEffect(reduceMotion ? 1.3 : outer)
+                Circle().fill(Palette.accent.opacity(0.22)).scaleEffect(reduceMotion ? 1.15 : inner)
             }
-            .frame(width: size, height: size)
+            Mark(art: .wings, kin: .wing, size: size, state: state)
+            if let glyph {
+                Image(systemName: glyph).font(.system(size: size * 0.22, weight: .heavy)).foregroundStyle(.white).frame(width: size * 0.42, height: size * 0.42)
+                    .background(mood == .error ? Palette.bad : Palette.good, in: Circle()).offset(x: size * 0.36, y: -size * 0.36)
+            }
         }
+        .frame(width: size, height: size).animation(reduceMotion ? nil : Spring.snappy, value: level)
         .modifier(Shake(amount: shakes))
         .onChange(of: mood) { _, now in if now == .error, !reduceMotion { withAnimation(.linear(duration: 0.4)) { shakes += 1 } } }
         .accessibilityHidden(true)
@@ -180,8 +178,9 @@ private struct Shake: GeometryEffect {
 extension View {
     /// A quiet card on the page.
     func plate() -> some View { background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)) }
-    /// Lists and forms sit on the same page colour as the rest of Wingman.
-    func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.page).tint(Palette.signal).textCase(nil) }
+    /// Lists and forms sit in the calm room, with their name in large letters.
+    func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.room).tint(Palette.signal).textCase(nil) }
+    func titled() -> some View { navigationBarTitleDisplayMode(.large).toolbarBackground(.hidden, for: .navigationBar) }
 }
 
 /// The quiet line under a group of rows.
@@ -194,7 +193,7 @@ struct Footnote: View {
 /// A list whose rows are Wingman's cards.
 struct Listing<Content: View>: View {
     @ViewBuilder let content: () -> Content
-    var body: some View { List { Group { content() }.listRowBackground(Palette.card) }.wingmanList() }
+    var body: some View { List { Group { content() }.listRowBackground(Palette.raised) }.listSectionSpacing(20).wingmanList() }
 }
 
 // MARK: - Where Wingman is acting

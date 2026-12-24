@@ -65,9 +65,15 @@ export function digits(text: string): string {
     .replace(re(` (${ONES.slice(1, 13).reverse().join("|")}) ?(am|pm|a\\.m\\.?|p\\.m\\.?|o'?clock)(?= )`), (_all, h, ap) => ` ${n(h.toLowerCase())} ${ap}`)
     .replace(re(` (hours?) and (\\d{1,2}|${WORD})(?= (?:$|to |that |from now))`), " $1 and $2 minutes").trim();
 }
+/** "At 7 in the morning" is "at 7 am", "tomorrow in the evening" is "tomorrow evening". */
+const dayPart = (text: string): string => ` ${text} `
+  .replace(new RegExp(` ((?:at|around|by|for) |(?:${DAYS.join("|")}|today|tomorrow) )?(\\d{1,2})(:\\d{2})?(?: o'?clock)? (?:in the (morning|afternoon|evening)|at (night))(?= )`, "gi"), (all, lead, h, m, part, night) => {
+    const x = Number(h); if (!lead && !m || x < 1 || x > 12) return all;
+    return ` ${lead ?? ""}${h}${m ?? ""} ${night ? (x >= 6 && x < 12 ? "pm" : "am") : /morning/i.test(part) ? "am" : "pm"}`; })
+  .replace(new RegExp(` (${DAYS.join("|")}|today|tomorrow) in the (morning|afternoon|evening)(?= )`, "gi"), " $1 $2").trim();
 /** A time in a sentence and the sentence without it, or null when no time is certain. */
 export function when(text: string, now: number, tz: string): { at: number; rest: string; every?: "day" | "weekday" | "week" } | null {
-  const t = ` ${digits(text)} `, low = t.toLowerCase();
+  const t = ` ${dayPart(digits(text))} `, low = t.toLowerCase();
   // "Look at 3 listings", "in an hour and two people": a number that is not surely a time is for the model.
   if (new RegExp(` (?:in|after) ${NUM} ${UNIT} and ${NUM}(?= )(?! ${UNIT})(?!${AFTER.replace("(?= ", "(?: ")})`).test(low) && !/ and (?:a )?(?:half|quarter)(?= )/.test(low)) return null;
   const cut = (m: RegExpMatchArray) => (t.slice(0, m.index!) + " " + t.slice(m.index! + m[0].length)).replace(/\s+/g, " ").trim();

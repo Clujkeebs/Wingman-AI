@@ -1,54 +1,94 @@
 // An agent's own browser: a real Chromium on this server, one private window for each agent. It reads a page as numbered
 // lines, the way the iPad's screen is read, and every step passes the same gate. The owner can watch it live in the app and
-// take over, which is also how they sign in: passwords are typed by them and never by an agent.
-import { lookup } from "node:dns/promises";
+// take over, which is also how they sign in: passwords are typed by them and never by an agent. Everything it loads goes
+// through gate.ts, which keeps it out of this server's own network.
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { isIP } from "node:net";
 import { join } from "node:path";
-import { chromium, type Browser as Chrome, type BrowserContext, type Frame, type Page } from "playwright-core";
+import { chromium, type Browser as Chrome, type BrowserContext, type Frame, type Page, type Request } from "playwright-core";
+import { SECRET_FIELD } from "../core/effects.js";
 import type { Element } from "../ictrl/pagesource.js";
+import { Gate, publicAddress } from "./gate.js";
 
-const SIZE = { width: 1180, height: 820 }, TABS = 3, IDLE = 10 * 60_000;
-const PRIVATE = /^(?:10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1?$|f[cd]|fe80|::ffff:)/i;
+const SIZE = { width: 1180, height: 820 }, TABS = 3, IDLE = 10 * 60_000, STUCK = "This page has stopped answering. Open another one.", CHANGED = "The page changed. Read it again.";
 /** Only the public internet: never this server's own network. */
-export async function reachable(host: string): Promise<boolean> {
-  const h = host.replace(/^\[|\]$/g, ""); if (!h || /(?:^|\.)(?:localhost|internal|local)$/i.test(h)) return false;
-  if (isIP(h)) return !PRIVATE.test(h);
-  const all = await lookup(h, { all: true }).catch(() => []); return all.length > 0 && all.every(a => !PRIVATE.test(a.address));
-}
+export const reachable = async (host: string): Promise<boolean> => !!await publicAddress(host);
 export interface Seen { url: string; title: string; /** What can be used or read, numbered. */ elements: Element[]; text: string; /** The page goes on below. */ more: boolean }
-interface Tab { ctx: BrowserContext; page: Page; at: number; seen: Seen | null; spots: { frame: Frame; i: number }[]; field?: string }
+/** What a control is right now. `names`: what it calls itself, which can be two different things, say a label for screen readers and the words on it. */
+export interface Told { kind: string; names: string[]; /** It has no words, so its name is a guess from the page's code. */ guessed: boolean; /** It hands in a form that is not a search. */ submits: boolean; /** A password, a code, a card number, or something the owner typed. */ secret: boolean }
+/** What has the cursor. `button`: the one that Return would press in its form, null when the field is not in one. */
+export interface Focus { on: "control" | "field" | "nothing"; told?: Told; button?: Told | null; search?: boolean }
+interface Spot { frame: Frame; i: number; kind: string; names: string[] }
+interface Tab { ctx: BrowserContext; page: Page; at: number; seen: Seen | null; spots: Spot[]; field?: string; /** What the owner typed here, never shown to a model. */ typed: string[]; stuck?: boolean }
+/** Where an agent's window was last, so that the owner can open it again. */
+export interface Last { get(scope: string): { url: string; title: string } | null; set(scope: string, v: { url: string; title: string } | null): void }
+const inMemory = (): Last => { const m = new Map<string, { url: string; title: string }>(); return { get: s => m.get(s) ?? null, set: (s, v) => { if (v) m.set(s, v); else m.delete(s); } }; };
 
-/** Runs in the page: what is there, in reading order. */
-const COLLECT = `(() => {
-  const out = [], kept = []; const view = { w: innerWidth, h: innerHeight };
-  const name = e => { const t = s => (s || "").replace(/\\s+/g, " ").trim(); const by = e.getAttribute("aria-labelledby");
-    return t(e.getAttribute("aria-label")) || t(by && by.split(" ").map(i => document.getElementById(i)?.textContent).join(" ")) || t(e.labels && [...e.labels].map(l => l.innerText).join(" ")) || t(e.innerText) || t(e.getAttribute("placeholder")) || t(e.getAttribute("alt")) || t(e.getAttribute("title")) || t(e.querySelector && e.querySelector("img[alt]")?.alt) || t(e.name) };
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+/** A page that never stops running answers nothing, and nothing may wait for it for ever. */
+async function within<T>(p: Promise<T>, ms: number, say: string): Promise<T> {
+  let late: NodeJS.Timeout | undefined; p.catch(() => {});
+  try { return await Promise.race([p, new Promise<never>((_, no) => { late = setTimeout(() => no(new Error(say)), ms); })]); } finally { clearTimeout(late); }
+}
+
+/** Runs in the page: what a control is and what it is called. */
+const LIB = `
+  const tidy = s => (s || "").replace(/\\s+/g, " ").trim(), letters = s => /[\\p{L}\\p{N}]/u.test(s), his = (window.__wmHis ??= new WeakSet());
+  // A link leads somewhere. One that only runs something, or is dressed as a button, is a button.
+  const acts = e => { const h = (e.getAttribute("href") || "").trim(); return !h || /^javascript:/i.test(h) || h === "#" || h[0] === "#" && !document.getElementById(h.slice(1)) || e.hasAttribute("onclick") || e.hasAttribute("data-method") || e.hasAttribute("data-confirm") || /(?:^|[\\s_-])(?:btn|button)(?:$|[\\s_-])/i.test(e.getAttribute("class") || "") };
   const kind = e => { const g = e.tagName, r = e.getAttribute("role"), y = (e.type || "").toLowerCase();
     if (g === "INPUT") return y === "password" ? "SecureTextField" : y === "search" ? "SearchField" : /^(?:checkbox|radio)$/.test(y) ? "Switch" : /^(?:submit|button|image|reset)$/.test(y) ? "Button" : y === "hidden" ? "" : "TextField";
     if (g === "TEXTAREA" || e.isContentEditable && !e.parentElement?.isContentEditable) return "TextView"; if (g === "SELECT") return "PopUpButton";
     if (g === "BUTTON" || g === "SUMMARY" || r === "button" || r === "menuitem" || r === "option") return "Button"; if (r === "tab") return "Tab"; if (r === "checkbox" || r === "switch" || r === "radio") return "Switch"; if (r === "searchbox" ) return "SearchField"; if (r === "textbox" || r === "combobox") return "TextField";
-    if (g === "A" && e.href || r === "link") return "Link"; return null };
+    if (g === "A" && (e.hasAttribute("href") || e.hasAttribute("onclick")) || r === "link") return g === "A" && acts(e) ? "Button" : "Link"; return null };
+  const names = e => { const out = [], add = s => { s = tidy(s).slice(0, 200); if (s && !out.some(x => x.toLowerCase() === s.toLowerCase())) out.push(s) };
+    const y = (e.type || "").toLowerCase(), by = e.getAttribute("aria-labelledby"), push = e.tagName === "INPUT" && /^(?:submit|button|reset|image)$/.test(y), field = !push && (/^(?:INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable);
+    add(e.getAttribute("aria-label")); if (by) add(by.split(/\\s+/).map(i => document.getElementById(i)?.textContent).join(" "));
+    if (push) { add(y === "image" ? e.alt || "Submit" : e.value || (y === "submit" ? "Submit" : y === "reset" ? "Reset" : "")) } else if (field) { if (e.labels) add([...e.labels].map(l => l.innerText).join(" ")) } else add(e.innerText);
+    if (!out.some(letters)) { add(e.getAttribute("placeholder")); add(e.getAttribute("alt")); add(e.getAttribute("title")); if (!field) { add(e.querySelector("img[alt]")?.alt); add(e.querySelector("svg title")?.textContent); add(e.querySelector("svg[aria-label],[role=img][aria-label]")?.getAttribute("aria-label")) } }
+    if (!out.length && field) add(e.name); return out };
+  // An icon without a word: what the page's own code calls it. The last word is what it is: "post-menu" is a menu.
+  const guess = e => { const known = /^(?:trash|delete|remove|discard|bin|pay|buy|checkout|purchase|send|submit|post|publish|share|close|menu|hamburger|search|cart|edit|like|heart|play|pause|next|prev|previous|back|more|settings|download|upload|copy|info|help|expand|collapse|filter|refresh|calendar|user|profile|login|logout)$/;
+    const inner = [...e.querySelectorAll("svg,i,use,span,img")].slice(0, 6), from = [e.getAttribute("data-testid"), e.getAttribute("data-test"), e.getAttribute("data-action"), e.getAttribute("name"), e.id, e.getAttribute("class"), ...inner.flatMap(x => [x.getAttribute("data-icon"), x.getAttribute("class"), x.getAttribute("href") || x.getAttribute("xlink:href"), (x.getAttribute("src") || "").split("/").pop()])];
+    for (const s of from) { const w = String(s || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter(x => known.test(x)); if (w.length) return w[w.length - 1] === "hamburger" ? "menu" : w[w.length - 1] } return "" };
+  const finds = f => f.getAttribute("role") === "search" || !!f.closest("[role=search]") || !!f.querySelector("input[type=search]") || (f.method || "get").toLowerCase() !== "post" && [...f.elements].some(x => /^(?:q|query|search|s|k|keywords?|search_query|term)$/i.test(x.name || ""));
+  const isSubmit = e => (e.tagName === "BUTTON" && (e.type || "submit") === "submit" || e.tagName === "INPUT" && /^(?:submit|image)$/.test(e.type)) && !!e.form;
+  const secret = e => { if (e.tagName === "INPUT" && e.type === "password") his.add(e); return his.has(e) || /password|one-time-code|^cc-/i.test(e.getAttribute?.("autocomplete") || "") };
+  const tell = e => { const n = names(e), k = kind(e) || "", g = n.some(letters) || !/^(?:Button|Link|Tab|Switch)$/.test(k) ? "" : guess(e); return { kind: k, names: g ? [g] : n, guessed: !!g, submits: isSubmit(e) && !finds(e.form), secret: secret(e) } };`;
+const run = (body: string) => `(() => { ${LIB} ${body} })()`;
+/** What is there, in reading order. */
+const COLLECT = run(`
+  const out = [], kept = [];
   const seen = e => { const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return null; const s = getComputedStyle(e); if (s.visibility === "hidden" || s.display === "none" || +s.opacity < 0.05) return null; return b };
   const walk = n => { if (out.length >= 260) return;
     if (n.nodeType === 3) { const t = n.textContent.replace(/\\s+/g, " ").trim(); if (t.length > 1 && n.parentElement && seen(n.parentElement)) { const last = out[out.length - 1]; if (last && last.k === "StaticText" && last.p === n.parentElement.parentElement && last.t.length < 300) last.t += " " + t; else out.push({ k: "StaticText", t: t.slice(0, 400), p: n.parentElement.parentElement, b: n.parentElement.getBoundingClientRect() }); } return; }
     if (n.nodeType !== 1 || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IFRAME)$/i.test(n.tagName)) return;
     const k = kind(n); if (k === "") return;
-    if (k) { const b = seen(n); if (b || n.type === "checkbox" || n.type === "radio") { const v = k === "SecureTextField" ? (n.value ? "(filled)" : "") : /Field|TextView/.test(k) ? (n.value ?? n.innerText ?? "") : k === "PopUpButton" ? n.selectedOptions?.[0]?.text ?? "" : k === "Switch" ? ((n.checked ?? n.getAttribute("aria-checked") === "true") ? "on" : "off") : "";
-      out.push({ k, t: name(n).slice(0, 200), v: String(v).slice(0, 200), off: !!n.disabled || n.getAttribute("aria-disabled") === "true", b: b || { x: 0, y: 0, width: 0, height: 0 }, i: kept.push(n) - 1 }); } return; }
+    if (k) { const b = seen(n); if (b || n.type === "checkbox" || n.type === "radio") { const x = tell(n), v = x.secret ? (n.value || n.innerText ? "(filled)" : "") : /Field|TextView/.test(k) ? (n.value ?? n.innerText ?? "") : k === "PopUpButton" ? n.selectedOptions?.[0]?.text ?? "" : k === "Switch" ? ((n.checked ?? n.getAttribute("aria-checked") === "true") ? "on" : "off") : "";
+      out.push({ k, names: x.names, guessed: x.guessed, v: String(v).slice(0, 200), off: !!n.disabled || n.getAttribute("aria-disabled") === "true", b: b || { x: 0, y: 0, width: 0, height: 0 }, i: kept.push(n) - 1 }); } return; }
     for (const c of (n.shadowRoot ? [...n.shadowRoot.childNodes, ...n.childNodes] : n.childNodes)) walk(c); };
   walk(document.body || document.documentElement); window.__wm = kept;
-  return { items: out.map(({ p, ...x }) => ({ ...x, b: [x.b.x, x.b.y, x.b.width, x.b.height].map(Math.round) })), more: document.documentElement.scrollHeight > scrollY + view.h + 40 };
-})()`;
+  return { title: document.title, items: out.map(({ p, ...x }) => ({ ...x, b: [x.b.x, x.b.y, x.b.width, x.b.height].map(Math.round) })), more: document.documentElement.scrollHeight > scrollY + innerHeight + 40 };`);
+const DEEP = `let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;`;
+const FOCUS = run(`${DEEP}
+  if (!a || a === document.body || a === document.documentElement) return { on: "nothing" }; if (/^I?FRAME$/.test(a.tagName)) return { on: "frame" };
+  const t = tell(a); if (!t.kind) return { on: "nothing" }; if (!/Field|TextView|PopUpButton/.test(t.kind)) return { on: "control", told: t };
+  const f = a.form || a.closest("form"), b = f && [...f.elements, ...f.querySelectorAll("input[type=image]")].find(x => isSubmit(x) && !x.disabled);
+  return { on: "field", told: t, search: t.kind === "SearchField" || !!f && finds(f) || !!a.closest("[role=search]"), button: f && t.kind !== "TextView" ? (b ? tell(b) : { kind: "Button", names: ["Submit"], guessed: false, submits: true, secret: false }) : null };`);
+/** While the owner types, whatever takes the words is his, also when the cursor jumps from box to box. */
+const HIS = (on: boolean) => run(`window.__wmOn = ${on}; if (!window.__wmEar) { window.__wmEar = true; document.addEventListener("input", e => { if (window.__wmOn) his.add(e.composedPath()[0] || e.target) }, true); }`);
 
 export class Browsers {
   private chrome: Promise<Chrome> | null = null;
   private tabs = new Map<string, Tab>();
   private timer?: NodeJS.Timeout;
-  private hosts = new Map<string, { ok: boolean; at: number }>();
+  private gate: Gate;
+  private waking = new Map<string, Promise<unknown>>();
   /** Told when a page opens or a window closes. */
   onChange: (scope: string) => void = () => {};
-  constructor(private dir: string, private reach: (host: string) => Promise<boolean> = reachable, private zone: () => string | null = () => null) {}
+  /** Is this agent working, or waiting for the owner? Its window is the last to go. */
+  busy: (scope: string) => boolean = () => false;
+  last: Last = inMemory();
+  constructor(private dir: string, private reach: (host: string) => Promise<string | null> = publicAddress, private zone: () => string | null = () => null) { this.gate = new Gate(h => this.reach(h)); }
   /** Is a browser installed here? */
   static get here(): boolean {
     if (process.env.WINGMAN_CHROMIUM) return existsSync(process.env.WINGMAN_CHROMIUM);
@@ -58,92 +98,145 @@ export class Browsers {
   }
 
   private launch(): Promise<Chrome> {
-    return this.chrome ??= chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}), args: ["--disable-dev-shm-usage", "--disable-gpu", "--mute-audio"],
+    return this.chrome ??= this.gate.start().then(server => chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}),
+      // Nothing goes past the gate: not this machine's own addresses, and not the calls a page can make beside its proxy.
+      args: ["--disable-dev-shm-usage", "--disable-gpu", "--mute-audio", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp"], proxy: { server, bypass: "<-loopback>" },
       // It gets nothing of the brain's environment.
-      env: Object.fromEntries(["PATH", "HOME", "TMPDIR", "HTTPS_PROXY", "https_proxy", "NO_PROXY"].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])), ...(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1,localhost" } } : {}) })
+      env: Object.fromEntries(["PATH", "HOME", "TMPDIR"].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])) }))
       .then(b => { b.on("disconnected", () => { this.chrome = null; for (const s of [...this.tabs.keys()]) { this.tabs.delete(s); this.onChange(s); } }); return b; }, e => { this.chrome = null; throw new Error(`The browser didn't start: ${String(e.message).split("\n")[0]}`); });
   }
   private file(scope: string) { return join(this.dir, `${scope.replace(/[^a-z0-9-]/gi, "")}.json`); }
-  private async allowed(url: string): Promise<boolean> {
-    let u: URL; try { u = new URL(url); } catch { return false; }
-    if (/^(?:data|blob|about):$/.test(u.protocol)) return true; if (!/^(?:https?|wss?):$/.test(u.protocol)) return false;
-    const had = this.hosts.get(u.hostname); if (had && Date.now() - had.at < 60_000) return had.ok;
-    const ok = await this.reach(u.hostname).catch(() => false); this.hosts.set(u.hostname, { ok, at: Date.now() }); if (this.hosts.size > 500) this.hosts.clear(); return ok;
-  }
+  private async allowed(url: string): Promise<boolean> { try { const u = new URL(url); return /^https?:$/.test(u.protocol) && !!await this.reach(u.hostname.replace(/^\[|\]$/g, "")); } catch { return false; } }
   has(scope: string): boolean { return this.tabs.has(scope); }
   /** Where it is now, for the app. */
   where(scope: string): { url: string; title: string } | null { const t = this.tabs.get(scope); return t ? { url: t.page.url(), title: t.seen?.title ?? "" } : null; }
+  /** Opens the owner a window that was closed meanwhile, at the page where it was. False when there is none. */
+  async wake(scope: string): Promise<boolean> {
+    if (this.tabs.has(scope) && !this.waking.has(scope)) return true; const l = this.last.get(scope); if (!l) return false;
+    const now = this.waking.get(scope) ?? this.open(scope, l.url).finally(() => this.waking.delete(scope)); this.waking.set(scope, now); await now; return true;
+  }
   private async tab(scope: string): Promise<Tab> {
     const had = this.tabs.get(scope); if (had && !had.page.isClosed()) { had.at = Date.now(); return had; }
-    // The one that was idle longest makes room. Its sign-ins are kept.
-    while (this.tabs.size >= TABS) await this.close([...this.tabs].sort((a, b) => a[1].at - b[1].at)[0]![0]);
+    // One that nobody is using makes room, the longest idle first. Its sign-ins are kept.
+    while (this.tabs.size >= TABS) await this.close([...this.tabs].sort((a, b) => Number(this.busy(a[0])) - Number(this.busy(b[0])) || a[1].at - b[1].at)[0]![0]);
+    this.starting++; try { return await this.fresh(scope); } finally { this.starting--; }
+  }
+  private starting = 0;
+  private async fresh(scope: string): Promise<Tab> {
     const chrome = await this.launch(), saved = this.file(scope);
     const ctx = await chrome.newContext({ viewport: SIZE, acceptDownloads: false, serviceWorkers: "block", locale: "en-US", ...(this.zone() ? { timezoneId: this.zone()! } : {}), ...(existsSync(saved) ? { storageState: saved } : {}) });
-    await ctx.route("**/*", async r => { if (await this.allowed(r.request().url())) await r.continue().catch(() => {}); else await r.abort().catch(() => {}); });
-    const page = await ctx.newPage(), t: Tab = { ctx, page, at: Date.now(), seen: null, spots: [] };
+    const page = await ctx.newPage(), t: Tab = { ctx, page, at: Date.now(), seen: null, spots: [], typed: [] };
     page.setDefaultTimeout(10_000); page.on("dialog", d => void d.dismiss().catch(() => {}));
     // A link that opens a new window goes on in the same one.
-    ctx.on("page", p => { if (p !== page) void p.waitForLoadState("domcontentloaded").catch(() => {}).then(async () => { const u = p.url(); await p.close().catch(() => {}); if (/^https?:/.test(u)) await page.goto(u, { waitUntil: "domcontentloaded" }).catch(() => {}); }); });
-    this.tabs.set(scope, t); this.timer ??= setInterval(() => { for (const [s, x] of this.tabs) if (Date.now() - x.at > IDLE) void this.close(s); }, 60_000); this.timer.unref();
+    ctx.on("page", p => { if (p !== page) void p.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {}).then(async () => { const u = p.url(); await p.close().catch(() => {}); if (/^https?:/.test(u)) await page.goto(u, { waitUntil: "domcontentloaded" }).catch(() => {}); }); });
+    this.tabs.set(scope, t); this.timer ??= setInterval(() => { for (const [s, x] of this.tabs) if (Date.now() - x.at > IDLE * (this.busy(s) ? 3 : 1)) void this.close(s); }, 60_000); this.timer.unref();
     return t;
   }
   private async settle(p: Page) { await p.waitForLoadState("domcontentloaded", { timeout: 8000 }).catch(() => {}); await p.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {}); }
+  /** Does something that may lead to another page, and waits for that page. True when it was still on its way after 25 seconds: it is done all the same. */
+  private async moving(t: Tab, act: (going: () => boolean) => Promise<void>): Promise<boolean> {
+    const p = t.page, main = p.mainFrame(); let going: Request | null = null, there = () => {}; const done = new Promise<void>(r => (there = r));
+    const asks = (r: Request) => { try { if (r.isNavigationRequest() && r.frame() === main) going = r; } catch { /* not a page's own */ } }, over = (r: Request) => { if (r === going) there(); }, moved = (f: Frame) => { if (f === main && going) there(); };
+    p.on("request", asks); p.on("requestfailed", over); p.on("requestfinished", over); p.on("framenavigated", moved);
+    try { await act(() => !!going); await sleep(150); return !!going && !await Promise.race([done.then(() => true), sleep(25_000).then(() => false)]); }
+    finally { p.off("request", asks); p.off("requestfailed", over); p.off("requestfinished", over); p.off("framenavigated", moved); }
+  }
+  private async after(scope: string, t: Tab, slow: boolean): Promise<Seen> {
+    this.onChange(scope); if (!slow) { await this.settle(t.page); return this.read(scope); }
+    const say = "(It was done, and the next page is still loading. Do not do it again: read the page in a moment.)";
+    return t.seen = { url: t.page.url(), title: t.seen?.title ?? "", elements: [], text: say, more: false };
+  }
 
   async open(scope: string, url: string): Promise<Seen> {
     const u = /^[a-z][\w+.-]*:/i.test(url) ? url : `https://${url}`; if (!/^https?:/i.test(u) || !(await this.allowed(u))) throw new Error("That address can't be opened from here.");
-    const t = await this.tab(scope);
+    if (this.tabs.get(scope)?.stuck) await this.close(scope);
+    const t = await this.tab(scope); t.field = undefined;
     await t.page.goto(u, { waitUntil: "domcontentloaded", timeout: 25_000 }).catch(e => { throw new Error(`The page didn't open: ${String(e.message).split("\n")[0]!.replace(/^page\.goto: /, "").slice(0, 120)}`); });
     await this.settle(t.page); this.onChange(scope); return this.read(scope);
   }
   async read(scope: string): Promise<Seen> {
     const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open one first.");
-    t.at = Date.now(); const elements: Element[] = [], lines: string[] = []; t.spots = []; let more = false, size = 0;
-    for (const frame of t.page.frames().slice(0, 8)) {
-      const got = await Promise.race([frame.evaluate(COLLECT) as Promise<any>, new Promise(r => setTimeout(() => r(null), 5000))]).catch(() => null) as any; if (!got) continue;
-      if (frame === t.page.mainFrame()) more = got.more; else if (got.items.length) lines.push("(inside a frame)");
-      for (const x of got.items) {
-        const n = elements.length + 1, text = `${x.t}${x.v ? ` = ${x.v}` : ""}`; if (!text.trim() && x.k === "StaticText") continue;
+    t.at = Date.now(); const elements: Element[] = [], lines: string[] = [], main = t.page.mainFrame(); t.spots = []; let more = false, size = 0;
+    const look = (f: Frame) => within(f.evaluate(COLLECT) as Promise<any>, 5000, STUCK).catch(e => e.message === STUCK ? "stuck" : null), frames = t.page.frames().slice(0, 8);
+    const got = await Promise.all(frames.map(async f => await look(f) ?? (f === main ? (await sleep(300), await look(f)) : null))), top = got[frames.indexOf(main)];
+    if (top === "stuck") { t.stuck = true; throw new Error(STUCK); }
+    for (const [k, frame] of frames.entries()) {
+      const g = got[k]; if (!g || g === "stuck") continue;
+      if (frame === main) more = g.more; else if (g.items.length) lines.push("(inside a frame)");
+      for (const x of g.items) {
+        const words = x.k === "StaticText" ? x.t : /Field|TextView|PopUpButton/.test(x.k) ? x.names[0] ?? "" : x.names.join(" / "), v = x.v && x.v !== "(filled)" && /Field|TextView/.test(x.k) && (SECRET_FIELD.test(x.names.join(" ")) || this.his(t, x.v)) ? "(filled)" : x.v;
+        const n = elements.length + 1, text = `${words}${v ? ` = ${v}` : ""}`; if (!text.trim() && x.k === "StaticText") continue;
         if ((size += text.length) > 14_000) { more = true; break; }
-        elements.push({ n, kind: x.k, text, x: Math.round(x.b[0] + x.b[2] / 2), y: Math.round(x.b[1] + x.b[3] / 2), w: x.b[2], h: x.b[3] }); t.spots.push({ frame, i: x.i ?? -1 });
-        lines.push(x.k === "StaticText" ? text : `[${n}] ${x.k} ${text || "(no name)"}${x.off ? " (off)" : ""}`);
+        elements.push({ n, kind: x.k, text: x.guessed ? "" : text, x: Math.round(x.b[0] + x.b[2] / 2), y: Math.round(x.b[1] + x.b[3] / 2), w: x.b[2], h: x.b[3] }); t.spots.push({ frame, i: x.i ?? -1, kind: x.k, names: x.names ?? [] });
+        lines.push(x.k === "StaticText" ? text : `[${n}] ${x.k} ${x.guessed ? `(an icon, probably ${words})` : text || "(no name)"}${x.off ? " (off)" : ""}`);
       }
     }
-    return t.seen = { url: t.page.url(), title: (await t.page.title().catch(() => "")).slice(0, 160), elements, text: lines.join("\n"), more };
+    const url = t.page.url(), title = String(top?.title ?? "").slice(0, 160); if (/^https?:/.test(url)) this.last.set(scope, { url, title });
+    return t.seen = { url, title, elements, text: lines.join("\n"), more };
   }
+  /** Is this value something he typed himself? Pages often put a new field in place of the one he used. */
+  private his(t: Tab, v: string): boolean { const all = t.typed.join(""); return v.length > 2 && all.includes(v) || t.typed.some(x => x.trim().length > 3 && v.includes(x.trim())); }
   /** What the number stands for on the page that was read last. */
-  spot(scope: string, n: number): { element: Element; seen: Seen } { const t = this.tabs.get(scope), e = t?.seen?.elements[n - 1]; if (!t?.seen || !e || t.spots[n - 1]!.i < 0) throw new Error(`There is nothing to use at ${n}. Read the page again.`); return { element: e, seen: t.seen }; }
+  spot(scope: string, n: number): { element: Element; seen: Seen } { const t = this.tabs.get(scope), e = t?.seen?.elements[n - 1]; if (!t?.seen || !e || !(t.spots[n - 1]?.i! >= 0)) throw new Error(`There is nothing to use at ${n}. Read the page again.`); return { element: e, seen: t.seen }; }
   seen(scope: string): Seen | null { return this.tabs.get(scope)?.seen ?? null; }
   field(scope: string): string | undefined { return this.tabs.get(scope)?.field; }
+  /** What it is at this moment, not when it was read. A page can put other words on the same button. */
+  async look(scope: string, n: number): Promise<Told> {
+    this.spot(scope, n); const s = this.tabs.get(scope)!.spots[n - 1]!, flat = (x: string[]) => x.join("|").toLowerCase().replace(/\d+/g, "#"); // a countdown on a button is still the same button
+    const now = await within(s.frame.evaluate(run(`const e = window.__wm && window.__wm[${s.i}]; return e && e.isConnected ? tell(e) : null;`)) as Promise<Told | null>, 5000, STUCK).catch(e => { if (e.message === STUCK) throw e; return null; });
+    if (!now || now.kind !== s.kind || flat(now.names) !== flat(s.names)) throw new Error(CHANGED); return now;
+  }
+  /** What has the cursor, wherever it is: Return does what that is for. */
+  async focus(scope: string): Promise<Focus> {
+    const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open one first."); let f: Frame | null = t.page.mainFrame();
+    for (let i = 0; f && i < 5; i++) {
+      const at: any = await within(f.evaluate(FOCUS) as Promise<any>, 5000, STUCK); if (at.on !== "frame") return at;
+      const h: any = await within(f.evaluateHandle(run(`${DEEP} return a;`)), 5000, STUCK); f = await h.asElement()?.contentFrame() ?? null;
+    }
+    return { on: "nothing" };
+  }
   private async handle(scope: string, n: number) {
-    this.spot(scope, n); const t = this.tabs.get(scope)!, s = t.spots[n - 1]!, h = (await s.frame.evaluateHandle(`window.__wm && window.__wm[${s.i}]`)).asElement() as any;
-    if (!h || !(await h.evaluate((e: any) => e.isConnected).catch(() => false))) throw new Error("The page changed. Read it again."); return { t, h };
+    await this.look(scope, n); const t = this.tabs.get(scope)!, s = t.spots[n - 1]!, h = (await within(s.frame.evaluateHandle(`window.__wm && window.__wm[${s.i}]`), 5000, STUCK)).asElement() as any;
+    if (!h) throw new Error(CHANGED); return { t, h };
   }
-  async click(scope: string, n: number): Promise<Seen> { const { t, h } = await this.handle(scope, n), kind = this.spot(scope, n).element; await h.click({ timeout: 6000 }).catch(async () => { await h.evaluate((e: any) => e.click()); }); t.field = /Field|TextView/.test(kind.kind) ? kind.text.split(" = ")[0] : undefined; await this.settle(t.page); this.onChange(scope); return this.read(scope); }
+  async click(scope: string, n: number): Promise<Seen> {
+    const { t, h } = await this.handle(scope, n), e = this.spot(scope, n).element;
+    const slow = await this.moving(t, async going => { try { await h.click({ timeout: 6000, noWaitAfter: true }); } catch (x: any) {
+      const why = String(x?.message ?? x); if (going() || /click action done/.test(why)) return; // it was clicked, whatever came after
+      if (/not enabled/.test(why)) throw new Error("That is switched off right now."); if (!/intercepts pointer|not visible|outside of the viewport|not stable/i.test(why)) throw new Error(/not attached|destroyed|closed/i.test(why) ? CHANGED : "That can't be clicked.");
+      await within(h.evaluate((b: any) => b.click()), 5000, STUCK).catch((y: any) => { if (y.message === STUCK && !going()) throw y; }); // it lies under something, and a click still reaches it
+    } });
+    t.field = /Field|TextView/.test(e.kind) ? e.text.split(" = ")[0] : undefined; return this.after(scope, t, slow);
+  }
   async type(scope: string, n: number, text: string): Promise<Seen> {
-    const { t, h } = await this.handle(scope, n), e = this.spot(scope, n).element; t.field = e.text.split(" = ")[0];
-    if (e.kind === "PopUpButton") await h.selectOption({ label: text }).catch(() => { throw new Error(`"${text}" is not one of the choices.`); });
-    else await h.fill(text).catch(async () => { await h.click(); await t.page.keyboard.type(text); });
-    await this.settle(t.page); return this.read(scope);
+    const { t, h } = await this.handle(scope, n), e = this.spot(scope, n).element; t.field = e.text.split(" = ")[0]; const many = e.kind === "TextView", say = many ? text : text.replace(/[\r\n]+/g, " ").trimEnd(); // a line break in a single line would be Return
+    const slow = await this.moving(t, async () => { if (e.kind === "PopUpButton") await h.selectOption({ label: text }, { noWaitAfter: true }).catch(() => { throw new Error(`"${text}" is not one of the choices.`); });
+      else await h.fill(say, { noWaitAfter: true }).catch(async () => { await h.click({ noWaitAfter: true }); for (const [i, l] of say.split(/\r?\n/).entries()) { if (i) await within(t.page.keyboard.press("Shift+Enter"), 5000, STUCK); await within(t.page.keyboard.type(l), 10_000, STUCK); } }); });
+    return this.after(scope, t, slow);
   }
-  async key(scope: string, key: string): Promise<Seen> { const t = await this.tab(scope); await t.page.keyboard.press(key); await this.settle(t.page); this.onChange(scope); return this.read(scope); }
-  async scroll(scope: string, down: boolean): Promise<Seen> { const t = await this.tab(scope); await t.page.mouse.wheel(0, down ? 700 : -700); await new Promise(r => setTimeout(r, 400)); return this.read(scope); }
-  async back(scope: string): Promise<Seen> { const t = await this.tab(scope); await t.page.goBack({ waitUntil: "domcontentloaded" }).catch(() => {}); await this.settle(t.page); return this.read(scope); }
+  async key(scope: string, key: string): Promise<Seen> { const t = await this.tab(scope); if (key === "Tab") t.field = undefined; return this.after(scope, t, await this.moving(t, () => within(t.page.keyboard.press(key), 8000, STUCK))); }
+  async scroll(scope: string, down: boolean): Promise<Seen> { const t = await this.tab(scope); await within(t.page.mouse.wheel(0, down ? 700 : -700), 5000, STUCK); await sleep(400); return this.read(scope); }
+  async back(scope: string): Promise<Seen> { const t = await this.tab(scope); t.field = undefined; await t.page.goBack({ waitUntil: "domcontentloaded" }).catch(() => {}); await this.settle(t.page); return this.read(scope); }
 
   // ---- the owner, watching and helping ----
-  async shot(scope: string): Promise<Buffer | null> { const t = this.tabs.get(scope); if (!t) return null; return t.page.screenshot({ type: "jpeg", quality: 55, timeout: 5000 }).catch(() => null); }
+  /** Watching it is using it. */
+  async shot(scope: string): Promise<Buffer | null> { const t = this.tabs.get(scope); if (!t) return null; t.at = Date.now(); return t.page.screenshot({ type: "jpeg", quality: 55, timeout: 5000 }).catch(() => null); }
   /** What he does in it himself: a place from 0 to 1, words, or a key. Nothing of it is logged or shown to a model. */
   async hand(scope: string, o: { tap?: [number, number]; text?: string; key?: string; scroll?: number }): Promise<void> {
     const t = this.tabs.get(scope); if (!t) throw new Error("That window is closed."); t.at = Date.now();
-    if (o.tap) await t.page.mouse.click(o.tap[0] * SIZE.width, o.tap[1] * SIZE.height); if (o.text) await t.page.keyboard.type(o.text); if (o.key) await t.page.keyboard.press(o.key); if (o.scroll) await t.page.mouse.wheel(0, o.scroll * SIZE.height);
-    await this.settle(t.page); t.seen = null; await this.keep(scope);
+    const his = (on: boolean) => Promise.all(t.page.frames().slice(0, 12).map(f => within(f.evaluate(HIS(on)), 3000, STUCK).catch(() => {})));
+    if (o.tap) await within(t.page.mouse.click(o.tap[0] * SIZE.width, o.tap[1] * SIZE.height), 8000, STUCK);
+    if (o.text) { t.typed.push(o.text); if (t.typed.length > 60) t.typed.shift(); await his(true); try { await within(t.page.keyboard.type(o.text), 20_000, STUCK); } finally { await his(false); } }
+    if (o.key) await within(t.page.keyboard.press(o.key), 8000, STUCK); if (o.scroll) await within(t.page.mouse.wheel(0, o.scroll * SIZE.height), 5000, STUCK);
+    await this.settle(t.page); t.seen = null; await this.keep(scope, t);
   }
   /** Its sign-ins stay for next time. */
-  private async keep(scope: string) { const t = this.tabs.get(scope); if (!t) return; mkdirSync(this.dir, { recursive: true, mode: 0o700 }); await t.ctx.storageState({ path: this.file(scope) }).catch(() => {}); }
+  private async keep(scope: string, t: Tab) { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); await within(t.ctx.storageState({ path: this.file(scope) }), 3000, STUCK).catch(() => {}); }
   async close(scope: string): Promise<void> {
-    const t = this.tabs.get(scope); if (!t) return; await this.keep(scope); this.tabs.delete(scope); await t.ctx.close().catch(() => {}); this.onChange(scope);
-    if (!this.tabs.size) { clearInterval(this.timer); this.timer = undefined; const c = this.chrome; this.chrome = null; await c?.then(b => b.close()).catch(() => {}); }
+    const t = this.tabs.get(scope); if (!t) return; this.tabs.delete(scope); await this.keep(scope, t); await within(t.ctx.close(), 8000, STUCK).catch(() => {}); this.onChange(scope);
+    if (!this.tabs.size && !this.starting) { clearInterval(this.timer); this.timer = undefined; const c = this.chrome; this.chrome = null; await c?.then(b => within(b.close(), 8000, STUCK)).catch(() => {}); if (!this.chrome) this.gate.stop(); }
   }
   /** The agent is gone: so are its sign-ins. */
-  async forget(scope: string): Promise<void> { await this.close(scope); rmSync(this.file(scope), { force: true }); }
+  async forget(scope: string): Promise<void> { await this.close(scope); rmSync(this.file(scope), { force: true }); this.last.set(scope, null); }
   async closeAll(): Promise<void> { for (const s of [...this.tabs.keys()]) await this.close(s); }
 }

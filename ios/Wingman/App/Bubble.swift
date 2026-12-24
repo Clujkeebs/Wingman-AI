@@ -1,6 +1,7 @@
 // The floating bubble: a Picture in Picture window that iOS lets float over every app, draggable anywhere.
-// It only shows things: what Wingman is doing, where it acts on the screen, and when it needs you. It uses the
-// kind made for video calls, which has no play, pause or skip buttons. A tap on it opens Wingman. If iOS will
+// It shows what Wingman is doing, where it acts on the screen, and when it needs you. It uses the kind made for
+// video calls, which has no play, pause or skip buttons. A tap on it opens Wingman, and while Wingman works in
+// another app that tap is Stop: iOS lets no other button float over other apps. If iOS will
 // not open that kind twice in a row, the player kind is used instead until the next version.
 // Rendering: UIKit drawing, CVPixelBuffer, AVSampleBufferDisplayLayer. A frame is drawn only when something
 // changed, plus a slow repeat so iOS keeps showing it.
@@ -23,6 +24,8 @@ struct BubbleFace: Equatable {
         /// Seconds since the state changed.
         var age: TimeInterval = 0
         var map: Map?
+        /// This job works in the apps on this device, so a tap may end it.
+        var acting = false
         var beat = 0
     }
 
@@ -33,6 +36,8 @@ struct BubbleFace: Equatable {
     /// Where the wing is in its flight, 0..<16.
     var beat = 0
     var map: Map?
+    /// A tap stops the work in hand.
+    var stops = false
 
     static func make(_ now: Now) -> BubbleFace {
         let answer = first(now.answer)
@@ -41,7 +46,7 @@ struct BubbleFace: Equatable {
             return BubbleFace(mood: .listening, title: now.heard.isEmpty ? "Listening" : words(now.heard).suffix(60).joined(separator: " "), level: Int((min(max(now.level, 0), 1) * 8).rounded()))
         }
         if now.state == "working" {
-            return BubbleFace(mood: .working, title: now.live.isEmpty ? "Working" : line(now.live), detail: line(now.request), beat: now.beat, map: now.map)
+            return BubbleFace(mood: .working, title: now.live.isEmpty ? "Working" : line(now.live), detail: line(now.request), beat: now.beat, map: now.map, stops: now.acting)
         }
         if now.speaking, !answer.isEmpty { return BubbleFace(title: answer, detail: line(now.request)) }
         if now.state == "needs-you", now.age < 20 { return BubbleFace(mood: .error, title: now.status.isEmpty ? "Something went wrong" : first(now.status), detail: line(now.request)) }
@@ -60,20 +65,21 @@ struct BubbleFace: Equatable {
     // MARK: Drawing
 
     private static func hex(_ v: UInt32) -> UIColor { UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
-    static let page = hex(0x15171C)
-    private static let accent = hex(0xFF7246), quiet = hex(0xA4A9B5)
+    static let page = hex(0x1B2F9E)
+    private static let accent = hex(0xFFC53F), quiet = hex(0xD3DCFF)
 
-    private var wing: [UIColor] {
+    /// The disc behind the two wings.
+    private var disc: UIColor {
         switch mood {
-        case .waiting: return [Self.hex(0xFFD071), Self.hex(0xFFBB2E)]
-        case .error: return [Self.hex(0xFF7C95), Self.hex(0xFF5577)]
-        case .paused: return [Self.hex(0x8D93A0), Self.hex(0x6B717E)]
-        default: return [Self.hex(0xFF9C73), Self.accent, Self.hex(0xF0582B)]
+        case .waiting: return Self.hex(0xFFC53F)
+        case .error: return Self.hex(0xE3365A)
+        case .paused: return Self.hex(0x545C84)
+        default: return Self.hex(0x4D67EE)
         }
     }
     private var glyph: String? {
         switch mood {
-        case .waiting: return "pause.fill"
+        case .waiting: return "questionmark"
         case .error: return "exclamationmark"
         case .done: return "checkmark"
         case .paused: return "mic.slash.fill"
@@ -102,10 +108,10 @@ struct BubbleFace: Equatable {
         let w = size.width / k, h = size.height / k
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             let c = context.cgContext
-            (mood == .waiting ? Self.hex(0x3A2B08) : Self.page).setFill()
+            (mood == .waiting ? Self.hex(0x7A5000) : Self.page).setFill()
             context.fill(CGRect(origin: .zero, size: size))
             c.scaleBy(x: k, y: k)
-            drawWing(c, middle: CGPoint(x: 46, y: h / 2))
+            drawMark(middle: CGPoint(x: 46, y: h / 2))
             var right = w - 18
             if let map {
                 let box = Self.outline(map.aspect)
@@ -119,53 +125,44 @@ struct BubbleFace: Equatable {
 
     @MainActor private func shape(_ r: CGRect) -> UIBezierPath { UIBezierPath(cgPath: Wing().path(in: r).cgPath) }
 
-    @MainActor private func drawWing(_ c: CGContext, middle: CGPoint) {
-        let side: CGFloat = 48, turn = CGFloat(beat) / 16 * 2 * .pi
-        let sway = mood == .working ? sin(turn) : 0, lift = mood == .working ? cos(turn) : 0
+    /// The same face as in the app: two wings on a disc, rings with your voice, a turning ring while it works.
+    @MainActor private func drawMark(middle: CGPoint) {
+        let side: CGFloat = mood == .listening ? 38 : 48
+        func circle(_ r: CGFloat) -> UIBezierPath { UIBezierPath(arcCenter: middle, radius: r, startAngle: 0, endAngle: 2 * .pi, clockwise: true) }
         if mood == .listening {
-            for n in [1, 2] {
-                let radius = side / 2 * (1 + CGFloat(n) * (0.1 + CGFloat(level) / 8 * 0.13))
-                let ring = UIBezierPath(arcCenter: middle, radius: radius, startAngle: 0, endAngle: 2 * .pi, clockwise: true)
-                Self.accent.withAlphaComponent(n == 1 ? 0.65 : 0.3).setStroke()
-                ring.lineWidth = 2.5
-                ring.stroke()
+            for n in [2, 1] {
+                UIColor.white.withAlphaComponent(n == 1 ? 0.30 : 0.16).setFill()
+                circle(side / 2 * (1 + CGFloat(n) * (0.16 + CGFloat(level) / 8 * 0.16))).fill()
             }
         }
-        let size = mood == .listening ? side * 0.72 : side
-        let box = CGRect(x: middle.x - size / 2 + sway * 2, y: middle.y - size / 2 + lift * 2, width: size, height: size)
+        disc.setFill(); circle(side / 2).fill()
+        let box = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
+        for (path, color) in Art.leaves(in: box) { (mood == .waiting ? Self.hex(0x382300) : color).setFill(); UIBezierPath(cgPath: path.cgPath).fill() }
         if mood == .working {
-            for n in [3, 2, 1] {
-                let step = CGFloat(n), small = size * (1 - step * 0.09)
-                Self.accent.withAlphaComponent(0.34 - step * 0.08).setFill()
-                shape(CGRect(x: box.midX - small / 2 + step * (6 + sway), y: box.midY - small / 2 + step * (6 - lift), width: small, height: small)).fill()
-            }
+            let from = CGFloat(beat) / 16 * 2 * .pi, ring = side / 2 + 6
+            UIColor.white.withAlphaComponent(0.25).setStroke()
+            let track = circle(ring); track.lineWidth = 3; track.stroke()
+            UIColor.white.setStroke()
+            let arc = UIBezierPath(arcCenter: middle, radius: ring, startAngle: from, endAngle: from + 1.9, clockwise: true)
+            arc.lineWidth = 3; arc.lineCapStyle = .round; arc.stroke()
         }
-        let path = shape(box)
-        c.saveGState()
-        path.addClip()
-        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: wing.map(\.cgColor) as CFArray, locations: nil) {
-            c.drawLinearGradient(gradient, start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.maxX, y: box.maxY), options: [])
-        }
-        c.restoreGState()
-        UIColor.white.setStroke()
-        path.lineWidth = 1.8 * size / 28
-        path.lineJoinStyle = .round
-        path.stroke()
-        if let glyph, let mark = UIImage(systemName: glyph, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .heavy))?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-            mark.draw(at: CGPoint(x: box.minX + size * 0.41 - mark.size.width / 2, y: box.minY + size * 0.41 - mark.size.height / 2))
+        if let glyph, let mark = UIImage(systemName: glyph, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .heavy))?.withTintColor(disc, renderingMode: .alwaysOriginal) {
+            let at = CGPoint(x: middle.x + side * 0.36, y: middle.y - side * 0.36)
+            UIColor.white.setFill(); UIBezierPath(arcCenter: at, radius: 10, startAngle: 0, endAngle: 2 * .pi, clockwise: true).fill()
+            mark.draw(at: CGPoint(x: at.x - mark.size.width / 2, y: at.y - mark.size.height / 2))
         }
     }
 
     @MainActor private func drawMap(_ c: CGContext, _ map: Map, in r: CGRect) {
         let screen = UIBezierPath(roundedRect: r, cornerRadius: 9)
-        Self.hex(0x1D1F26).setFill(); screen.fill()
+        Self.hex(0x162782).setFill(); screen.fill()
         c.saveGState()
         screen.addClip()
         for kind in [1, 2, 0] {
             for b in map.boxes where b.kind == kind {
                 var f = CGRect(x: r.minX + b.frame.minX * r.width, y: r.minY + b.frame.minY * r.height, width: b.frame.width * r.width, height: b.frame.height * r.height)
                 if kind == 0 { f = f.insetBy(dx: 0, dy: f.height * 0.25) }
-                (kind == 1 ? Self.hex(0x343843) : Self.quiet.withAlphaComponent(kind == 0 ? 0.4 : 0.22)).setFill()
+                (kind == 1 ? Self.hex(0x3A52CC) : Self.quiet.withAlphaComponent(kind == 0 ? 0.4 : 0.22)).setFill()
                 UIBezierPath(roundedRect: f, cornerRadius: min(2.5, min(f.width, f.height) / 2)).fill()
             }
         }
@@ -206,6 +203,7 @@ struct BubbleFace: Equatable {
             while lines(top, big) > 3, words.count > 1 { words.removeFirst(); top = styled("…" + words.joined(separator: " "), big, .white) }
         }
         let rows = min(lines(top, big), mood == .listening ? 3 : 2)
+        if stops { return drawStop(r, top, CGFloat(rows) * big.lineHeight, options) }
         let below = styled(detail, small, mood == .waiting ? UIColor.white.withAlphaComponent(0.85) : Self.quiet)
         // A request for your OK gets the room to say what it is.
         let more = detail.isEmpty ? 0 : min(lines(below, small), mood == .waiting ? 3 : 1)
@@ -215,6 +213,20 @@ struct BubbleFace: Equatable {
         top.draw(with: CGRect(x: r.minX, y: y, width: r.width, height: topHeight), options: options, context: nil)
         y += topHeight + gap
         if more > 0 { below.draw(with: CGRect(x: r.minX, y: y, width: r.width, height: moreHeight), options: options, context: nil) }
+    }
+}
+
+extension BubbleFace {
+    /// What it does now, and how to end it.
+    @MainActor private func drawStop(_ r: CGRect, _ top: NSAttributedString, _ height: CGFloat, _ options: NSStringDrawingOptions) {
+        let word = NSAttributedString(string: "Tap to stop", attributes: [.font: UIFont.systemFont(ofSize: 17, weight: .bold), .foregroundColor: Self.page])
+        let size = word.size(), pill = CGSize(width: min(r.width, ceil(size.width) + 28), height: 36), all = ceil(height) + 1 + 8 + pill.height
+        var y = r.midY - all / 2
+        top.draw(with: CGRect(x: r.minX, y: y, width: r.width, height: ceil(height) + 1), options: options, context: nil)
+        y += ceil(height) + 9
+        UIColor.white.setFill()
+        UIBezierPath(roundedRect: CGRect(x: r.minX, y: y, width: pill.width, height: pill.height), cornerRadius: pill.height / 2).fill()
+        word.draw(at: CGPoint(x: r.minX + 14, y: y + (pill.height - size.height) / 2))
     }
 }
 
@@ -445,12 +457,25 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     /// The brain moves it out of the way when it covers what Wingman has to tap, and gives it back afterwards.
     func show(_ on: Bool) {
         hidden = !on
+        closing = !on
         pip?.canStartPictureInPictureAutomaticallyFromInline = on
         if !on { pip?.stopPictureInPicture() }
     }
 
+    /// You tapped it, rather than us closing it.
+    private func tapped() {
+        let brain = Brain.shared
+        if !brain.pressing.isEmpty { brain.showApproval = true }
+        else if !closing, acting { Haptics.tick(); brain.stop() }
+    }
+    private var closing = false
+    /// The request that acted in an app here. Looking something up for you is not ended by coming back.
+    private var actedFor: String?
+    private var acting: Bool { actedFor != nil && Brain.shared.requests.contains { $0.running && $0.id == actedFor } }
+
     private func cameToFront() {
-        if active { pip?.stopPictureInPicture() }
+        // A tap says so itself, a moment later. Only then is it closed from here.
+        if active { Task { try? await Task.sleep(for: .milliseconds(400)); if active { closing = true; pip?.stopPictureInPicture() } } }
         // The brain gives it back when its job ends. If that word was lost, no job is running any more.
         if hidden, !Brain.shared.requests.contains(where: { !$0.finished }) { show(true) }
         anchor()
@@ -475,6 +500,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
 
     private func floating(_ on: Bool) {
         active = on
+        closing = false
         if on {
             problem = ""
             floated = true
@@ -519,6 +545,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     /// Follows the brain's pointer, and keeps the last spot a moment so the words do not jump about.
     private func follow(_ now: Date) -> BubbleFace.Map? {
         if let aim = Brain.shared.aim {
+            actedFor = Brain.shared.requests.first(where: \.running)?.id
             let next = BubbleFace.Map(x: aim.x, y: aim.y, aspect: aim.aspect, pressed: aim.pressed, boxes: aim.boxes)
             if let old = target, old.x != next.x || old.y != next.y { from = spot(old, now); movedAt = now }
             else if target == nil { from = CGPoint(x: 0.5, y: 0.5); movedAt = now }
@@ -543,7 +570,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
         let face = BubbleFace.make(.init(
             state: state, live: brain.liveLine, request: request?.text ?? "", confirm: brain.pressing.first?.text, heard: text,
             answer: brain.lastSay, status: brain.statusText, speaking: voice.speaking,
-            micOff: !voice.canTalkFromBackground, level: voice.level, age: now.timeIntervalSince(changed), map: follow(now), beat: beat))
+            micOff: !voice.canTalkFromBackground, level: voice.level, age: now.timeIntervalSince(changed), map: follow(now), acting: acting, beat: beat))
         if face != drawn, let new = face.image(drawSize) {
             picture = new
             drawn = face
@@ -611,9 +638,9 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
         let why = error.localizedDescription
         Task { @MainActor in self.failed(why) }
     }
-    /// Tapped to come back. If something waits for your OK, go straight to it.
+    /// Tapped to come back. What waits for your yes is there; what was running stops.
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        Task { @MainActor in if !Brain.shared.pressing.isEmpty { Brain.shared.showApproval = true } }
+        Task { @MainActor in self.tapped() }
         completionHandler(true)
     }
 }
@@ -641,8 +668,8 @@ struct BubbleGallery: View {
         .init(),
         .init(state: "listening", heard: "Go to my texts with Matt and tell him", level: 0.6),
         .init(state: "working", live: "Opening Messages", request: task, beat: 3),
-        .init(state: "working", live: "Tapping Matt", request: task, map: .init(x: 0.22, y: 0.4, aspect: 1180.0 / 820, pressed: true), beat: 6),
-        .init(state: "working", live: "Typing the message", request: task, map: .init(x: 0.6, y: 0.9, aspect: 820.0 / 1180), beat: 10),
+        .init(state: "working", live: "Tapping Matt", request: task, map: .init(x: 0.22, y: 0.4, aspect: 1180.0 / 820, pressed: true), acting: true, beat: 6),
+        .init(state: "working", live: "Typing the message", request: task, map: .init(x: 0.6, y: 0.9, aspect: 820.0 / 1180), acting: true, beat: 10),
         .init(state: "working", confirm: "Send “Running 10 minutes late, sorry” to Matt in Messages"),
         .init(state: "done", request: task, answer: "Sent. Matt knows you’re running late."),
         .init(state: "needs-you", request: task, status: "I couldn’t find Matt in Messages."),

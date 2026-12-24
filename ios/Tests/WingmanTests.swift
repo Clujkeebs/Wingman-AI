@@ -217,11 +217,12 @@ final class LayoutTests: XCTestCase {
         }
     }
 
-    /// However long the words are, the card, the header and the input fit in the smallest window.
+    /// However long the words are, both buttons fit above the input in the smallest window.
     func testAnApprovalAlwaysFits() async throws {
         let page = Page(width: 380, height: 480)
-        let card = DecisionCard(kind: "Approve this?", text: String(repeating: "Send this long message to everyone. ", count: 40), detail: "Sending needs your OK.",
-                                yes: "Approve", no: "Decline", limit: page.decision, expires: Date().addingTimeInterval(120), stop: {}, approve: {}, decline: {})
+        let q = Question(id: "c", from: "Wingman", agent: nil, text: String(repeating: "Send this long message to everyone. ", count: 40), detail: "You have not written to them before.",
+                         yes: "Send it", no: "Not yet", expires: Date().addingTimeInterval(120), accept: {}, refuse: {})
+        let card = QuestionBlock(q: q, limit: page.decision)
         let host = UIHostingController(rootView: card)
         host.safeAreaRegions = [] // the card alone, not the status bar and home bar of the test iPad
         let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map(UIWindow.init(windowScene:)))
@@ -234,7 +235,7 @@ final class LayoutTests: XCTestCase {
             if height > 200 { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertGreaterThan(height, 200, "the words never got their room"); XCTAssertLessThanOrEqual(height, 480 - Page.header - 80, "no room left for the input")
+        XCTAssertGreaterThan(height, 200, "the words never got their room"); XCTAssertLessThanOrEqual(height, 480 - 82 - 60, "no room left for the input")
         window.isHidden = true
     }
 }

@@ -4,6 +4,7 @@ import { IctrlClient, Transport, RunnerError } from "../ictrl/client.js";
 import { parsePageSource, compactElements, renderElements, diffElements, screenFingerprint, Element } from "../ictrl/pagesource.js";
 import { KeyRecord } from "../ictrl/crypto.js";
 import { redact } from "../core/redact.js";
+import { quietly } from "./relay.js";
 import { scan } from "../core/firewall.js";
 import { builtIn, appKey, isBundle, matchApp } from "./apps.js";
 
@@ -20,13 +21,25 @@ const READS = new Set(["page_source", "screenshot", "resolve_app", "device_info"
 /** These act on whatever is in front, so after a wait it must still be the screen they were meant for. */
 const ON_SCREEN = new Set(["tap", "tap_points", "type", "page", "swipe"]);
 const HOME = "com.apple.springboard", DAY = 86_400_000;
+/** iPadOS 27 names the app in front only by its process. Then it goes by what it calls itself, and can't be opened by an id. */
+const unnamed = (name: string) => `unnamed.${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "app"}`;
+const openable = (app: string) => app.includes(".") && !app.startsWith("unnamed.") && app !== HOME;
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+/** The screen as it looks, in points: a place in the picture is a place on the screen. */
+export interface Picture { data: string; mime: string; w: number; h: number; at: number }
+/** Width and height of a JPEG, from its own header. */
+export function jpegSize(b: Buffer): { w: number; h: number } | null {
+  for (let i = 2; i + 9 < b.length && b[i] === 0xff; i += 2 + b.readUInt16BE(i + 2)) { const m = b[i + 1]!; if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) }; }
+  return null;
+}
 export interface Screen { app: string; /** What the app calls itself. */ name?: string; elements: Element[]; text: string; fingerprint: string; keyboard: boolean; at: number;
   /** The title of a system prompt on top of the app. */
   alert?: string;
   /** Only the browser's own controls could be read, not the page. */
   chromeOnly?: boolean;
+  /** The controls of the app in front could not be read at all. Only the picture shows what is there. */
+  blind?: boolean;
   /** Something the model has to know about this read. Wingman's words, not the screen's. */
   note?: string }
 type Point = { x: number; y: number };
@@ -70,7 +83,7 @@ export class Hands {
   names = new Map<string, string>();
   /** Bundle ids in the order they came to the front, the newest last. */
   fronts: string[] = [];
-  private front(app: string) { if (app && app !== "unknown" && app !== this.fronts.at(-1) && app !== this.ownBundle()) { this.fronts.push(app); if (this.fronts.length > 12) this.fronts.shift(); } }
+  private front(app: string) { if (app && app !== "unknown" && !app.startsWith("unnamed.") && app !== this.fronts.at(-1) && app !== this.ownBundle()) { this.fronts.push(app); if (this.fronts.length > 12) this.fronts.shift(); } }
   /** How the screen answered the last single tap, when it was asked to watch. */
   settled?: { stable?: boolean; changed?: boolean };
 
@@ -101,7 +114,7 @@ export class Hands {
     if (now !== this.session) { this.session = now; this.tags = undefined; this.size = undefined; this.noTapPoints = false; }
     if (this.tags || this.asking) return;
     this.asking = true;
-    this.client.call<any>("device_info", {}, 5000).then(r => {
+    quietly(() => this.client.call<any>("device_info", {}, 5000)).then(r => {
       if (this.client.transport.session !== now) return;
       this.tags = new Set((Array.isArray(r?.capabilities) ? r.capabilities : []).map(String));
       const w = Number(r?.point_width), h = Number(r?.point_height);
@@ -142,12 +155,17 @@ export class Hands {
 
   /** Only which app is in front: a look at one element. It changes nothing that a task remembers. */
   async inFront(): Promise<{ app: string; name?: string }> {
-    const r = await this.rpc<any>("page_source", { visible_only: true, max_children: 1, lean: true }), app = r.foreground_unknown === true ? "" : String(r.bundle_id ?? "");
+    const r = await quietly(() => this.rpc<any>("page_source", { visible_only: true, max_children: 1, lean: true })), seen = r.foreground_unknown === true ? "" : String(r.bundle_id ?? "");
     const name = parsePageSource(String(r.source ?? "")).find(n => n.kind === "Application")?.label.replace(/\p{Cf}/gu, "").trim().slice(0, 40);
+    const app = seen || (r.front_unnamed === true && name ? unnamed(name) : "");
     return { app, ...(name ? { name } : {}) };
   }
 
   async online(): Promise<boolean> { try { return !!(await this.client.whoami()); } catch { return false; } }
+  /** Like online, for work that is about to use the device: a helper that was put away is started first. */
+  async ready(why = ""): Promise<boolean> { return await this.online() || await this.client.transport.wake?.(why) === "up"; }
+  /** Ends the helper, so the notice Apple shows while it runs goes away. Pairing is kept. */
+  async putAway() { await this.client.call("config", { stop_server: true }, 5000); }
 
   private async look(): Promise<Screen> {
     const asked = Date.now(), r = await this.rpc<any>("page_source", { visible_only: true, max_children: 60, ...(this.lean ? { lean: true } : {}) });
@@ -156,16 +174,18 @@ export class Hands {
     // After a turn the screen has the same sides the other way round.
     if (root && this.size && root.w === this.size.h && root.h === this.size.w) this.size = { w: root.w, h: root.h };
     if (root && this.size) { const now = `${Math.round(root.w)}x${Math.round(root.h)}+${Math.round(root.x)}+${Math.round(root.y)} of ${this.size.w}x${this.size.h}`; if (now !== this.window) { this.window = now; this.onWindow?.(now); } }
-    const elements = compactElements(nodes, root);
+    let elements = compactElements(nodes, root);
     const warning = String(r.warning ?? "");
     // The runner names the Home Screen when it cannot tell which app is in front.
     const unknown = r.foreground_unknown === true || /could not determine the foreground app/i.test(warning);
-    const app = unknown ? "unknown" : String(r.bundle_id ?? nodes.find(n => n.kind === "Application")?.label ?? "");
+    const app = unknown ? "unknown" : String(r.bundle_id ?? (r.front_unnamed === true ? unnamed(String(r.front_name ?? "")) : nodes.find(n => n.kind === "Application")?.label ?? ""));
+    // What came back then are the Home Screen's controls, behind the app he is looking at. They would only mislead.
+    const blind = unknown && !r.system_alert; if (blind) elements = [];
     const alert = r.system_alert ? String(r.system_alert_title ?? "").replace(/\s+/g, " ").slice(0, 120) : undefined;
     const text = (alert === undefined ? "" : `A system prompt is on top${alert ? `: ${alert}` : ""}\n`) + renderElements(elements);
     const title = nodes.find(n => n.kind === "Application")?.label.replace(/\p{Cf}/gu, "").trim().slice(0, 40);
     if (title && app && !unknown) this.names.set(app, title);
-    return { app, ...(title && !unknown ? { name: title } : {}), elements, text, fingerprint: screenFingerprint(app, elements), keyboard: !!r.keyboard?.visible, at: Math.max(asked, this.actedAt < asked ? Date.now() : 0), alert, chromeOnly: /browser chrome only/i.test(warning) || undefined };
+    return { app, ...(title && !unknown ? { name: title } : {}), elements, text, fingerprint: screenFingerprint(app, elements), keyboard: !!r.keyboard?.visible, at: Math.max(asked, this.actedAt < asked ? Date.now() : 0), alert, chromeOnly: /browser chrome only/i.test(warning) || undefined, ...(blind ? { blind } : {}) };
   }
 
   /** Compact accessibility read + diff against the previous read. */
@@ -214,7 +234,7 @@ export class Hands {
     this.tappedIn = ""; // he may have opened Wingman himself, to answer
     let { screen } = await this.read();
     if (screen.app !== was.app) {
-      if (!reopen || !was.app.includes(".") || was.app === HOME) return null;
+      if (!reopen || !openable(was.app)) return null;
       this.before = screen;
       this.onLeaving?.();
       await this.rpc("launch_app", { bundle_id: was.app });
@@ -222,6 +242,16 @@ export class Hands {
     }
     return this.match(was, screen, picks);
   }
+
+  /** What he sees, one pixel for each point. Null when it can't be taken: then the list of controls has to do. */
+  async picture(): Promise<Picture | null> {
+    try {
+      const at = Date.now(), r = await this.rpc<any>("screenshot", { format: "jpeg", scale: 1, quality: 0.45 }, 8000), data = String(r?.data ?? ""), size = jpegSize(Buffer.from(data.slice(0, 200_000), "base64"));
+      return data && size ? { data, mime: "image/jpeg", ...size, at } : null;
+    } catch (e) { if (e instanceof DeviceOffline) throw e; return null; }
+  }
+  /** A place in a picture as a place on the screen. */
+  place(p: Point, on: Picture): Point { const k = this.size ? this.size.w / on.w : 1; return { x: Math.round(p.x * k), y: Math.round(p.y * k) }; }
 
   async screenshot(scale = 0.5, quality = 0.5): Promise<{ data: string; mime: string }> {
     const r = await this.rpc<any>("screenshot", { format: "jpeg", scale, quality });
@@ -259,7 +289,7 @@ export class Hands {
     const into = pts.length === 1 ? this.elementAt(pts[0]!) : undefined;
     this.field = into && /^(?:TextField|TextView|SecureTextField|SearchField)$/.test(into.kind) ? (into.kind === "SecureTextField" ? "password " : "") + into.text.split(" = ")[0]! || into.kind : undefined;
     const app = this.last?.app ?? "";
-    this.tappedIn = app.includes(".") && app !== HOME ? app : ""; // the Home Screen has Wingman's own icon
+    this.tappedIn = openable(app) ? app : ""; // the Home Screen has Wingman's own icon
     if (pts.length === 1) {
       const r = await this.tapOne(pts[0]!, opts.watch ? { settle: true, settle_timeout: opts.watch } : { settle: false, ...(opts.fresh && this.lean ? { lean: true } : {}) });
       if (r?.settle) this.settled = { stable: r.settle.stable, changed: r.settle.screen_changed };
@@ -379,5 +409,5 @@ export class Hands {
     return this.openUrl(u.toString());
   }
 
-  async info() { return this.rpc<any>("device_info"); }
+  async info() { return quietly(() => this.rpc<any>("device_info")); }
 }

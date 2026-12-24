@@ -9,7 +9,7 @@ export type AgentKind = "agent" | "code";
 /** idle: nothing to do. working. waiting: it asked something. paused: the owner stopped it. */
 export type AgentStatus = "idle" | "working" | "waiting" | "paused";
 export interface Agent { id: number; slug: string; name: string; kind: AgentKind; role: string; repo: string | null; branch: string | null; base: string | null;
-  schedule: string | null; task: string | null; may: EffectKind[]; status: AgentStatus; session_id: string | null; note: string | null; /** One of the owner's own AIs that it runs on. */ ai?: number | null; active: number; created: number; last_at: number | null; origin: string | null }
+  schedule: string | null; task: string | null; may: EffectKind[]; status: AgentStatus; session_id: string | null; note: string | null; /** One of the owner's own AIs that it runs on. */ ai?: number | null; /** Which of them made the session, 0 or nothing for Wingman's usual model. Another service can't read it. */ session_by?: number | null; active: number; created: number; last_at: number | null; origin: string | null }
 export interface AgentMsg { id: number; agent: number; ts: number; who: "owner" | "agent" | "note"; text: string; taken: number; seen: number }
 export interface Ask { id: number; agent: number | null; ts: number; key: string; text: string; does: EffectKind[]; status: "open" | "yes" | "no" | "used" }
 
@@ -22,6 +22,7 @@ export class Agents {
       create table if not exists agent_msgs (id integer primary key, agent integer not null, ts integer not null, who text not null, text text not null, taken integer not null default 0, seen integer not null default 0);
       create index if not exists agent_msgs_by on agent_msgs(agent, id);
       create table if not exists asks (id integer primary key, agent integer, ts integer not null, key text not null, text text not null, does text not null default '[]', status text not null default 'open');`);
+    if (!(db.prepare("pragma table_info(agents)").all() as any[]).some(c => c.name === "session_by")) db.exec("alter table agents add column session_by integer");
   }
   private row(r: any): Agent | null { return r ? { ...r, may: JSON.parse(r.may ?? "[]") } : null; }
   create(a: { name: string; role: string; kind?: AgentKind; repo?: string; branch?: string; base?: string; schedule?: string; task?: string; may?: EffectKind[]; origin?: string }): Agent {
@@ -43,7 +44,7 @@ export class Agents {
     const want = words(said), score = all.map(a => { const h = words(`${a.name} ${a.role} ${a.repo ?? ""}`); return { a, n: [...want].filter(w => h.has(w)).length }; }).filter(x => x.n).sort((x, y) => y.n - x.n);
     return score.length && (score.length === 1 || score[0]!.n > score[1]!.n) ? score[0]!.a : null;
   }
-  set(id: number, p: Partial<Pick<Agent, "name" | "role" | "repo" | "branch" | "base" | "schedule" | "task" | "may" | "ai" | "status" | "session_id" | "note" | "last_at">>) {
+  set(id: number, p: Partial<Pick<Agent, "name" | "role" | "repo" | "branch" | "base" | "schedule" | "task" | "may" | "ai" | "status" | "session_id" | "session_by" | "note" | "last_at">>) {
     for (const [k, v] of Object.entries(p)) this.db.prepare(`update agents set ${k}=? where id=?`).run(k === "may" ? JSON.stringify(v) : v as any, id);
   }
   /** Gone from the list. What it wrote stays in its folder. */

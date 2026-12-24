@@ -89,17 +89,18 @@ enum Wiring {
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
         brain.onSpeak = { line, spoken in if Speech.When.current.allows(spoken: spoken) { voice.say(line) } }
         brain.onState = { _, _ in refresh() }
-        voice.onListening = { _ in refresh() }
+        voice.onListening = { on in if !on { Stage.shared.quiet() }; refresh() }
         voice.onPartial = { t in
             // The brain prepares for these words, so they must match what is sent at the end.
             let fixed = Vocabulary.shared.fix(t, others: []).text
-            if !SharedConfig.flowMode && !SharedConfig.useChatGPT { brain.partial(fixed) }
+            if !SharedConfig.flowMode && !SharedConfig.useChatGPT && Stage.shared.hearing == nil { brain.partial(fixed) }
             bubble.update(state: "listening", text: fixed, ackMs: nil)
         }
         voice.onCommand = { t, others in
             let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
             if phrase == "stop everything" { brain.kill(); return }
             let fixed = Vocabulary.shared.fix(t, others: others)
+            if Stage.shared.heard(fixed.text) { return } // it was said to a helper
             if SharedConfig.flowMode { brain.dictate(fixed.text) }
             else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil, others: others) }
         }

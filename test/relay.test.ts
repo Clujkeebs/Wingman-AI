@@ -214,3 +214,63 @@ test("relay: the app's bundle id and diary are checked and start nothing", async
   s.answer = () => ({ error: "runner unreachable: Could not connect to the server. (-1004)" });
   assert.equal(await code(r.post("/rpc", {}, 1000)), "RUNNER_DOWN"); assert.equal(r.runner, false);
 });
+
+/** The new app: it starts the helper when it is asked, unless it is behind another app or control is off. */
+function starter(sock: any, up: (on: boolean) => void, mode: () => "front" | "behind" | "off") {
+  const sent: string[] = [], send = sock.send.bind(sock);
+  sock.send = (raw: string) => {
+    const m = JSON.parse(raw); if (m.type) sent.push(m.type);
+    if (m.type !== "start") return send(raw);
+    if (mode() === "front") { sock.say({ type: "starting", ok: true }); setTimeout(() => up(true), 15); } else sock.say({ type: "starting", ok: false, why: mode() });
+  };
+  sock.say({ type: "hello", bundle: "app.wingman", starts: true });
+  return sent;
+}
+
+test("the helper ends when nothing needs it, and the next request starts it again", async t => {
+  const { w, runner, sock, up } = await rig(t), said: string[] = [];
+  let mode: "front" | "behind" | "off" = "front";
+  const sent = starter(sock, on => up(on), () => mode);
+  const stop = w.hands.client.call.bind(w.hands.client); let stops = 0;
+  w.hands.client.call = (async (m: string, p: any, ms: number) => { if (m === "config" && p.stop_server) { stops++; setTimeout(() => up(false), 1); return {}; } return stop(m, p, ms); }) as any;
+  w.on("event", (e: any) => { if (e.type === "speak") said.push(e.text); });
+
+  await w.rest(Date.now() + 30_000); assert.equal(stops, 0, "it stays for the next sentence");
+  // Looks nobody asked for do not keep it.
+  await w.hands.inFront(); await w.hands.info();
+  await w.rest(Date.now() + 100_000); assert.equal(stops, 1);
+  assert.ok(sent.includes("resting"), "the app knows it is meant");
+  await wait(10); assert.equal(w.relay.runner, false); assert.equal(w.listDevices()[0].resting, true);
+
+  // A look never brings it back, a request does, and it runs once.
+  await assert.rejects(w.hands.inFront()); assert.ok(!sent.includes("start"));
+  const before = runner.log.length, r = await w.handle("open Safari");
+  assert.equal(r.ok, true, r.say); assert.equal(sent.filter(x => x === "start").length, 1);
+  assert.equal(runner.log.slice(before).filter((l: any) => JSON.stringify(l).includes("mobilesafari")).length > 0, true);
+
+  // Behind another app: it waits for one tap, then for him to go back, then does it there.
+  await w.rest(Date.now() + 200_000); await wait(10); mode = "behind";
+  const q = await w.handle("open Notes"); assert.match(q.say, /Tap the notification/);
+  assert.equal((w.db.prepare("select count(*) n from queue where status='queued'").get() as any).n, 1);
+  mode = "front"; up(true); for (let i = 0; i < 100 && (w.db.prepare("select status s from queue").get() as any).s !== "done"; i++) await wait(10);
+  assert.equal((w.db.prepare("select status s from queue").get() as any).s, "done");
+
+  // Off means off.
+  w.keepControl(false); await wait(20); mode = "off";
+  const off = await w.handle("open Mail"); assert.match(off.say, /helper stopped/);
+});
+
+test("he can keep control on, by voice or with the switch, and take it away again", async t => {
+  const { w, sock, up } = await rig(t); starter(sock, on => up(on), () => "front");
+  const stop = w.hands.client.call.bind(w.hands.client); let stops = 0;
+  w.hands.client.call = (async (m: string, p: any, ms: number) => { if (m === "config" && p.stop_server) { stops++; setTimeout(() => up(false), 1); return {}; } return stop(m, p, ms); }) as any;
+  assert.match((await w.handle("keep control on")).say, /keep control on/); assert.equal(w.listDevices()[0].keep, true);
+  await w.rest(Date.now() + 1e7); assert.equal(stops, 0);
+  assert.match((await w.handle("get rid of the automation running thing")).say, /let go/); await wait(10);
+  assert.equal(stops, 1); assert.equal(w.keeps(), false); assert.equal(w.relay.runner, false);
+  for (const s of ["turn off control", "let go of my iPad", "hide the watermark", "Hey Wingman, stop controlling my screen"]) assert.match((await w.handle(s)).say, /Okay/, s);
+  // Staying out of an app needs someone who looks.
+  w.startLock("math", 3_600_000, ["Instagram"]); await wait(40); assert.equal(w.relay.runner, true);
+  await w.rest(Date.now() + 1e7); assert.equal(stops, 1);
+  w.endLock(false); await w.rest(Date.now() + 1e7); assert.equal(stops, 2);
+});

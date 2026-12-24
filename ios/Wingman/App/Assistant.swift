@@ -68,7 +68,7 @@ struct BrainPage: View {
                 Section { Toggle("Ask ChatGPT about photos", isOn: $photos) } footer: { Footnote("Adds a photo button to the ask field. Answers only: Wingman does no work while this is on.") }
             }
         }
-        .disabled(assistant.saving).navigationTitle("Brain").navigationBarTitleDisplayMode(.inline)
+        .disabled(assistant.saving).navigationTitle("Brain").titled()
         .task(id: phase) { if phase == .active { await assistant.refresh() } }
     }
 }
@@ -94,7 +94,7 @@ struct DraftsView: View {
                     }
                 }
             }
-        }.navigationTitle("Drafts").navigationBarTitleDisplayMode(.inline).searchable(text: $search)
+        }.navigationTitle("Drafts").titled().searchable(text: $search)
             .task { await load() }.refreshable { await load() }
     }
 
@@ -116,7 +116,7 @@ private struct DraftView: View {
         ScrollView {
             Group { if content.isEmpty { Text(note).foregroundStyle(Palette.ink2) } else { Formatted(source: content) } }
                 .padding(.vertical, 24).padding(.horizontal, 16).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
-        }.background(Palette.page).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        }.background(Palette.page).navigationTitle(title).titled()
             .toolbar {
                 if !content.isEmpty {
                     Button("Copy") { UIPasteboard.general.string = content }

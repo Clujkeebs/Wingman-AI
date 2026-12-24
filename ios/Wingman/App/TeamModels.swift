@@ -14,6 +14,8 @@ struct AgentItem: Identifiable, Equatable {
     let ai: String
     /// The page its own browser is on. Nil while it is closed.
     let browserURL: String?, browserTitle: String
+    /// It was closed to save memory while the helper waits. Looking at it opens it again.
+    let browserClosed: Bool
     let unseen: Int
     /// The number of the run in hand: its live steps carry it.
     let run: Int?
@@ -29,7 +31,7 @@ struct AgentItem: Identifiable, Equatable {
         code = row["kind"] as? String == "code"
         paused = status == "paused"; own = row["own"] as? Bool ?? false; ai = words(row["ai"])
         let web = row["browser"] as? [String: Any]
-        browserURL = web?["url"] as? String; browserTitle = words(web?["title"])
+        browserURL = web?["url"] as? String; browserTitle = words(web?["title"]); browserClosed = web?["closed"] as? Bool ?? false
         unseen = row["unseen"] as? Int ?? 0
         run = row["run"] as? Int
         let said = row["last"] as? [String: Any]
@@ -69,11 +71,8 @@ struct NoticeItem: Identifiable, Equatable {
         seen = (row["seen"] as? Int ?? 0) != 0; sent = (row["sent"] as? Int ?? 1) != 0
         at = when(row["ts"]) ?? Date()
     }
-    /// What Home shows: not what the agent's own row or the question above the input already says.
-    func onHome(agents: Set<String>) -> Bool {
-        guard !seen, approval.isEmpty else { return false }
-        return kind != "done" || agent.isEmpty || !agents.contains(agent)
-    }
+    /// Part of the talk: news of today, or what you have not seen. A question has its own place.
+    func inTalk(_ now: Date, calendar: Calendar = .current) -> Bool { approval.isEmpty && !idea && kind != "needs" && (!seen || calendar.isDate(at, inSameDayAs: now)) }
 }
 
 struct ReminderItem: Identifiable, Equatable {

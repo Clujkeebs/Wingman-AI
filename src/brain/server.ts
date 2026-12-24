@@ -18,6 +18,7 @@ import { requestFrom, type Kind } from "../core/review.js";
 import { signInUrl } from "./connectors.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -40,7 +41,10 @@ export function ownerToken(w: Wingman): string {
 }
 export const connectorPath = (w: Wingman) => `/mcp/wingman/${w.derivedSecret("connector").slice(0, 32)}`;
 
-const eq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+// Compared as bytes: letters that take two bytes would make timingSafeEqual throw.
+const eq = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+/** The address asked for, or null when it is not one ("//" is not). */
+const address = (req: IncomingMessage): URL | null => { try { return new URL(req.url ?? "/", "http://x"); } catch { return null; } };
 
 async function body(req: IncomingMessage, limit = 1_000_000): Promise<string> {
   let n = 0; const chunks: Buffer[] = [];
@@ -92,8 +96,14 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const started = Date.now();
   const connector = connectorPath(w);
 
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://x");
+  // Whatever a stranger sends, the error is theirs. It never ends this process.
+  const server = createServer((req, res) => {
+    const url = address(req); if (!url) { res.writeHead(400); return void res.end(); }
+    route(req, res, url).catch(e => { w.log(`request failed: ${e?.message ?? e}`); failed(res, e, "That didn't work."); });
+  });
+  /** After a body that was cut off, the connection is of no more use. */
+  const failed = (res: ServerResponse, e: any, say: string) => { if (res.headersSent) return void res.end(); const big = e?.message === "body too large"; if (big) res.setHeader("connection", "close"); json(res, big ? 413 : 500, { error: big ? "That is too much at once." : say }); };
+  const route = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> => {
     const p = url.pathname;
     try {
       if (p === "/health") { const h = w.brainHealth(); return json(res, h.db ? 200 : 503, { ok: h.db, ...h, uptime_s: Math.round((Date.now() - started) / 1000), ipad: w.relay.connected ? "relay" : "away", paused: w.paused }); }
@@ -137,13 +147,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         // Sign-ins that come back, pages they published and their webhooks: their own process checks each of them itself.
         const own = p.match(/^\/p\/(\d+)(\/(?:oauth\/callback|s\/|hooks\/|mcp\/wingman\/).*)$/);
-        if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); return people.pass(q, req, res, own[2]! + url.search); }
+        if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); return people.pass(q, req, res, own[2]! + url.search, undefined, true); }
         const g = authed(req, url) ? null : guest(req, url);
         if (g) {
           if (p === "/v1/me" && req.method === "DELETE") { await people.remove(g.id); w.audit.log("owner", "person.left", g.name); return json(res, 200, { ok: true }); }
           if (p === "/v1/me") return json(res, 200, { name: g.name, guest: true });
           if (p === "/v1/speech" && req.method === "POST") { const raw = await body(req, 16_000); let v = ""; try { v = String(JSON.parse(raw).voice ?? ""); } catch { /* speak says so */ } return v.startsWith("own:") ? people.pass(g, req, res, req.url, Buffer.from(raw)) : speak(res, raw, () => {}); }
-          if (p === "/v1/transcribe" && req.method === "POST") { try { return json(res, 200, await transcribe(await rawBody(req), String(req.headers["content-type"] ?? "audio/webm"))); } catch (e: any) { return json(res, 503, { error: e.message }); } }
+          if (p === "/v1/transcribe" && req.method === "POST") { try { return json(res, 200, await people.listen(g, async () => transcribe(await rawBody(req, 12 * 1024 * 1024), String(req.headers["content-type"] ?? "audio/webm"), "", true))); } catch (e: any) { return json(res, 503, { error: e.message }); } }
           return people.pass(g, req, res);
         }
       }
@@ -298,9 +308,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       } }
       if (p === "/v1/lock") {
         if (req.method === "POST") {
-          const b = z.object({ do: z.enum(["start", "end", "more", "break", "apps"]), goal: z.string().trim().max(120).optional(), minutes: z.number().positive().max(720).optional(), watch: z.array(z.string().max(80)).max(60).optional(), fine: z.array(z.string().max(80)).max(60).optional() }).strict().safeParse(JSON.parse(await body(req)));
+          const b = z.object({ do: z.enum(["start", "end", "more", "break", "resume", "apps"]), goal: z.string().trim().max(120).optional(), minutes: z.number().positive().max(720).optional(), watch: z.array(z.string().max(80)).max(60).optional(), fine: z.array(z.string().max(80)).max(60).optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "That isn't a session Wingman can start." });
-          const a = b.data; if (a.do === "apps") w.lock.setMine(a); else w.locking(a.do === "start" ? { op: "start", goal: a.goal ?? "", ms: a.minutes ? a.minutes * 60_000 : null, until: null } : a.do === "end" ? { op: "end" } : { op: a.do, ms: (a.minutes ?? 5) * 60_000 });
+          const a = b.data; if (a.do === "apps") w.lock.setMine(a); else w.locking(a.do === "start" ? { op: "start", goal: a.goal ?? "", ms: a.minutes ? a.minutes * 60_000 : null, until: null } : a.do === "end" || a.do === "resume" ? { op: a.do } : { op: a.do, ms: (a.minutes ?? 5) * 60_000 });
         }
         return json(res, 200, { ...w.lockView(), apps: w.lock.mine });
       }
@@ -312,7 +322,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
       // An agent's browser: what it shows, and the owner's own hand in it. What he types there is never logged.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/browser(\.jpg)?$/); if (m) {
-        const a = w.agents.get(m[1]!), scope = a && `agent-${a.slug}`; if (!scope || !w.web.has(scope)) return json(res, 404, { error: "Its browser is closed." });
+        const a = w.agents.get(m[1]!), scope = a && `agent-${a.slug}`;
+        // It was closed to save memory: he gets it back where it was, still signed in.
+        const open = !!scope && await w.web.wake(scope).catch(() => false); if (!scope || !open) return json(res, 404, { error: "Its browser is closed." });
         if (m[2]) { const jpg = await w.web.shot(scope); if (!jpg) return json(res, 503, { error: "The page is busy." }); res.writeHead(200, { "content-type": "image/jpeg", "content-length": jpg.length, "cache-control": "no-store" }); return void res.end(jpg); }
         if (req.method === "POST") {
           const b = z.object({ tap: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]).optional(), text: z.string().max(2000).optional(), key: z.enum(["Enter", "Backspace", "Tab", "Escape"]).optional(), scroll: z.number().min(-2).max(2).optional() }).strict().safeParse(JSON.parse(await body(req)));
@@ -342,7 +354,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/notices/seen" && req.method === "POST") { const b = JSON.parse((await body(req)) || "{}"); w.notices.see(Array.isArray(b.ids) ? b.ids.filter(Number.isSafeInteger).slice(0, 400) : undefined); return json(res, 200, { ok: true }); }
       { const m = p.match(/^\/v1\/notices\/(\d+)\/do$/); if (m && req.method === "POST") return json(res, 200, { ok: w.acceptIdea(Number(m[1])) }); }
       if (p === "/v1/reminders" && req.method === "GET") return json(res, 200, w.reminders());
-      { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { w.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(Number(m[1])); w.emit({ type: "reminders" }); return json(res, 200, { ok: true }); } }
+      { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { w.cancelReminder(Number(m[1])); return json(res, 200, { ok: true }); } }
       if (p === "/v1/prefs") {
         if (req.method === "POST") {
           const b = z.object({ proactive: z.boolean().optional(), ask: z.enum(["big", "everything"]).optional(), quiet: z.string().regex(/^(?:off|\d{1,2}-\d{1,2})$/).optional() }).strict().safeParse(JSON.parse(await body(req)));
@@ -462,6 +474,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/flow/settings" && req.method === "GET") return json(res, 200, w.flowSettings());
       if ((p === "/v1/flow/dictionary" || p === "/v1/flow/snippets") && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, w.setFlowEntry(p.endsWith("dictionary") ? "dictionary" : "snippets", String(b.key ?? ""), b.value == null ? null : String(b.value))); }
       if (p === "/v1/devices" && req.method === "GET") return json(res, 200, w.listDevices());
+      const control = p.match(/^\/v1\/devices\/([a-z0-9-]{1,40})\/control$/);
+      if (control && req.method === "POST") { const n = devName(control[1]), keep = JSON.parse(await body(req)).keep; if (!n || typeof keep !== "boolean") return json(res, 400, { error: "say keep true or false" }); w.keepControl(keep, n); return json(res, 200, w.listDevices()); }
       if (p === "/v1/devices/default" && req.method === "POST") { const n = devName(JSON.parse(await body(req)).name); if (!n) return json(res, 400, { error: "bad name" }); w.setDefaultDevice(n); return json(res, 200, w.listDevices()); }
       if (p.match(/^\/v1\/devices\/[a-z0-9-]+\/pair$/) && req.method === "POST") { const n = devName(p.split("/")[3]); if (!n) return json(res, 400, { error: "bad name" }); return json(res, 200, await w.pairDevice(n)); }
       if (p === "/v1/wipe" && req.method === "POST") {
@@ -472,19 +486,22 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/kill" && req.method === "POST") return json(res, 200, await w.handle("stop everything", { source: "chat" }));
       return json(res, 404, { error: "not found" });
     } catch (e: any) {
-      if (!res.headersSent) json(res, 500, { error: e.message }); else res.end();
+      failed(res, e, e.message);
     }
-  });
+  };
 
   const wss = new WebSocketServer({ noServer: true });
-  server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://x"), g = authed(req, url) ? null : guest(req, url);
-    if (g && ["/v1/dot", "/v1/relay"].includes(url.pathname)) return void people!.tunnel(g, req, socket, head);
+  server.on("upgrade", (req, socket, head) => { try { opened(req, socket, head); } catch (e: any) { w.log(`socket refused: ${e?.message ?? e}`); socket.destroy(); } });
+  const opened = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy()); // from here on Node leaves the socket to us, and an error nobody hears ends the process
+    const url = address(req); if (!url) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
+    const g = authed(req, url) ? null : guest(req, url);
+    if (g && ["/v1/dot", "/v1/relay"].includes(url.pathname)) return void people!.tunnel(g, req, socket, head).catch(() => socket.destroy());
     if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
     const device = devName(url.searchParams.get("device") ?? "ipad");
     if (!device) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
-    wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws, device) : onDot(w, ws, device, /CFNetwork|Darwin/i.test(String(req.headers["user-agent"] ?? ""))));
-  });
+    wss.handleUpgrade(req, socket, head, ws => { ws.on("error", e => w.log(`${device} socket: ${e.message}`)); if (url.pathname === "/v1/relay") onRelay(w, ws, device); else onDot(w, ws, device, /CFNetwork|Darwin/i.test(String(req.headers["user-agent"] ?? ""))); });
+  };
 
   server.once("close", () => { w.chatgpt.close(); people?.stopAll(); });
   server.listen(port, () => w.log(`brain listening on :${port}; connector ${w.publicUrl}${connector.slice(0, 20)}…`));

@@ -1,7 +1,7 @@
 // Sites the brain hosts for the owner: "make a page and put it online" works with no deploy keys.
 // Files live in WINGMAN_DATA/sites/<name>/ and are served at /s/<name>/. Every response carries a CSP
 // sandbox, so a hosted page runs in an opaque origin and can never read the app's token or call the API.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { join, normalize, extname, resolve, sep } from "node:path";
 
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2" };
@@ -20,7 +20,7 @@ export function publishSite(dataDir: string, name: string, src: { html?: string;
     const from = resolve(src.dir);
     if (!existsSync(join(from, "index.html"))) throw new Error(`${src.dir} has no index.html`);
     rmSync(root, { recursive: true, force: true });
-    cpSync(from, root, { recursive: true, filter: f => !/(^|\/)(\.git|node_modules|\.env[^/]*)(\/|$)/.test(f) });
+    cpSync(from, root, { recursive: true, filter: f => !/(^|\/)(\.git|node_modules|\.env[^/]*)(\/|$)/.test(f) && !lstatSync(f).isSymbolicLink() }); // a link could show any file of this server
   } else if (src.html) {
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, "index.html"), src.html);
@@ -44,7 +44,7 @@ export function siteFile(dataDir: string, pathname: string): { file: string; typ
   if (rel.endsWith("/")) rel += "index.html";
   const file = resolve(root, "." + normalize(rel));
   if (file !== root && !file.startsWith(root + sep)) return null;
-  if (!existsSync(file) || !statSync(file).isFile()) return null;
+  if (!existsSync(file) || !statSync(file).isFile() || !realpathSync(file).startsWith(realpathSync(root) + sep)) return null;
   return { file, type: TYPES[extname(file).toLowerCase()] ?? "application/octet-stream" };
 }
 export const readSite = (f: string) => readFileSync(f);

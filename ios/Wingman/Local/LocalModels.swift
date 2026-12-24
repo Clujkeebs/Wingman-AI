@@ -351,6 +351,8 @@ extension LocalModels: URLSessionDownloadDelegate {
             // A download you stopped is no longer the active one. One that ended while the app was closed never was.
             guard let m = model(t), active[m.id] == nil || active[m.id] == t.taskIdentifier else { return }
             let mine = active.removeValue(forKey: m.id) != nil
+            // Swiped away in the middle: iOS hands over what is needed to go on at the next start, and only once.
+            if !mine, error != nil, !has(m.rest), !has(m.file), let data = (error as? NSError)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? data.write(to: m.rest, options: .atomic) }
             if let error {
                 guard mine || (error as NSError).code != NSURLErrorCancelled else { return }
                 if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? data.write(to: m.rest, options: .atomic) }

@@ -1,5 +1,7 @@
 import SwiftUI
 
+extension Notification.Name { static let leftWingman = Notification.Name("leftWingman") }
+
 struct RootView: View {
     @State private var configured = SharedConfig.configured
     var body: some View {
@@ -11,7 +13,7 @@ struct RootView: View {
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
             .background(Color.gray)
-        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest) }
+        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in configured = false } }
     }
     @ViewBuilder private var content: some View {
         if Fixture.scene == "bubble" { BubbleGallery() }
@@ -19,7 +21,7 @@ struct RootView: View {
         else if Fixture.scene == "setup" || (!configured && !Fixture.on) {
             WelcomeView(onDone: { configured = true; Wiring.start() })
         } else {
-            HomeView()
+            ShellView()
         }
     }
     /// Smaller than this and an approval would not fit with its buttons.
@@ -28,103 +30,174 @@ struct RootView: View {
     }
 }
 
-/// What you use most first. Setup and rarely used switches are behind one row.
-struct SetupView: View {
-    var close: (() -> Void)? = nil
-    var onDone: () -> Void
-    @State private var saving = false
-    @State private var url = SharedConfig.brainURL.isEmpty ? "https://wingman-brain-production.up.railway.app" : SharedConfig.brainURL
-    @State private var token = SharedConfig.token
-    @AppStorage("alwaysListen") private var alwaysListen = true
-    @AppStorage("followUp") private var followUp = true
+/// The pages of Settings, in the order you need them.
+struct SettingsEntry: Identifiable, Hashable {
+    let id: String, title: String, icon: String
+    static func all(guest: Bool) -> [SettingsEntry] {
+        [SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
+         SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
+         SettingsEntry(id: "screen", title: "Using my screen", icon: "hand.tap"),
+         SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
+         SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
+         SettingsEntry(id: "memory", title: "What it remembers", icon: "book"),
+         SettingsEntry(id: "lock", title: "Locking in", icon: "timer"),
+         SettingsEntry(id: "activity", title: "Everything it did", icon: "clock"),
+         guest ? SettingsEntry(id: "me", title: "My account", icon: "person.crop.circle") : SettingsEntry(id: "people", title: "People", icon: "person.2"),
+         SettingsEntry(id: "typing", title: "Dictation and keyboard", icon: "keyboard"),
+         SettingsEntry(id: "advanced", title: "More", icon: "ellipsis")]
+    }
+}
+
+/// The list in the middle column.
+struct SettingsIndex: View {
+    @ObservedObject private var stage = Stage.shared
+    @ObservedObject private var feed = HomeFeed.shared
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Settings").headline2().padding(.leading, 14).padding(.bottom, 14).accessibilityAddTraits(.isHeader)
+                ForEach(SettingsEntry.all(guest: feed.guest)) { e in
+                    let on = (stage.page ?? "ais") == e.id
+                    Button { Haptics.tick(); stage.page = e.id } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: e.icon).font(.body.weight(.semibold)).foregroundStyle(on ? Palette.signal : Palette.ink2).frame(width: 26)
+                            Text(e.title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14).frame(minHeight: 52).background(on ? Kin.wing.tint : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 10).padding(.top, 34).padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+/// The page itself, in the room.
+struct SettingsRoom: View {
+    @ObservedObject private var stage = Stage.shared
+    var body: some View {
+        let id = stage.page ?? "ais"
+        NavigationStack { SettingsPage(id: id).navigationDestination(for: String.self) { SettingsPage(id: $0) } }.id(id).tint(Palette.signal).padding(.top, 6)
+    }
+}
+
+/// Without the columns: the list, then the page.
+struct SettingsStack: View {
+    var back: (() -> Void)?
+    @ObservedObject private var stage = Stage.shared
+    @ObservedObject private var feed = HomeFeed.shared
+    @State private var path: [String] = []
+    var body: some View {
+        NavigationStack(path: $path) {
+            Listing {
+                ForEach(SettingsEntry.all(guest: feed.guest)) { e in
+                    NavigationLink(value: e.id) { Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) } }
+                }
+            }
+            .navigationTitle("Settings").titled()
+            .navigationDestination(for: String.self) { SettingsPage(id: $0) }
+            .toolbar { if let back { ToolbarItem(placement: .topBarLeading) { Button("Wingman", systemImage: "chevron.left", action: back) } } }
+        }
+        .tint(Palette.signal)
+        .onAppear { if let page = stage.page { path = [page]; stage.page = nil } }
+        .onChange(of: stage.page) { _, now in if let now { path = [now]; stage.page = nil } }
+    }
+}
+
+struct SettingsPage: View {
+    let id: String
+    @ObservedObject private var prefs = Prefs.shared
+    var body: some View {
+        switch id {
+        case "connections": ServicesView()
+        case "screen": DeviceControlView()
+        case "voice": VoicePage()
+        case "voices": VoicePicker()
+        case "ais": AisView()
+        case "learned": LessonsView(who: "wingman-self", name: "Wingman")
+        case "lock": LockApps()
+        case "people": PeopleView()
+        case "me": MyAccountView()
+        case "memory": MemoryView()
+        case "rules": RulesView()
+        case "alone": alone
+        case "activity": RunsView()
+        case "review": ReviewView(groups: Fixture.review)
+        case "brain": BrainPage()
+        case "typing": TypingPage()
+        case "server": ServerPage()
+        default: MorePage()
+        }
+    }
+
+    /// How forward Wingman is. Money, access and public posts always need your yes.
+    private var alone: some View {
+        Listing {
+            Section {
+                Picker("Ask me first", selection: Binding(get: { prefs.ask }, set: { prefs.set("ask", $0) })) {
+                    Text("Only for big things").tag("big")
+                    Text("Before every send or delete").tag("everything")
+                }
+                .pickerStyle(.inline).labelsHidden()
+            } header: { Text("Ask me first") } footer: { Footnote("Spending money, sharing access and posting in public always need your yes.") }
+            Section {
+                Toggle("Look ahead for me", isOn: Binding(get: { prefs.proactive }, set: { prefs.set("proactive", $0) }))
+                Picker("Quiet at night", selection: Binding(get: { prefs.quiet }, set: { prefs.set("quiet", $0) })) {
+                    ForEach(Prefs.nights(prefs.quiet), id: \.self) { Text(Prefs.night($0)).tag($0) }
+                }
+            } footer: { Footnote("Looking ahead, Wingman checks a few times a day what is going on and offers to do what helps. Reminders ring at night too.") }
+            Section { NavigationLink("Rules", value: "rules") } footer: { Footnote("Things it must never do, or always ask about.") }
+            if !prefs.problem.isEmpty { Text(prefs.problem).font(.callout).foregroundStyle(Palette.bad) }
+        }
+        .navigationTitle("What it may do alone").titled().disabled(!prefs.loaded).task { await prefs.load() }
+    }
+}
+
+/// Updates, the other screen, and starting over.
+struct MorePage: View {
     @AppStorage("autoUpdate") private var autoUpdate = true
-    @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @ObservedObject private var assistant = AssistantState.shared
+    @ObservedObject private var bubble = Bubble.shared
     @State private var wiping = false
     @State private var wiped = ""
-    @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
-    @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
-    @ObservedObject private var bubble = Bubble.shared
-    @ObservedObject private var voice = Voice.shared
-    @ObservedObject private var relay = Relay.shared
-    @ObservedObject private var control = DeviceControl.shared
-    @ObservedObject private var services = Services.shared
-    @ObservedObject private var pairing = Pairing.shared
-    @ObservedObject private var prefs = Prefs.shared
-    @ObservedObject private var feed = HomeFeed.shared
-    @State private var check = ""
-    @State private var copied = false
-    @State private var path: [String] = HomeFeed.shared.opening ?? ["connections", "ais"].filter { $0 == Fixture.scene }
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiWindow
 
     var body: some View {
-        NavigationStack(path: $path) {
-            Listing {
-                Section("Voice") {
-                    Picker("Speak answers", selection: $speak) { ForEach(Speech.When.allCases) { Text($0.title).tag($0) } }
-                        .onChange(of: speak) { _, now in if now == .never { voice.stopSpeaking() } }
-                    Toggle("Listen for “Hey Wingman”", isOn: $alwaysListen)
-                        .onChange(of: alwaysListen) { _, _ in Voice.shared.applySettings() }
-                    if alwaysListen { Toggle("Keep listening after an answer", isOn: $followUp) }
-                    go("voice", "Voice and names", "")
-                }
-                proactive
-                Section {
-                    go("ais", "AIs and models", "Yours, on this device, and who does what")
-                    go("learned", "What Wingman learned", "")
-                    go("lock", "Locking in", "")
-                }
-                Section("Apps and accounts") {
-                    go("apps", "Use my apps", apps)
-                    go("connections", "Connections", services.linked.isEmpty ? "Tact, Gmail, GitHub and more" : services.linked.map(\.name).joined(separator: ", "))
-                }
-                Section {
-                    Toggle("Floating bubble", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
-                } footer: { Footnote(bubble.problem.isEmpty ? "Shows what Wingman is doing on top of other apps." : bubble.problem) }
-                Section {
-                    go("memory", "Memory", "")
-                    go("rules", "Rules", "")
-                }
-                Section {
-                    if feed.guest { go("me", "My account", "") } else { go("people", "People", "Invite someone to a Wingman of their own") }
-                    go("advanced", "Advanced", "Keyboard, second screen, updates and server")
-                }
+        Listing {
+            Section {
+                Toggle("Small window over other apps", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
+            } footer: { Footnote(bubble.problem.isEmpty ? "Shows what Wingman is doing while you are in another app. Tap it to come back." : bubble.problem) }
+            Section {
+                if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
+            } header: { Text("Second screen") } footer: { Footnote("On iPad, drag it to your monitor. On iPhone, plug into a display and it appears there.") }
+            Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Footnote("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
+            Section {
+                row("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
+                row("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
+                row("review", "Not started by you", "See what Wingman did on its own and clear it")
             }
-            .navigationDestination(for: String.self) { page($0) }
-            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
-            .task { await assistant.refresh(); await pairing.check() }
-            .task { await prefs.load() }
-            .onAppear { feed.opening = nil }
-            .task { if SharedConfig.configured, services.list.isEmpty { await services.load() } }
+            Section {
+                Button("Start fresh", role: .destructive) { wiping = true }
+                    .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
+                        Button("Start fresh", role: .destructive) { wipe() }
+                    } message: { Text("Memory, history, helpers, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
+                if !wiped.isEmpty { Text(wiped).font(.callout) }
+            }
         }
-        .tint(Palette.signal)
+        .navigationTitle("More").titled().task { await assistant.refresh() }
     }
-
-    /// How forward Wingman is. Money, access and public posts always need your yes.
-    private var proactive: some View {
-        Section {
-            Toggle("Look ahead for me", isOn: Binding(get: { prefs.proactive }, set: { prefs.set("proactive", $0) }))
-            Picker("Ask me first", selection: Binding(get: { prefs.ask }, set: { prefs.set("ask", $0) })) {
-                Text("Only for big things").tag("big")
-                Text("Before every send or delete").tag("everything")
+    private func row(_ id: String, _ title: String, _ detail: String) -> some View {
+        NavigationLink(value: id) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2) }
             }
-            Picker("Quiet at night", selection: Binding(get: { prefs.quiet }, set: { prefs.set("quiet", $0) })) {
-                ForEach(Prefs.nights(prefs.quiet), id: \.self) { Text(Prefs.night($0)).tag($0) }
-            }
-            if !prefs.problem.isEmpty { Text(prefs.problem).font(.callout).foregroundStyle(Palette.bad) }
-        } header: { Text("On its own") } footer: { Footnote("Looking ahead, Wingman checks what is going on a few times a day and offers to do what helps. Spending, sharing access and posting in public always need your yes. Reminders ring at night too.") }
-            .disabled(!prefs.loaded)
+        }
     }
-
-    /// "On" only when all three links really hold.
-    private var apps: String {
-        if !control.busy.isEmpty { return control.busy }
-        if relay.runnerUp { return !pairing.paired ? "Pair it to finish" : relay.connected ? "On" : "Reconnecting" }
-        return pairing.paired || control.mounted ? "Turned off" : "Not set up"
-    }
-
     private func wipe() {
         Task {
             do {
@@ -136,61 +209,12 @@ struct SetupView: View {
             } catch { wiped = error.localizedDescription }
         }
     }
+}
 
-    private func go(_ id: String, _ title: String, _ detail: String) -> some View {
-        NavigationLink(value: id) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2) }
-            }
-        }
-    }
-
-    @ViewBuilder private func page(_ id: String) -> some View {
-        switch id {
-        case "connections": ServicesView()
-        case "apps": DeviceControlView()
-        case "voice": VoicePage()
-        case "voices": VoicePicker()
-        case "ais": AisView()
-        case "learned": LessonsView(who: "wingman-self", name: "Wingman")
-        case "lock": LockApps()
-        case "people": PeopleView()
-        case "me": MyAccountView()
-        case "memory": MemoryView()
-        case "rules": RulesView()
-        case "review": ReviewView(groups: Fixture.review)
-        case "brain": BrainPage()
-        case "typing": typing
-        case "server": server
-        default: advanced
-        }
-    }
-
-    private var advanced: some View {
-        Listing {
-            Section {
-                go("typing", "Dictation and keyboard", flowMode ? "Dictation is on" : "")
-                go("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
-                go("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
-            }
-            Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Footnote("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
-            Section {
-                if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
-            } header: { Text("Second screen") } footer: { Footnote("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.") }
-            Section {
-                go("review", "Not started by you", "See what Wingman did on its own and clear it")
-                Button("Start fresh", role: .destructive) { wiping = true }
-                    .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
-                        Button("Start fresh", role: .destructive) { wipe() }
-                    } message: { Text("Memory, history, agents, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
-                if !wiped.isEmpty { Text(wiped).font(.callout) }
-            }
-        }
-        .navigationTitle("Advanced").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var typing: some View {
+struct TypingPage: View {
+    @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
+    @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
+    var body: some View {
         Listing {
             Section {
                 Toggle("Dictation mode", isOn: $flowMode)
@@ -200,10 +224,17 @@ struct SetupView: View {
                 Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
             }
         }
-        .navigationTitle("Dictation and keyboard").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Dictation and keyboard").titled()
     }
+}
 
-    private var server: some View {
+struct ServerPage: View {
+    @State private var saving = false
+    @State private var url = SharedConfig.brainURL.isEmpty ? "https://wingman-brain-production.up.railway.app" : SharedConfig.brainURL
+    @State private var token = SharedConfig.token
+    @State private var check = ""
+    @State private var copied = false
+    var body: some View {
         Listing {
             Section("Connection") {
                 TextField("https://wingman-brain-production.up.railway.app", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -224,7 +255,7 @@ struct SetupView: View {
                 } header: { Text("Use Wingman in Claude") } footer: { Footnote("Add it as a custom connector. The link works like a password, so don’t share it.") }
             }
         }
-        .navigationTitle("Server").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Server").titled()
     }
 
     private func reconnect() {
@@ -240,7 +271,7 @@ struct SetupView: View {
                 SharedConfig.brainURL = base
                 SharedConfig.token = key
                 check = "Connected."
-                onDone()
+                Wiring.start()
             } catch { check = error.localizedDescription }
         }
     }
@@ -248,11 +279,15 @@ struct SetupView: View {
 
 /// How it sounds, and the names it has learned to hear.
 struct VoicePage: View {
+    @AppStorage("alwaysListen") private var alwaysListen = true
+    @AppStorage("followUp") private var followUp = true
+    @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @ObservedObject private var voice = Voice.shared
     @ObservedObject private var words = Vocabulary.shared
     @AppStorage("speechVoice") private var source = "puck"
     @AppStorage("serverVoice") private var server = VoiceNames.usual
     @AppStorage("airpodsControl") private var airpods = false
+    @AppStorage(DeviceTools.lookUpKey) private var lookUp = false
     @State private var asked = false
 
     var body: some View {
@@ -262,6 +297,12 @@ struct VoicePage: View {
                 Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
             }
+            Section {
+                Picker("Speak answers", selection: $speak) { ForEach(Speech.When.allCases) { Text($0.title).tag($0) } }
+                    .onChange(of: speak) { _, now in if now == .never { voice.stopSpeaking() } }
+                Toggle("Listen for “Hey Wingman”", isOn: $alwaysListen).onChange(of: alwaysListen) { _, _ in Voice.shared.applySettings() }
+                if alwaysListen { Toggle("Keep listening after an answer", isOn: $followUp) }
+            }
             Section { Toggle("Press AirPods to talk", isOn: $airpods).onChange(of: airpods) { _, _ in Voice.shared.applySettings() } } footer: { Footnote("This pauses your music.") }
             Section {
                 if words.unasked, !asked { Button("Use names from my contacts") { Task { await words.askForContacts(); asked = true } } }
@@ -269,9 +310,10 @@ struct VoicePage: View {
                     LabeledContent(l.heard, value: l.meant)
                         .swipeActions(allowsFullSwipe: false) { Button("Forget", role: .destructive) { words.forget(l) } }
                 }
-            } header: { Text("Names") } footer: { Footnote("When a name is heard wrong, edit your request and ask again. Wingman remembers it. Your contacts stay on this device.") }
+            } header: { Text("Names") } footer: { Footnote("When a name is heard wrong, edit your request and ask again. Wingman remembers it. The names it listens for stay on this device.") }
+            Section { Toggle("Look people up", isOn: $lookUp) } footer: { Footnote("When you or an agent need someone’s number or email, Wingman finds that person in your contacts and sends their details to your server.") }
         }
-        .navigationTitle("Voice and names").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Voice").titled()
     }
 }
 
@@ -294,6 +336,7 @@ struct MemoryView: View {
                         .disabled(fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            Section { NavigationLink("What it learned from you", value: "learned") }
             if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
             if loaded && facts.isEmpty && lessons.isEmpty && problem.isEmpty {
                 ContentUnavailableView(q.isEmpty ? "Nothing remembered yet" : "No match", systemImage: "brain.head.profile",
@@ -304,7 +347,7 @@ struct MemoryView: View {
         }
         .searchable(text: $q, prompt: "Search memory").onSubmit(of: .search) { Task { await load() } }
         .onChange(of: q) { _, now in if now.isEmpty { Task { await load() } } }
-        .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline).task { await load() }.refreshable { await load() }
+        .navigationTitle("What it remembers").titled().task { await load() }.refreshable { await load() }
     }
 
     @ViewBuilder private func rows(_ title: String, _ list: [Row]) -> some View {
@@ -371,7 +414,7 @@ struct RulesView: View {
                 }
             } footer: { if !rules.isEmpty { Footnote("Rules apply to everything Wingman does, including background work.") } }
         }
-        .navigationTitle("Rules").navigationBarTitleDisplayMode(.inline).task { await load() }.refreshable { await load() }
+        .navigationTitle("Rules").titled().task { await load() }.refreshable { await load() }
     }
     private func set(_ i: Int, _ on: Bool) {
         guard let id = rules[i]["id"] as? Int else { return }
@@ -440,7 +483,7 @@ struct HistoryView: View {
             }
         }
         .searchable(text: $q, prompt: "Search history")
-        .navigationTitle("History").navigationBarTitleDisplayMode(.inline).task { await load() }.refreshable { await load() }
+        .navigationTitle("History").titled().task { await load() }.refreshable { await load() }
     }
     private func detail(_ item: PastTask) -> some View {
         ScrollView {
@@ -451,7 +494,7 @@ struct HistoryView: View {
             .padding(.vertical, 24).padding(.horizontal, 16).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(Palette.page)
-        .navigationTitle(item.date.formatted(date: .abbreviated, time: .shortened)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(item.date.formatted(date: .abbreviated, time: .shortened)).titled()
         .toolbar { if !item.reply.isEmpty { ShareLink(item: item.reply) } }
     }
     private func load() async {

@@ -53,7 +53,7 @@ final class Relay: ObservableObject {
         task.resume()
         receive(task)
         // Installing through SideStore can change the bundle id, so the server learns the real one from here.
-        send(["type": "hello", "bundle": Bundle.main.bundleIdentifier ?? ""], on: task)
+        send(["type": "hello", "bundle": Bundle.main.bundleIdentifier ?? "", "starts": true], on: task)
         send(["type": "ping"], on: task)
         sendDisplay(on: task)
         watchDisplays()
@@ -258,7 +258,15 @@ final class Relay: ObservableObject {
 
     private func forward(_ s: String, on task: URLSessionWebSocketTask) async {
         guard let d = s.data(using: .utf8), let m = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
-        if m["type"] as? String == "diary-ok" { Diary.clear(upTo: diarySent); return }
+        switch m["type"] as? String {
+        case "diary-ok": Diary.clear(upTo: diarySent); return
+        case "resting": DeviceControl.shared.resting = true; return
+        case "start":
+            let why = await DeviceControl.shared.needed(m["why"] as? String ?? "")
+            send(why.map { ["type": "starting", "ok": false, "why": $0] } ?? ["type": "starting", "ok": true], on: task)
+            return
+        default: break
+        }
         guard let id = m["id"] as? String, let path = m["path"] as? String, let method = m["method"] as? String, let url = URL(string: runner + path) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = method

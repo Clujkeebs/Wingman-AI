@@ -46,36 +46,42 @@ enum LockWork {
         guard !Fixture.on else { return }
         var body: [String: Any] = ["do": what]
         if let minutes { body["minutes"] = minutes }
-        if let goal { body["goal"] = goal }
+        if let goal { body["goal"] = String(goal.prefix(120)) }
+        HomeFeed.shared.lockProblem = ""
         Task {
             do { if let now = LockState(try await SharedConfig.post("/v1/lock", body)) { withAnimation(Spring.soft) { HomeFeed.shared.lock = now } } }
-            catch { Brain.shared.notice = "That didn’t reach Wingman. " + error.localizedDescription }
+            catch { HomeFeed.shared.lockProblem = "That didn’t reach Wingman. " + error.localizedDescription }
         }
     }
 }
 
-/// The time left as a ring that empties. In a break it stands still.
-struct LockRing: View {
+/// The time left as a disc that shrinks. In a break it stands still.
+struct LockPie: View {
     let lock: LockState
-    var width: CGFloat = 12
+    let left: Color, gone: Color
     var body: some View {
         TimelineView(.animation(minimumInterval: 1, paused: Fixture.on)) { context in
-            RingArc(left: 1 - lock.done(Fixture.now ?? context.date), resting: lock.resting(Fixture.now ?? context.date), width: width)
+            let now = Fixture.now ?? context.date
+            ZStack {
+                Circle().fill(gone)
+                Slice(part: CGFloat(1 - lock.done(now))).fill(left).opacity(lock.resting(now) ? 0.6 : 1)
+            }
         }
         .accessibilityHidden(true)
     }
 }
-private struct RingArc: View {
-    let left: Double, resting: Bool, width: CGFloat
-    private var colors: [Color] { resting ? [Palette.hold, Palette.hold] : [Palette.accentHi, Palette.accentDeep] }
-    var body: some View {
-        ZStack {
-            Circle().stroke(Palette.line, lineWidth: width)
-            Circle().trim(from: 0, to: left)
-                .stroke(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .padding(width / 2)
+/// A slice that starts at the top and ends there when everything is over.
+struct Slice: Shape {
+    var part: CGFloat
+    var animatableData: CGFloat { get { part } set { part = newValue } }
+    func path(in r: CGRect) -> Path {
+        let side = min(r.width, r.height), mid = CGPoint(x: r.midX, y: r.midY)
+        guard part < 0.9995 else { return Path(ellipseIn: CGRect(x: mid.x - side / 2, y: mid.y - side / 2, width: side, height: side)) }
+        var p = Path()
+        p.move(to: mid)
+        p.addArc(center: mid, radius: side / 2, startAngle: .degrees(270 - 360 * Double(part)), endAngle: .degrees(270), clockwise: false)
+        p.closeSubpath()
+        return p
     }
 }
 
@@ -89,108 +95,115 @@ struct LockClock: View {
     }
 }
 
-/// On Home while you are locked in. Tap it for the quiet full screen.
-struct LockCard: View {
-    let lock: LockState
-    var open: () -> Void
-    private var resting: Bool { lock.resting(Fixture.now ?? Date()) }
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 16) {
-                LockRing(lock: lock, width: 6).frame(width: 52, height: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(resting ? "On a break" : lock.goal.isEmpty ? "Locked in" : lock.goal).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
-                    HStack(spacing: 4) { LockClock(lock: lock); Text("left") }.font(.subheadline).foregroundStyle(Palette.ink2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
-            }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).plate()
-        }
-        .buttonStyle(.plain).accessibilityHint("Opens the session")
-    }
-}
-
-/// Nothing but the time and the one thing. Also where a session starts.
-struct LockView: View {
-    var close: () -> Void
+/// The whole window is one thing: what you do, and the time left as a disc you can read from across the room.
+struct LockRoom: View {
+    let page: Page
+    @EnvironmentObject var voice: Voice
+    @EnvironmentObject var brain: Brain
     @ObservedObject private var feed = HomeFeed.shared
     @State private var goal = ""
     @State private var minutes = 50
     @FocusState private var typing: Bool
     private var lock: LockState { feed.lock }
+    private var now: Date { Fixture.now ?? Date() }
+    private var across: Bool { page.width > page.height && page.width >= 620 }
+    private var listening: Bool { voice.mode == .command }
+    private let kin = Kin.wing
 
     var body: some View {
-        GeometryReader { geo in
-            let page = Page(width: geo.size.width, height: geo.size.height)
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button(action: close) { Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                        .buttonStyle(.plain).accessibilityLabel("Close")
-                }
-                ScrollView {
-                    Group { if lock.on { session(page) } else { start(page) } }
-                        .frame(maxWidth: .infinity, minHeight: max(0, geo.size.height - 44 - 24))
-                }
-                .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+        let side = across ? min(page.height - 72, page.width * 0.44) : min(page.width - 2 * page.gutter, page.height * 0.42)
+        let layout = across ? AnyLayout(HStackLayout(alignment: .center, spacing: 32)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
+        VStack(alignment: .leading, spacing: 0) {
+            Button { Stage.shared.go(.wingman) } label: {
+                Label(lock.on ? "Back to Wingman" : "Not now", systemImage: "chevron.left").font(.body.weight(.semibold)).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .padding(.horizontal, page.gutter).padding(.bottom, 24)
+            .buttonStyle(.plain).foregroundStyle(kin.roomText2)
+            layout {
+                if !across { disc(max(140, side)).frame(maxWidth: .infinity) }
+                Group { if listening { heard } else if lock.on { session } else { start } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: across ? .leading : .topLeading)
+                if across { disc(max(180, side)) }
+            }
+            .frame(maxHeight: .infinity)
         }
-        .foregroundStyle(Palette.ink).background { Palette.page.ignoresSafeArea() }.tint(Palette.signal)
+        .padding(.horizontal, across ? 40 : page.gutter).padding(.top, 20).padding(.bottom, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(kin.roomText)
+        .background { kin.room.ignoresSafeArea() }
     }
 
-    private func session(_ page: Page) -> some View {
-        let resting = lock.resting(Fixture.now ?? Date()), size = min(page.width - 32, page.height - 300, 340)
-        return VStack(spacing: 32) {
-            ZStack {
-                LockRing(lock: lock, width: 14)
-                VStack(spacing: 4) {
-                    LockClock(lock: lock).font(.system(size: 56, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.5)
-                    Text(resting ? "of your break" : "left").font(.headline).foregroundStyle(Palette.ink2)
-                }
-                .padding(36)
-            }
-            .frame(width: max(180, size), height: max(180, size))
-            VStack(spacing: 8) {
-                Text(lock.goal.isEmpty ? "Locked in" : lock.goal).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-                Text(notes).font(.subheadline).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
-            }
-            HStack(spacing: 8) {
-                if !resting { action("5 min break") { LockWork.send("break", minutes: 5) } }
-                action("10 min more") { LockWork.send("more", minutes: 10) }
-                action("End") { LockWork.send("end") }
-            }
+    private func disc(_ side: CGFloat) -> some View {
+        ZStack {
+            if lock.on { LockPie(lock: lock, left: kin.roomText2, gone: kin.room3) }
+            else { Circle().fill(kin.room3); Slice(part: CGFloat(minutes) / 90).fill(kin.roomText2).animation(Spring.room, value: minutes) }
         }
-        .padding(.vertical, 16)
+        .frame(width: side, height: side)
     }
-    private var notes: String {
-        let waits = "Small news waits until you’re done."
-        let watch = lock.watching ? " Wingman speaks up when an app pulls you away." : ""
-        return waits + watch + (lock.record.isEmpty ? "" : "\n" + lock.record)
+    private var heard: some View { Text(voice.transcript.isEmpty ? "I’m listening" : voice.transcript).giant(across ? 52 : 36).fixedSize(horizontal: false, vertical: true) }
+
+    private var session: some View {
+        let resting = lock.resting(now)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(resting ? "On a break" : lock.goal.isEmpty ? "Locked in" : lock.goal).giant(across ? 60 : 40).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) { LockClock(lock: lock); Text(resting ? "of it left" : "left, until " + lock.until.formatted(date: .omitted, time: .shortened)) }.font(.title2.weight(.semibold))
+                    Text(note).font(.callout).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    main("I’m done") { LockWork.send("end"); Stage.shared.go(.wingman) }
+                    if resting { side("Back to it") { LockWork.send("resume") } } else { side("Break") { LockWork.send("break", minutes: 5) } }
+                    side("10 more") { LockWork.send("more", minutes: 10) }
+                }
+                trouble
+                talk
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).defaultScrollAnchor(across ? .center : .top)
     }
-    private func action(_ title: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 16).frame(minHeight: 44).background(Palette.card, in: Capsule()).contentShape(Capsule()) }
-            .buttonStyle(.plain)
+    /// One quiet line: what is held back, and what it did for you.
+    private var note: String {
+        let held = feed.notices.filter { !$0.seen && !$0.sent }.count
+        let waits = held == 0 ? "Small news waits until you’re done." : held == 1 ? "One thing is waiting. It isn’t urgent." : "\(held) things are waiting. None is urgent."
+        return waits + (lock.record.isEmpty ? "" : " " + lock.record + ".")
     }
 
-    private func start(_ page: Page) -> some View {
-        VStack(spacing: 24) {
-            Text("What’s the one thing?").font(.title.weight(.semibold)).multilineTextAlignment(.center)
-            TextField("Finish my essay", text: $goal).font(.title3).multilineTextAlignment(.center).focused($typing).submitLabel(.go).onSubmit(begin)
-                .padding(.horizontal, 16).frame(minHeight: 52).background(Palette.card, in: Capsule())
-            HStack(spacing: 8) { ForEach([25, 50, 90], id: \.self) { length($0) } }
-            Button(action: begin) { Text("Lock in").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 52).background(Palette.button, in: Capsule()).contentShape(Capsule()) }.buttonStyle(.plain)
-            Text("Or just say “lock in for 50 minutes on my essay”." + (lock.record.isEmpty ? "" : "\n" + lock.record)).font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
+    private var start: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text("What’s the one thing?").giant(across ? 56 : 38).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                TextField("", text: $goal, prompt: Text("Finish my essay").foregroundStyle(kin.roomText2.opacity(0.7))).font(.title2.weight(.semibold)).focused($typing).submitLabel(.go).onSubmit(begin)
+                    .padding(.horizontal, 22).frame(minHeight: 60).background(kin.room3, in: Capsule()).accessibilityLabel("Your one thing")
+                HStack(spacing: 10) { ForEach([25, 50, 90], id: \.self) { length($0) } }
+                main("Lock in", wide: true, begin)
+                trouble
+                Text("You can also just say “lock in for 50 minutes on my essay, no Instagram”." + (lock.record.isEmpty ? "" : " " + lock.record + ".")).font(.callout).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: 520, alignment: .leading)
         }
-        .frame(maxWidth: 420).padding(.vertical, 16)
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).defaultScrollAnchor(across ? .center : .top).scrollDismissesKeyboard(.interactively)
+    }
+    @ViewBuilder private var trouble: some View { if !feed.lockProblem.isEmpty { Text(feed.lockProblem).font(.callout) } }
+    private var talk: some View {
+        Button { listening ? voice.talk() : Stage.shared.listen(for: nil) } label: {
+            HStack(spacing: 14) { Bars(level: voice.level, live: listening, color: kin.roomText); Text("Talk to Wingman").font(.body.weight(.semibold)) }
+                .padding(.horizontal, 22).frame(minHeight: 56).background(kin.room2, in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(Pressed()).padding(.top, 12)
+    }
+    private func main(_ title: String, wide: Bool = false, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Text(title).font(.title3.weight(.semibold)).lineLimit(1).foregroundStyle(kin.roomButtonText).padding(.horizontal, 26).frame(maxWidth: wide ? .infinity : nil, minHeight: 58).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(Pressed())
+    }
+    private func side(_ title: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Text(title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 20).frame(minHeight: 58).background(kin.room2, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
     }
     private func length(_ n: Int) -> some View {
         Button { minutes = n; Haptics.tick() } label: {
-            Text("\(n) min").font(.subheadline.weight(.semibold)).foregroundStyle(minutes == n ? Color.white : Palette.ink).padding(.horizontal, 16).frame(minHeight: 44)
-                .background(minutes == n ? Palette.button : Palette.card, in: Capsule()).contentShape(Capsule())
+            Text("\(n) min").font(.body.weight(.semibold)).foregroundStyle(minutes == n ? kin.roomButtonText : kin.roomText).padding(.horizontal, 20).frame(minHeight: 48).background(minutes == n ? kin.roomButton : kin.room2, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(minutes == n ? .isSelected : [])
+        .buttonStyle(Pressed()).accessibilityAddTraits(minutes == n ? .isSelected : [])
     }
     private func begin() { typing = false; LockWork.send("start", minutes: minutes, goal: goal.trimmingCharacters(in: .whitespacesAndNewlines)) }
 }
@@ -206,23 +219,30 @@ struct LockApps: View {
             Section {
                 ForEach(watch, id: \.self) { app in Text(app).swipeActions { Button("Remove", role: .destructive) { watch.removeAll { $0 == app }; save() } } }
                 HStack {
-                    TextField("App name", text: $typed).submitLabel(.done).onSubmit { add(&watch) }
-                    Button("Watch") { add(&watch) }.disabled(name.isEmpty)
-                    Button("Allow") { add(&fine) }.disabled(name.isEmpty)
+                    TextField("App name", text: $typed).submitLabel(.done).onSubmit { add(watched: true) }
+                    Button("Watch") { add(watched: true) }.disabled(name.isEmpty)
+                    Button("Allow") { add(watched: false) }.disabled(name.isEmpty)
                 }
                 .buttonStyle(.borderless)
             } header: { Text("Also watch") } footer: { Footnote("YouTube, TikTok, Instagram, X, Reddit, Netflix and others like them are watched already. An app you name in your goal is never in the way.") }
             if !fine.isEmpty {
                 Section("Always fine") { ForEach(fine, id: \.self) { app in Text(app).swipeActions { Button("Remove", role: .destructive) { fine.removeAll { $0 == app }; save() } } } }
             }
-            Section { } footer: { Footnote("The first time, Wingman only tells you. If you stay, or come back a third time, it takes you out of the app. This works while Wingman can use your apps.") }
+            Section { } footer: { Footnote("The first time, Wingman only tells you. If you stay, or come back a third time, it takes you out of the app. For this Wingman has to see which app is in front, so it uses your screen while a session runs that names an app to stay out of.") }
             if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("Locking in").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Locking in").titled()
         .task { await load() }
     }
     private var name: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func add(_ list: inout [String]) { let n = name; guard !n.isEmpty else { return }; watch.removeAll { $0 == n }; fine.removeAll { $0 == n }; list.append(n); typed = ""; save() }
+    private func add(watched: Bool) {
+        let n = name
+        guard !n.isEmpty else { return }
+        var yes = watch.filter { $0 != n }, no = fine.filter { $0 != n }
+        if watched { yes.append(n) } else { no.append(n) }
+        watch = yes; fine = no; typed = ""
+        save()
+    }
     private func load() async {
         guard !Fixture.on else { return }
         do { take(try await SharedConfig.get("/v1/lock") as? [String: Any]) } catch { problem = error.localizedDescription }

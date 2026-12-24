@@ -40,7 +40,7 @@ struct VoicePicker: View {
             onDevice
             if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("Voice").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Voice").titled()
         .task { await load() }
     }
     private func speaks(_ id: String) -> Bool { source != "device" && chosen == id }
@@ -133,7 +133,7 @@ struct VoiceMaker: View {
                 if chosen == mix.id, source != "device" { Text("This is Wingman’s voice now.").font(.callout).foregroundStyle(Palette.ink2) }
             }
         }
-        .navigationTitle("Make your own").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Make your own").titled()
         .onAppear { if let saved = VoiceMix(chosen) { mix = saved } }
     }
 }

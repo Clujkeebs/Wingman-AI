@@ -4,7 +4,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { DB, kvGet, kvSet } from "./db.js";
-import { openrouterChat, type ChatMsg, type ChatOpts, type ChatOut } from "./models.js";
+import { hasPicture, openrouterChat, withoutPictures, type ChatMsg, type ChatOpts, type ChatOut } from "./models.js";
 import { redact } from "./redact.js";
 
 export interface Preset { id: string; name: string; /** Speaks the usual chat format here. */ url: string; /** Where he makes a key. */ keys: string;
@@ -94,7 +94,14 @@ export class Ais {
   set(id: number, v: { model?: string; name?: string }) { const a = this.get(id); if (!a) throw new Error("That AI is gone."); this.db.prepare("update ais set model=?, name=?, ok=1, why='' where id=?").run((v.model ?? a.model).slice(0, 200), (v.name?.trim() || a.name).slice(0, 40), id); }
   remove(id: number) { this.db.prepare("delete from ais where id=?").run(id); for (const r of ROLES) if (Number(kvGet(this.db, `ai:${r}`)) === id) kvSet(this.db, `ai:${r}`, ""); this.db.prepare("update agents set ai=null, session_id=null where ai=?").run(id); }
   mark(a: Ai, why: string) { this.db.prepare("update ais set ok=?, why=? where id=?").run(why ? 0 : 1, redact(why).slice(0, 200), a.id); }
+  /** Models that turned a picture down. They go on with words alone. */
+  private blind = new Set<string>();
   async chat(a: Ai, messages: ChatMsg[], o: ChatOpts = {}): Promise<ChatOut> {
+    if (hasPicture(messages)) {
+      const id = `${a.id}:${a.model}`; if (this.blind.has(id)) return this.chat(a, withoutPictures(messages), o);
+      try { return await openrouterChat(messages, { ...o, model: a.model, at: { url: a.url, headers: this.headers(a), name: a.name, preset: a.preset, fetcher: this.fetcher } }); }
+      catch (e: any) { if (o.signal?.aborted || e?.partial || ![400, 404, 413, 415, 422].includes(e?.status)) throw e; const r = await this.chat(a, withoutPictures(messages), o); this.blind.add(id); return r; }
+    }
     try { const r = await openrouterChat(messages, { ...o, model: a.model, at: { url: a.url, headers: this.headers(a), name: a.name, preset: a.preset, fetcher: this.fetcher } }); if (!a.ok) this.mark(a, ""); return r; }
     catch (e: any) { if (!o.signal?.aborted && e?.status) { const why = plainWhy(a.name, e.status, e.message); if (e.status !== 429) this.mark(a, why); throw Object.assign(new Error(why), { partial: e.partial }); } throw e; }
   }

@@ -112,27 +112,34 @@ jobs:
     runs-on: ${{ matrix.look == 'dark' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 40
     env:
-      ALL: empty team agent code notices lock locked ais hud busy full answer long talk listen setup device pair settings connections bubble
+      ALL: home asks empty agent code new full listen answer lock locked settings ais screen
     strategy:
       fail-fast: false
       matrix:
         part: [phone, ipad, ipad-landscape, ipad-small]
         look: [light, dark]
         include:
-          - { part: phone, device: iPhone 16 Pro }
-          - { part: ipad, device: iPad Air 11-inch (M3) }   # 820x1180
-          - { part: ipad-landscape, device: iPad Air 11-inch (M3), size: 1180x820 }
+          - part: phone
+            device: iPhone 16 Pro
+            scenes: home asks empty agent code new full listen answer long locked settings ais screen pair setup bubble
+          - part: ipad   # 820x1180
+            device: iPad Air 11-inch (M3)
+            scenes: home asks empty agent code new full listen lock locked settings ais setup hud
+          - part: ipad-landscape
+            device: iPad Air 11-inch (M3)
+            size: 1180x820
+            scenes: home asks empty signin agent inbox code new acting full listen answer lock locked ais screen connections alone more
           - part: ipad-small   # Stage Manager windows
             device: iPad Air 11-inch (M3)
             scenes: >-
-              empty@620x680 team@620x680 agent@620x680 full@620x680 answer@620x680 long@620x680 talk@620x680 settings@620x680
-              empty@380x480 team@380x480 agent@380x480 full@380x480 long@380x480 talk@380x480 setup@380x480 device@380x480
+              home@620x680 asks@620x680 agent@620x680 full@620x680 locked@620x680 ais@620x680
+              home@380x480 asks@380x480 agent@380x480 full@380x480 locked@380x480 settings@380x480 setup@380x480
           - part: ipad-large-text
             look: light
             device: iPad Air 11-inch (M3)
             text: accessibility-large
             scenes: >-
-              empty team agent notices full answer long talk setup device pair settings connections full@380x480 full@1180x820
+              home asks empty agent new full answer locked setup ais asks@380x480 home@1180x820 agent@1180x820
     steps:
       - uses: actions/download-artifact@v4
         with: { name: Wingman-simulator }
@@ -184,8 +191,8 @@ jobs:
               kill -0 "$PID" || { echo "::error::Wingman quit on $TAG $item $LOOK"; exit 1; }
               xcrun simctl io "$UDID" screenshot "$shot"
               if [ "$(stat -f %z "$shot")" -gt 30000 ]; then
-                # Home draws first; a sheet opens over it a moment later.
-                case "$scene" in setup|device|settings|connections|review|agent|code|notices|locked|ais) sleep 6; xcrun simctl io "$UDID" screenshot "$shot";; esac
+                # What moves in settles a moment later.
+                sleep 3; xcrun simctl io "$UDID" screenshot "$shot"
                 break
               fi
               [ "$try" = 12 ] && { echo "::error::$TAG $item $LOOK never drew"; exit 1; }

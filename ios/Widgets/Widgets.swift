@@ -16,36 +16,45 @@ struct WingmanWidgetsBundle: WidgetBundle {
 
 private func hex(_ v: UInt32) -> Color { Color(red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255) }
 /// Dark enough behind white words.
-private let button = hex(0xC63D12)
+private let button = hex(0x2742D0)
 
-/// The same wing as in the app: a swept shape in a 28-point box, nose up and to the left.
-private struct WingShape: Shape {
+/// One of the two wings, in a box of 100 by 100: root, how high it rises, top, tip, how far it falls, lower edge, heel. The same as in the app.
+private struct Leaf: Shape {
+    let x: CGFloat, y: CGFloat, rise: CGFloat, top: CGFloat, tip: CGFloat, fall: CGFloat, base: CGFloat, heel: CGFloat
+    static let big = Leaf(x: 15.6, y: 54.3, rise: 33.7, top: 21.6, tip: 82.7, fall: 43.9, base: 54.3, heel: 39.7)
+    static let small = Leaf(x: 34.5, y: 79.2, rise: 63.7, top: 57.7, tip: 82.7, fall: 71.5, base: 79.2, heel: 50.9)
     func path(in r: CGRect) -> Path {
-        let k = r.width / 28
+        let k = r.width / 100
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * k, y: r.minY + y * k) }
+        let w = tip - x
         return Path {
-            $0.move(to: p(4, 4)); $0.addQuadCurve(to: p(25, 12), control: p(16, 5.5))
-            $0.addLine(to: p(15.8, 15.8)); $0.addLine(to: p(12, 25))
-            $0.addQuadCurve(to: p(4, 4), control: p(5.5, 16)); $0.closeSubpath()
+            $0.move(to: p(x, y))
+            $0.addCurve(to: p(tip, top), control1: p(x, rise), control2: p(x + w * 0.27, top))
+            $0.addCurve(to: p(heel, base), control1: p(tip, fall), control2: p(x + w * 0.72, base))
+            $0.closeSubpath()
         }
     }
 }
 
-/// Amber when it needs you, orange for everything else, with a small mark for how it stands.
+/// Wingman's face: yellow when it needs you, blue for everything else, with a small mark for how it stands.
 private struct WidgetWing: View {
     let state: String
     var size: CGFloat
-    private var colors: [Color] { state == "needs-you" ? [hex(0xFFD071), hex(0xF2A600)] : [hex(0xFF9C73), hex(0xFF7246), hex(0xF0582B)] }
     private var glyph: String? {
-        switch state { case "needs-you": return "pause.fill"; case "done": return "checkmark"; default: return nil }
+        switch state { case "needs-you": return "questionmark"; case "done": return "checkmark"; default: return nil }
     }
     var body: some View {
-        let k = size / 28
-        WingShape().fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(WingShape().stroke(.white, style: StrokeStyle(lineWidth: 1.8 * k, lineJoin: .round)))
-            .overlay { if let glyph { Image(systemName: glyph).font(.system(size: 6 * k, weight: .heavy)).foregroundStyle(.white).position(x: 11.4 * k, y: 11.4 * k) } }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        let asks = state == "needs-you"
+        ZStack {
+            Circle().fill(asks ? hex(0xFFC53F) : hex(0x2742D0))
+            Leaf.big.fill(asks ? hex(0x382300) : .white)
+            Leaf.small.fill(asks ? hex(0x382300).opacity(0.6) : hex(0x9DB1FF))
+        }
+        .overlay(alignment: .topTrailing) {
+            if let glyph { Image(systemName: glyph).font(.system(size: size * 0.2, weight: .heavy)).foregroundStyle(hex(0x2742D0)).frame(width: size * 0.4, height: size * 0.4).background(.white, in: Circle()).offset(x: size * 0.08, y: -size * 0.08) }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 

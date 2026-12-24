@@ -16,7 +16,7 @@ tested.
 
 1. **On the iPad, no computer (recommended).** Wingman's DDI build (`ios/Scripts/add-ddi.sh`, the `ddi` CI
    artifact) has iCTRL's mount screen. After a reboot: turn on Loopback in WireGuard, open Wingman,
-   go to Settings, Use my apps and tap Start. The first time needs a
+   go to Settings, Using my screen and tap Start. The first time needs a
    pairing file, which siboot exports on iPadOS 27 without a computer (see SETUP.md).
 2. **Dock mode, any computer over USB or Wi-Fi.** On a Linux, Windows or Mac machine that stays on, run
    `tools/dock/dock.sh` (or the systemd unit beside it). It runs `pymobiledevice3 mounter auto-mount`, then

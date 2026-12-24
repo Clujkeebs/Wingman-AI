@@ -46,6 +46,8 @@ test("each has a Wingman of their own, without the owner's plan, keys, memory or
   // Their app's open connection reaches their own process.
   const ws = new WebSocket(`${at.replace("http", "ws")}/v1/dot?device=ipad`, { headers: { authorization: `Bearer ${b.token}` } }), got: any[] = []; await new Promise<void>((r, x) => { ws.on("error", x); ws.on("message", m => { got.push(JSON.parse(String(m))); if (got.length === 2) r(); }); }); assert.deepEqual(got.map(m => m.type), ["status", "approvals"]);
   await call("/v1/reminders/1", b.token, { method: "DELETE" }); await new Promise(r => setTimeout(r, 200)); assert.ok(got.some(m => m.type === "reminders")); ws.close();
+  // Something Ben's agents started goes on writing. It must not outlive him, or his files would come back.
+  if (root) { const h = join(people.home(b.id), "home", "busy"); execFileSync("sh", ["-c", `mkdir -p ${h}; (trap "" TERM; while :; do i=$((i+1)); mkdir -p ${h}/$((i%50)); echo x > ${h}/$((i%50))/$i; done) >/dev/null 2>&1 &`], { uid: 20_000 + b.id, gid: 20_000 + b.id, cwd: "/", stdio: "ignore" }); await new Promise(r => setTimeout(r, 300)); assert.ok(existsSync(h)); }
   // Blocked at once; removed with everything; the others go on.
   await call(`/v1/people/${b.id}`, owner, { body: { blocked: true } }); assert.equal((await call("/v1/home", b.token)).code, 401); await call(`/v1/people/${b.id}`, owner, { body: { blocked: false } }); assert.equal((await call("/v1/home", b.token)).code, 200);
   assert.equal((await call("/v1/me", b.token, { method: "DELETE" })).code, 200, "they can leave by themselves"); assert.equal((await call("/v1/home", b.token)).code, 401); assert.equal(existsSync(people.home(b.id)), false); assert.match(await mem(a.token), /Miso/);

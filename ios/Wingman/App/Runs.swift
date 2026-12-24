@@ -29,7 +29,6 @@ private struct RunItem: Identifiable {
 }
 
 struct RunsView: View {
-    var close: (() -> Void)? = nil
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var assistant = AssistantState.shared
     @State private var changing = false
@@ -62,7 +61,8 @@ struct RunsView: View {
                         }
                     }
                     NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
-                    NavigationLink { HistoryView() } label: { Label("History", systemImage: "clock") }
+                    NavigationLink { HistoryView() } label: { Label("Everything you asked", systemImage: "clock") }
+                    NavigationLink { NoticesView() } label: { Label("Everything it told you", systemImage: "bell") }
                     NavigationLink { ChangesView() } label: { Label("Improvements", systemImage: "wand.and.stars") }
                 } footer: {
                     Footnote("Pause holds your agents and other background work. What you ask yourself still gets done.")
@@ -118,10 +118,9 @@ struct RunsView: View {
                     }
                 }
             }
-            .navigationTitle("Activity").navigationBarTitleDisplayMode(.inline).refreshable { await load() }
+            .navigationTitle("Everything it did").titled().refreshable { await load() }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button { adding = true } label: { Label("Schedule", systemImage: "plus") } }
-                if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
+                ToolbarItem(placement: .topBarTrailing) { Button { adding = true } label: { Label("Schedule", systemImage: "plus") } }
             }
             .sheet(isPresented: $adding, onDismiss: { Task { await load() } }) { NewRunView() }
             .task(id: phase) {
@@ -175,7 +174,7 @@ private struct RunDetail: View {
             }
             if !plain.isEmpty { Section("Steps") { ForEach(plain.indices, id: \.self) { i in Text(plain[i].text) } } }
         }
-        .navigationTitle("Job").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Job").titled()
         .refreshable { await load() }
         .task {
             repeat {
@@ -256,7 +255,7 @@ private struct NewRunView: View {
                 if !note.isEmpty { Text(note).foregroundStyle(Palette.bad) }
             }
             .disabled(sending)
-            .navigationTitle("New job").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("New job").titled()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
                 ToolbarItem(placement: .confirmationAction) {

@@ -46,15 +46,22 @@ final class HomeComputer: ObservableObject {
             }
             throw last ?? Problem.address
         } catch {
+            // You may only be away from home: the address that worked is kept.
             guard asked == address, !Task.isCancelled else { return }
-            base = nil; models = []
             problem = HomeComputer.why(error).localizedDescription
         }
+    }
+
+    /// Is it there right now? Four seconds at most.
+    func awake() async -> Bool {
+        guard let base else { return false }
+        return (try? await HomeComputer.list(base)) != nil
     }
 
     /// `onText` gets each new piece of the answer, in order. The whole answer is returned.
     func answer(_ turns: [LocalTurn], onText: @escaping @MainActor (String) -> Void) async throws -> String {
         guard let base, !model.isEmpty else { throw Problem.unset }
+        guard await awake() else { throw Problem.silent } // said at once, not after minutes
         let roles: [LocalTurn.Who: String] = [.system: "system", .owner: "user", .wingman: "assistant"]
         var body: [String: Any] = ["model": model, "stream": true, "messages": turns.map { ["role": roles[$0.who]!, "content": $0.text] }]
         // Answer right away instead of thinking for minutes first.

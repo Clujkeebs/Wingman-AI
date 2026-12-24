@@ -58,10 +58,18 @@ nothing but the Claude plan. What counts is what the iPad shows afterwards. The 
 
 ## The "Automation Running" label
 
-Apple shows it while an XCTest helper has control, and Wingman does not hide it. It stays as long as the helper runs, because
-iOS lets Wingman start the helper only from its own window: stopping it after each task would mean opening Wingman before every
-request. Without the helper these still work: answers, the web, connected accounts, background work, dictation through the
-Wingman keyboard. Opening and tapping other apps does not. Settings, Use my apps, Turn off ends it.
+Apple shows it while an XCTest helper has control, and Wingman does not hide it. So the helper runs only while something needs
+it. A minute and a half after the last thing it did, the brain ends it (`Wingman.rest`, `config {stop_server}`) and the label
+goes. The pairing stays. The next request that needs the screen starts it again: the brain asks the app over the relay
+(`{type: "start"}`), the app opens the helper, and the request goes on by itself.
+
+iOS lets Wingman open the helper only from its own window. When you ask from another app the request waits, one notification
+starts the helper, and once you are back in your app it is done there. "Keep control on" (or Settings, Using my screen, Stay
+ready all the time) skips that tap, and the label stays. "Turn off control", "let go of my iPad" or "hide the watermark" end it
+at once. Looks that nobody asked for never start the helper and never keep it running (`quietly` in `hands/relay.ts`).
+
+Without the helper these still work: answers, the web, connected accounts, helpers, dictation through the Wingman keyboard.
+Not known until it is seen on a real iPad: whether iPadOS asks for the passcode each time the helper starts.
 
 ## A monitor
 

@@ -15,7 +15,7 @@ final class TeamTests: XCTestCase {
         XCTAssertEqual(agent().line, "Watch prices", "a new one shows its job")
         XCTAssertEqual(agent(["status": "working", "step": "Reading 3 pages"]).line, "Reading 3 pages")
         XCTAssertEqual(agent(["status": "working", "step": "mcp__tact__start"]).line, "Working", "no tool names")
-        XCTAssertEqual(agent(["status": "waiting"]).line, "Needs your OK")
+        XCTAssertEqual(agent(["status": "waiting"]).line, "Needs your yes")
         XCTAssertEqual(agent(["last": ["who": "agent", "text": "It is **$479** now."]]).line, "It is $479 now.")
         XCTAssertEqual(agent(["last": ["who": "owner", "text": "Check again"]]).line, "You: Check again")
         XCTAssertEqual(agent(["last": ["who": "note", "text": "[internal]"]]).line, "Watch prices", "Wingman’s own notes stay out")
@@ -34,11 +34,10 @@ final class TeamTests: XCTestCase {
 
     func testHomeShowsEachThingOnce() {
         let names: Set<String> = ["scout"]
-        XCTAssertTrue(notice().onHome(agents: names))
-        XCTAssertFalse(notice(["agent": "scout"]).onHome(agents: names), "its row says so already")
-        XCTAssertTrue(notice(["agent": "scout", "kind": "problem"]).onHome(agents: names))
-        XCTAssertFalse(notice(["approval": "a3", "kind": "needs"]).onHome(agents: names), "the question above the input says so")
-        XCTAssertFalse(notice(["seen": 1]).onHome(agents: names))
+        let now = Date()
+        XCTAssertTrue(notice().inTalk(now)); XCTAssertTrue(notice(["agent": "scout"]).inTalk(now), "a helper reports in the talk")
+        XCTAssertFalse(notice(["approval": "a3", "kind": "needs"]).inTalk(now), "the question itself is there"); XCTAssertFalse(notice(["kind": "idea", "idea": true]).inTalk(now), "an offer is a question")
+        XCTAssertFalse(notice(["seen": 1, "ts": now.timeIntervalSince1970 * 1000 - 3 * 86_400_000]).inTalk(now), "old news leaves"); XCTAssertTrue(notice(["seen": 1, "ts": now.timeIntervalSince1970 * 1000]).inTalk(now))
     }
 
     func testNotificationsOfferTheRightAnswer() {
@@ -64,8 +63,8 @@ final class TeamTests: XCTestCase {
     func testOnlySignInsThatWorkAreAskedFor() {
         let list = [Service(id: "github", name: "GitHub", what: "", state: "blocked"), Service(id: "notion", name: "Notion", what: "", state: "available"),
                     Service(id: "composio", name: "Mail", what: "", state: "connected"), Service(id: "tact", name: "Tact", what: "", state: "available")]
-        XCTAssertEqual(ConnectCard.missing(list).map(\.id), ["tact"])
-        XCTAssertEqual(ConnectCard.missing([]), [], "nothing before the server has answered")
+        XCTAssertEqual(ServiceNeeds.missing(list).map(\.id), ["tact"])
+        XCTAssertEqual(ServiceNeeds.missing([]), [], "nothing before the server has answered")
     }
 
     func testQuietHoursReadLikeAClock() {
@@ -123,7 +122,7 @@ final class TeamTests: XCTestCase {
     }
 
     func testATapInTheBrowserIsAPlaceOnThePage() {
-        XCTAssertEqual(BrowserView.place(CGPoint(x: 50, y: 25), in: CGSize(width: 200, height: 100)), [0.25, 0.25]); XCTAssertEqual(BrowserView.place(CGPoint(x: -5, y: 400), in: CGSize(width: 200, height: 100)), [0, 1]); XCTAssertNil(BrowserView.place(.zero, in: .zero))
+        XCTAssertEqual(BrowserFeed.place(CGPoint(x: 50, y: 25), in: CGSize(width: 200, height: 100)), [0.25, 0.25]); XCTAssertEqual(BrowserFeed.place(CGPoint(x: -5, y: 400), in: CGSize(width: 200, height: 100)), [0, 1]); XCTAssertNil(BrowserFeed.place(.zero, in: .zero))
         XCTAssertEqual(agent(["browser": ["url": "https://example.com/a", "title": "A page"]]).browserTitle, "A page"); XCTAssertNil(agent(["browser": NSNull()]).browserURL)
     }
 
@@ -133,6 +132,11 @@ final class TeamTests: XCTestCase {
         func item(_ id: String, _ hours: Double?, event: Bool = false) -> TodayItem { TodayItem(id: id, title: id, at: hours.map { now.addingTimeInterval($0 * h) }, event: event) }
         let all = [item("tonight", 8), item("no time", nil), item("over", -1, event: true), item("tomorrow", 13), item("late", -20), item("soon", 1, event: true), item("months ago", -900), item("later", 9)]
         XCTAssertEqual(TodayItem.pick(all, now: now, calendar: utc).map(\.id), ["late", "soon", "tonight"])
+        // Due today without a time: not late, after what has a time, and never in the way of the next appointment.
+        let day = [1, 2, 3].map { TodayItem(id: "day \($0)", title: "day \($0)", at: now.addingTimeInterval(-12 * h), event: false, whole: true) }
+        XCTAssertEqual(TodayItem.pick(day + [item("dentist", 1, event: true), item("tonight", 8)], now: now, calendar: utc).map(\.id), ["dentist", "tonight", "day 1"])
+        XCTAssertFalse(day[0].late(now, calendar: utc)); XCTAssertEqual(day[0].when(now, calendar: utc), "Today"); XCTAssertTrue(day[0].late(now.addingTimeInterval(24 * h), calendar: utc))
+        XCTAssertEqual(TodayItem.pick([item("a", -3), item("b", -4), item("c", -5), item("dentist", 1, event: true)], now: now, calendar: utc).map(\.id), ["c", "b", "dentist"])
         XCTAssertTrue(item("late", -20).late(now)); XCTAssertFalse(item("over", -1, event: true).late(now)); XCTAssertEqual(DeviceTools.date("2027-01-15T12:00:00Z"), Date(timeIntervalSince1970: 1_800_014_400)); XCTAssertNil(DeviceTools.date("tomorrow"))
     }
 
@@ -140,5 +144,30 @@ final class TeamTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000), ms = 1_800_000_000_000.0
         XCTAssertEqual(Guest(["id": 1, "name": "Dana"])?.state(now), "Invited"); XCTAssertEqual(Guest(["id": 1, "name": "Dana", "joined": ms, "last": ms - 5000])?.state(now), "Here now")
         XCTAssertEqual(Guest(["id": 1, "name": "Dana", "joined": ms, "blocked": 1])?.state(now), "Paused"); XCTAssertNil(Guest(["name": "x"]))
+    }
+
+    func testButtonsSayWhatTheyDo() {
+        for (q, yes) in [("Send “Running late” to Matt", "Send it"), ("Put the new product page live", "Put it live"), ("Buy the iPad Air for $479 at Northgate", "Buy it"), ("Delete 14 old mails", "Delete it"), ("Is this the right address?", "Yes, do it")] {
+            XCTAssertEqual(Answer.yes(q), yes, q)
+        }
+        XCTAssertEqual(Answer.asked("Put the page live"), "Put the page live?"); XCTAssertEqual(Answer.asked("Really?"), "Really?"); XCTAssertEqual(Answer.asked("Three mails wait."), "Three mails wait.")
+    }
+
+    func testAFaceFitsTheJobAndNobodyLooksTheSame() {
+        XCTAssertEqual(Faces.art(name: "Inbox", job: "Sort new mail every hour", code: false), .fold)
+        XCTAssertEqual(Faces.art(name: "Scout", job: "Watch the price of the iPad", code: false), .eye)
+        XCTAssertEqual(Faces.art(name: "Shop page", job: "Make it faster", code: true), .awning); XCTAssertEqual(Faces.art(name: "Bot", job: "A chat bot", code: true), .tiles)
+        XCTAssertEqual(Faces.colour(.eye, taken: []), 0); XCTAssertEqual(Faces.colour(.eye, taken: [0, 1]), 2); XCTAssertEqual(Faces.colour(.eye, taken: Set(0..<Kin.all.count)), 0)
+    }
+
+    func testTheShapeFollowsTheWindow() {
+        XCTAssertTrue(Page(width: 1180, height: 776).three); XCTAssertFalse(Page(width: 820, height: 1130).three); XCTAssertTrue(Page(width: 820, height: 1130).two)
+        XCTAssertFalse(Page(width: 1024, height: 1320).three); XCTAssertFalse(Page(width: 393, height: 760).two)
+    }
+
+    func testTheDiscShowsWhatIsLeft() {
+        let r = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertTrue(Slice(part: 1).path(in: r).contains(CGPoint(x: 90, y: 50)))
+        XCTAssertFalse(Slice(part: 0.25).path(in: r).contains(CGPoint(x: 90, y: 50)), "gone clockwise from the top"); XCTAssertTrue(Slice(part: 0.25).path(in: r).contains(CGPoint(x: 30, y: 30)))
     }
 }

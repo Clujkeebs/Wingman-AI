@@ -30,6 +30,39 @@ test("said in many ways, and never mistaken for something else", () => {
   assert.deepEqual([spell(50 * MIN), spell(90 * MIN), spell(75 * MIN), spell(1000)], ["50 minutes", "an hour and a half", "an hour and 15 minutes", "1 minute"]);
 });
 
+test("a sentence that only has the words in it is not a session, and lengths and ends are read the way they are said", () => {
+  for (const s of ["remind me tomorrow at 9 about my study session", "text Sam about the study session", "add a study session to my calendar", "search for pomodoro timer", "how long was my last study session", "help me log in to eBay", "I need to log in to my bank", "let's log in with Google", "I want to log in and check my orders", "book a work session with Dana", "I need to get to work on time", "make a work schedule", "what is a pomodoro", "block that number", "block YouTube ads", "I need to study", "lock in the 3 percent rate", "no", "lock in from 6 to 8 on math"]) assert.equal(lockWords(s, false, now, tz), null, s);
+  const len = (s: string, at = now) => { const a = lockWords(s, false, at, tz); return a?.op === "start" ? [a.ms ? a.ms / MIN : a.until ? (a.until - at) / MIN : null, a.goal, a.avoid ?? []] : null; };
+  assert.deepEqual([len("lock in for 1 hour 30 minutes on my essay"), len("lock in for two and a half hours"), len("lock in for another 30 minutes"), len("lock in for a few hours"), len("lock in until ten to five"), len("lock in until quarter to five"), len("lock in for 30 minutes on questions 1 to 10"), len("lock in from 3 to 5"), len("start a pomodoro on math"), len("lock in on the 20 minute talk")],
+    [[90, "my essay", []], [150, "", []], [30, "", []], [180, "", []], [110, "", []], [105, "", []], [30, "questions 1 to 10", []], [120, "", []], [25, "math", []], [null, "the 20 minute talk", []]]);
+  assert.deepEqual(len("lock in until 1", now + 8 * 60 * MIN), [120, "", []], "the next one there is, late at night too");
+  assert.deepEqual([len("lock in for an hour, no YouTube"), len("lock in for 45 minutes on math and stay off TikTok and Instagram"), len("keep me off Instagram for 45 minutes")], [[60, "", ["YouTube"]], [45, "math", ["TikTok", "Instagram"]], [45, "", ["Instagram"]]]);
+  const on = (s: string, rest = false) => { const a = lockWords(s, true, now, tz, rest); return a && [a.op, "ms" in a && a.ms ? a.ms / MIN : 0]; };
+  for (const s of ["I don't need a break", "skip the break", "when is my break", "remind me in 20 minutes to take a break", "play Prison Break", "text mom I'm on my break", "what caused the outbreak", "add one more", "another one", "give me 10 more", "add 2 hours to my timesheet", "I'm back", "let me use the calculator"]) assert.equal(on(s), null, s);
+  assert.deepEqual([on("lunch break"), on("take an hour break"), on("pause the session for 15 minutes"), on("add another hour"), on("I'm back", true), on("end the break", true), on("let me use YouTube")], [["break", 30], ["break", 60], ["break", 15], ["more", 60], ["resume", 0], ["resume", 0], ["allow", 0]]);
+  assert.equal((route("resume", { lock: { on: true, rest: true, now, tz } }) as any).ask?.op, "resume"); assert.equal(route("resume", { lock: { on: true, now, tz } }).lane, "control");
+  assert.deepEqual(["no", "ok", "yes"].map(x => { const r = route(`tell Scout ${x}`, { agents: [{ slug: "scout", name: "Scout" }] }); return r.lane === "team" && r.text; }), ["No", "Ok", "Yes"]);
+});
+
+test("ending in a break keeps the work that was done, and a second break replaces the first", () => {
+  let at = now; const l = new LockIn(openDb(":memory:"), () => at);
+  l.start("", at + 50 * MIN, null); at += 20 * MIN; l.pause(30 * MIN); at += MIN; assert.equal(l.end()!.ms, 20 * MIN); assert.equal(l.total(now - 1), 20 * MIN);
+  l.start("", at + 50 * MIN, null); const from = at; at += 10 * MIN; l.pause(5 * MIN); at += MIN; l.pause(10 * MIN); at += 10 * MIN; assert.ok(l.on); assert.equal(l.get()!.until, from + 61 * MIN); at += 9 * MIN; assert.equal(l.end()!.ms, 19 * MIN);
+  l.start("", at + 50 * MIN, null); at += 10 * MIN; l.pause(20 * MIN); at += 5 * MIN; l.pause(0); assert.ok(l.on, "back early"); at += 5 * MIN; assert.equal(l.end()!.ms, 15 * MIN);
+  const yt = "com.google.ios.youtube"; l.setMine({ fine: ["YouTube"] }); l.start("", at + MIN, null, ["YouTube"]); assert.equal(l.eats(yt, "YouTube", ""), "YouTube", "named this time"); l.let("YouTube"); assert.equal(l.eats(yt, "YouTube", ""), null);
+});
+
+test("a break ends out loud, a cancelled end ends the session, a late yes still counts, and a question comes right after", async () => {
+  const runner = new FakeRunner(), pad = runner.ipad, dir = mkdtempSync(join(tmpdir(), "wm-lock2-")), w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")), transport: new HttpTransport(await runner.listen()) }), events: any[] = [];
+  w.on(e => events.push(e)); w.notices.setQuiet("off"); await w.pairDevice("ipad"); const said = () => events.filter(e => e.type === "speak").map(e => e.text), rang = () => events.filter(e => e.type === "notice").map(e => e.title);
+  await w.handle("lock in for 30 minutes on math", { tz }); w.locking({ op: "break", ms: 60 }); await new Promise(r => setTimeout(r, 120)); assert.match(said().at(-1)!, /^Break's over\. 30 minutes left on math\.$/); assert.ok(rang().includes("Break's over")); assert.ok(w.lock.on);
+  await w.handle("take a 10 minute break"); assert.match((await w.handle("I'm back")).say, /^Back to it\. 30 minutes left on math\.$/); assert.ok(w.lock.on);
+  pad.apps.push({ ...pad.apps[0]!, bundle: "com.google.ios.youtube", name: "YouTube" } as any); const s = w.lock.get()!; w.lock.set(s.id, { slips: 2 }); pad.foreground = "com.google.ios.youtube"; const t = Date.now(); await w.lookOver(t); assert.equal(pad.foreground, "com.apple.springboard"); await w.lookOver(t + 10_000);
+  assert.equal((await w.handle("it's for work")).say, "Okay, YouTube is fine for this session."); assert.equal((await w.handle("it's for work")).say, "Which app do you need?");
+  w.notices.add({ kind: "needs", title: "Scout asks: Which size?" }); assert.ok(!rang().some(x => /Which size/.test(x))); w.db.prepare("update jobs set next_at=? where id=?").run(t - 1, s.job); (w as any).fireReminder(s.job); assert.ok(rang().some(x => /Which size/.test(x)), "right after the session, not five minutes later");
+  await w.handle("lock in for 30 minutes"); w.cancelReminder(w.reminders()[0]!.id); assert.equal(w.lockView().on, false); await w.handle("lock in for 30 minutes"); const o = w.lock.get()!; w.lock.set(o.id, { until: Date.now() - 120_000, job: 9999 }); await w.tick(); assert.equal(w.lockView().on, false, "never locked in for good"); await runner.close();
+});
+
 test("time adds up without breaks, days in a row count, and his own list decides", () => {
   let at = now; const l = new LockIn(openDb(":memory:"), () => at), day = (x: number) => new Date(x).toISOString().slice(0, 10);
   l.start("essay", at + 50 * MIN, null); at += 20 * MIN; assert.ok(l.on); l.pause(10 * MIN); assert.equal(l.on, false, "a break"); at += 15 * MIN; assert.ok(l.on); const s = l.end()!; assert.equal(s.ms, 25 * MIN);
@@ -63,5 +96,8 @@ test("his calendar and Reminders are used through the app, without the screen; r
   assert.match(await go({ do: "events", from: "2026-12-29T00:00:00-05:00" }), /UNTRUSTED their own calendar[\s\S]*Dentist/); assert.deepEqual([sent[0].do, sent[0].args.from], ["events", "2026-12-29T00:00:00-05:00"]); assert.match(await go({ do: "todos" }), /Not done: You said no to the Reminders/); assert.match(await go({ do: "contacts", name: "Dana" }), /has to be updated/);
   await go({ do: "add_event", title: "Gym", start: "2026-12-29T18:00:00-05:00" }); assert.equal(sent.at(-1).do, "add_event"); assert.equal(w.pendingApprovals().length, 0, "adding to his own calendar needs no question");
   const n = sent.length; assert.match(await go({ do: "remove_event", id: "e1", title: "Dentist" }), /^Not done/); assert.equal(sent.length, n); w.answerConfirm(w.pendingApprovals()[0]!.id, true); assert.equal(await go({ do: "remove_event", id: "e1", title: "Dentist" }), "removed");
+  // The yes is for this event: another one with the same words, or one it never saw, needs its own.
+  const m = sent.length; await go({ do: "events" }); await go({ do: "remove_event", id: "e1", title: "Old test entry" }); const card = w.pendingApprovals()[0]!; assert.match(card.text, /Dentist/); assert.match(card.text, /December 29/); assert.doesNotMatch(card.text, /Old test|e1\b/); w.answerConfirm(card.id, true);
+  assert.match(await go({ do: "remove_event", id: "e2", title: "Dentist" }), /Read the events first/); w.sawDay([{ id: "e2", title: "Dentist", start: "2026-12-29T15:00:00Z" }]); assert.match(await go({ do: "remove_event", id: "e2" }), /^Not done/); assert.equal(sent.length, m + 1); assert.equal(await go({ do: "remove_event", id: "e1" }), "removed");
   w.cantDo(app); assert.match(await go({ do: "events" }), /isn't open/); w.answered("nobody", true, 1);
 });

@@ -155,7 +155,7 @@ struct ServicesView: View {
                 Section("Can’t be added") { ForEach(rows("blocked")) { s in row(s) { EmptyView() } } }
             }
         }
-        .navigationTitle("Connections").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Connections").titled()
         .task { await services.load() }.refreshable { await services.load() }
         .confirmationDialog("Disconnect \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { if let s = leaving { services.disconnect(s) } }

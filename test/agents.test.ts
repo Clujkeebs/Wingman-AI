@@ -179,6 +179,8 @@ test("times as people say them", () => {
   const clock: Record<string, string> = { "at six thirty to call mom": "at 6:30 PM|to call mom", "at half past 7": "at 7:30 PM|", "at quarter to 8": "at 7:45 PM|", "tonight at nine": "at 9 PM|", "in an hour and fifteen": "at 5:45 PM|", "at ten to six": "at 5:50 PM|", "tomorrow at ten fifteen to pay": "tomorrow at 10:15 AM|to pay", "at seven": "at 7 PM|" };
   for (const [s, out] of Object.entries(clock)) assert.equal(say(s), out, s);
   for (const s of ["to look at two houses", "to look at 3 listings tomorrow", "in an hour and two people"]) assert.equal(say(s), null, s);
+  // The part of the day belongs to the clock, also when it is said after it.
+  assert.deepEqual([say("at seven in the morning"), say("at six thirty in the morning"), say("tomorrow at six in the evening to call mom"), say("at 9 at night to lock the door"), say("tomorrow in the evening to call"), say("at 12 at night"), say("to take 3 in the morning")], ["tomorrow at 7 AM|", "tomorrow at 6:30 AM|", "tomorrow at 6 PM|to call mom", "at 9 PM|to lock the door", "tomorrow at 6 PM|to call", "tomorrow at 12 AM|", null]);
   assert.equal(say("at 6:30 am to run"), "tomorrow at 6:30 AM|to run"); assert.equal(say("to buy milk"), null); assert.equal(when("every weekday at 8:15 am to leave", now, tz)!.every, "weekday");
   assert.equal(new Date(when("on March 9 at 9", now, tz)?.at ?? 0).getUTCFullYear() >= 1970, true);
 });

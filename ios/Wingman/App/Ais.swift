@@ -84,11 +84,11 @@ struct AisView: View {
             } header: { Text("Your AIs") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does.") }
             Section {
                 NavigationLink("On this \(device) and my computer") { LocalModelsView() }
-                Toggle("Keep everything private", isOn: $here)
+                Toggle("Keep everything private", isOn: $here).onChange(of: here) { _, on in if on { SharedConfig.useChatGPT = false } }
             } header: { Text("At home") } footer: { Footnote("Models that run right here answer without the internet, also by themselves when your server can’t be reached. Private means that nothing you ask leaves the device; Wingman can then talk, but not work in your apps.") }
             if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("AIs and models").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("AIs and models").titled()
         .task { await ais.load() }
         .refreshable { await ais.load() }
     }
@@ -130,7 +130,7 @@ private struct AiPage: View {
             Section { Button("Remove", role: .destructive) { ais.remove(now); dismiss() } }
         }
         .searchable(text: $search, prompt: "Search models")
-        .navigationTitle(now.name).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(now.name).titled()
         .task { models = await ais.models(ai) }
     }
 }
@@ -160,7 +160,7 @@ private struct AddAi: View {
                 if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
             }
         }
-        .navigationTitle("Add an AI").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Add an AI").titled()
         .onDisappear { key = "" }
     }
 }

@@ -151,7 +151,7 @@ export async function runGPT(w: Wingman, job: Job) {
       const id = w.enqueueAutopilot(args.goal, undefined, job.task, device.name);
       return output("Queued in Activity as #" + id + (w.paused ? ". Autopilot is paused." : ""));
     }
-    if (!hands.paired) return fail("Pair this device in Settings, Use my apps, before using screen control.");
+    if (!hands.paired) return fail("Pair this device in Settings, Using my screen, before using screen control.");
     if (!acquired) {
       if (busy.has(device)) return fail("Another task is using this device. Check Activity.");
       busy.add(device); acquired = true;
@@ -222,7 +222,7 @@ export async function runGPT(w: Wingman, job: Job) {
     if (pendingCheck && !blocker) blocker = "The last device action was not verified. Check the screen before retrying.";
     if (skippedAction && !blocker) blocker = "A requested device action did not run. Check the screen.";
     if (job.requireDevice && !observed && !blocker) blocker = background && !names.includes("read_screen")
-      ? "Background device access is off. Turn it on in Settings, Brain." : "The device could not be verified. In Wingman open Settings, then Use my apps.";
+      ? "Background device access is off. Turn it on in Settings, Brain." : "The device could not be verified. In Wingman open Settings, then Using my screen.";
     const input = answer.input || estTokens(prompt), out = answer.output || estTokens(answer.text);
     w.meter.record("codex", answer.model, input, out);
     return { ok: !blocker, text: blocker || answer.text, model: answer.model, input, output: out, evidence };

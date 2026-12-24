@@ -44,9 +44,9 @@ struct TeachView: View {
     @State private var good: String
     @State private var rule = ""
     @State private var saving = false
-    @Environment(\.dismiss) private var dismiss
-    init(who: String, name: String, ask: String, answer: String) {
-        self.name = name; self.ask = ask
+    private let done: () -> Void
+    init(who: String, name: String, ask: String, answer: String, done: @escaping () -> Void) {
+        self.name = name; self.ask = ask; self.done = done
         _lessons = StateObject(wrappedValue: Lessons(who)); _good = State(wrappedValue: answer); original = answer
     }
     private let original: String
@@ -59,9 +59,9 @@ struct TeachView: View {
                 Section { TextField("Always give the price first", text: $rule, axis: .vertical).lineLimit(1...4) } header: { Text("From now on") } footer: { Footnote("A rule \(name) follows every time.") }
                 if !lessons.problem.isEmpty { Text(lessons.problem).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle("Teach \(name)").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Teach \(name)").titled()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(saving || good.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
         }
@@ -74,7 +74,7 @@ struct TeachView: View {
             // With only a rule typed, the answer itself was not judged.
             if !clean.isEmpty, !(await lessons.add(clean)) { return }
             if clean.isEmpty || good != original, !(await lessons.add(good, ask: ask)) { return }
-            Haptics.tick(); dismiss()
+            Haptics.tick(); done()
         }
     }
 }
@@ -105,7 +105,7 @@ struct LessonsView: View {
             } footer: { Footnote("For training a model of your own at any service that takes chat examples in JSONL.") }
             if !lessons.problem.isEmpty { Text(lessons.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("What \(name) learned").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("What \(name) learned").titled()
         .task { await lessons.load() }
     }
     private func forget(_ l: Lesson) -> some View { Button("Forget", role: .destructive) { lessons.remove(l) } }

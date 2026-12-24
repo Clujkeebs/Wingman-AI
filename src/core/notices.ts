@@ -64,10 +64,10 @@ export class Notices {
     const first = list.find(n => n.kind === "needs") ?? list.find(n => n.kind === "problem") ?? list[0]!;
     this.out(list.length === 1 ? first : { ...first, body: list.map(n => n.title).slice(0, 5).join("\n"), title: `${list.length} updates` , run: null, approval: null }, list.length - 1, list);
   }
-  /** Send what was held, when it is a good moment. Called on every heartbeat. */
-  flush() {
+  /** Send what was held, when it is a good moment. Called on every heartbeat. `due`: it has waited for this moment, so not five minutes more. */
+  flush(due = false) {
     const now = this.now();
-    if (this.night(now) || this.held() || now - this.lastBuzz < GAP) return;
+    if (this.night(now) || this.held() || !due && now - this.lastBuzz < GAP) return;
     this.buzz((this.db.prepare("select * from notices where sent=0 and seen=0 and ts>? order by id").all(now - 86_400_000) as unknown as Notice[]));
   }
   get(id: number): Notice | undefined { return this.db.prepare("select id,ts,kind,title,body,agent,run,approval,seen,sent,taken from notices where id=?").get(id) as unknown as Notice | undefined; }

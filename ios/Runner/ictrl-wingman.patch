@@ -17,7 +17,7 @@ index b208474..01a67a2 100644
          "type", "clear_text", "home", "lock", "unlock",
          "launch_app", "activate_app", "terminate_app", "open_url",
 diff --git a/iCTRLKit/RPCMethod.swift b/iCTRLKit/RPCMethod.swift
-index 5e25a3b..cee9cec 100644
+index 5e25a3b..71f6063 100644
 --- a/iCTRLKit/RPCMethod.swift
 +++ b/iCTRLKit/RPCMethod.swift
 @@ -1,3 +1,4 @@
@@ -86,11 +86,12 @@ index 5e25a3b..cee9cec 100644
              ],
              returns: "{message, hint}"
          ),
-@@ -421,6 +444,9 @@ struct RPCMethodRegistry {
+@@ -421,6 +444,10 @@ struct RPCMethodRegistry {
          "cli_binary",          // GET /skill/clients/cli — static aarch64-musl client
          "nearby_discovery",    // Bonjour over peer-to-peer Wi-Fi (AWDL) on port+1, when turned on
          "drag_path",           // drag{points:[{x,y},...]} — one finger through waypoints, no lift at corners
 +        "tap_points",          // tap_points{points:[[x,y],...]} — several taps in one call
++        "wingman-front",       // page_source reads the front app without its bundle id; front_unnamed, front_name
 +        "wingman-lean",        // tap/page_source{lean}, launch_app/open_url{settle:false}, foreground_unknown, last_exit
 +        "wingman-pointer",     // pointer_test, config{pointer}
      ]
@@ -123,11 +124,11 @@ index 50f027a..30471c4 100644
          self.minLength = params?["min_length"]?.intValue
          self.fresh = params?["fresh"]?.boolValue
 diff --git a/iCTRLUITests/ActionHandler.swift b/iCTRLUITests/ActionHandler.swift
-index 1780b16..38b760f 100644
+index 1780b16..b94b426 100644
 --- a/iCTRLUITests/ActionHandler.swift
 +++ b/iCTRLUITests/ActionHandler.swift
 @@ -1,3 +1,4 @@
-+// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): frames that can't trap, fresh screen size, tap_points, lean tap and read, settle:false on launch_app and open_url, foreground_unknown, last_exit, pointer
++// Modified by Wingman (2026) from OpenMinis/iCTRL (Apache-2.0): frames that can't trap, fresh screen size, tap_points, lean tap and read, settle:false on launch_app and open_url, foreground_unknown, last_exit, pointer, the app in front read by its process
  import XCTest
  import UIKit
  import Vision
@@ -138,23 +139,61 @@ index 1780b16..38b760f 100644
 +        // An app no candidate matched stays unnamed: don't ask them all again
 +        // on every call. Only after a second miss, so an app still launching
 +        // is not written off.
-+        if let u = unknownFront, u.pid == pid, u.last - u.first >= 1, nowMonotonic - u.last < 10 { return nil }
++        if let u = unknownFront, u.pid == pid, u.last - u.first >= 1, nowMonotonic - u.last < 90 { return nil }
          var candidates: [String] = recentApps
          for e in AppMemory.shared.openedApps().prefix(12) {
              if let b = e["bundle_id"] as? String, !candidates.contains(b) { candidates.append(b) }
-@@ -231,8 +236,11 @@ class ActionHandler {
+@@ -231,8 +236,49 @@ class ActionHandler {
          }
          iCTRLUITests.logBuffer.append(String(format: "🔍 front pid %d matched no known app (%.0fms)",
                                               pid, (nowMonotonic - t0) * 1000))
 +        unknownFront = (pid, unknownFront?.pid == pid ? unknownFront?.first ?? nowMonotonic : nowMonotonic, nowMonotonic)
          return nil
      }
++    /// Wingman: the front app when that is already known, without asking apps one by one.
++    private func knownForegroundBundleId() -> String? {
++        if currentBundleIDMisses < 3 {
++            if let bid = ForegroundApp.currentBundleID(), !bid.isEmpty { currentBundleIDMisses = 0; return bid }
++            currentBundleIDMisses += 1
++        }
++        let pid = ForegroundApp.frontmostPID()
++        guard pid > 0 else { return nil }
++        if springboardPID == 0 { springboardPID = ForegroundApp.processID(forBundleID: "com.apple.springboard") }
++        if pid == springboardPID { return "com.apple.springboard" }
++        if let cached = frontByPID[pid] { Self.lastFront = (cached, nowMonotonic); return cached }
++        // One it opened itself a moment ago is worth one question each.
++        for b in recentApps.prefix(3) where AppState(rawValue: ForegroundApp.appState(forBundleID: b)) == .foreground {
++            frontByPID[pid] = b
++            Self.lastFront = (b, nowMonotonic)
++            return b
++        }
++        return nil
++    }
++    /// The app says what it is called. When a known app has that name and is in front, that is the one.
++    private func learnFront(named name: String) -> String? {
++        let pid = ForegroundApp.frontmostPID(), want = name.lowercased()
++        guard pid > 0 else { return nil }
++        let known = AppMemory.shared.openedApps().compactMap { e -> String? in
++            guard let n = e["name"] as? String, n.lowercased() == want else { return nil }
++            return e["bundle_id"] as? String
++        } + Self.builtInApps.compactMap { a -> String? in
++            guard let n = a["name"]?.lowercased(), n == want || n.hasPrefix(want + " ") || n.hasPrefix(want + ":") else { return nil }
++            return a["bundle_id"]
++        }
++        for b in known.prefix(3) where AppState(rawValue: ForegroundApp.appState(forBundleID: b)) == .foreground {
++            frontByPID[pid] = b
++            return b
++        }
++        // Nobody knows it: the next tap need not ask them all again.
++        unknownFront = (pid, nowMonotonic - 2, nowMonotonic)
++        return nil
++    }
 +    /// The front pid that matched no known app, and when it first and last did.
 +    private var unknownFront: (pid: pid_t, first: TimeInterval, last: TimeInterval)?
  
      private static let commonSystemApps = [
          "com.apple.AppStore", "com.apple.mobilesafari", "com.apple.Preferences", "com.apple.mobileslideshow",
-@@ -251,6 +259,7 @@ class ActionHandler {
+@@ -251,6 +297,7 @@ class ActionHandler {
      /// candidates when naming the front app by pid.
      private var recentApps: [String] = []
      private func noteOpened(_ bundleId: String) {
@@ -162,7 +201,7 @@ index 1780b16..38b760f 100644
          recentApps.removeAll { $0 == bundleId }
          recentApps.insert(bundleId, at: 0)
          if recentApps.count > 8 { recentApps.removeLast() }
-@@ -318,7 +327,7 @@ class ActionHandler {
+@@ -318,7 +365,7 @@ class ActionHandler {
          // exists to prevent. Better to re-read next call than to lock in a lie.
          guard !Self.isCompatibilityModeSize(frame) else {
              iCTRLUITests.logBuffer.append(
@@ -171,7 +210,7 @@ index 1780b16..38b760f 100644
                  + "(iOS compatibility-mode default) — not caching; retrying on next call")
              return frame
          }
-@@ -326,6 +335,25 @@ class ActionHandler {
+@@ -326,6 +373,25 @@ class ActionHandler {
          return frame
      }
  
@@ -197,7 +236,7 @@ index 1780b16..38b760f 100644
      /// The 320x480 (and 320x568) sizes iOS hands an app that has no launch
      /// storyboard. Never a real modern device's point size.
      private static func isCompatibilityModeSize(_ r: CGRect) -> Bool {
-@@ -353,7 +381,7 @@ class ActionHandler {
+@@ -353,7 +419,7 @@ class ActionHandler {
              return JSONRPCError(
                  code: -32602,
                  message: "\(context): coordinate (\(x), \(y)) is out of bounds. " +
@@ -206,7 +245,7 @@ index 1780b16..38b760f 100644
                      "If you computed this from a screenshot, divide pixel coordinates by scale=\(scale) first.",
                  data: [
                      "point_width": .double(w),
-@@ -430,6 +458,12 @@ class ActionHandler {
+@@ -430,6 +496,12 @@ class ActionHandler {
          fastHandler.lastTouchPoint = nil
          tapTargetFrame = nil
          pageKeyboardTop = nil
@@ -219,7 +258,7 @@ index 1780b16..38b760f 100644
  
          if Self.uiActionMethods.contains(method), cmd.bundleId == nil {
              let coordinateBased = (cmd.x != nil && cmd.y != nil) || (cmd.fromX != nil && cmd.fromY != nil)
-@@ -466,6 +500,13 @@ class ActionHandler {
+@@ -466,6 +538,13 @@ class ActionHandler {
              }
          }
  
@@ -233,7 +272,7 @@ index 1780b16..38b760f 100644
          // Settle check: a frame before the action, then watch until the
          // screen stops reacting, so the caller can read right away instead of
          // sleeping a guessed delay. On by default — callers that most need it
-@@ -486,7 +527,7 @@ class ActionHandler {
+@@ -486,7 +565,7 @@ class ActionHandler {
              baseline = ScreenSettle.frame(from: img)
              imageBefore = img
          } else {
@@ -242,7 +281,7 @@ index 1780b16..38b760f 100644
          }
          // A deep link is meant to switch apps and names where it landed; while
          // an app launches each of these process queries costs a noticeable delay.
-@@ -499,6 +540,9 @@ class ActionHandler {
+@@ -499,6 +578,9 @@ class ActionHandler {
          readLaps = []
          var result = dispatchInner(method: method, cmd: cmd)
          if !readLaps.isEmpty { iCTRLUITests.logBuffer.append("🐢 \(method) slow parts: " + readLaps.joined(separator: " ")) }
@@ -252,7 +291,7 @@ index 1780b16..38b760f 100644
  
          if settleOn, result.1 == nil, var data = result.0 {
              // Stay well inside the 6s call limit: a long type or a slow drag
-@@ -718,6 +762,12 @@ class ActionHandler {
+@@ -718,6 +800,12 @@ class ActionHandler {
              result = (data, nil)
          }
  
@@ -265,7 +304,7 @@ index 1780b16..38b760f 100644
          // "No visible change", yet the next read shows one: this app reacts
          // late (a sheet, an error page or an alert ~1s after the tap).
          // Lengthen its quiet window, and tell the reader the last action
-@@ -766,6 +816,14 @@ class ActionHandler {
+@@ -766,6 +854,14 @@ class ActionHandler {
          return result
      }
  
@@ -280,7 +319,7 @@ index 1780b16..38b760f 100644
      /// Set by a read that captured the screen anyway (screenshot, OCR), so
      /// recording what the caller saw costs no second capture.
      private var readFrame: ScreenSettle.Frame?
-@@ -902,10 +960,10 @@ class ActionHandler {
+@@ -902,10 +998,10 @@ class ActionHandler {
      private func offAlertButtons(x: Double, y: Double) -> JSONRPCError? {
          let buttons = alertButtons()
          guard !buttons.isEmpty, !buttons.contains(where: { $0.frame.contains(CGPoint(x: x, y: y)) }) else { return nil }
@@ -293,7 +332,7 @@ index 1780b16..38b760f 100644
              "near-miss can't press the wrong one. Its buttons: \(list). Tap one of those centers, or use " +
              "find_element{element_id:\"<button>\", bundle_id:\"com.apple.springboard\"} → tap{ref}.", data: nil)
      }
-@@ -1123,7 +1181,7 @@ class ActionHandler {
+@@ -1123,7 +1219,7 @@ class ActionHandler {
          "launch_app", "list_apps", "lock", "long_press", "open", "open_url",
          "page", "page_down", "page_source", "page_up", "reset", "resolve_app",
          "screenshot", "scroll", "scroll_to", "scroll_to_element", "search_app",
@@ -302,7 +341,7 @@ index 1780b16..38b760f 100644
          "screen_text", "ocr", "terminate_app", "type", "ui_tree", "unlock", "view_tree", "wait",
      ]
  
-@@ -1330,6 +1388,7 @@ class ActionHandler {
+@@ -1330,6 +1426,7 @@ class ActionHandler {
          refStore.removeAll()
          cachedPointSize = nil
          frontByPID.removeAll()
@@ -310,7 +349,7 @@ index 1780b16..38b760f 100644
          lastSeen = nil
  
          iCTRLUITests.logBuffer.append("♻️ reset — cleared \(refCount) refs")
-@@ -1406,14 +1465,19 @@ class ActionHandler {
+@@ -1406,14 +1503,19 @@ class ActionHandler {
              "screen_height": .double(frame.height),
              "screen_scale": .double(s),
              "coordinate_space": .string("points"),
@@ -333,7 +372,7 @@ index 1780b16..38b760f 100644
              ),
              // Live device health. This is the call /remote polls for its status
              // overlay, and the documented home for these metrics — they were
-@@ -1509,7 +1573,7 @@ class ActionHandler {
+@@ -1509,7 +1611,7 @@ class ActionHandler {
              "height": .double(frame.height),
              "hint": .string(
                  "This image is \(Int(targetPixelW))×\(Int(targetPixelH)) PIXELS at scale \(targetScale). " +
@@ -342,7 +381,7 @@ index 1780b16..38b760f 100644
                  "Convert a pixel location (px,py) in THIS image to a tap point with: " +
                  "x = px / \(targetScale), y = py / \(targetScale)."
              ),
-@@ -1561,8 +1625,8 @@ class ActionHandler {
+@@ -1561,8 +1663,8 @@ class ActionHandler {
  
      /// Downscale to an exact pixel size. Shared by the PNG and JPEG encoders.
      private static func resize(_ image: UIImage, targetPixels: CGSize) -> UIImage {
@@ -353,7 +392,7 @@ index 1780b16..38b760f 100644
          let format = UIGraphicsImageRendererFormat()
          format.scale = 1               // we specify size in raw pixels
          format.opaque = true
-@@ -1591,7 +1655,7 @@ class ActionHandler {
+@@ -1591,7 +1693,7 @@ class ActionHandler {
          let s = pointSize
          let onScreen = f.width > 0 && f.height > 0 && f.midX >= 0 && f.midX <= s.width
              && f.midY >= 0 && f.midY <= s.height
@@ -362,7 +401,7 @@ index 1780b16..38b760f 100644
          guard onScreen else {
              return "it is off-screen at \(at). Scroll it into view (scroll_to_element), then retry."
          }
-@@ -1691,7 +1755,7 @@ class ActionHandler {
+@@ -1691,7 +1793,7 @@ class ActionHandler {
              if let b = buttons.first(where: { $0.label == want }) ?? buttons.first(where: { $0.label.contains(want) }) {
                  let r = fastHandler.fastTap(x: b.frame.midX, y: b.frame.midY)
                  if r.1 != nil { return r }
@@ -371,7 +410,7 @@ index 1780b16..38b760f 100644
              }
          }
          // A ref re-found in ONE capped walk, tapped at its frame. The live
-@@ -1711,7 +1775,7 @@ class ActionHandler {
+@@ -1711,7 +1813,7 @@ class ActionHandler {
              lastTapTarget = (hit.label, bid, nowMonotonic)
              let r = fastHandler.fastTap(x: cx, y: cy)
              if r.1 == nil {
@@ -380,7 +419,7 @@ index 1780b16..38b760f 100644
              }
          }
          // Prefer a stable element ref if provided (re-resolves the live element).
-@@ -1739,7 +1803,7 @@ class ActionHandler {
+@@ -1739,7 +1841,7 @@ class ActionHandler {
                  // Fallback to element tap only if the synthesized tap failed.
                  el!.tap()
              }
@@ -389,7 +428,7 @@ index 1780b16..38b760f 100644
          }
  
          guard let x = cmd.x, let y = cmd.y else {
-@@ -1753,6 +1817,12 @@ class ActionHandler {
+@@ -1753,6 +1855,12 @@ class ActionHandler {
          // Off every button of a system alert: refuse and say where they are.
          if systemAlertUp(), let err = offAlertButtons(x: x, y: y) { return (nil, err) }
  
@@ -402,7 +441,7 @@ index 1780b16..38b760f 100644
          if cmd.fast != false {
              // Sample what sits under the point BEFORE tapping: afterwards the UI
              // may have moved (a keyboard appearing shifts everything up), so a
-@@ -1779,7 +1849,7 @@ class ActionHandler {
+@@ -1779,7 +1887,7 @@ class ActionHandler {
                      // this the caller sees success and only finds out from a
                      // screenshot that the keyboard never appeared.
                      data["hit_warning"] = .string(
@@ -411,7 +450,7 @@ index 1780b16..38b760f 100644
                          + "accessibility tree (web, custom-drawn — expected if you aimed from OCR), or empty space. "
                          + "The screen didn't visibly react, so confirm with a fresh read. Coordinates also go "
                          + "stale when the layout shifts (a keyboard appearing moves everything up).")
-@@ -1800,6 +1870,41 @@ class ActionHandler {
+@@ -1800,6 +1908,41 @@ class ActionHandler {
          ], nil)
      }
  
@@ -453,7 +492,7 @@ index 1780b16..38b760f 100644
      private func doubleTap(_ cmd: ActionCommand) -> ([String: JSONValue]?, JSONRPCError?) {
          // ref-first, like tap.
          if let refId = cmd.ref {
-@@ -2049,11 +2154,11 @@ class ActionHandler {
+@@ -2049,11 +2192,11 @@ class ActionHandler {
                  data["from"] = .object(["x": .double(x), "y": .double(y)])
                  if clampedEndX != endX || clampedEndY != endY {
                      let travel = hypot(clampedEndX - x, clampedEndY - y)
@@ -468,7 +507,7 @@ index 1780b16..38b760f 100644
                  return (data, r.1)
              }
              return r
-@@ -2348,7 +2453,7 @@ class ActionHandler {
+@@ -2348,7 +2491,7 @@ class ActionHandler {
              guard up else {
                  return (nil, JSONRPCError(code: -32603, message:
                      "Typing failed: the field dropped focus when the text was sent as key events, and tapping it again at "
@@ -477,7 +516,7 @@ index 1780b16..38b760f 100644
                      + "check the keyboard is up, then type{text, via:\"keyboard\"}.", data: nil))
              }
          }
-@@ -3043,11 +3148,20 @@ class ActionHandler {
+@@ -3043,11 +3186,20 @@ class ActionHandler {
          // after a restart (e.g. in the App Store) would read as "nil" in front,
          // and every read and find_element would miss it. The scheme says where it went.
          if let bid = Self.bundleForScheme(url.scheme?.lowercased()) { noteOpened(bid) }
@@ -498,7 +537,7 @@ index 1780b16..38b760f 100644
          if let front = resolveForegroundBundleId() { out["foreground_app"] = .string(front) }
          return (out, nil)
      }
-@@ -3078,7 +3192,9 @@ class ActionHandler {
+@@ -3078,7 +3230,9 @@ class ActionHandler {
              return false
          }()
          let preAt = nowMonotonic
@@ -509,7 +548,7 @@ index 1780b16..38b760f 100644
          let captureCost = nowMonotonic - preAt
          let opened = ForegroundApp.openBundleID(bundleId)
          guard opened else {
-@@ -3139,7 +3255,8 @@ class ActionHandler {
+@@ -3139,7 +3293,8 @@ class ActionHandler {
          // Not when a capture is slow: then the screen itself is (a hot phone,
          // a heavy app starting, where one capture can take seconds), and watching
          // it only makes launch_app overrun. The caller reads next anyway.
@@ -519,7 +558,7 @@ index 1780b16..38b760f 100644
              ScreenSettle.wait(baseline: startFrame, budget: max(0.3, min(1.5, launchStart + 3.8 - nowMonotonic)))
          if let last = drawn?.last { noteSeen(last) }
          let settledAt = nowMonotonic
-@@ -3151,6 +3268,8 @@ class ActionHandler {
+@@ -3151,6 +3306,8 @@ class ActionHandler {
          var front: String?
          if let known = frontByPID[pidNow] {
              front = known
@@ -528,7 +567,7 @@ index 1780b16..38b760f 100644
          } else if pidNow > 0, pidNow != before, pidNow != springboardPID {
              frontByPID[pidNow] = bundleId
              front = bundleId
-@@ -3184,8 +3303,8 @@ class ActionHandler {
+@@ -3184,8 +3341,8 @@ class ActionHandler {
                  (settledAt - frontAt) * 1000, (resolvedAt - settledAt) * 1000, alertMs))
          }
          var data: [String: JSONValue] = ["message": .string("Opened \(bundleId)."), "settle": drawn?.json ??
@@ -539,7 +578,7 @@ index 1780b16..38b760f 100644
          if front == bundleId {
              // No fixed delay: on current devices apps are usually drawn almost
              // immediately, and a suggested fixed wait tends to become a blind
-@@ -3239,6 +3358,7 @@ class ActionHandler {
+@@ -3239,6 +3396,7 @@ class ActionHandler {
          var front = resolveForegroundBundleId()
          while front != bundleId, nowMonotonic < deadline {
              usleep(150_000)
@@ -547,15 +586,46 @@ index 1780b16..38b760f 100644
              front = resolveForegroundBundleId()
          }
          var out: [String: JSONValue] = ["message": .string("Activated \(bundleId).")]
-@@ -3752,6 +3872,7 @@ class ActionHandler {
+@@ -3751,7 +3909,10 @@ class ActionHandler {
+         // Resolve which app to inspect:
          //   explicit bundle_id → that app
          //   otherwise → the app actually in front
-         let inspectedBundleId = cmd.bundleId ?? resolveForegroundBundleId()
+-        let inspectedBundleId = cmd.bundleId ?? resolveForegroundBundleId()
++        // Wingman: a lean read does not ask every known app whether it is the one in front (seconds, and in vain for
++        // one that is not on the list). Unnamed, it is read by its process.
++        let inspectedBundleId = cmd.bundleId ?? (cmd.lean == true ? knownForegroundBundleId() : resolveForegroundBundleId())
 +        frontUnknown = inspectedBundleId == nil
  
          let target: XCUIApplication
          if let bundleId = inspectedBundleId {
-@@ -4140,9 +4261,9 @@ class ActionHandler {
+@@ -3836,12 +3997,11 @@ class ActionHandler {
+ 
+         /// One bounded fetch + render at a given child cap.
+         func attempt(_ children: Int) -> (body: String, nodes: Int, truncated: Bool, capHit: () -> Bool)? {
+-            guard let bid = inspectedBundleId,
+-                  let bounded = ForegroundApp.boundedSnapshot(
+-                    forBundleID: bid,
+-                    maxDepth: maxDepth == Int.max ? Self.defaultMaxDepth : maxDepth,
+-                    maxChildren: children)
+-            else { return nil }
++            let levels = maxDepth == Int.max ? Self.defaultMaxDepth : maxDepth
++            let fetched: Any?
++            if let bid = inspectedBundleId { fetched = ForegroundApp.boundedSnapshot(forBundleID: bid, maxDepth: levels, maxChildren: children) }
++            else { fetched = ForegroundApp.frontSnapshot(maxDepth: levels, maxChildren: children) }
++            guard let bounded = fetched else { return nil }
+             var n = 0
+             var t: ObjCBool = false
+             let viewport = cmd.visibleOnly == true
+@@ -3891,7 +4051,7 @@ class ActionHandler {
+             // Grown too big to read quickly (see below): OCR for a while.
+             fetchMs = 99_000
+             grownSkip = true
+-        } else if boundedEnabled, inspectedBundleId != nil {
++        } else if boundedEnabled {
+             var chosen: (body: String, nodes: Int, truncated: Bool, capHit: () -> Bool)?
+             var usedChildren = 0
+ 
+@@ -4140,9 +4300,9 @@ class ActionHandler {
              guard onScreen else { continue }
              // Skip a window that's the same size as the app root (already covered).
              if let appSnap = appSnap,
@@ -568,7 +638,22 @@ index 1780b16..38b760f 100644
                  continue
              }
              if let ws = ForegroundApp.safeSnapshot(ofElement: win) as? XCUIElementSnapshot {
-@@ -4641,7 +4762,7 @@ class ActionHandler {
+@@ -4455,6 +4615,14 @@ class ActionHandler {
+                     "response's `scale` → tap{x,y}."
+                 )
+             }
++        } else if usedBoundedSnapshot {
++            // Wingman: the tree is the front app's own; only its bundle id is missing. The next read may know it.
++            frontUnknown = false
++            result["front_unnamed"] = .bool(true)
++            if let name = rootName, !name.isEmpty {
++                result["front_name"] = .string(name)
++                if let bid = learnFront(named: name) { result["bundle_id"] = .string(bid); result["front_unnamed"] = nil }
++            }
+         } else {
+             result["bundle_id"] = .string("com.apple.springboard")
+             result["warning"] = .string(
+@@ -4641,7 +4809,7 @@ class ActionHandler {
              let label = rest[..<e.lowerBound]
              if label.contains("滚动条") || label.lowercased().contains("scroll bar") { continue }
              guard let f = frameOf(line), inContentBand(f, height: height) else { continue }
@@ -577,7 +662,7 @@ index 1780b16..38b760f 100644
              if parts.count >= 40 { break }
          }
          return parts.isEmpty ? nil : parts.joined(separator: "|")
-@@ -4724,7 +4845,7 @@ class ActionHandler {
+@@ -4724,7 +4892,7 @@ class ActionHandler {
              // can't scroll: they made every page there "moved".
              if label.contains("滚动条") || label.lowercased().contains("scroll bar") { continue }
              guard let f = Self.frameOf(line), Self.inContentBand(f, height: pointSize.height) else { continue }
@@ -586,7 +671,7 @@ index 1780b16..38b760f 100644
          }
          return parts.isEmpty ? nil : parts.joined(separator: "|")
      }
-@@ -4807,7 +4928,7 @@ class ActionHandler {
+@@ -4807,7 +4975,7 @@ class ActionHandler {
              "covers_from_y": .double(top.rounded()),
              "usable_height": .double(top.rounded()),
              "hint": .string(
@@ -595,7 +680,7 @@ index 1780b16..38b760f 100644
                  + "stale — content above it has shifted up. Re-read before tapping by coordinate."),
          ])
      }
-@@ -5147,7 +5268,7 @@ class ActionHandler {
+@@ -5147,7 +5315,7 @@ class ActionHandler {
              result["close_candidates"] = .array(b.close.map {
                  .object(["label": .string($0.text), "x": .double($0.frame.midX.rounded()), "y": .double($0.frame.midY.rounded())])
              })
@@ -604,7 +689,7 @@ index 1780b16..38b760f 100644
                  .joined(separator: ", ") + ".")
          }
          guard !advice.isEmpty else { return }
-@@ -5683,7 +5804,7 @@ class ActionHandler {
+@@ -5683,7 +5851,7 @@ class ActionHandler {
                  guard let f = Self.frameOf(line), f[2] > 0, f[3] > 0,
                        CGRect(x: f[0], y: f[1], width: f[2], height: f[3]).intersects(screen) else { continue }
                  if parts.count < 40, Self.inContentBand(f, height: pointSize.height) {
@@ -613,7 +698,7 @@ index 1780b16..38b760f 100644
                  }
                  guard label.count >= minLen else { continue }
                  items.append((label, String(text.prefix { $0 != "," }), f))
-@@ -5738,7 +5859,7 @@ class ActionHandler {
+@@ -5738,7 +5906,7 @@ class ActionHandler {
                  guard let e = Self.ocrScreenText(v) else { continue }
                  let f = [Double(e.frame.minX), Double(e.frame.minY), Double(e.frame.width), Double(e.frame.height)]
                  if parts.count < 40, Self.inContentBand(f, height: pointSize.height) {
@@ -622,7 +707,7 @@ index 1780b16..38b760f 100644
                  }
                  if e.text.count >= minLen { items.append((e.text, "ocr", f)) }
              }
-@@ -6227,7 +6348,7 @@ class ActionHandler {
+@@ -6227,7 +6395,7 @@ class ActionHandler {
          // allowed to repeat (their frames overlap by nature) but leaf identity is
          // keyed on type+frame+label.
          let f = s.frame
@@ -631,7 +716,7 @@ index 1780b16..38b760f 100644
          let isDup = seenFrames.contains(key)
  
          // Mirror the bounded path's viewport culling so visible_only behaves the
-@@ -6291,7 +6412,7 @@ class ActionHandler {
+@@ -6291,7 +6459,7 @@ class ActionHandler {
          if let v = s.value as? String, !v.isEmpty { parts.append("value: '\(v)'") }
          if !s.identifier.isEmpty { parts.append("id: '\(s.identifier)'") }
          let f = s.frame
@@ -640,7 +725,7 @@ index 1780b16..38b760f 100644
          return parts.joined(separator: ", ")
      }
  
-@@ -6484,7 +6605,7 @@ class ActionHandler {
+@@ -6484,7 +6652,7 @@ class ActionHandler {
                      guard hit.container != nil else {
                          return (nil, JSONRPCError(
                              code: -32602,
@@ -649,7 +734,7 @@ index 1780b16..38b760f 100644
                                  "but not inside a scroll view, so dragging sideways could trigger a row's swipe action " +
                                  "instead. It is on another page/tab — navigate there directly (page_source shows the controls).",
                              data: ["x": .double(hit.frame.midX), "y": .double(hit.frame.midY)]))
-@@ -6506,7 +6627,7 @@ class ActionHandler {
+@@ -6506,7 +6674,7 @@ class ActionHandler {
                  if aimedStalls >= 2 {
                      return (nil, JSONRPCError(
                          code: -32602,
@@ -658,7 +743,7 @@ index 1780b16..38b760f 100644
                              "toward it does not move the view — it belongs to a part of the UI that scrolling here " +
                              "can't reach (another page, tab, month or collapsed section). Navigate there directly " +
                              "instead; page_source shows the controls for it.",
-@@ -6514,7 +6635,7 @@ class ActionHandler {
+@@ -6514,7 +6682,7 @@ class ActionHandler {
                  }
                  lastFingerprint = scan.fingerprint
                  guard fitsAnotherStep() else { break }
@@ -667,7 +752,7 @@ index 1780b16..38b760f 100644
                  let t0 = nowMonotonic
                  drag(in: area, finger: finger, travel: travel)
                  stepCost = (nowMonotonic - t0) + scanCost
-@@ -6552,10 +6673,10 @@ class ActionHandler {
+@@ -6552,10 +6720,10 @@ class ActionHandler {
              message = "Stopped after \(steps) scrolls (\(String(format: "%.1f", nowMonotonic - started))s) to stay inside " +
                  "the call time limit; \(what) not seen yet\(seenEnd). Call scroll_to_element again — it continues " +
                  "from where the view is now" +
@@ -680,7 +765,7 @@ index 1780b16..38b760f 100644
                  "Raise distance, or call page_source to see what is in the way."
          } else if endedDirections.count >= 2 {
              // Both ends seen: this is a statement about the view, not a search
-@@ -7646,7 +7767,7 @@ class ActionHandler {
+@@ -7646,7 +7814,7 @@ class ActionHandler {
              if !best.inView {
                  result["hint"] = .string(
                      "This match is \(best.visibility == "partial" ? "only partly on screen" : "OFF screen") " +
@@ -689,7 +774,7 @@ index 1780b16..38b760f 100644
                      "Bring it into view with scroll_to_element{element_id:\"\(elementId)\"" +
                      (matchMode == "contains" ? ", match:\"contains\"" : "") + "} before tapping.")
              } else if !others.isEmpty {
-@@ -7691,7 +7812,7 @@ class ActionHandler {
+@@ -7691,7 +7859,7 @@ class ActionHandler {
                  tapTargetFrame = f
                  let r = fastHandler.fastTap(x: f.midX, y: f.midY)
                  if r.1 != nil { return r }
@@ -698,7 +783,7 @@ index 1780b16..38b760f 100644
                           "hint": .string(coordsOnlyNote ?? slowTreeNote(cmd.bundleId ?? resolveForegroundBundleId()))], nil)
              }
              return (nil, JSONRPCError(
-@@ -7743,7 +7864,7 @@ class ActionHandler {
+@@ -7743,7 +7911,7 @@ class ActionHandler {
          tail.append("frame=\(Int((nowMonotonic - ts) * 1000))ms")
          if let sf = lastLocateSnapFrame {
              let stable = abs(sf.midX - f.midX) <= 2 && abs(sf.midY - f.midY) <= 2
@@ -707,7 +792,7 @@ index 1780b16..38b760f 100644
          } else {
              tail.append("no-snap")
          }
-@@ -7780,7 +7901,7 @@ class ActionHandler {
+@@ -7780,7 +7948,7 @@ class ActionHandler {
          iCTRLUITests.logBuffer.append("🎯 find_and_tap tail [\(tail.joined(separator: " "))]")
          return ([
              "message": .string("find_and_tap '\(label.isEmpty ? elementId : label)' via " +
@@ -716,7 +801,7 @@ index 1780b16..38b760f 100644
              "matched": .string(String(describing: match)),
              "frame": .object([
                  "x": .double(f.origin.x), "y": .double(f.origin.y),
-@@ -7803,7 +7924,7 @@ class ActionHandler {
+@@ -7803,7 +7971,7 @@ class ActionHandler {
                  tapTargetFrame = f
                  let r = fastHandler.fastTap(x: f.midX, y: f.midY)
                  if r.1 != nil { return r }
@@ -725,7 +810,7 @@ index 1780b16..38b760f 100644
                           "hint": .string(coordsOnlyNote ?? slowTreeNote(cmd.bundleId ?? resolveForegroundBundleId()))], nil)
              }
              return (nil, JSONRPCError(
-@@ -7832,7 +7953,7 @@ class ActionHandler {
+@@ -7832,7 +8000,7 @@ class ActionHandler {
          tapTargetFrame = f
          let r = fastHandler.fastTap(x: tx, y: ty)
          if r.1 != nil { element.tap() }   // fallback only if synthesized tap failed
@@ -756,6 +841,76 @@ index 415ee52..6f0a459 100644
      func fastTap(x: Double, y: Double) -> ([String: JSONValue]?, JSONRPCError?) {
          lastTouchPoint = CGPoint(x: x, y: y)
          lastTap = (CGPoint(x: x, y: y), Date())
+diff --git a/iCTRLUITests/ForegroundApp.h b/iCTRLUITests/ForegroundApp.h
+index cc9f966..7bec555 100644
+--- a/iCTRLUITests/ForegroundApp.h
++++ b/iCTRLUITests/ForegroundApp.h
+@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
+ @interface ForegroundApp : NSObject
+ 
+ + (nullable NSString *)currentBundleID;
++/// Wingman: the tree of the app in front, asked of its process, so it needs no bundle id. nil if there is none.
+++ (nullable id)frontSnapshotWithMaxDepth:(NSInteger)maxDepth maxChildren:(NSInteger)maxChildren NS_SWIFT_NAME(frontSnapshot(maxDepth:maxChildren:));
+ /// pid of the app in front (SpringBoard at the home screen), from the
+ /// accessibility client's activeApplications; 0 if unavailable. Readable
+ /// where currentBundleID can't name the app: Xcode 27's XCTest dropped the
+diff --git a/iCTRLUITests/ForegroundApp.m b/iCTRLUITests/ForegroundApp.m
+index 497a039..172066b 100644
+--- a/iCTRLUITests/ForegroundApp.m
++++ b/iCTRLUITests/ForegroundApp.m
+@@ -718,6 +718,34 @@ static id ICTRLDeepestLabelledNode(id snapshot, NSUInteger depth) {
+     }
+ }
+ 
++/// Wingman: the accessibility element of the app in front, as the system hands it out. A tree can be asked of it
++/// directly, so an app nobody can name (iOS 27 gives its process only) is read like any other.
+++ (nullable id)frontElement {
++    @try {
++        id device = [NSClassFromString(@"XCUIDevice") performSelector:NSSelectorFromString(@"sharedDevice")];
++        SEL ifaceSel = NSSelectorFromString(@"accessibilityInterface"), sel = NSSelectorFromString(@"activeApplications");
++        if (![device respondsToSelector:ifaceSel]) { return nil; }
++        id client = [device performSelector:ifaceSel];
++        if (![client respondsToSelector:sel]) { return nil; }
++        NSArray *apps = [client performSelector:sel];
++        if (![apps isKindOfClass:[NSArray class]]) { return nil; }
++        SEL pidSel = NSSelectorFromString(@"processIdentifier");
++        for (id a in apps) {
++            if (![a respondsToSelector:pidSel]) { continue; }
++            pid_t p = [[a valueForKey:@"processIdentifier"] intValue];
++            if (p > 0 && (kill(p, 0) == 0 || errno != ESRCH)) { return a; }
++        }
++        return nil;
++    } @catch (__unused NSException *e) {
++        return nil;
++    }
++}
++
+++ (nullable id)frontSnapshotWithMaxDepth:(NSInteger)maxDepth maxChildren:(NSInteger)maxChildren {
++    id element = [self frontElement];
++    return element ? [self boundedSnapshotOfElement:element maxDepth:maxDepth maxChildren:maxChildren] : nil;
++}
++
+ + (nullable id)boundedSnapshotForBundleID:(NSString *)bundleId
+                                  maxDepth:(NSInteger)maxDepth
+                               maxChildren:(NSInteger)maxChildren {
+@@ -738,7 +766,17 @@ static id ICTRLDeepestLabelledNode(id snapshot, NSUInteger depth) {
+             }
+         }
+         if (!axElement) { return nil; }
++        return [self boundedSnapshotOfElement:axElement maxDepth:maxDepth maxChildren:maxChildren];
++    } @catch (NSException *e) {
++        NSLog(@"🔴 boundedSnapshot raised: %@", e);
++        return nil;
++    }
++}
+ 
+++ (nullable id)boundedSnapshotOfElement:(id)axElement
++                               maxDepth:(NSInteger)maxDepth
++                            maxChildren:(NSInteger)maxChildren {
++    @try {
+         // Reached via XCUIDevice — XCAXClient_iOS has no class methods on iOS 26,
+         // so +sharedClient throws "unrecognized selector".
+         id client = nil;
 diff --git a/iCTRLUITests/LogBuffer.swift b/iCTRLUITests/LogBuffer.swift
 index e78aa6f..683dfa6 100644
 --- a/iCTRLUITests/LogBuffer.swift

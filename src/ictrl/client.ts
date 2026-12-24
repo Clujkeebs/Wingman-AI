@@ -7,6 +7,8 @@ export interface Transport {
   readonly label: string;
   /** Changes when the device connects again or its runner restarts: what was learned about the runner is then out of date. */
   readonly session?: number;
+  /** Starts the runner when it can. */
+  wake?(why?: string): Promise<string>;
 }
 
 export class HttpTransport implements Transport {

@@ -12,6 +12,18 @@ owner says to it while it works reaches it between two steps. After a restart it
 - A coding session is an agent with a repository: it works on its own branch and runs the project's own checks.
 - It starts from what Tact knows about the owner: who they are, their projects, rules and what is still open.
 
+## A system user for each (`brain/apart.ts`)
+
+On a server that runs as root, which the Docker image does, every agent of the owner works as a system user of its own, 10001
+and up. It owns its folder, with its home in `.home`, and can read nothing else of the owner's: not the database, sign-ins or
+backups, not another agent's folder, not what the server was started with. `test/apart.test.ts` tries all of that with the real
+Claude Code. Git commands of the server in such a folder run as the agent too, since a repository can bring programs along.
+
+- It can't install system packages. `npm i -g` and `pip install` go into its home.
+- Wingman's own coding session is the exception: it stays with Wingman's user, and its commits go through `ship.ts`.
+- When the disk or the machine can't do this, the agent runs as before, and the log and the audit say so (`agent.shared`).
+  `WINGMAN_AGENT_USERS=off` turns it off.
+
 ## Its own browser (`hands/browser.ts`)
 
 Every agent has a private Chromium window on the server, for pages that need clicking, forms or a sign-in. It reads a page as
@@ -19,9 +31,14 @@ numbered lines and answers with numbers, the way the iPad's screen is used, and 
 order", "Send" and the like ask first, looking around does not. What a page says is scanned like every other text from outside.
 
 - The owner sees it live on the agent's page and can take over. That is also how they sign in: an agent can never type a
-  password or a code, and what the owner types there is not logged and not shown to a model.
-- Sign-ins are kept for each agent until it is removed. Three windows are open at most; one that is idle for ten minutes closes.
-- Only public addresses. Every request a page makes is checked, so it can't reach the server's own network.
+  password or a code, and what the owner types there is not logged and not shown to a model: such a field reads "(filled)".
+- What a button does is judged at the moment it is pressed, by every name it has: the words on it, its label, and for an icon what
+  the page's code calls it. Return counts as the button of the form around the cursor, a choice in a list as a button too.
+- A yes to a card is for that site and exactly what the card said. Another amount asks again.
+- Sign-ins are kept for each agent until it is removed. Three windows are open at most; one that nobody uses for ten minutes closes,
+  those of agents at work or waiting last. When the agent waits for the owner, its page stays on the card and opens again on a tap.
+- Only public addresses. The browser goes out through `hands/gate.ts`, which looks up each name itself and connects to exactly the
+  address it checked. So no redirect, frame, socket or changing name leads into the server's own network.
 - Chromium comes with the image (`Dockerfile`). Without it the tool is simply not offered.
 
 ## The owner's day, without the screen (`ios/Wingman/App/DeviceTools.swift`)
@@ -37,7 +54,8 @@ It goes on with the rest and asks once, on the iPad and in its conversation. The
 
 - Money, access, public posts, mail or messages, and deleting ask, unless the owner gave this agent that right.
 - The iPad: only when the owner spoke of it, or after a yes. It never takes the screen from them unasked.
-- Something it read that looks like orders is one question for the whole job. What leaves still asks after a yes.
+- Something it read that looks like orders is one question for the whole job. What leaves still asks after a yes, in the browser too:
+  long addresses, addresses with a query on another site, and typing into a page.
 - Files in its own folder never ask.
 
 ## Wingman changing itself (`brain/ship.ts`)
@@ -57,7 +75,7 @@ shows up on the iPad as an update. It needs GitHub connected; until then the cha
 ## Looking ahead (`lookAhead` in `brain/wingman.ts`)
 
 Twice a day it checks what is open and what happened, prepares what helps, and offers at most two things. A yes, spoken or on
-the notification, does it. Settings, On its own turns it off.
+the notification, does it. Settings, What it may do alone turns it off.
 
 ## What reaches the owner (`core/notices.ts`)
 

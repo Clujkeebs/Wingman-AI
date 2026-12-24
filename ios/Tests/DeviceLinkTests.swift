@@ -85,6 +85,7 @@ final class BubbleTests: XCTestCase {
     func testItSaysWhatIsGoingOn() {
         let working = face(.init(state: "working", live: "Opening Messages", request: "Go to my texts"))
         XCTAssertEqual(working.title, "Opening Messages"); XCTAssertEqual(working.detail, "Go to my texts")
+        XCTAssertFalse(working.stops); XCTAssertTrue(face(.init(state: "working", live: "Tapping Matt", acting: true)).stops, "in another app a tap is Stop")
         XCTAssertEqual(face(.init(state: "working")).title, "Working")
         XCTAssertEqual(face(.init(state: "listening")).title, "Listening")
         XCTAssertEqual(face(.init(state: "listening", heard: "open  notes", level: 1)).title, "open notes")

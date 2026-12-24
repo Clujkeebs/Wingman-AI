@@ -12,7 +12,7 @@ import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
-import { askedFor, callsFor, effectsOf, ownerNamed, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
+import { askedFor, callsFor, effectsOf, ownerNamed, payingScreen, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
 import { Recipes, intentKey, repeatable } from "../core/recipes.js";
 import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
@@ -23,10 +23,11 @@ import { GitHubSignIn } from "../core/github.js";
 import { clear, expireCleared, purgeTests, review, undo, type Kind } from "../core/review.js";
 import { listSites } from "./sites.js";
 import { LockIn, spell, USUAL, type Ask } from "../core/lockin.js";
-import { Ais, ROLES, type Role } from "../core/ais.js";
+import { Ais, ROLES, type Ai, type Role } from "../core/ais.js";
 import { Lessons } from "../core/lessons.js";
 import { askOwn } from "./own.js";
-import { Browsers, type Seen } from "../hands/browser.js";
+import { endAll, Relay } from "./apart.js";
+import { Browsers, type Seen, type Told } from "../hands/browser.js";
 import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg, fastChat as fastTurn, type Provider } from "../core/models.js";
 import { route, Lane, Step, CORRECTS } from "../core/router.js";
 import { screenLoop, LoopResult, Action, describe, FIELD, SCREEN_SYSTEM, type At } from "../core/screenloop.js";
@@ -36,7 +37,7 @@ import { scan } from "../core/firewall.js";
 import { nextRun } from "../core/schedule.js";
 import { cardWords, deviceWords, effectCard, outline, toolCard, appName, type Card, type OwnerStep } from "../core/steps.js";
 import { Hands, DeviceOffline, NoSuchApp } from "../hands/hands.js";
-import { RelayTransport } from "../hands/relay.js";
+import { RelayTransport, quietly } from "../hands/relay.js";
 import { HAND_TOOLS, handTool } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
 import { loadKey } from "../hands/keystore.js";
@@ -70,6 +71,8 @@ export function deviceFromText(text: string): string | undefined {
 export const NO_MODEL_NEEDS = "Autopilot is waiting for a model. Sign Claude in on the server, or connect ChatGPT in Settings and choose it.";
 /** While he is locked in: how often to look which app is in front, and how long he may stay in one that eats time. */
 const LOCK_LOOK = 10_000, LOCK_STAY = 25_000;
+/** How long the helper stays after the last thing it did: long enough for the next sentence. */
+const REST_AFTER = 90_000;
 /** "my essay" said back to him is "your essay". */
 const yours = (s: string) => s.replace(/\bmy\b/gi, "your").replace(/\bmyself\b/gi, "yourself").replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
 const OLD_NO_MODEL_NEEDS = "Autopilot is waiting for a model. Open Setup → Connect ChatGPT or enable a server provider.";
@@ -101,7 +104,7 @@ export type Event =
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   /** Something worth a buzz. `more`: how many others it stands for. `job`: the reminder it belongs to, which the app may have shown already. */
   | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; job?: number; more?: number }
-  | { type: "agents" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
+  | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect"; service: string }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
@@ -235,15 +238,26 @@ export class Wingman {
     const with_ = ai ? ai.name : "Wingman's usual model";
     if ((ROLES as readonly string[]).includes(what)) { this.ais.setRole(what as Role, ai?.id ?? null); this.emit({ type: "ais" }); return `${with_} now ${what === "answers" ? "answers your questions" : what === "screen" ? "works in your apps" : "runs your agents"}.`; }
     const a = this.agents.find(what); if (!a) return `No agent fits "${what}".`;
-    this.agentAi(a, ai?.id ?? null); return `${a.name} runs on ${with_} now.`;
+    this.agentAi(a, ai?.id ?? 0); return `${a.name} runs on ${with_} now.`;
   }
+  /** `null`: like all his agents. 0: on Wingman's usual model, whatever the others run on. */
   agentAi(a: Agent, id: number | null) {
     const ai = this.ais.get(id); if (id && !ai) throw new Error("That AI is gone."); if (ai && !this.ais.canRunAgents(ai)) throw new Error(`${ai.name} can answer, but it can't run agents. OpenRouter can, with the same models.`);
     if ((a.ai ?? null) === id) return;
-    // Another service can't read the old session. What was said goes along as text.
-    const said = this.agents.messages(a.id, 8).filter(m => m.who !== "note").map(m => `${m.who === "owner" ? "Owner" : "You"}: ${m.text.slice(0, 600)}`).join("\n");
-    this.agents.set(a.id, { ai: id, session_id: null }); if (said) this.agents.say(a.id, "note", `Your conversation so far, for you to go on from. Do nothing about it now:\n${said}`);
+    this.agents.set(a.id, { ai: id }); this.newSession(a);
     this.emit({ type: "agents" });
+  }
+  /** Another service, or another place on this machine, can't read the old session. What was said goes along as text. */
+  private newSession(a: Agent) { const said = this.saidSoFar(a); this.agents.set(a.id, { session_id: null }); if (said) this.agents.say(a.id, "note", said); }
+  /** `now`: what is being said to it at the same time, which is not the past. */
+  saidSoFar(a: Agent, now = ""): string {
+    const said = this.agents.messages(a.id, 8).filter(m => m.who !== "note" && m.taken && !(m.who === "owner" && now.includes(m.text))).map(m => `${m.who === "owner" ? "Owner" : "You"}: ${m.text.slice(0, 600)}`).join("\n");
+    return said && `Your conversation so far, for you to go on from. Do nothing about it now:\n${said}`;
+  }
+  /** The owner's own AI that this agent runs on: his choice for it, else his choice for all of them. Null for the usual model. */
+  private agentOn(a: Agent): Ai | null {
+    if (a.origin === "wingman" || a.ai === 0 && this.meter.choose("reason").length) return null;
+    const ai = this.ais.get(a.ai ?? null) ?? this.ownAi("agents"); return ai && this.ais.canRunAgents(ai) ? ai : null;
   }
   /** What drives the screen: a test's model, the owner's choice, Claude, or OpenRouter when that is all there is. */
   private driver(): "test" | "own" | "claude" | "openrouter" | null {
@@ -269,6 +283,8 @@ export class Wingman {
     this.notices.silent = () => this.testing;
     this.ais = new Ais(this.db); this.lessons = new Lessons(this.db);
     this.web = new Browsers(join(this.dataDir, "browser"), undefined, () => this.ownerZone()); this.web.onChange = () => this.emit({ type: "agents" });
+    this.web.busy = scope => /^(?:working|waiting)$/.test(this.agents.get(scope.replace(/^agent-/, ""))?.status ?? "");
+    this.web.last = { get: s => safeJson(kvGet(this.db, `browser:${s}`)) ?? null, set: (s, v) => { if (v) kvSet(this.db, `browser:${s}`, JSON.stringify(v)); else this.db.prepare("delete from kv where k=?").run(`browser:${s}`); } };
     this.lock = new LockIn(this.db); this.notices.held = () => this.lock.on;
     this.tact = new Tact(undefined, () => process.env.TACT_MCP_TOKEN || accessToken(this.db, "tact"), undefined, this.db);
     this.meter = new UsageMeter(this.db);
@@ -440,7 +456,7 @@ export class Wingman {
     return job == null ? undefined : String((this.db.prepare("select text from tasks where id=?").get(job) as any)?.text ?? "") || undefined;
   }
   /** One action on the device, judged by what it does to the controls it touches. */
-  private judge(op: Doing["op"], action: string, text: string | undefined, at: { controls: At["controls"]; screen: At["screen"] | null; field?: string }, scope: string, tainted: boolean, more: { submit?: boolean; app?: string; declared?: Does["kind"] } = {}): Promise<Decision> {
+  private judge(op: Doing["op"], action: string, text: string | undefined, at: { controls: At["controls"]; screen: At["screen"] | null; field?: string }, scope: string, tainted: boolean, more: { submit?: boolean; app?: string; declared?: Does["kind"]; /** Something could go out with it, so a "go on" from before is not enough. */ leaves?: boolean; /** A yes is good for this place only, and only while the card would say the same. */ place?: string } = {}): Promise<Decision> {
     const asked = this.ownerWords(scope), base = { screen: at.screen, field: at.field, asked, text, declared: more.declared };
     const does: Does[] = op === "tap" && at.controls.length ? at.controls.flatMap(control => effectsOf({ ...base, op, control })) : effectsOf({ ...base, op, ...(op === "tap" ? { control: { kind: "", text: text ?? "" } } : {}) });
     if (more.submit) does.push(...effectsOf({ ...base, op: "enter" }));
@@ -451,8 +467,8 @@ export class Wingman {
     // He asked for exactly this a moment ago. That is his yes.
     const wanted = does.length > 0 && !tainted && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), at.screen, text)) && this.firstOf(scope, does.map(d => d.kind));
     const mutates = !looks && (tainted || op === "tap" || op === "type" || op === "enter" || op === "shortcut" || does.length > 0);
-    return this.decide({ action, app, text, mutates, tainted, named, asked: wanted, effects: does.map(d => d.kind), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot" }, scope,
-      effectCard(does.map(d => d.kind), text, called, at.screen) ?? cardWords(action, text, called, more.submit), { device: true }).then(d => does.length ? { ...d, lasts: true } : d);
+    const card = effectCard(does.map(d => d.kind), text, called, at.screen) ?? cardWords(action, text, called, more.submit), key = more.place === undefined ? undefined : createHash("sha256").update(`${more.place}\n${action}\n${text ?? ""}\n${card.text}`).digest("hex").slice(0, 32);
+    return this.decide({ action, app, text, mutates, tainted, named, asked: wanted, effects: does.map(d => d.kind), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: more.leaves, key }, scope, card, { device: true }).then(d => does.length ? { ...d, lasts: true } : d);
   }
   /** One sentence is a yes for one message or one thing gone. A second one in the same request is asked about. */
   private firstOf(scope: string, kinds: string[]): boolean {
@@ -530,17 +546,19 @@ export class Wingman {
     const h = this.hands;
     if (this.peeking || !h.paired || !!h.fresh(900) || [...this.running.values()].some(r => r.lane !== "control" && r.lane !== "quick")) return;
     this.peeking = true;
-    h.read().then(r => { this.peeked = r.screen; }, () => {}).finally(() => { this.peeking = false; });
+    // A question may need no screen at all, so this look never starts the helper.
+    quietly(() => h.read()).then(r => { this.peeked = r.screen; }, () => {}).finally(() => { this.peeking = false; });
   }
   /** The last screen that was read while he was talking. Any other read may be from before he touched the iPad himself. */
   private peeked: import("../hands/hands.js").Screen | null = null;
   /** What is going on around a sentence, for the router. */
-  private around(source?: Source): import("../core/router.js").RouteCtx {
-    const h = this.hands, seen = h.last && Date.now() - h.last.at < 10 * 60_000 ? h.last.app : h.fronts.at(-1);
+  private around(source?: Source, sent = this.zoneSent.getStore()): import("../core/router.js").RouteCtx {
+    // An app that can't be named is still an app he is in, and never one of Apple's: those have names.
+    const h = this.hands, seen = h.last && Date.now() - h.last.at < 10 * 60_000 ? h.last.blind ? "unnamed.app" : h.last.app : h.fronts.at(-1);
     // A yes that was already being said when the question came up is about something else.
     const q = this.ownQuestion(), open = q && !(source === "voice" && Date.now() - q.shown < 900) ? q : undefined;
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
-      lock: { on: !!this.lock.get(), now: Date.now(), tz: this.ownerZone(this.zoneSent.getStore()) ?? "America/New_York" },
+      lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
       recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
@@ -659,7 +677,7 @@ export class Wingman {
     const source = opts.source ?? "chat";
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
     const t0 = performance.now();
-    let lane: Lane = route(text, this.around(source));
+    let lane: Lane = route(text, this.around(source, opts.tz));
     if (lane.lane === "control" && (lane.op === "yes" || lane.op === "no")) {
       const q = this.ownQuestion(), n = q ? null : this.noticeQuestion();
       // It only rang, so he may mean something else: it is read to him first, and the next yes counts.
@@ -788,7 +806,9 @@ export class Wingman {
   private away(e: DeviceOffline, acted: boolean, queued: boolean): string {
     const name = this.device.name === "iphone" ? "iPhone" : "iPad";
     if (acted) return `The ${name} stopped answering partway. I can't tell if the last step ran, so I won't repeat it. Check the screen.`;
-    const why = e.code === "RUNNER_DOWN" ? `The ${name} helper stopped. Open Wingman and tap Start.` : `The ${name} is away.`;
+    const woke = this.device.relay.woke, behind = e.code === "RUNNER_DOWN" && woke?.how === "behind" && Date.now() - woke.at < 5_000;
+    if (behind && queued && !this.paused) return "Tap the notification, and I'll do it.";
+    const why = e.code === "RUNNER_DOWN" ? behind ? "Open Wingman once so I can use the screen." : `The ${name} helper stopped. Open Wingman and tap Start.` : `The ${name} is away.`;
     return !queued ? why : this.paused ? `${why} It waits in Activity because Wingman is paused.` : `${why} I queued it in Activity.`;
   }
 
@@ -846,7 +866,7 @@ export class Wingman {
       }
       case "direct": {
         const name = this.device.name === "iphone" ? "iPhone" : "iPad";
-        if (!this.hands.paired) return { ...none, ok: false, say: `Pair this ${name} first. In Wingman open Settings, then Use my apps.` };
+        if (!this.hands.paired) return { ...none, ok: false, say: `Pair this ${name} first. In Wingman open Settings, then Using my screen.` };
         this.hands.newJob();
         for (const [index, step] of lane.steps.entries()) {
           const before = this.hands.acts, words = wordsForStep(step);
@@ -961,7 +981,7 @@ export class Wingman {
 
   /** Open one person's texts without a model. Returns the goal for the screen model when it could not be sure. */
   private async thread(name: string, goal: string, onStatus: (s: string, phase?: Phase) => void): Promise<{ say: string; ok: boolean } | { goal: string }> {
-    if (!this.hands.paired) return { ok: false, say: `Pair this ${this.device.name === "iphone" ? "iPhone" : "iPad"} first. In Wingman open Settings, then Use my apps.` };
+    if (!this.hands.paired) return { ok: false, say: `Pair this ${this.device.name === "iphone" ? "iPhone" : "iPad"} first. In Wingman open Settings, then Using my screen.` };
     // "math" in his dictionary may stand for Matt.
     const meant = this.flowSettings().dictionary[name.toLowerCase()] ?? name;
     if (meant !== name) goal = goal.replace(name, () => meant);
@@ -1048,7 +1068,7 @@ export class Wingman {
   }
   private stopRequests() { this.fg.abort(); for (const c of this.fgs) c.abort(); }
   private interruptWarm() { this.warm?.interrupt(); for (const s of this.retiring) s.interrupt(); }
-  private control(op: "stop" | "kill" | "pause" | "resume" | "status" | "yes" | "no"): string {
+  private control(op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold" | "yes" | "no"): string {
     switch (op) {
       case "yes": case "no": return ""; // answered before it became a task
       case "stop": this.dropHandoffs(); this.stopRequests(); this.interruptWarm(); return "Cancelled.";
@@ -1069,8 +1089,43 @@ export class Wingman {
         this.tick().catch(() => {});
         return "Resuming.";
       case "status": return this.statusLine();
+      case "letgo": return this.keepControl(false);
+      case "hold": return this.keepControl(true);
     }
   }
+
+  // ---------- the helper runs only while it is needed ----------
+  /** While it runs, Apple shows "Automation Running" on the screen. So it ends when nothing needed it for a while, and the
+   *  next request starts it again. He can keep it on: then every request is instant from any app, and the notice stays. */
+  keeps(name = this.device.name): boolean { return kvGet(this.db, `keep-control:${name}`) === "1"; }
+  keepControl(on: boolean, name = this.device.name): string {
+    const d = this.deviceFor(name), was = this.keeps(name);
+    kvSet(this.db, `keep-control:${name}`, on ? "1" : "0");
+    if (on !== was) this.audit.log("owner", "control.keep", name, on ? "on" : "off");
+    this.emit({ type: "devices" });
+    if (!on) { const up = d.relay.runner === true; void this.putAway(d, true); return up ? "Okay, I let go of it." : "Okay. It only comes back when you ask for something on the screen."; }
+    if (d.relay.runner !== true) void d.relay.wake("keep").catch(() => {});
+    return "Okay, I keep control on.";
+  }
+  /** Something still needs the helper: a request, a lesson, a session that keeps him out of an app. */
+  private holds(d: Device): boolean {
+    return this.keeps(d.name) || this.turns.get(d.name)?.now != null || !!this.teaching || this.draining.has(d.name) || this.confirms.size > 0
+      || (!!this.lock.get() && kvGet(this.db, "lockin:avoid") !== "[]" && !!kvGet(this.db, "lockin:avoid") && d === this.deviceFor())
+      || !!this.db.prepare("select 1 from queue where status='running' and needs_device=1").get();
+  }
+  private async putAway(d: Device, asked = false): Promise<boolean> {
+    if (d.relay.runner !== true || !d.hands.paired || !(asked || d.relay.starts)) return false; // an app that can't start it again would leave him without it
+    d.relay.putAway();
+    try { await quietly(() => d.hands.putAway()); } catch (e: any) { d.relay.resting = false; this.log(`helper on ${d.name} not put away: ${redact(String(e.message)).slice(0, 120)}`); return false; }
+    if (d === this.deviceFor() && this.watched) { this.watched = false; this.lockChanged(); }
+    this.audit.log("wingman", "helper.away", d.name, "nothing needed it");
+    return true;
+  }
+  /** Called every few seconds. */
+  async rest(now = Date.now()): Promise<void> {
+    for (const d of this.devices.values()) if (d.relay.runner === true && !d.relay.resting && now - Math.max(d.relay.usedAt, d.name === this.device.name ? this.touched : 0) >= REST_AFTER && !this.holds(d)) await this.putAway(d);
+  }
+  private resting = setInterval(() => void this.rest().catch(() => {}), 5_000).unref();
 
   statusLine(): string {
     const running = [...this.running.values()].filter(r => r.lane !== "control");
@@ -1156,8 +1211,8 @@ export class Wingman {
     if (this.meter.subscription) {
       const start = performance.now(), device = this.device;
       const empty = { steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false };
-      if (!device.hands.paired) return { ...empty, ok: false, summary: "Pair this device first. In Wingman open Settings, then Use my apps." };
-      if (!await device.hands.online()) {
+      if (!device.hands.paired) return { ...empty, ok: false, summary: "Pair this device first. In Wingman open Settings, then Using my screen." };
+      if (!await device.hands.ready(goal)) {
         if (!queueWhenOffline) throw new DeviceOffline("RUNNER_DOWN");
         this.queueDevice({ goal, scope, device: device.name, tainted: taint.on || undefined });
         return { ...empty, ok: false, summary: this.away(new DeviceOffline("RUNNER_DOWN"), false, true) };
@@ -1282,7 +1337,7 @@ export class Wingman {
   async pairDevice(name: string): Promise<{ fingerprint: string }> {
     const d = this.deviceFor(name);
     // Only the runner can show the Allow prompt, so check it answers before telling the owner to look for one.
-    if (!await d.hands.online()) throw new Error("The runner isn't answering. Open iCTRLUITests-Runner from the Home Screen, come back to Wingman, and try again.");
+    if (!await d.hands.ready("pair")) throw new Error("The runner isn't answering. Open iCTRLUITests-Runner from the Home Screen, come back to Wingman, and try again.");
     // A saved key that still works needs no new approval.
     if (d.hands.paired) {
       const works = await d.hands.info().then(() => true, () => false);
@@ -1297,7 +1352,7 @@ export class Wingman {
   }
   listDevices() {
     const def = kvGet(this.db, "default_device") ?? "ipad";
-    return [...this.devices.values()].map(d => ({ name: d.name, connected: d.relay.connected, runner: d.relay.runner, paired: d.hands.paired, last_seen: d.relay.lastSeen || null, display: d.relay.display, default: d.name === def }));
+    return [...this.devices.values()].map(d => ({ name: d.name, connected: d.relay.connected, runner: d.relay.runner, resting: d.relay.runner !== true && d.relay.starts && d.hands.paired, keep: this.keeps(d.name), paired: d.hands.paired, last_seen: d.relay.lastSeen || null, display: d.relay.display, default: d.name === def }));
   }
 
   // ---------- Flow (dictation) ----------
@@ -1353,8 +1408,10 @@ export class Wingman {
   }
 
   // ---------- device queue ----------
-  queueDevice(task: { title?: string; steps?: Step[]; goal?: string; scope?: string; device?: string; tainted?: boolean }) {
+  queueDevice(task: { title?: string; steps?: Step[]; goal?: string; scope?: string; device?: string; tainted?: boolean; /** It is about the app he was in. */ there?: boolean }) {
     task.device ??= this.device.name;
+    // He was in another app when he asked, and starting the helper brings Wingman to the front.
+    const woke = this.device.relay.woke; if (woke?.how === "behind" && Date.now() - woke.at < 5_000 && !/^(?:open|launch|go to|start)\b/i.test(task.goal ?? "") && !/^open/.test(task.steps?.[0]?.tool ?? "")) task.there = true;
     const same = (raw: string) => { const q = JSON.parse(raw); return (q.device ?? "ipad") === task.device && (q.scope ?? "me") === (task.scope ?? "me") && q.goal === task.goal && JSON.stringify(q.steps) === JSON.stringify(task.steps); };
     const twin = (this.db.prepare("select id, task from queue where needs_device=1 and status='queued'").all() as any[]).find(q => same(q.task));
     if (twin) { // asked twice, run once, and as careful as the more careful of the two
@@ -1370,6 +1427,21 @@ export class Wingman {
     this.draining.add(device);
     try { await this.outside(() => this.onDevice(device, () => this.focus.run({ signal: this.kill.signal }, () => this.drainConnected(device)))); }
     finally { this.draining.delete(device); }
+  }
+  /** Starting the helper put Wingman in front. What he asked for is about the app he came from, and only he can go back to it. */
+  private async backInApp(signal: AbortSignal, ms = 60_000) {
+    const own = this.hands.ownBundle();
+    for (const until = Date.now() + ms, t = { told: false, own: false }; Date.now() < until;) {
+      signal.throwIfAborted();
+      const f = await this.hands.inFront();
+      const here = f.app === own || f.name === "Wingman"; t.own ||= here;
+      // An app nobody can name is an app too, once Wingman itself was seen in front.
+      if (!here && !/springboard/i.test(f.app) && (f.app || t.own)) return;
+      if (!t.told) { t.told = true; this.emit({ type: "speak", always: true, text: "Ready. Go back to your app and I'll do it there." }); }
+      this.device.relay.usedAt = Date.now();
+      await new Promise(r => setTimeout(r, 700));
+    }
+    throw new Error("You didn't go back to the app, so I left it.");
   }
   private async drainConnected(device: string) {
     const signal = this.kill.signal;
@@ -1392,6 +1464,7 @@ export class Wingman {
       try {
         const taint: Taint = { on: !!t.tainted };
         this.hands.newJob();
+        if (t.there) await this.backInApp(ac);
         if (t.steps) for (const [index, s] of t.steps.entries()) {
           ac.throwIfAborted();
           const words = wordsForStep(s);
@@ -1697,7 +1770,8 @@ export class Wingman {
       import("../evals/improve.js").then(m => m.weekly(this)).then(l => this.log(l)).catch(e => this.log("weekly: " + e.message));
     }
     for (const e of this.autopilot.judgeDue(now)) this.emit({ type: "report", kind: "experiment", project: e.project, text: `${e.change}: ${e.verdict} (${e.metric_before ?? "?"} → ${e.metric_after ?? "?"})` });
-    this.watchLock(); this.notices.flush(); this.armReminders(now); for (const r of this.reminders()) if (r.at <= now && !this.armed.has(r.id)) this.fireReminder(r.id, now);
+    { const s = this.lock.get(); if (s && s.until <= now - 60_000 && !this.db.prepare("select 1 from jobs where id=? and active=1").get(s.job)) this.endLock(false); } // its end was lost
+    this.watchLock(); this.armBreak(); this.notices.flush(); this.armReminders(now); for (const r of this.reminders()) if (r.at <= now && !this.armed.has(r.id)) this.fireReminder(r.id, now);
     void this.refreshProfile();
     const self = this.agents.get(SELF);
     if (self && kvGet(this.db, "self:app") && !this.releasing) {
@@ -1753,15 +1827,14 @@ export class Wingman {
 
   private async runQueue() {
     const max = Number(process.env.WINGMAN_PARALLEL ?? 4);
-    if (!this.meter.choose("reason").length) {
-      // No model yet: keep the work queued instead of failing it, and say so once.
-      const waiting = (this.db.prepare("select count(*) n from queue where needs_device=0 and status='queued' and lane in ('autopilot','project-day','agent')").get() as any).n;
+    const usual = this.meter.choose("reason").length > 0, may = usual ? "1" : `(lane='agent' and json_extract(task,'$.agent') in (${this.agents.list().filter(a => this.agentOn(a)).map(a => a.id).join(",") || "0"}))`;
+    if (!usual) {
+      // No usual model: agents on one of the owner's own AIs run all the same. The rest stays queued instead of failing, and he hears it once.
+      const waiting = (this.db.prepare(`select count(*) n from queue where needs_device=0 and status='queued' and lane in ('autopilot','project-day','agent') and not ${may}`).get() as any).n;
       if (waiting) this.autopilot.report("needs", NO_MODEL_NEEDS);
-      return;
-    }
-    this.db.prepare("update reports set status='done' where status='open' and text in (?,?)").run(NO_MODEL_NEEDS, OLD_NO_MODEL_NEEDS); // a model is here now
+    } else this.db.prepare("update reports set status='done' where status='open' and text in (?,?)").run(NO_MODEL_NEEDS, OLD_NO_MODEL_NEEDS); // a model is here now
     while (this.autopilotActive < max && !this.paused) {
-      const it = this.db.prepare("select * from queue where needs_device=0 and status='queued' and (lane in ('autopilot','project-day') or (lane='agent' and json_extract(task,'$.agent') not in (select json_extract(task,'$.agent') from queue where lane='agent' and status='running'))) order by id limit 1").get() as any;
+      const it = this.db.prepare(`select * from queue where needs_device=0 and status='queued' and ${may} and (lane in ('autopilot','project-day') or (lane='agent' and json_extract(task,'$.agent') not in (select json_extract(task,'$.agent') from queue where lane='agent' and status='running'))) order by id limit 1`).get() as any;
       if (!it) return;
       this.db.prepare("update queue set status='running', attempts=attempts+1 where id=?").run(it.id);
       this.autopilotActive++;
@@ -1906,13 +1979,13 @@ export class Wingman {
     else if (this.agents.hasNew(a.id)) this.startAgent(a, "resumed");
     this.audit.log("owner", on ? "agent.pause" : "agent.resume", a.slug); this.emit({ type: "agents" });
   }
-  removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
+  removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
   /** What the app shows: who they are, what they are doing, and what they said last. */
   agentView(a: Agent) {
     const last = this.agents.messages(a.id, 12).filter(m => m.who !== "note").at(-1), q = this.db.prepare("select id from queue where lane='agent' and status='running' and json_extract(task,'$.agent')=? order by id desc limit 1").get(a.id) as any;
     const step = q ? (this.db.prepare("select text from steps where qid=? order by id desc limit 1").get(q.id) as any)?.text : null;
     const next = (this.db.prepare("select min(next_at) t from jobs where kind='agent' and active=1 and json_extract(spec,'$.agent')=?").get(a.id) as any)?.t ?? null;
-    return { slug: a.slug, name: a.name, kind: a.kind, role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, next, browser: this.web.where(`agent-${a.slug}`), may: a.may, ai: this.ais.get(a.ai)?.name ?? null, lessons: this.lessons.list(a.id).length, status: a.status, run: q?.id ?? null, step, unseen: this.agents.unseen(a.id),
+    return { slug: a.slug, name: a.name, kind: a.kind, role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, next, browser: this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: a.may, ai: this.ais.get(a.ai)?.name ?? null, lessons: this.lessons.list(a.id).length, status: a.status, run: q?.id ?? null, step, unseen: this.agents.unseen(a.id),
       last: last ? { ts: last.ts, who: last.who, text: last.text.slice(0, 280) } : null, at: a.last_at ?? a.created, own: a.origin === "wingman" };
   }
   agentList() { return this.agents.list().filter(a => a.slug !== LOOKOUT && (this.testing || a.origin !== "test")).map(a => this.agentView(a)); }
@@ -1971,26 +2044,47 @@ export class Wingman {
     else this.tellAgent(a, ok ? `The owner said yes to: ${ask.text}. Do it now, with exactly the same input as before, then go on.` : `The owner said no to: ${ask.text}. Leave it and go on without it.`, "note");
     return true;
   }
+  /** Agents on his own AIs reach them through here, without the key. */
+  readonly aiRelay = new Relay((...a) => this.ais.fetcher(...a));
   /** Each agent's own browser on this server. */
   readonly web: Browsers;
   /** One step in it. It is judged as the same step on the iPad would be, with the page as the screen. */
   async browse(scope: string, a: { do: "open" | "read" | "click" | "type" | "press" | "scroll" | "back" | "close"; url?: string; n?: number; text?: string; key?: string; up?: boolean }, taint: Taint): Promise<Seen | null> {
-    const seen = this.web.seen(scope), screen = seen ? { app: "com.apple.mobilesafari", name: seen.title || "the browser", elements: seen.elements } : null, spot = a.n == null ? null : this.web.spot(scope, a.n).element;
-    const odd = taint.on && !this.trusts(scope), ask = async (op: Doing["op"], text: string | undefined, field?: string, submit = false) => {
-      const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: spot ? [spot] : [], screen: screen as any, field: field ?? this.web.field(scope) }, scope, odd, { app: "browser", submit });
+    const seen = this.web.seen(scope), screen: any = seen ? { app: "com.apple.mobilesafari", name: seen.title || "the browser", elements: seen.elements } : null, spot = a.n == null ? null : this.web.spot(scope, a.n).element;
+    const site = (u: string) => { try { return new URL(u); } catch { return null; } }, here = seen ? site(seen.url) : null;
+    const ask = async (op: Doing["op"], text: string | undefined, how: { controls?: { kind: string; text: string }[]; field?: string; leaves?: boolean; declared?: Does["kind"]; place?: string } = {}) => {
+      // After "go on with this job", looking around goes on. What could carry something out still asks, each time.
+      const out = taint.on && !!how.leaves, odd = taint.on && (out || !this.trusts(scope));
+      const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "" });
       if (!d.allow) throw new Error(d.reason ?? "The owner has to say yes to that first.");
     };
-    if (a.do === "close") { await this.web.close(scope); return null; }
+    /** As a tap on it: every name it goes by counts, and one without any that hands in a form asks. */
+    const press = (t: Told) => ask("tap", t.names.join(" / ") || "a button without a name", { controls: (t.names.length ? t.names : [""]).map(text => ({ kind: t.kind === "Link" && payingScreen(screen) ? "Button" : t.kind, text })), ...(t.submits && !t.names.length ? { declared: "unclear" as const } : {}) });
+    if (a.do === "close") { await this.web.close(scope); this.web.last.set(scope, null); return null; }
     if (a.do === "read") return this.web.read(scope);
     if (a.do === "scroll") return this.web.scroll(scope, !a.up);
     if (a.do === "back") return this.web.back(scope);
-    if (a.do === "open") { if (!a.url) throw new Error("Which address?"); await ask("url", a.url); return this.web.open(scope, a.url); }
-    if (a.do === "press") { const k = a.key ?? "Enter"; if (!/^(?:Enter|Escape|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Backspace)$/.test(k)) throw new Error("That key isn't available."); if (k === "Enter") await ask("enter", undefined); return this.web.key(scope, k); }
+    if (a.do === "open") {
+      if (!a.url) throw new Error("Which address?"); const to = site(/^[a-z][\w+.-]*:/i.test(a.url) ? a.url : `https://${a.url}`), rest = to ? to.pathname + to.search + to.hash : "";
+      await ask("url", a.url, { leaves: !to || (to.hostname + rest).length > 100 || !!to.search && to.host !== here?.host, place: "" }); return this.web.open(scope, a.url);
+    }
+    if (a.do === "press") { const k = a.key ?? "Enter"; if (!/^(?:Enter|Escape|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Backspace)$/.test(k)) throw new Error("That key isn't available."); 
+      if (/^Arrow/.test(k) && (await this.web.focus(scope)).told?.kind === "PopUpButton") throw new Error("Use type with the choice to pick from a list.");
+      if (k === "Enter") {
+        // Return does what the cursor is on: it presses a button, or the one that hands in the form around a field.
+        const f = await this.web.focus(scope); if (f.on === "control") await press(f.told!); else if (f.on === "field" && f.button && !f.search) await press(f.button); else await ask("enter", undefined, { field: f.search ? "SearchField" : f.told?.names[0], ...(!f.search && payingScreen(screen) ? { declared: "unclear" as const } : {}) });
+      }
+      return this.web.key(scope, k);
+    }
     if (!spot) throw new Error("Say which one, by its number.");
-    if (a.do === "click") { await ask("tap", spot.text); return this.web.click(scope, a.n!); }
+    const now = await this.web.look(scope, a.n!);
+    if (a.do === "click") { await press(now); return this.web.click(scope, a.n!); }
     // Passwords and codes are his to type, in the same window.
-    if (spot.kind === "SecureTextField" || effectsOf({ op: "type", control: spot, text: a.text, screen: screen as any, field: spot.text }).some(e => e.kind === "secret")) throw new Error("Passwords and codes are typed by the owner. End your run with QUESTION: ask them to open your browser in Wingman, sign in there, and tell you to go on.");
-    await ask("type", a.text ?? "", spot.text); return this.web.type(scope, a.n!, a.text ?? "");
+    if (now.secret || spot.kind === "SecureTextField" || effectsOf({ op: "type", control: spot, text: a.text, screen, field: spot.text }).some(e => e.kind === "secret")) throw new Error("Passwords and codes are typed by the owner. End your run with QUESTION: ask them to open your browser in Wingman, sign in there, and tell you to go on.");
+    // A choice in a list can save at once, so it is judged by its own words, as a button.
+    if (spot.kind === "PopUpButton") await ask("tap", a.text ?? "", { controls: [{ kind: "Button", text: a.text ?? "" }], leaves: true });
+    else await ask("type", a.text ?? "", { controls: [spot], field: spot.text, leaves: true });
+    return this.web.type(scope, a.n!, a.text ?? "");
   }
   // ---- his own calendar, reminders and contacts, through the app and without the screen ----
   private apps_ = new Map<object, { device: string; can: string[]; send: (o: object) => void }>();
@@ -2009,6 +2103,10 @@ export class Wingman {
       try { app.send({ type: "ask", id, do: what, args }); } catch { this.answered(id, false, "The iPad just went away."); }
     });
   }
+  /** What his calendar and Reminders showed, by id: the title and the time on a card are the real ones, not what a model calls it. */
+  private dayRows = new Map<string, { title: string; start: string }>();
+  sawDay(v: unknown) { for (const r of Array.isArray(v) ? v : [v]) if (r && typeof r === "object" && typeof (r as any).id === "string" && (r as any).id) { if (this.dayRows.size > 2000) this.dayRows.delete(this.dayRows.keys().next().value!); this.dayRows.set((r as any).id, { title: String((r as any).title ?? "").slice(0, 120), start: String((r as any).start ?? (r as any).due ?? "") }); } }
+  dayRow(id: string | undefined) { return id ? this.dayRows.get(id) ?? null : null; }
   private deviceOk = new Map<number, number>();
   /** His iPad is in his hands. An agent only takes it when he spoke of it to that agent, or said yes. */
   mayUseDevice(scope: string, goal: string): Decision {
@@ -2026,18 +2124,18 @@ export class Wingman {
     const t = JSON.parse(it.task), end = (status: string, result = "") => this.db.prepare("update queue set status=?, result=? where id=? and status='running'").run(status, result.slice(0, 16_000), it.id);
     let a = this.agents.byId(t.agent);
     if (!a?.active || a.status === "paused") return void end("cancelled", "Stopped");
+    // Wingman's own session stays on the model it was tested with.
+    const own = this.agentOn(a), moved = a.session_id && (a.session_by ?? 0) !== (own?.id ?? 0) ? this.saidSoFar(a) : null; if (moved !== null) { this.agents.set(a.id, { session_id: null }); a = this.agents.byId(a.id)!; }
     const again = it.attempts > 0 && !!a.session_id, before = this.agents.lastId(a.id); // it was cut off by a restart
-    const said = this.agents.take(a.id), first = [again ? "[Wingman] The app restarted while you were working. Carry on where you stopped." : "", said ?? ""].filter(Boolean).join("\n\n");
+    const said = this.agents.take(a.id), first = [moved && said ? `[Wingman] ${moved}` : "", again ? "[Wingman] The app restarted while you were working. Carry on where you stopped." : "", said ?? ""].filter(Boolean).join("\n\n");
     if (!first) return void end("done");
-    // His choice for this agent, else his choice for all of them. Wingman's own session stays on the model it was tested with.
-    const mineAi = a.origin === "wingman" ? null : this.ais.get(a.ai) ?? this.ownAi("agents"), own = mineAi && this.ais.canRunAgents(mineAi) ? mineAi : null;
     const provider: Provider | undefined = own ? "own" : this.meter.choose("reason").find(p => p === "claude-plan" || p === "anthropic-api");
     if (!provider) { this.db.prepare("update agent_msgs set taken=0 where agent=? and id>=(select coalesce(max(id),0)-20 from agent_msgs where agent=?) and who<>'agent' and ts>?").run(a.id, a.id, it.ts - 60_000); return void end("queued"); }
     this.agents.set(a.id, { status: "working" }); this.emit({ type: "agents" });
     if (a.slug === SELF) await this.dropRefused(a).then(() => freshen(this, a!)).catch(e => this.log("own code: " + e.message));
     const taint = this.agentTaint(a), me = a.slug === SELF, quiet = a.slug === LOOKOUT; let asked = "", answer = "";
     const r = await this.runAgent(this, a, { first, signal: ac, provider, taint, ...(own ? { ai: { model: own.model, env: this.ais.env(own) } } : {}), model: a.kind === "code" ? undefined : process.env.WINGMAN_AGENT_MODEL ?? SMALL_MODEL(), ...(quiet ? { maxTurns: 40 } : {}),
-      onSession: id => this.agents.set(a!.id, { session_id: id }), onStep: (s, kind, phase) => kind === "text" ? this.liveRun(it.id, kind, s) : this.step(it.id, s, phase),
+      onSession: id => this.agents.set(a!.id, { session_id: id, session_by: own?.id ?? 0 }), onStep: (s, kind, phase) => kind === "text" ? this.liveRun(it.id, kind, s) : this.step(it.id, s, phase),
       onAnswer: text => {
         const q = text.match(/^QUESTION:\s*(.+)$/m)?.[1]?.trim(), plain = text.replace(/^QUESTION:\s*/m, "").trim();
         if (NOTHING.test(text)) return;
@@ -2176,6 +2274,8 @@ export class Wingman {
 
   // ---------- reminders, timers and alarms: Wingman's own, so they work without touching another app ----------
   reminders() { return (this.db.prepare("select id, spec, schedule, next_at from jobs where kind='remind' and active=1 order by next_at").all() as any[]).map(j => { const s = JSON.parse(j.spec); return { id: j.id as number, at: j.next_at as number, text: String(s.text), kind: String(s.kind), schedule: j.schedule as string | null, zone: s.timezone as string }; }); }
+  /** A date from a device, the way he says it. */
+  sayDate(iso: string) { const at = Date.parse(iso); return Number.isFinite(at) ? new Date(at).toLocaleString("en-US", { timeZone: this.ownerZone() ?? "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : iso.slice(0, 40); }
   sayMoment(at: number) { return sayWhen(at, Date.now(), this.ownerZone() ?? "America/New_York"); }
   nextAt(schedule: string) { return nextRun(schedule, Date.now(), this.ownerZone() ?? undefined); }
   addReminder(text: string, at: number, kind: "timer" | "alarm" | "reminder" | "lock" = "reminder", schedule: string | null = null): number {
@@ -2183,6 +2283,8 @@ export class Wingman {
     this.armReminders(); this.emit({ type: "reminders" });
     return id;
   }
+  /** Taking the end of a session out of the list ends the session. */
+  cancelReminder(id: number) { if (this.lock.get()?.job === id) return void this.endLock(false); this.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(id); this.emit({ type: "reminders" }); }
   private armed = new Map<number, NodeJS.Timeout>();
   /** The heartbeat is half a minute; a timer has to be on the second. */
   private armReminders(now = Date.now()) {
@@ -2212,17 +2314,18 @@ export class Wingman {
     return { on: !!s, goal: s?.goal ?? "", started: s?.started ?? 0, until: s?.until ?? 0, rest: s && s.rest > Date.now() ? s.rest : 0, slips: s?.slips ?? 0, today: this.lock.total(from), streak: this.lock.streak(day), watching: !!s && this.watched };
   }
   private lockChanged() { this.emit({ type: "lock", lock: this.lockView() }); this.emit({ type: "reminders" }); }
-  startLock(goal: string, ms: number): string {
+  startLock(goal: string, ms: number, avoid: string[] = []): string {
     const until = Date.now() + Math.min(Math.max(ms, 60_000), 12 * 3_600_000), what = goal ? goal[0]!.toUpperCase() + goal.slice(1) : "";
-    this.endLock(false);
-    const job = this.addReminder(what, until, "lock"); this.lock.start(what, until, job);
-    this.eater = null; this.watched = false; this.watchLock(); this.lockChanged();
-    return `Locked in for ${spell(ms)}${what ? `: ${yours(goal)}` : ""}. I'll hold the small stuff.`;
+    this.endLock(false, undefined, undefined, false);
+    const job = this.addReminder(what, until, "lock"); this.lock.start(what, until, job, avoid);
+    this.eater = this.lastEater = null; this.watched = false; this.watchLock(); this.lockChanged();
+    if (avoid.length && this.hands.paired) void this.device.relay.wake("lock").catch(() => {}); // seeing which app is in front needs the helper
+    return `Locked in for ${spell(ms)}${what ? `: ${yours(goal)}` : ""}. ${avoid.length ? `I'll keep you off ${avoid.length > 1 ? `${avoid.slice(0, -1).join(", ")} and ${avoid.at(-1)}` : avoid[0]}.` : "I'll hold the small stuff."}`;
   }
-  /** `rang`: its time is over, so he hears it even when Wingman is closed. */
-  endLock(rang: boolean, job?: number, at = Date.now()): string {
+  /** `rang`: its time is over, so he hears it even when Wingman is closed. `free`: he is available again, so what waited comes now. */
+  endLock(rang: boolean, job?: number, at = Date.now(), free = true): string {
     const open = this.lock.get(); if (!open || job && open.job !== job) return "You're not locked in right now.";
-    const s = this.lock.end()!, v = this.lockView(); clearInterval(this.watching); this.watching = undefined; this.eater = null; this.watched = false;
+    const s = this.lock.end()!, v = this.lockView(); clearInterval(this.watching); this.watching = undefined; clearTimeout(this.breakOver?.t); this.breakOver = undefined; this.eater = this.lastEater = null; this.watched = false;
     if (s.job) this.db.prepare("update jobs set active=0 where id=?").run(s.job);
     const told = `That's ${spell(s.ms)}${s.goal ? ` on ${yours(s.goal)}` : ""}.${v.today > s.ms + 60_000 ? ` ${spell(v.today)[0]!.toUpperCase()}${spell(v.today).slice(1)} today.` : ""}${v.streak > 1 ? ` ${v.streak} days in a row.` : ""}`;
     if (rang) {
@@ -2230,28 +2333,45 @@ export class Wingman {
       this.notices.add({ kind: "remind", title: "Session done", body: told, key: `lock:${s.id}` });
       this.reminding = 0; if (Date.now() - at < 10 * 60_000) this.emit({ type: "speak", always: true, text: told });
     }
-    this.lockChanged(); this.notices.flush(); // what waited comes now
+    this.lockChanged(); if (free) this.notices.flush(true);
     return s.ms < 60_000 ? "Okay, stopped." : told;
   }
   /** The end moves: a break, or more time. */
   private moveLock(until: number) { const s = this.lock.get()!; this.lock.set(s.id, { until }); if (s.job) this.db.prepare("update jobs set next_at=? where id=?").run(until, s.job); const t = this.armed.get(s.job ?? -1); if (t) { clearTimeout(t); this.armed.delete(s.job!); } this.armReminders(); this.lockChanged(); }
+  private breakOver?: { t: NodeJS.Timeout; at: number };
+  /** The end of a break is said, and rings when Wingman is closed. */
+  private armBreak() {
+    const s = this.lock.get(), at = s && s.rest > Date.now() ? s.rest : 0; if (this.breakOver?.at === at) return;
+    clearTimeout(this.breakOver?.t); this.breakOver = undefined; if (!s || !at) return;
+    const t = setTimeout(() => {
+      this.breakOver = undefined; const now = this.lock.get(); if (now?.id !== s.id || now.rest !== at) return;
+      const left = `${spell(now.until - at)} left${now.goal ? ` on ${yours(now.goal)}` : ""}.`;
+      this.notices.add({ kind: "remind", title: "Break's over", body: left[0]!.toUpperCase() + left.slice(1), key: `break:${s.id}:${at}` }); this.emit({ type: "speak", always: true, text: `Break's over. ${left[0]!.toUpperCase()}${left.slice(1)}` }); this.lockChanged();
+    }, at - Date.now()); t.unref(); this.breakOver = { t, at };
+  }
   locking(a: Ask): string {
     const s = this.lock.get();
-    if (a.op === "start") return this.startLock(a.goal, a.ms ?? (a.until ? a.until - Date.now() : USUAL));
+    if (a.op === "start") return this.startLock(a.goal, a.ms ?? (a.until ? a.until - Date.now() : USUAL), a.avoid);
     if (!s) return "You're not locked in right now.";
     const left = () => spell(this.lock.get()!.until - Date.now());
     if (a.op === "end") return this.endLock(false);
     if (a.op === "left") return s.rest > Date.now() ? `You're on a break for ${spell(s.rest - Date.now())} more.` : `${left()[0]!.toUpperCase()}${left().slice(1)} left${s.goal ? ` on ${yours(s.goal)}` : ""}.`;
     if (a.op === "more") { this.moveLock(s.until + a.ms); return `${left()[0]!.toUpperCase()}${left().slice(1)} left now.`; }
-    if (a.op === "break") { const until = this.lock.pause(a.ms)!; this.moveLock(until); return `Take ${spell(a.ms)}. I'll be back after that.`; }
-    if (this.eater) { this.lock.let(this.eater.name); const n = this.eater.name; this.eater = null; return `Okay, ${n} is fine for this session.`; }
-    return "Okay.";
+    if (a.op === "break") { const until = this.lock.pause(a.ms)!; this.moveLock(until); this.armBreak(); return `Take ${spell(a.ms)}. I'll tell you when it's over.`; }
+    if (a.op === "resume") { if (s.rest > Date.now()) { this.moveLock(this.lock.pause(0)!); this.armBreak(); } return `Back to it. ${left()[0]!.toUpperCase()}${left().slice(1)} left${s.goal ? ` on ${yours(s.goal)}` : ""}.`; }
+    if (a.op !== "allow") return "";
+    // He may answer after he was taken out of it, so the last one counts for two minutes more.
+    const n = a.app ?? this.eater?.name ?? (this.lastEater && Date.now() - this.lastEater.at < 120_000 ? this.lastEater.name : null);
+    if (!n) return "Which app do you need?";
+    this.lock.let(n); this.eater = this.lastEater = null; return `Okay, ${n} is fine for this session.`;
   }
   private watching?: NodeJS.Timeout;
   /** The iPad has answered which app is in front, so a time-eater is really noticed. */
   private watched = false;
   /** The time-eater in front now, since when, and whether he has been sent back. */
   private eater: { name: string; at: number; back: boolean } | null = null;
+  /** The last one he heard about, by the real clock. */
+  private lastEater: { name: string; at: number } | null = null;
   /** Looks every few seconds which app is in front, and only while he is locked in. */
   private watchLock() {
     if (this.watching || !this.lock.get()) return;
@@ -2268,6 +2388,7 @@ export class Wingman {
       const f = await this.hands.inFront(), was = this.watched; if (f.app) this.watched = true; if (this.watched !== was) this.lockChanged();
       const name = f.app ? this.lock.eats(f.app, f.name, s.goal) : null;
       if (!name || this.lock.get()?.id !== s.id) { this.eater = null; return; }
+      this.lastEater = { name, at: Date.now() };
       const left = spell(s.until - now), task = s.goal ? ` on ${yours(s.goal)}` : "";
       if (this.eater?.name !== name) {
         const slips = s.slips + 1; this.lock.set(s.id, { slips }); this.eater = { name, at: now, back: slips > 2 }; this.lockChanged();

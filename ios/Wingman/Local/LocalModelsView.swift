@@ -25,7 +25,7 @@ struct LocalModelsView: View {
             } header: { Text("Add a model") } footer: { Footnote("On Hugging Face, open the model’s files and copy the link of one that ends in .gguf.") }
             computer
         }
-        .navigationTitle("On this \(device) and my computer").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("On this \(device) and my computer").titled()
         .task { if home.models.isEmpty { await home.check() } }
     }
 

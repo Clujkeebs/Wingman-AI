@@ -22,7 +22,11 @@ wired $a 'out["foreground_unknown"] = .bool(true)'
 wired iCTRLUITests/iCTRLUITests.swift 'PointerGlide.shared.turn(on)'
 wired iCTRLUITests/iCTRLUITests.swift '(SIGTRAP, "SIGTRAP")'
 wired iCTRLUITests/XCTestPrivate-Bridging-Header.h '#import "WingmanPointer.h"'
-for tag in tap_points wingman-lean wingman-pointer; do wired iCTRLKit/RPCMethod.swift "\"$tag\","; done
+wired $a 'cmd.lean == true ? knownForegroundBundleId() : resolveForegroundBundleId()'
+wired $a 'ForegroundApp.frontSnapshot(maxDepth: levels, maxChildren: children)'
+wired $a 'result["front_unnamed"] = .bool(true)'
+wired iCTRLUITests/ForegroundApp.m 'return [self boundedSnapshotOfElement:axElement maxDepth:maxDepth maxChildren:maxChildren];'
+for tag in tap_points wingman-lean wingman-pointer wingman-front; do wired iCTRLKit/RPCMethod.swift "\"$tag\","; done
 # A frame straight into Int(…) is the crash this patch fixes.
 if grep -nE '[^a-zA-Z]Int\([a-zA-Z$][a-zA-Z0-9_.$]*\.(minX|minY|midX|midY|width|height)( \* 2|\.rounded\(\))?\)' "$root/$a"; then
     echo "a frame still goes into Int(…) unchecked" >&2; exit 1

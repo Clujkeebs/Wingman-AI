@@ -141,7 +141,7 @@ export function effectCard(does: string[], target: string | undefined, app: stri
 }
 /** The question before an agent tool runs. */
 export function toolCard(name: string, input: any): Card {
-  const about = plain(input && typeof input === "object" ? Object.entries(input).map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : input);
+  const about = plain(input && typeof input === "object" ? Object.entries(input).filter(([k]) => !(k === "id" && "title" in input)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : input);
   if (name === "Bash") return { text: `Run a command: ${plain(input?.command)}`, doing: "running a command" };
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) return { text: `Change the file ${plain(input?.file_path ?? input?.notebook_path)}`, doing: "changing a file" };
   const [, server, tool] = name.match(/^mcp__(.+?)__(.+)$/) ?? [, "", name], words = tool!.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase().trim();

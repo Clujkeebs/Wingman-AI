@@ -1,5 +1,5 @@
-// What Home shows besides the job in hand: your agents and coding sessions, what Wingman wants to tell you, and
-// what still runs in the background.
+// What the server knows: your helpers and what you build, what Wingman wants to tell you, what still runs, and the session you
+// are locked in to.
 import SwiftUI
 
 struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String }
@@ -12,6 +12,8 @@ final class HomeFeed: ObservableObject {
     @Published var reminders: [ReminderItem] = []
     @Published var work: [WorkItem] = []
     @Published var lock = LockState()
+    /// Why a session didn't start or change.
+    @Published var lockProblem = ""
     /// Someone else's server: no pages about running it.
     @Published var guest = false
     /// Nothing can answer yet.
@@ -22,8 +24,10 @@ final class HomeFeed: ObservableObject {
     @Published var wanted: String?
     /// An account to sign in to, asked for by voice.
     @Published var linking: String?
-    /// The page Settings opens on, once.
-    var opening: [String]?
+    /// iOS shows no notifications of Wingman.
+    @Published var muted = false
+    /// There are words of yours in the field.
+    var typing = false
     /// The conversation on screen: it needs no notification.
     var reading = ""
     var frozen = false
@@ -31,12 +35,17 @@ final class HomeFeed: ObservableObject {
 
     var team: [AgentItem] { agents.filter { !$0.code } }
     var sessions: [AgentItem] { agents.filter(\.code) }
-    /// Newest first, three at most: the rest is under Notifications.
-    var open: [NoticeItem] {
-        let names = Set(agents.map(\.slug))
-        return Array(notices.filter { $0.onHome(agents: names) }.prefix(3))
-    }
+    /// What they told you, in the talk.
+    var news: [NoticeItem] { Array(notices.filter { $0.inTalk(Fixture.now ?? Date()) }.prefix(12)) }
+    /// What Wingman offers to do, until you answer.
+    var ideas: [NoticeItem] { Array(notices.filter { $0.idea && !$0.seen && $0.approval.isEmpty }.prefix(3)) }
     var unseen: Int { notices.filter { !$0.seen }.count }
+
+    /// Nothing of yours is left on this screen.
+    func empty() {
+        agents = []; notices = []; reminders = []; work = []; busy = []
+        lock = LockState(); guest = false; needsAi = false; problem = ""; wanted = nil
+    }
 
     func load() async {
         guard !frozen, SharedConfig.configured else { return }

@@ -38,14 +38,22 @@ function nodeFrom(rec: string): Node | null {
   return { depth, kind: sm[2], label, value, id, frame: { x: +fm[1], y: +fm[2], w: +fm[3], h: +fm[4] } };
 }
 
-const INTERACTIVE = new Set(["Button", "Key", "Cell", "TextField", "SecureTextField", "TextView", "SearchField", "Switch", "Toggle", "Link", "Icon", "Slider", "Tab", "MenuItem", "SegmentedControl", "Picker", "PickerWheel", "Stepper", "Image", "StaticText"]);
+const INTERACTIVE = new Set(["Button", "Key", "Cell", "TextField", "SecureTextField", "TextView", "SearchField", "Switch", "Toggle", "Link", "Icon", "Slider", "Tab", "MenuItem", "SegmentedControl", "Picker", "PickerWheel", "Stepper", "Image", "StaticText",
+  "Other", "MenuButton", "ToolbarButton", "PopUpButton", "RadioButton", "CheckBox", "ComboBox", "DisclosureTriangle", "Handle", "Menu", "StatusItem"]);
 const NOISE_IDS = /^(_Tt|UIView|Mode: )/;
 
 export interface Element { n: number; kind: string; text: string; x: number; y: number; w: number; h: number;
   /** The navigation bar's own back button. Its words are the name of the screen before, so only its id tells. */
   back?: true }
 
-const HOLDS = new Set(["Cell", "Button", "Link", "Icon"]), INSIDE = new Set(["StaticText", "Image"]);
+/** Many apps (made with React Native, Flutter or as a web page) call every control of theirs "other". A box around other things is none. */
+function control(nodes: Node[], i: number, screen?: Frame): boolean {
+  const nd = nodes[i]!, f = nd.frame, all = screen ? screen.w * screen.h : 0;
+  if (!nd.label.trim() || (all && f.w * f.h > all * 0.3)) return false;
+  for (let k = i + 1; k < nodes.length && nodes[k]!.depth > nd.depth; k++) if (nodes[k]!.kind !== "StaticText" && nodes[k]!.kind !== "Image" && INTERACTIVE.has(nodes[k]!.kind) && nodes[k]!.label.trim()) return false;
+  return true;
+}
+const HOLDS = new Set(["Cell", "Button", "Link", "Icon", "Other"]), INSIDE = new Set(["StaticText", "Image"]);
 /** Direction marks come in pairs. A cut must not leave one open. */
 function cut(t: string): string {
   if (t.length <= 80) return t;
@@ -58,8 +66,8 @@ function cut(t: string): string {
 export function compactElements(nodes: Node[], screen?: Frame): Element[] {
   const out: Element[] = [];
   const seen = new Set<string>();
-  for (const nd of nodes) {
-    if (!INTERACTIVE.has(nd.kind)) continue;
+  for (const [i, nd] of nodes.entries()) {
+    if (!INTERACTIVE.has(nd.kind) || nd.kind === "Other" && !control(nodes, i, screen)) continue;
     const text = [nd.label, nd.value && nd.value !== nd.label ? nd.value : "", !nd.label && nd.id && !NOISE_IDS.test(nd.id) ? nd.id : ""].filter(Boolean).join(" = ").replace(/\s+/g, " ").trim();
     if (!text && nd.kind !== "Button") continue;
     const f = nd.frame;
@@ -84,7 +92,7 @@ export function renderElements(els: Element[]): string {
   return els.map(e => `${e.n} ${e.kind}${e.text ? ` "${e.text}"` : ""} @${e.x},${e.y}`).join("\n");
 }
 
-const SHORT: Record<string, string> = { StaticText: "text", TextField: "field", TextView: "field", SecureTextField: "password field", SearchField: "search field", MenuItem: "item", Image: "image", Button: "button", Cell: "row", Link: "link", Switch: "switch", Key: "key", Icon: "icon" };
+const SHORT: Record<string, string> = { StaticText: "text", TextField: "field", TextView: "field", SecureTextField: "password field", SearchField: "search field", MenuItem: "item", Image: "image", Button: "button", Cell: "row", Link: "link", Switch: "switch", Key: "key", Icon: "icon", Other: "control", MenuButton: "button", ToolbarButton: "button", PopUpButton: "choice", RadioButton: "choice", CheckBox: "switch", ComboBox: "field" };
 /** The same list for the small model: what it is and what it says. Where it is only when nothing else tells two apart. */
 export function briefElements(all: Element[], keyboard = false): string {
   // The letters of the on-screen keyboard are never tapped: typing has its own way.

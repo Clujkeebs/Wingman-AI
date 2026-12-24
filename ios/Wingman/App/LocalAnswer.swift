@@ -9,9 +9,17 @@ enum LocalAnswer {
     /// Which of the two, once both are set up.
     static let computerKey = "answerFromComputer"
     static var on: Bool { SharedConfig.defaults.bool(forKey: onKey) }
+    enum Source { case device, computer }
     private static var computer: Bool { HomeComputer.shared.ready && (SharedConfig.defaults.bool(forKey: computerKey) || !LocalModels.shared.ready) }
     static var ready: Bool { LocalModels.shared.ready || HomeComputer.shared.ready }
-    static var name: String { computer ? HomeComputer.shared.model : LocalModels.shared.current?.name ?? "" }
+    static var name: String { name(computer ? .computer : .device) }
+    static func name(_ s: Source) -> String { s == .computer ? HomeComputer.shared.model : LocalModels.shared.current?.name ?? "" }
+    /// Your computer only when it answers right now: away from home the model on this device takes over.
+    static func source() async -> Source {
+        guard computer else { return .device }
+        guard LocalModels.shared.ready else { return .computer }
+        return await HomeComputer.shared.awake() ? .computer : .device
+    }
 
     /// Only the day, not the time: a model reads everything again when its first words change.
     static func rules(device: String, now: Date = Date()) -> String {
@@ -24,8 +32,8 @@ enum LocalAnswer {
         out.append(LocalTurn(who: .owner, text: text))
         return out
     }
-    static func ask(_ turns: [LocalTurn], onText: @escaping @MainActor (String) -> Void) async throws -> String {
-        if computer { return try await HomeComputer.shared.answer(turns, onText: onText) }
+    static func ask(_ turns: [LocalTurn], _ source: Source, onText: @escaping @MainActor (String) -> Void) async throws -> String {
+        if source == .computer { return try await HomeComputer.shared.answer(turns, onText: onText) }
         return try await LocalModels.shared.answer(turns, onText: onText)
     }
 }

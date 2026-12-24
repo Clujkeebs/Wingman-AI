@@ -14,13 +14,13 @@
 
 With a Windows, Mac or Linux computer, skip steps 1 and 3 to 5 (WireGuard and Loopback are still needed): install [iloader](https://iloader.app)
 (on Windows also [iTunes](https://www.apple.com/itunes/download/win64)), plug in the iPad, sign in, choose **Install SideStore (Stable)**, and export
-the pairing file under **Manage Pairing File** for Wingman's Use my apps. Then trust the account and turn on Developer Mode.
+the pairing file under **Manage Pairing File** for Wingman's Using my screen page. Then trust the account and turn on Developer Mode.
 
 siboot is a separate open-source project. Never use a copy from another site: it asks for your Apple Account.
 Install the runner with SideStore, not siboot: the runner's nested test bundle needs SideStore's signing.
 
 To update the runner, tap **Update** next to **iCTRL Runner** in SideStore. Do not delete the old one first: that would
-lose the pairing. The update stops the runner, so afterwards open Wingman, go to **Settings → Use my apps** and tap
+lose the pairing. The update stops the runner, so afterwards open Wingman, go to **Settings → Using my screen** and tap
 **Start**, or give a command. iOS may ask for your passcode. You should not have to pair again.
 
 ### Wingman
@@ -29,7 +29,7 @@ lose the pairing. The update stops the runner, so afterwards open Wingman, go to
 2. Open your Wingman key page and tap **Open in the Wingman app**, then confirm. Or tap **Paste my Wingman link** on the welcome screen. The green dot under the greeting means it is connected.
 3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Settings → Brain → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
 4. Just talk or type on the home screen. **Settings → Brain → Ask ChatGPT about photos** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → Brain → Disconnect ChatGPT** signs the server out.
-5. For control of other apps, install the iCTRL runner, start it, follow **Settings → Use my apps**, then tap **Pair with your brain** there and approve the prompt. Apple's developer files (about 100 MB) download once, in the background: you can leave the app, and a stopped download carries on where it was. Say “Open Notes” and check the app that opens. **Activity** (top left) shows queued work and individual stop controls.
+5. For control of other apps, install the iCTRL runner, start it, follow **Settings → Using my screen**, then tap **Pair with your brain** there and approve the prompt. Apple's developer files (about 100 MB) download once, in the background: you can leave the app, and a stopped download carries on where it was. Say “Open Notes” and check the app that opens. **Activity** (top left) shows queued work and individual stop controls.
 
 The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
 
@@ -37,7 +37,7 @@ The native app uses [Codex device login](https://developers.openai.com/codex/aut
 
 **Context and Tact** shows personal facts and lessons. Swipe a row to forget it locally. Start fresh clears the recent conversation across devices. Tact learns locally without a login. Connecting Tact MCP also sends redacted requests, corrections and summaries to Tact. Return to Wingman after browser authorization.
 
-Try “make an agent that checks the weather every morning at 7 and tells me what to wear”. It appears on Home; tap it to read or write to it. **Activity** holds history, drafts, schedules and what Wingman improved about itself. For a device test, pair the runner and say “Open Calculator and tap 7.”
+Try “make an agent that checks the weather every morning at 7 and tells me what to wear”. It appears in the list on the left; tap it to talk to it and see its browser. **Activity** holds history, drafts, schedules and what Wingman improved about itself. For a device test, pair the runner and say “Open Calculator and tap 7.”
 
 ## Optional browser access
 
@@ -73,7 +73,7 @@ still apply to sending).
 ## Two devices and a second screen
 
 - Install Wingman on the iPad and the iPhone. Each connects as `ipad` or `iphone`. Pair each runner once
-  in Settings → Use my apps (Pair with your brain, then Allow on the device). Say "on my phone" or "on the iPad" to pick
+  in Settings → Using my screen (Pair with your brain, then Allow on the device). Say "on my phone" or "on the iPad" to pick
   one; otherwise the default (web dot → Devices → Make default) or whichever is connected.
 - Second screen: on iPad, Settings → Open the second window, then drag it to the external monitor (Stage
   Manager). On iPhone, plug into a display and the HUD shows there instead of a mirror. On the web, open

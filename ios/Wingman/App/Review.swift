@@ -65,7 +65,7 @@ struct ReviewView: View {
                 } footer: { if !group.note.isEmpty { Footnote(group.note) } }
             }
         }
-        .navigationTitle("Not started by you").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Not started by you").titled()
         .safeAreaInset(edge: .bottom) {
             if !picked.isEmpty {
                 Button { asking = true } label: { Text(working ? "Clearing" : "Clear \(picked.count) ticked").frame(maxWidth: .infinity) }

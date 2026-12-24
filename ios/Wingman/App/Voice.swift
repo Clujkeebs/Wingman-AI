@@ -55,8 +55,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// One sentence waiting to be said, with its sound if the brain is already making it.
     private final class Line {
         let text: String
+        /// Asked in private mode: only the voice of this device may read it.
+        let kept: Bool
         var fetch: Task<Data?, Never>?
-        init(_ text: String) { self.text = text }
+        init(_ text: String, kept: Bool = false) { self.text = text; self.kept = kept }
     }
     private var lines: [Line] = []
     private var line: Line?
@@ -728,16 +730,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     // MARK: Speaking
 
     /// Reads this out after anything already being said.
-    func say(_ text: String) {
+    func say(_ text: String, kept: Bool = false) {
         guard !text.isEmpty else { return }
         if mode == .command { held.append(text); return }
-        let new = SpeechText.chunks(text, limit: ServerVoice.longest).map { Line($0) }
+        let new = SpeechText.chunks(text, limit: ServerVoice.longest).map { Line($0, kept: kept) }
         guard !new.isEmpty else { return }
         lines += new
         if line == nil { nextLine() } else { fetchAhead() }
     }
 
-    private var serverVoice: Bool { ServerVoice.chosen && SharedConfig.configured && Date() >= serverRest }
+    /// In private mode an answer is not sent anywhere to be read out: the voice of this device does it.
+    private var serverVoice: Bool { ServerVoice.chosen && !LocalAnswer.on && SharedConfig.configured && Date() >= serverRest }
 
     private func nextLine() {
         guard !lines.isEmpty else { endSpeaking(); return }
@@ -752,7 +755,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         line = now
         retried = false
         speaking = true
-        guard serverVoice else { speak(now.text); return }
+        guard serverVoice, !now.kept else { speak(now.text); return }
         ask(now)
         turn = Task { [weak self] in await self?.playFromServer(now) }
     }
@@ -764,7 +767,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     /// The next sentence is made while this one plays.
-    private func fetchAhead() { if serverVoice, player != nil, let next = lines.first { ask(next) } }
+    private func fetchAhead() { if serverVoice, player != nil, let next = lines.first, !next.kept { ask(next) } }
 
     private func playFromServer(_ now: Line) async {
         guard let fetch = now.fetch else { return }

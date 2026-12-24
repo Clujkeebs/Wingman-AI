@@ -3,6 +3,7 @@
 // VPN slot used), and the iCTRL envelope keeps requests end-to-end sealed: the relay sees only
 // ciphertext. Falls back to direct HTTP (USB forward / LAN / Tailscale) when WINGMAN_RUNNER is set.
 import type { WebSocket } from "ws";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { Transport, HttpTransport } from "../ictrl/client.js";
 import { redactPrivate } from "../core/redact.js";
@@ -10,12 +11,18 @@ import { redactPrivate } from "../core/redact.js";
 /** What happened to a relay socket when it closed, for the log. */
 export interface RelayClosed { id: number; ageMs: number; code: number; current: boolean }
 /** Times in ms. `graceMs`: how long a new socket may stay silent about its runner before we treat it as an old app build. */
-export interface RelayTimes { pingMs: number; graceMs: number }
+export interface RelayTimes { pingMs: number; graceMs: number; /** How long the helper may take to start. */ startMs?: number }
 
 const fail = (message: string, code: string) => Object.assign(new Error(message), { cause: { code } });
 /** The app reached for the runner and nothing was listening, so the request never ran. */
 const REFUSED = /could not connect|ECONNREFUSED|connection refused|-1004/i;
 let sockets = 0, sessions = 0;
+/** Looks that nobody asked for. They never start the helper, and never keep it running. */
+const still = new AsyncLocalStorage<boolean>();
+export const quietly = <T>(fn: () => Promise<T>): Promise<T> => still.run(true, fn);
+/** What came of asking the app to start the helper. behind: Wingman is behind another app, and iOS lets it start the helper
+ *  only from the front. off: he turned control off, or stopped it himself in the middle of a job. */
+export type Woken = "up" | "behind" | "off" | "failed";
 const BUNDLE = /^[A-Za-z0-9.-]{3,155}$/;
 /** What the app noted about its own time in the background. Only these fields, short, and never anything private. */
 const DIARY = ["at", "phase", "scene", "engine", "silence", "paused", "mode", "bubble", "possible", "note"] as const;
@@ -55,6 +62,15 @@ export class RelayTransport implements Transport {
   down: { at: number; socket: boolean } | null = null;
   onUp?: () => void;
   onDiary?: (items: DiaryItem[]) => void;
+  /** This app can start the helper when it is asked to. Older ones can't. */
+  starts = false;
+  /** The helper was put away because nothing needed it. That is how it should be, not a failure. */
+  resting = false;
+  /** The last request that really used the device, by the clock. */
+  usedAt = 0;
+  /** How the last try to start the helper went. */
+  woke: { how: Woken; at: number } | null = null;
+  private waking: { done: Promise<Woken>; tell: (w: Woken) => void } | null = null;
   onClosed?: (c: RelayClosed) => void;
   constructor(private direct: HttpTransport | null = process.env.WINGMAN_RUNNER ? new HttpTransport(process.env.WINGMAN_RUNNER) : null, private times: RelayTimes = { pingMs: 15_000, graceMs: 4_000 }) {}
   get label() { return this.ws ? "relay(ipad-app)" : this.direct ? this.direct.label : "none"; }
@@ -62,7 +78,7 @@ export class RelayTransport implements Transport {
 
   attach(ws: WebSocket): number {
     const id = ++sockets, since = Date.now(), old = this.ws;
-    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false; this.session = ++sessions;
+    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false; this.starts = false; this.session = ++sessions;
     // The old socket may be half dead: a polite close would wait for an answer that never comes.
     if (old) { this.dropPending(old); old.terminate(); }
     clearTimeout(this.grace);
@@ -85,7 +101,8 @@ export class RelayTransport implements Transport {
       if (!m || typeof m !== "object") return;
       if (typeof m.bundle === "string" && BUNDLE.test(m.bundle) && (m.type === "runner" || m.type === "hello")) this.bundle = m.bundle;
       if (m.type === "display") return this.sawDisplay(m);
-      if (m.type === "hello") return;
+      if (m.type === "hello") { this.starts = m.starts === true; return; }
+      if (m.type === "starting") { if (m.ok !== true) this.waking?.tell(m.why === "behind" || m.why === "off" ? m.why : "failed"); return; }
       if (m.type === "diary") { const items = diaryItems(m.items); if (items.length) this.onDiary?.(items); return ws.send(JSON.stringify({ type: "diary-ok" })); }
       if (m.type === "runner" && typeof m.up === "boolean") { this.legacy = false; return this.setRunner(m.up); }
       if (m.type === "runner-ready") { this.legacy = true; this.runner = null; return this.setRunner(true); }
@@ -122,8 +139,29 @@ export class RelayTransport implements Transport {
     const was = this.runner;
     this.runner = up;
     if (!up) this.down ??= { at: Date.now(), socket: false };
-    if (up && was !== true) { this.session = ++sessions; this.onUp?.(); }
+    if (up) { this.resting = false; this.waking?.tell("up"); }
+    if (up && was !== true) { this.usedAt = Date.now(); this.session = ++sessions; this.onUp?.(); }
   }
+
+  /** Asks the app to start the helper and waits until it answers. Everyone who needs it meanwhile waits for the same start. */
+  wake(why = ""): Promise<Woken> {
+    const ws = this.ws;
+    if (this.runner === true) return Promise.resolve("up");
+    if (!ws || ws.readyState !== ws.OPEN || !this.starts) return Promise.resolve("failed");
+    if (this.waking) return this.waking.done;
+    let tell!: (w: Woken) => void;
+    const done = new Promise<Woken>(resolve => {
+      const over = (how: Woken) => { clearTimeout(limit); ws.off("close", gone); this.waking = null; this.woke = { how, at: Date.now() }; resolve(how); };
+      const limit = setTimeout(() => over("failed"), this.times.startMs ?? 40_000), gone = () => over("failed");
+      limit.unref(); ws.on("close", gone);
+      tell = over;
+    });
+    this.waking = { done, tell };
+    ws.send(JSON.stringify({ type: "start", why: why.slice(0, 120) }));
+    return done;
+  }
+  /** The app is told first, so it does not take this for a failure. */
+  putAway() { this.resting = true; if (this.ws?.readyState === this.ws?.OPEN) this.ws?.send(JSON.stringify({ type: "resting" })); }
 
   private dropPending(ws: WebSocket) {
     for (const [id, p] of this.pending) {
@@ -141,12 +179,25 @@ export class RelayTransport implements Transport {
       throw fail("no relay", "IPAD_AWAY");
     }
     if (ws.readyState !== ws.OPEN) throw fail("relay closing", "IPAD_AWAY"); // nothing was sent
+    const quiet = still.getStore() === true || method === "GET";
+    if (!quiet) this.usedAt = Date.now();
     // The app looks every few seconds, so "down" can be out of date. Ask the runner itself before refusing.
     // Health checks (GET /whoami) always go through; an answer marks it as up again.
     if (this.runner === false && method === "POST") {
-      const up = await this.send("GET", "/whoami", undefined, 2000).then(r => r.status === 200, () => false);
+      const up = await this.send("GET", "/whoami", undefined, 2000).then(r => r.status === 200, () => false) || !quiet && await this.wake() === "up";
       if (!up || this.ws !== ws || ws.readyState !== ws.OPEN) throw fail("runner stopped", "RUNNER_DOWN");
     }
+    try {
+      const r = await this.once(ws, method, path, body, timeoutMs);
+      if (!quiet) this.usedAt = Date.now();
+      return r;
+    } catch (e: any) {
+      // It had gone and nobody had noticed. Nothing reached it, so the same request can go once it is back.
+      if (quiet || e?.cause?.code !== "RUNNER_DOWN" || this.ws !== ws || await this.wake() !== "up" || this.ws !== ws) throw e;
+      return this.once(ws, method, path, body, timeoutMs);
+    }
+  }
+  private async once(ws: WebSocket, method: "GET" | "POST", path: string, body: unknown, timeoutMs: number): Promise<{ status: number; body: any; device?: string }> {
     const id = randomUUID();
     const r = await new Promise<{ status: number; body: any; device?: string }>((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(fail("relay timeout", "RELAY_TIMEOUT")); }, timeoutMs);

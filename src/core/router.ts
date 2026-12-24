@@ -8,7 +8,7 @@ export type Lane =
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
-  | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status"; say: string }
+  | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
   | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
   | { lane: "screen"; goal: string; say: string; op?: "thread"; name?: string; /** Nothing in the words says it is about the iPad. */ guess?: boolean } // the small model drives the screen; "thread" opens one person's texts with no model
@@ -61,7 +61,7 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   /** A question to the owner is open: what it asks, and what it would do. */
   question?: string; questionDoes?: string[];
   /** For times in what he says, and whether he is locked in now. */
-  lock?: { on: boolean; now: number; tz: string };
+  lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
   agents?: { slug: string; name: string }[];
   /** Is this the name of an app that is known to be here? */
@@ -126,6 +126,11 @@ export function aboutWingman(utterance: string, u: string): boolean {
 const WRITES = /^(?:please )?(?:write|draft|compose|summari[sz]e|translate|calculate|research|brainstorm|explain|define|convert|recommend|suggest)\b/;
 const MAKES = /^(?:please |can you |could you )*(?:write|draft|compose|create|build|design|summari[sz]e|translate|calculate|plan|research|brainstorm|explain|tell me|give me|list|compare|recommend|suggest|define|convert|find me|work on|help me)\b/;
 
+/** Apple's notice stays for as long as the helper runs, so what he says about it is about the helper. */
+const THING = "(?:my |the |this )?(?:ipad|iphone|phone|screen)", NOTICE = "(?:the |that |this )?(?:stupid |annoying )?(?:automation(?: is)?(?: running)?|watermark|screen control|control)(?: (?:thing|label|notice|watermark|sign|banner|message|text))?";
+const LETGO = new RegExp(`^(?:let go(?: of ${THING})?|(?:turn off|switch off|stop|end|hide|get rid of|take away|remove|close|lose) ${NOTICE}|stop (?:controlling|using) ${THING}|${NOTICE} off)$`);
+const HOLD = new RegExp(`^(?:(?:keep|leave) (?:the )?(?:screen )?control (?:on|running)|(?:turn|switch) on (?:the )?(?:screen )?control|stay in control|(?:keep|take) (?:hold|control) of ${THING})$`);
+
 export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -143,9 +148,13 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
+  // In a break, "resume" and "I'm back" are about the session.
+  if (ctx.lock?.rest && !ctx.teaching) { const ask = lockWords(utterance.trim(), true, ctx.lock.now, ctx.lock.tz, true); if (ask?.op === "resume") return { lane: "lock", ask, goal: utterance.trim(), say: "" }; }
   if (/^(?:pause|resume|continue)$/.test(u) && inside(ctx)) return { lane: "screen", goal: utterance.trim(), say: "On it.", guess: true }; // the music, not Wingman's own work
   if (/^(pause( autopilot)?|hold on)$/.test(u)) return { lane: "control", op: "pause", say: "Paused." };
   if (/^(resume|continue|go on|keep going)( autopilot)?$/.test(u)) return { lane: "control", op: "resume", say: "Resuming." };
+  if (LETGO.test(u)) return { lane: "control", op: "letgo", say: "" };
+  if (HOLD.test(u)) return { lane: "control", op: "hold", say: "" };
   if (/^(status|what are you doing|what's (running|going on)|how's it going)$/.test(u)) return { lane: "control", op: "status", say: "" };
 
   let m: RegExpMatchArray | null;
@@ -156,11 +165,11 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   // To one of his agents by name: "tell Scout to check Reddit too", "Scout, stop looking at that".
   if (ctx.agents?.length) {
     const names = ctx.agents.map(a => a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|");
-    const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )(.{3,})$`, "i"));
+    const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )((?:no|ok)\\b.*|.{3,})$`, "i"));
     if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
   }
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
-  if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
+  if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
   if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };

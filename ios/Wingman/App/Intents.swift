@@ -24,6 +24,7 @@ enum QuickAsk {
 
     /// The command goes out once. Without an answer we look for it on the server; we never send it again.
     static func send(_ command: String) async throws -> String {
+        if await LocalAnswer.on { return "Private is on, so I didn’t send that. Ask me in the app, or turn private off in Settings." }
         let ref = UUID().uuidString
         await MainActor.run { InApp.revive?() }
         let hold = await BackgroundHold("Ask Wingman")

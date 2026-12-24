@@ -37,7 +37,7 @@ struct PeopleView: View {
             } header: { Text("Invite someone") } footer: { Footnote("The link works once, for two weeks. They need the app too, and bring their own AI. Your plan, accounts, memory and iPad stay yours, and you can’t see theirs.") }
             if !list.isEmpty { Section("On your server") { ForEach(list) { g in row(g) } } }
         }
-        .navigationTitle("People").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("People").titled()
         .task { await load() }.refreshable { await load() }
         .confirmationDialog("Remove \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let g = leaving { remove(g) } }
@@ -77,7 +77,7 @@ struct MyAccountView: View {
                 if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(Palette.bad) }
             } footer: { Footnote("Your Wingman runs on the server of the person who invited you, separate from theirs. Deleting it removes your conversations, memory, agents, keys and sign-ins there at once.") }
         }
-        .navigationTitle("My account").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("My account").titled()
         .confirmationDialog("Delete everything?", isPresented: $sure, titleVisibility: .visible) { Button("Delete", role: .destructive, action: leave) } message: { Text("This can’t be undone.") }
     }
     private func leave() {
@@ -86,20 +86,10 @@ struct MyAccountView: View {
                 try await SharedConfig.delete("/v1/me")
                 Brain.shared.disconnect(); Relay.shared.stop(); Brain.shared.forgetAll()
                 SharedConfig.token = ""
+                HomeFeed.shared.empty()
+                await Notify.shared.schedule([])
+                NotificationCenter.default.post(name: .leftWingman, object: nil)
             } catch { problem = error.localizedDescription }
         }
-    }
-}
-
-/// Nothing can answer yet: the first thing to set up.
-struct FirstAiCard: View {
-    var add: () -> Void
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Give Wingman a brain").font(.headline)
-            Text("Add an AI you have a key for, like Claude, OpenAI or Gemini, or get a model that runs right here for free.").font(.subheadline).foregroundStyle(Palette.ink2)
-            Button(action: add) { Text("Choose one").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 44).background(Palette.button, in: Capsule()).contentShape(Capsule()) }.buttonStyle(.plain)
-        }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).plate()
     }
 }

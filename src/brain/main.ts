@@ -71,6 +71,8 @@ export function bootBanner(w: Wingman) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.env.HOME) mkdirSync(process.env.HOME, { recursive: true });
   const w = new Wingman();
+  // One forgotten promise somewhere must not end an assistant that is in the middle of other work.
+  process.on("unhandledRejection", (e: any) => w.log(`!! unhandled: ${String(e?.stack ?? e).slice(0, 600)}`));
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
   cleanTestData(w);

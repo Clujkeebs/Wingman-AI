@@ -121,6 +121,8 @@ final class Brain: ObservableObject {
         var heard: String?
         /// The model at home that answers this one. Empty when your server does.
         var here = ""
+        /// Asked while private mode was on: nothing about it goes out later either.
+        var kept = false
         var reply = ""
         var finished = false
         var failed = false
@@ -451,8 +453,14 @@ final class Brain: ObservableObject {
         deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, others: others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t })
     }
 
-    private func deliver(_ t: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = []) {
+    /// Stopping everything always goes to the server: that is where the work is.
+    private static func stops(_ t: String) -> Bool { t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) == "stop everything" }
+    /// Answered by a model here: you turned that on, your server is away, or nothing there can answer yet.
+    private var staysHere: Bool { LocalAnswer.on || (LocalAnswer.ready && ((offline && !connected) || HomeFeed.shared.needsAi)) }
+
+    private func deliver(_ t: String, codex wanted: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = []) {
         quieten(all: false)
+        let codex = wanted && !LocalAnswer.on
         let id = UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
         if let heard { payload["heard"] = heard }
@@ -470,8 +478,7 @@ final class Brain: ObservableObject {
         requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken, heard: heard), at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT" : "Working")
-        // Turned on by you, or your server is away and a model is at hand. Turned on, nothing goes to the server, ever.
-        if !codex, LocalAnswer.on || (offline && !connected && LocalAnswer.ready) { answerHere(id, t); return }
+        if !codex, staysHere, !Self.stops(t) { answerHere(id, t); return }
         // One POST owns delivery. The socket supplies progress, never a second attempt.
         let window = codex ? nil : CommandWindow()
         Task {
@@ -558,20 +565,25 @@ final class Brain: ObservableObject {
 
     /// Clears the conversation here and the brain's recent context. Memory, rules and History stay.
     func startOver() {
+        clearedAt = Date().timeIntervalSince1970 * 1000
+        requests.removeAll(where: \.finished)
+        lastSay = ""
+        setState("idle", "New conversation")
         Task {
-            do {
-                _ = try await SharedConfig.post("/v1/context/reset")
-                clearedAt = Date().timeIntervalSince1970 * 1000
-                requests.removeAll(where: \.finished)
-                lastSay = ""
-                setState("idle", "New conversation")
-            } catch { notice = "Couldn’t start a new conversation. " + error.localizedDescription }
+            do { _ = try await SharedConfig.post("/v1/context/reset") }
+            catch { if !LocalAnswer.on { notice = "Cleared here. Your server couldn’t be reached, so it still has the last few minutes in mind." } }
         }
     }
 
     func dictate(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        if LocalAnswer.on { // cleaning up happens on the server
+            lastFlow = t; UIPasteboard.general.string = t
+            lastFlowNote = "Copied as you said it. Private is on, so nothing was sent to be cleaned up."
+            setState("done", "Copied")
+            return
+        }
         let current = session
         setState("working", "Cleaning up")
         Task {
@@ -600,7 +612,8 @@ final class Brain: ObservableObject {
         lastDoneMs = e["ms"] as? Double
         setState("done", inserted ? "Typed" : "Copied")
     }
-    func partial(_ text: String) { send(["type": "partial", "text": text]) }
+    /// Words while you are still talking. In private mode they stay here like everything else.
+    func partial(_ text: String) { if !LocalAnswer.on { send(["type": "partial", "text": text]) } }
     func answer(_ c: PendingConfirm, _ ok: Bool) {
         Task {
             do {
@@ -626,11 +639,13 @@ final class Brain: ObservableObject {
         }
         let before = requests.filter { $0.finished && !$0.failed && $0.id != id }.map { (asked: $0.text, answer: $0.reply) }
         let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
-        if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name; requests[i].progress = "Thinking on this device" }
+        if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name; requests[i].kept = LocalAnswer.on; requests[i].progress = "Thinking on this device" }
         hereTask?.cancel()
         hereTask = Task {
             do {
-                let said = try await LocalAnswer.ask(turns) { [weak self] piece in
+                let source = await LocalAnswer.source()
+                if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name(source) }
+                let said = try await LocalAnswer.ask(turns, source) { [weak self] piece in
                     guard let self, let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
                     self.requests[i].reply += piece
                 }
@@ -661,6 +676,7 @@ final class Brain: ObservableObject {
     func kill() {
         Voice.shared.cancelCommand()
         quieten(all: true)
+        hereTask?.cancel()
         deliver("stop everything") // not through say(): stopping must never start the helper
     }
 

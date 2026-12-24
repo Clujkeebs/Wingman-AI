@@ -126,6 +126,10 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         post("runner-down", "Wingman’s helper stopped", "Tap to start it.", category: "runner")
         return true
     }
+    /// You asked for something in another app and the helper isn't running. One tap starts it, and the request goes on.
+    @MainActor func wantsScreen(_ why: String) {
+        post("runner-down", why.isEmpty ? "Tap to let Wingman use your screen" : why, why.isEmpty ? "Then go back to your app. It carries on there." : "Tap to start, then go back to your app.", category: "runner")
+    }
     func helperBack() {
         center.removePendingNotificationRequests(withIdentifiers: ["runner-down"])
         center.removeDeliveredNotifications(withIdentifiers: ["runner-down"])

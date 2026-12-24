@@ -3,13 +3,14 @@
 // and the owner's files are closed to its user. This server only checks who is asking and passes the request on.
 // Nobody can join until the owner makes an invitation.
 import { createHash, randomBytes } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, chownSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { chmodSync, chownSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import type { DB } from "../core/db.js";
+import { closeWork, shut } from "./apart.js";
 
 export interface Person { id: number; name: string; made: number; joined: number | null; last: number | null; blocked: number }
 interface Running { child: ChildProcess; port: number; key: string; ready: Promise<void>; at: number }
@@ -22,11 +23,11 @@ const KEEP = ["PATH", "LANG", "LC_ALL", "TMPDIR", "NODE_ENV", "PLAYWRIGHT_BROWSE
 export function lockDown(dir: string) {
   if (process.getuid?.() !== 0) return;
   process.umask(0o077);
-  for (const d of readdirSync(dir, { withFileTypes: true })) { if (d.isSymbolicLink() || d.name === "people" || d.name === "lost+found") continue; try { chmodSync(join(dir, d.name), d.isDirectory() ? 0o700 : 0o600); } catch { /* gone meanwhile */ } }
-  try { chmodSync(dir, 0o711); } catch { /* a disk without such rights: then nobody can come in either, see closed() */ }
+  for (const d of readdirSync(dir, { withFileTypes: true })) { if (d.isSymbolicLink() || d.name === "people" || d.name === "work" || d.name === "lost+found") continue; try { chmodSync(join(dir, d.name), d.isDirectory() ? 0o700 : 0o600); } catch { /* gone meanwhile */ } }
+  try { closeWork(dir); chmodSync(dir, 0o711); } catch { /* a disk without such rights: then nobody can come in either, see closed() */ }
 }
 /** Are the owner's files really closed to others? Without that, nobody else may run here. */
-export const closed = (dir: string): boolean => process.getuid?.() !== 0 || readdirSync(dir).filter(f => f !== "people" && f !== "lost+found").every(f => { try { return (statSync(join(dir, f)).mode & 0o077) === 0; } catch { return true; } });
+export const closed = (dir: string): boolean => process.getuid?.() !== 0 || shut(dir);
 
 export class People {
   private awake = new Map<number, Running>();
@@ -62,8 +63,23 @@ export class People {
     return p;
   }
   block(id: number, on: boolean) { this.db.prepare("update people set blocked=? where id=?").run(on ? 1 : 0, id); if (on) this.stop(id); }
-  /** The person and everything of theirs, for good. */
-  async remove(id: number) { this.db.prepare("delete from people where id=?").run(id); const c = this.awake.get(id)?.child; this.stop(id); if (c && c.exitCode === null) await new Promise<void>(r => { const t = setTimeout(r, 5000); c.once("exit", () => { clearTimeout(t); r(); }); }); rmSync(this.home(id), { recursive: true, force: true }); }
+  /** The person and everything of theirs, for good. They stay in the list until their files are really gone, so that nothing of theirs is left without a name on it. */
+  async remove(id: number) {
+    this.db.prepare("update people set blocked=1, token=null, invite=null where id=?").run(id);
+    const c = this.awake.get(id)?.child; this.stop(id);
+    if (c && c.exitCode === null && c.signalCode === null) await new Promise<void>(r => { const t = setTimeout(r, 9000); c.once("exit", () => { clearTimeout(t); r(); }); });
+    // What their agents started may still run and write. As their own user this reaches only what is theirs; never without that user.
+    if (process.getuid?.() === 0) spawnSync("sh", ["-c", "kill -9 -1"], { uid: UID + id, gid: UID + id, cwd: "/", stdio: "ignore" });
+    rmSync(this.home(id), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    if (existsSync(this.home(id))) throw new Error("Some of their files could not be deleted. Try again.");
+    this.db.prepare("delete from people where id=?").run(id);
+  }
+  /** What they dictate is written down on this machine. One at a time for each of them and two altogether, so that the owner's own voice is not kept waiting. */
+  private hearing = new Set<number>();
+  async listen<T>(p: { id: number }, work: () => Promise<T>): Promise<T> {
+    if (this.hearing.has(p.id) || this.hearing.size >= 2) throw new Error("Wingman is still listening to something else. Try again in a moment.");
+    this.hearing.add(p.id); try { return await work(); } finally { this.hearing.delete(p.id); }
+  }
 
   // ---- their own process ----
   home(id: number) { return join(this.dir, "people", String(id)); }
@@ -74,8 +90,10 @@ export class People {
   /** After a restart, the ones who use it: their reminders and agents go on. */
   wake() { for (const p of this.list().filter(p => p.joined && !p.blocked && (p.last ?? 0) > Date.now() - 3 * DAY).sort((a, b) => (b.last ?? 0) - (a.last ?? 0)).slice(0, AWAKE)) void this.run(p.id).catch(e => this.o.log?.(`person ${p.id}: ${e.message}`)); }
 
-  private async run(id: number): Promise<Running> {
-    const had = this.awake.get(id); if (had) { had.at = Date.now(); await had.ready; return had; }
+  /** `stranger`: someone without a key asks, for a page they published for example. That wakes a Wingman when there is room, but sends nobody else's to sleep and does not keep it up. */
+  private async run(id: number, stranger = false): Promise<Running> {
+    const had = this.awake.get(id); if (had) { if (!stranger) had.at = Date.now(); await had.ready; return had; }
+    if (stranger && this.awake.size >= AWAKE - 1) throw new Error("no room");
     // No room: the one who was away longest sleeps.
     while (this.awake.size >= AWAKE) this.stop([...this.awake].sort((a, b) => a[1].at - b[1].at)[0]![0]);
     if (!closed(this.dir)) { lockDown(this.dir); if (!closed(this.dir)) throw new Error("the owner's files can't be closed on this disk"); }
@@ -95,8 +113,8 @@ export class People {
   }
 
   /** One request of theirs, passed on with the key of their own process in place of the one they hold. */
-  async pass(p: { id: number }, req: IncomingMessage, res: ServerResponse, path = req.url ?? "/", body?: Buffer): Promise<void> {
-    let r: Running; try { r = await this.run(p.id); } catch { res.writeHead(503, { "content-type": "application/json" }); return void res.end(JSON.stringify({ error: "Your Wingman is starting. Try again in a moment." })); }
+  async pass(p: { id: number }, req: IncomingMessage, res: ServerResponse, path = req.url ?? "/", body?: Buffer, stranger = false): Promise<void> {
+    let r: Running; try { r = await this.run(p.id, stranger); } catch { res.writeHead(503, { "content-type": "application/json" }); return void res.end(JSON.stringify({ error: "Your Wingman is starting. Try again in a moment." })); }
     await new Promise<void>(done => {
       const up = request({ host: "127.0.0.1", port: r.port, method: req.method, path: clean(path), headers: headers(req, r, body) }, back => { res.writeHead(back.statusCode ?? 502, back.headers); back.pipe(res); back.on("end", done); back.on("error", () => { res.destroy(); done(); }); });
       up.on("error", () => { if (!res.headersSent) { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "Your Wingman didn't answer. Try again." })); } else res.destroy(); done(); });

@@ -120,7 +120,7 @@ export class FakeRunner {
           if (this.opts.latencyMs) await new Promise(r => setTimeout(r, this.opts.latencyMs));
           if (req.method === "GET" && req.url === "/whoami") return send(200, { device_id: this.deviceId, name: "Wingman Fake iPad", server: "fake-ictrl 1.0" });
           if (req.method === "POST" && req.url === "/pair") return send(200, this.pair(JSON.parse(data)));
-          if (req.method === "POST" && req.url === "/rpc") return send(...this.rpc(JSON.parse(data)));
+          if (req.method === "POST" && req.url === "/rpc") return send(...await this.rpc(JSON.parse(data)));
           send(404, { error: { message: "not found" } });
         } catch (e: any) { send(400, { error: { message: e.message } }); }
       });
@@ -138,13 +138,13 @@ export class FakeRunner {
     const pad = hmac(hmac(shared, Buffer.concat([LABEL_PAIR, clientPub, pub])), LABEL_WRAP);
     return { pub: pub.toString("base64"), token_ct: Buffer.from(key.map((b, i) => b ^ pad[i])).toString("hex"), expires: null };
   }
-  rpc(env: any): [number, unknown] {
+  async rpc(env: any): Promise<[number, unknown]> {
     const rec = this.keys.get(env.tok);
     if (!rec) return [401, { error: { message: "unknown key" } }];
     const { body, nonce } = openRequest(rec, env);
     this.calls.push(body.method); this.log.push({ method: body.method, params: body.params ?? {} });
     let resp: object;
-    try { resp = { jsonrpc: "2.0", id: body.id, result: this.ipad.dispatch(body.method, body.params ?? {}) }; }
+    try { resp = { jsonrpc: "2.0", id: body.id, result: await this.ipad.dispatch(body.method, body.params ?? {}) }; }
     catch (e: any) { resp = { jsonrpc: "2.0", id: body.id, error: { code: e.code ?? -32000, message: e.message } }; }
     return [200, sealResponse(rec, nonce, resp)];
   }

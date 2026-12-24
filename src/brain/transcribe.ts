@@ -35,7 +35,8 @@ async function decodeToPcm(audio: Buffer): Promise<Float32Array> {
   await writeFile(file, audio);
   try {
     return await new Promise((resolve, reject) => {
-      const ff = spawn(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"]);
+      // Only real audio files: a playlist could name other files on this machine or addresses to fetch.
+      const ff = spawn(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,wav,w64,mp3,aac,flac,caf,aiff,amr", "-t", "900", "-i", file, "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"]);
       const out: Buffer[] = []; let err = "";
       ff.stdout.on("data", d => out.push(d)); ff.stderr.on("data", d => { err += d; });
       ff.on("error", e => reject(new SttError(`Couldn't decode the audio (ffmpeg missing: ${e.message})`, 500)));
@@ -63,8 +64,9 @@ export class SttError extends Error { constructor(msg: string, public status = 5
 
 const ext = (mime: string) => /mp4|m4a|aac/.test(mime) ? "m4a" : /ogg/.test(mime) ? "ogg" : /wav/.test(mime) ? "wav" : /mpeg|mp3/.test(mime) ? "mp3" : "webm";
 
-export async function transcribe(audio: Buffer, mime: string, prompt = ""): Promise<{ text: string; provider: string; ms: number }> {
-  const p = transcribeProvider();
+/** `here`: only by the model on this machine, never with a paid key of the owner's. */
+export async function transcribe(audio: Buffer, mime: string, prompt = "", here = false): Promise<{ text: string; provider: string; ms: number }> {
+  const p = transcribeProvider() && here ? "local" : transcribeProvider();
   if (!p) throw new SttError("Transcription is turned off on the brain (WINGMAN_STT=off).", 503);
   if (audio.length < 800) throw new SttError("The recording was empty. Check that the mic is allowed and try again.", 400);
   if (audio.length > 24 * 1024 * 1024) throw new SttError("Recording too long (over 24 MB).", 413);

@@ -78,6 +78,10 @@ export interface ChatOpts { model?: string; maxTokens?: number; onDelta?: (t: st
   tools?: { name: string; description: string; schema: object }[] }
 
 /** OpenRouter chat completions with streaming; onDelta gets text as it arrives (actions run as they stream). */
+/** Wingman writes a picture as { type: "image", mime, data }. These services want an address. */
+export const hasPicture = (messages: ChatMsg[]) => messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image"));
+export const withoutPictures = (messages: ChatMsg[]): ChatMsg[] => messages.map(m => Array.isArray(m.content) ? { ...m, content: m.content.filter(p => p.type === "text").map(p => p.text).join("\n") } : m);
+const asUrls = (messages: ChatMsg[]): ChatMsg[] => messages.map(m => Array.isArray(m.content) ? { ...m, content: m.content.map(p => p.type === "image" ? { type: "image_url", image_url: { url: `data:${p.mime};base64,${p.data}` } } : p) } : m);
 export async function openrouterChat(messages: ChatMsg[], opts: ChatOpts = {}): Promise<ChatOut> {
   const model = opts.model ?? FAST_MODEL();
   const t0 = performance.now();
@@ -88,13 +92,13 @@ export async function openrouterChat(messages: ChatMsg[], opts: ChatOpts = {}): 
   const signal = AbortSignal.any([late.signal, ...(opts.signal ? [opts.signal] : []), ...(opts.stop ? [opts.stop] : [])]);
   const sofar = (more: Partial<ChatOut> = {}): ChatOut => ({ text, input, output, model, ms: performance.now() - t0, firstTokenMs: first, ...(calls.length ? { calls: calls.filter(Boolean) } : {}), ...more });
   // A reply that ends early never reports its usage, so estimate it.
-  const partial = (more: Partial<ChatOut>) => sofar({ input: input || Math.ceil(JSON.stringify(messages).length / 4), output: output || Math.ceil(text.length / 4), ...more });
+  const partial = (more: Partial<ChatOut>) => sofar({ input: input || Math.ceil(JSON.stringify(withoutPictures(messages)).length / 4) + (hasPicture(messages) ? 1300 : 0), output: output || Math.ceil(text.length / 4), ...more });
   try {
     const router = !at || at.preset === "openrouter", max = opts.maxTokens ?? 400;
     const r = await (at?.fetcher ?? fetch)(`${at?.url ?? "https://openrouter.ai/api/v1"}/chat/completions`, {
       method: "POST", signal, ...(at ? { redirect: "error" as const } : {}),
       headers: at?.headers ?? { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "content-type": "application/json", "x-title": "Wingman" },
-      body: JSON.stringify({ model, messages, stream: true, ...(at?.preset === "openai" ? { max_completion_tokens: Math.max(max, 2000) } : { max_tokens: max }), ...(router ? { usage: { include: true } } : at?.preset === "mistral" ? {} : { stream_options: { include_usage: true } }), ...(opts.quick && router ? { reasoning: thinking(model) } : {}),
+      body: JSON.stringify({ model, messages: asUrls(messages), stream: true, ...(at?.preset === "openai" ? { max_completion_tokens: Math.max(max, 2000) } : { max_tokens: max }), ...(router ? { usage: { include: true } } : at?.preset === "mistral" ? {} : { stream_options: { include_usage: true } }), ...(opts.quick && router ? { reasoning: thinking(model) } : {}),
         ...(opts.tools?.length ? { tools: opts.tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } })) } : {}) }),
     });
     if (r.status === 429) throw Object.assign(new Error(`${who} rate limited`), { rateLimited: true, status: 429 });

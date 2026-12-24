@@ -6,6 +6,8 @@ import UIKit
 
 @MainActor
 enum DeviceTools {
+    /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
+    static let lookUpKey = "contactsLookUp"
     static let can = ["calendar", "reminders", "contacts", "copy"]
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
@@ -30,13 +32,13 @@ enum DeviceTools {
             return row(e)
         case "change_event":
             try await allow(.event)
-            guard let e = store.event(withIdentifier: text("id")) else { throw Problem("That event is gone.") }
+            guard let e = event(text("id")) else { throw Problem("That event is gone.") }
             try fill(e, a, start: date(text("start")) ?? e.startDate)
             try store.save(e, span: .thisEvent, commit: true)
             return row(e)
         case "remove_event":
             try await allow(.event)
-            guard let e = store.event(withIdentifier: text("id")) else { throw Problem("That event is gone.") }
+            guard let e = event(text("id")) else { throw Problem("That event is gone.") }
             try store.remove(e, span: .thisEvent, commit: true)
             return "removed"
         case "todos":
@@ -75,10 +77,10 @@ enum DeviceTools {
         var out: [TodayItem] = []
         if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
             let now = Date(), found = store.events(matching: store.predicateForEvents(withStart: now.addingTimeInterval(-3600), end: now.addingTimeInterval(86_400), calendars: nil))
-            out += found.filter { !$0.isAllDay }.map { TodayItem(id: $0.eventIdentifier ?? UUID().uuidString, title: $0.title ?? "", at: $0.startDate, event: true) }
+            out += found.filter { !$0.isAllDay }.map { TodayItem(id: key($0), title: $0.title ?? "", at: $0.startDate, event: true) }
         }
         if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess {
-            for r in await open() { if let id = r["id"], let due = date(r["due"] ?? "") { out.append(TodayItem(id: id, title: r["title"] ?? "", at: due, event: false)) } }
+            for r in await open() { if let id = r["id"], let due = date(r["due"] ?? "") { out.append(TodayItem(id: id, title: r["title"] ?? "", at: due, event: false, whole: r["all_day"] != nil)) } }
         }
         return out
     }
@@ -117,8 +119,20 @@ enum DeviceTools {
         if let notes = a["notes"] as? String { e.notes = notes }
         if let minutes = a["remind_minutes"] as? Double, minutes >= 0 { e.alarms = [EKAlarm(relativeOffset: -minutes * 60)] }
     }
+    /// Every date of a repeating event has the same identifier, so the date goes along.
+    private static func key(_ e: EKEvent) -> String { (e.eventIdentifier ?? UUID().uuidString) + "|" + (e.startDate ?? .distantPast).formatted(.iso8601) }
+    private static func event(_ key: String) -> EKEvent? {
+        guard let cut = key.lastIndex(of: "|"), let start = date(String(key[key.index(after: cut)...])) else {
+            return store.event(withIdentifier: key).flatMap { $0.hasRecurrenceRules ? nil : $0 }
+        }
+        let id = String(key[..<cut])
+        let near = store.events(matching: store.predicateForEvents(withStart: start.addingTimeInterval(-60), end: start.addingTimeInterval(86_400), calendars: nil))
+        if let found = near.first(where: { $0.eventIdentifier == id && abs($0.startDate.timeIntervalSince(start)) < 1 }) { return found }
+        // It was moved since then. That is certain only when there is just one of it.
+        return store.event(withIdentifier: id).flatMap { $0.hasRecurrenceRules ? nil : $0 }
+    }
     private static func row(_ e: EKEvent) -> [String: Any] {
-        var r: [String: Any] = ["id": e.eventIdentifier ?? "", "title": e.title ?? "", "start": e.startDate.formatted(.iso8601), "end": e.endDate.formatted(.iso8601), "all_day": e.isAllDay, "calendar": e.calendar?.title ?? ""]
+        var r: [String: Any] = ["id": key(e), "title": e.title ?? "", "start": e.startDate.formatted(.iso8601), "end": e.endDate.formatted(.iso8601), "all_day": e.isAllDay, "calendar": e.calendar?.title ?? ""]
         if let place = e.location, !place.isEmpty { r["place"] = place }
         return r
     }
@@ -130,6 +144,7 @@ enum DeviceTools {
                     let due = r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
                     var row = ["id": r.calendarItemIdentifier, "title": r.title ?? "", "list": r.calendar?.title ?? ""]
                     if let due { row["due"] = due.formatted(.iso8601) }
+                    if due != nil, r.dueDateComponents?.hour == nil { row["all_day"] = "true" }
                     return (due ?? .distantFuture, row)
                 }
                 done.resume(returning: rows.sorted { $0.0 < $1.0 }.prefix(100).map(\.1))
@@ -138,6 +153,7 @@ enum DeviceTools {
     }
     private static func people(_ name: String) async throws -> [[String: Any]] {
         guard name.count > 1 else { throw Problem("Say who.") }
+        guard UserDefaults.standard.bool(forKey: lookUpKey) else { throw Problem("Looking people up is off. They can turn it on in Wingman: Settings, Voice and names, Look people up.") }
         let book = CNContactStore()
         switch CNContactStore.authorizationStatus(for: .contacts) {
         case .authorized, .limited: break
