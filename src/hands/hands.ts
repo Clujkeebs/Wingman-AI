@@ -3,6 +3,7 @@
 import { IctrlClient, Transport, RunnerError } from "../ictrl/client.js";
 import { parsePageSource, compactElements, renderElements, diffElements, screenFingerprint, Element } from "../ictrl/pagesource.js";
 import { KeyRecord } from "../ictrl/crypto.js";
+import { redact } from "../core/redact.js";
 
 export class DeviceOffline extends Error { constructor(why: string) { super(`iPad not reachable: ${why}`); } }
 
@@ -29,7 +30,8 @@ export class Hands {
       return r;
     } catch (e: any) {
       if (e instanceof RunnerError) throw e;
-      throw new DeviceOffline(e?.cause?.code ?? e?.name ?? String(e));
+      // A relayed failure is a plain Error: its message is the only thing that says what broke.
+      throw new DeviceOffline(e?.cause?.code ?? (e?.name === "Error" ? redact(String(e.message)).slice(0, 200) : e?.name) ?? String(e));
     }
   }
 
