@@ -180,7 +180,7 @@ struct ServicesView: View {
             Text(services.code).font(.system(size: 44, weight: .bold, design: .monospaced)).minimumScaleFactor(0.6).lineLimit(1).textSelection(.enabled).privacySensitive()
             Button { UIPasteboard.general.string = services.code; copied = true; openURL(URL(string: "https://github.com/login/device")!) } label: {
                 Text("Copy code and open GitHub").frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).controlSize(.large)
+            }.buttonStyle(.borderedProminent).tint(Palette.accentDeep).controlSize(.large)
             Text(copied ? "Copied. Come back here when GitHub says you’re done." : "Only type it on github.com. This closes by itself when GitHub accepts it.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }

@@ -63,7 +63,7 @@ struct ReviewView: View {
         .safeAreaInset(edge: .bottom) {
             if !picked.isEmpty {
                 Button { asking = true } label: { Text(working ? "Clearing…" : "Clear \(picked.count) ticked").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(working)
+                    .buttonStyle(.borderedProminent).tint(Palette.accentDeep).controlSize(.large).disabled(working)
                     .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(.bar)
                     .confirmationDialog("Clear \(picked.count) items?", isPresented: $asking, titleVisibility: .visible) {
                         Button("Clear \(picked.count)", role: .destructive) { clear() }

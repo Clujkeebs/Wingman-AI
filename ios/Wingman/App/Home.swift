@@ -237,12 +237,12 @@ struct HomeView: View {
     private var quiet: Bool { brain.requests.isEmpty && feed.work.isEmpty && asks == 0 }
 
     private var header: some View {
-        HStack(spacing: 4) {
-            Text("Wingman").font(.title3.weight(.semibold))
+        HStack(spacing: 2) {
+            Text("Wingman").font(.title3.weight(.semibold)).lineLimit(1).fixedSize()
             Spacer(minLength: 8)
             HStack(spacing: 7) {
                 Circle().fill(word == mood.word ? mood.dot : Palette.hold).frame(width: 9, height: 9)
-                Text(word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1)
+                Text(word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.trailing, 6).accessibilityElement(children: .combine)
             if !brain.requests.isEmpty { icon("square.and.pencil", "Start over") { withAnimation(Spring.snappy) { brain.startOver() } } }
@@ -255,7 +255,7 @@ struct HomeView: View {
         }
     }
     private func icon(_ name: String, _ label: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: name).font(.body).foregroundStyle(Palette.ink2).frame(width: 40, height: 44).contentShape(Rectangle()) }
+        Button(action: act) { Image(systemName: name).font(.body).foregroundStyle(Palette.ink2).frame(width: 38, height: 44).contentShape(Rectangle()) }
             .buttonStyle(.plain).accessibilityLabel(label)
     }
 
@@ -694,7 +694,8 @@ struct WelcomeView: View {
                         }
                     }
                     .padding(28).frame(maxWidth: roomy ? 620 : .infinity, minHeight: roomy ? 0 : geo.size.height - 192, alignment: .topLeading)
-                    .background(Palette.page).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    // On a phone the page runs past the bottom edge, so no sky shows under it.
+                    .background { RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Palette.page).padding(.bottom, roomy ? 0 : -600) }
                 }
                 .frame(maxWidth: .infinity)
             }

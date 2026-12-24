@@ -47,7 +47,7 @@ enum Mood: Equatable {
         case .listening: return "Listening"
         case .thinking: return "Thinking"
         case .working: return "Working"
-        case .waiting: return "Waiting for you"
+        case .waiting: return "Needs you"
         case .paused: return "Offline"
         case .error: return "Needs a look"
         case .done: return "Done"
