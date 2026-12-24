@@ -51,7 +51,7 @@ test("the clip is mono 16-bit PCM with the long silences trimmed", () => {
   assert.equal(b.readUInt32LE(40), b.length - 44);
   assert.equal(b.readUInt32LE(4), b.length - 8);
   assert.equal((b.length - 44) / 2, 720 + 2 + 3600);
-  assert.equal(b.readInt16LE(44 + 720 * 2), 32767);
+  const top = b.readInt16LE(44 + 720 * 2); assert.ok(top > 1000 && top < 0.9 * 32767, "too loud is brought down whole, not cut off");
 });
 
 test("one clip is made at a time, in order, and the queue is short", async () => {
@@ -154,4 +154,13 @@ test("POST /v1/speech: owner only, checked input, WAV out", async () => {
     useSpeech(undefined); if (off === undefined) delete process.env.WINGMAN_TTS; else process.env.WINGMAN_TTS = off;
     srv.closeAllConnections(); srv.close();
   }
+});
+
+test("one loudness for every line, nothing over full scale, and Puck keeps its sound while the melody is calmed", async () => {
+  const { level, styleFor, MELODY, DEFAULT_VOICE } = await import("../src/brain/speech.ts");
+  const loud = level(Float32Array.from({ length: 2400 }, (_, i) => 1.2 * Math.sin(i / 10))), soft = level(Float32Array.from({ length: 2400 }, (_, i) => 0.1 * Math.sin(i / 10)));
+  const peak = (a: Float32Array) => a.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  assert.ok(peak(loud) <= 0.9 && peak(loud) / peak(soft) < 1.3); assert.ok(Math.abs(loud[0]!) < 0.05, "no click at the start");
+  const a = new Float32Array(512).fill(1), b = new Float32Array(512).fill(0), s = styleFor(a, b, MELODY[DEFAULT_VOICE]!.share, 99);
+  assert.ok(s.subarray(0, 128).every(x => x === 1)); assert.ok(s.subarray(128).every(x => x === 0.5)); assert.equal(s.length, 256);
 });

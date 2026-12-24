@@ -6,9 +6,10 @@
 // WINGMAN_TTS=off turns it off. WINGMAN_TTS_DTYPE and WINGMAN_TTS_THREADS override the measured defaults.
 import { fork, type ChildProcess } from "node:child_process";
 import type { ServerResponse } from "node:http";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
@@ -21,6 +22,27 @@ export const VOICES: readonly string[] = [
   "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa",
   "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
 ];
+/** A voice is two halves: how it sounds, and its melody. Puck's own melody swings over an octave in a long sentence, which
+ *  sounds like a cartoon. Half of a steadier voice's melody keeps Puck's sound and brings the swing from 14 to 9 semitones,
+ *  and short lines stop sounding like someone else (measured on six lines the app says, December 2026). */
+export const MELODY: Record<string, { from: string; share: number }> = { am_puck: { from: "am_michael", share: 0.5 } };
+const HALF = 128, STYLE = 256;
+/** The style for a text of `n` sounds: the voice's own first half, and its second half mixed with the steadier one. */
+export function styleFor(voice: Float32Array, melody: Float32Array | null, share: number, n: number): Float32Array {
+  const row = Math.min(Math.max(n - 2, 0), voice.length / STYLE - 1) * STYLE, s = voice.slice(row, row + STYLE);
+  if (melody) for (let i = HALF; i < STYLE; i++) s[i] = s[i]! * (1 - share) + melody[row + i]! * share;
+  return s;
+}
+/** One loudness for every line, and never over full scale: the model goes past it on loud words, which crackles. */
+export function level(a: Float32Array, rate = 24_000): Float32Array {
+  let peak = 0, sum = 0, n = 0;
+  for (const x of a) { const v = Math.abs(x); if (v > peak) peak = v; if (v > 0.01) { sum += x * x; n++; } }
+  if (!n || !peak) return a;
+  const gain = Math.min(0.89 / peak, 0.13 / Math.sqrt(sum / n), 2), edge = Math.min(Math.round(rate * 0.006), a.length >> 1), out = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) out[i] = a[i]! * gain * Math.min(1, (i + 1) / edge, (a.length - i) / edge);
+  return out;
+}
+
 /** Short lines the app says often. Made after warm-up so they play at once. */
 export const COMMON = ["On it.", "Done.", "Got it.", "I'm here.", "Cancelled.", "Stopped everything.", "Hi, I'm Wingman. What do you need?"];
 
@@ -67,7 +89,8 @@ export function parts(text: string, max = 120): string[] {
 
 /** Mono 16-bit WAV. Trims the model's long silent lead-in and tail so speech starts sooner. */
 export function wav(chunks: Float32Array[], rate = RATE): Buffer {
-  const trimmed = chunks.map(a => {
+  const trimmed = chunks.map(raw => {
+    const a = level(raw, rate);
     let from = 0, to = a.length;
     while (from < to && Math.abs(a[from]) < 0.004) from++;
     while (to > from && Math.abs(a[to - 1]) < 0.004) to--;
@@ -190,13 +213,15 @@ export class Speech {
 export class KokoroProcess implements SpeechEngine {
   onExit?: () => void;
   private child?: ChildProcess;
+  /** The full model. On a server too small for it, the compressed one takes over after a crash. */
+  private dtype = process.env.WINGMAN_TTS_DTYPE ?? "fp32";
   private seq = 0;
   private waiting = new Map<number, { resolve(b: Float32Array): void; reject(e: Error): void }>();
 
   load(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const env: NodeJS.ProcessEnv = { WINGMAN_TTS_CHILD: "1" };
-      for (const k of ["PATH", "HOME", "TMPDIR", "NODE_ENV", "WINGMAN_DATA", "WINGMAN_TTS_DTYPE", "WINGMAN_TTS_THREADS",
+      const env: NodeJS.ProcessEnv = { WINGMAN_TTS_CHILD: "1", WINGMAN_TTS_DTYPE: this.dtype };
+      for (const k of ["PATH", "HOME", "TMPDIR", "NODE_ENV", "WINGMAN_DATA", "WINGMAN_TTS_THREADS",
         "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS"]) if (process.env[k]) env[k] = process.env[k];
       const c = fork(fileURLToPath(import.meta.url), [], { env, serialization: "advanced", stdio: ["ignore", "ignore", "ignore", "ipc"] });
       this.child = c;
@@ -218,6 +243,7 @@ export class KokoroProcess implements SpeechEngine {
         this.child = undefined;
         for (const w of this.waiting.values()) w.reject(Object.assign(new Error("speech process stopped"), { name: "Stopped" }));
         this.waiting.clear();
+        if (!process.env.WINGMAN_TTS_DTYPE) this.dtype = "uint8";
         if (loaded) this.onExit?.(); else reject(new Error("the speech process stopped"));
       };
       c.on("error", gone); c.on("exit", gone);
@@ -274,14 +300,22 @@ async function child() {
     const { StyleTextToSpeech2Model, AutoTokenizer, env } = await import("@huggingface/transformers");
     const { KokoroTTS } = await import("kokoro-js");
     env.cacheDir = join(process.env.WINGMAN_DATA ?? "./data", "models");
-    // Measured on 4 cores: uint8 is as fast as fp32 and about three times faster than q8. Without the arena
+    // Measured on 4 cores: fp32 is as fast as uint8 for short lines and a quarter slower for long ones, and uint8 makes short
+    // lines raspy and lower. Both are about three times faster than q8. Without the arena
     // it settles at far less memory at the same speed. availableParallelism respects a container's CPU limit.
     const threads = Math.max(1, Math.floor(Number(process.env.WINGMAN_TTS_THREADS)) || Math.min(8, availableParallelism()));
     const model = await StyleTextToSpeech2Model.from_pretrained(MODEL, {
-      dtype: process.env.WINGMAN_TTS_DTYPE ?? "uint8", device: "cpu",
+      dtype: process.env.WINGMAN_TTS_DTYPE ?? "fp32", device: "cpu",
       session_options: { intraOpNumThreads: threads, enableCpuMemArena: false, enableMemPattern: false },
     } as any);
     tts = new KokoroTTS(model as any, await AutoTokenizer.from_pretrained(MODEL) as any);
+    const { Tensor } = await import("@huggingface/transformers"), folder = join(dirname(createRequire(import.meta.url).resolve("kokoro-js")), "..", "voices"), voices = new Map<string, Float32Array>();
+    const file = (v: string) => { let d = voices.get(v); if (!d) { const b = readFileSync(join(folder, `${v}.bin`)); voices.set(v, d = new Float32Array(new Uint8Array(b).buffer)); } return d; };
+    tts.generate_from_ids = async (ids: any, o: { voice: string; speed: number }) => {
+      const m = MELODY[o.voice], style = styleFor(file(o.voice), m ? file(m.from) : null, m?.share ?? 0, ids.dims.at(-1));
+      const { waveform } = await (model as any)({ input_ids: ids, style: new Tensor("float32", style, [1, STYLE]), speed: new Tensor("float32", [o.speed], [1]) });
+      return { audio: waveform.data as Float32Array };
+    };
     // The first run is slower than the rest.
     await tts.generate("Hello.", { voice: DEFAULT_VOICE, speed: SPEED });
   } catch (e: any) { return send({ failed: String(e?.message ?? e).slice(0, 200) }); }
