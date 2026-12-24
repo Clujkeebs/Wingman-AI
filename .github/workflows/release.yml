@@ -1,0 +1,50 @@
+name: release
+# Publishes one finished "ipad" build, exactly as it was built and tested, after someone has looked at its
+# screenshots. To release, put that run's id in release/ipad-run and push.
+on:
+  push:
+    branches: [main, claude/determined-maxwell-bofife]
+    paths: ["release/ipad-run"]
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency: ios-release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ios-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the build
+        run: |
+          set -euo pipefail
+          RUN=$(tr -d '[:space:]' < release/ipad-run)
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::release/ipad-run must hold a run id"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          # Only our own finished build of this branch: right workflow, every job passed.
+          jq -e --arg b "$GITHUB_REF_NAME" --arg r "$GITHUB_REPOSITORY" \
+            '.path == ".github/workflows/ios.yml" and .conclusion == "success" and .event == "push" and .head_branch == $b and .head_repository.full_name == $r' run.json \
+            || { echo "::error::Run $RUN is not a passed ipad build of $GITHUB_REF_NAME"; exit 1; }
+          echo "RUN=$RUN" >> "$GITHUB_ENV"
+          echo "NUMBER=$(jq -r .run_number run.json)" >> "$GITHUB_ENV"
+      - name: Build the source
+        run: |
+          set -euo pipefail
+          gh run download "$RUN" -D dl -n Wingman-ddi-unsigned -n iCTRL-runner-unsigned
+          mkdir -p out
+          cp dl/Wingman-ddi-unsigned/*.ipa "out/Wingman-$NUMBER.ipa"
+          cp dl/iCTRL-runner-unsigned/iCTRLUITests-Runner.ipa out/iCTRL-Runner.ipa
+          cp ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon.png out/icon.png
+          python3 tools/ios_source.py out "https://github.com/${{ github.repository }}/releases/download/$TAG" > out/source.json
+          cat out/source.json
+      - name: Upload to the ios-latest release
+        run: |
+          set -euo pipefail
+          gh release view $TAG >/dev/null 2>&1 || gh release create $TAG --prerelease --title "Wingman for iPad and iPhone" \
+            --notes "Add this source in SideStore: https://github.com/${{ github.repository }}/releases/download/$TAG/source.json" --target "$GITHUB_SHA"
+          gh release upload $TAG out/* --clobber
+          # Keep the three newest app builds.
+          gh release view $TAG --json assets -q '.assets[].name' | { grep -E '^Wingman-[0-9]+\.ipa$' || true; } | sort -t- -k2 -n | head -n -3 | \
+            while read -r old; do gh release delete-asset $TAG "$old" -y; done
