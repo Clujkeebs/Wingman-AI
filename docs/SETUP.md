@@ -33,11 +33,11 @@ lose the pairing. The update stops the runner, so afterwards open Wingman, go to
 
 The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
 
-**Command** uses ChatGPT for reasoning, multi-step screen control, Autopilot and optional dictation polish when connected. Simple commands such as opening Notes take a direct path. Voice recognition and the runner stay separate. Ask uses up to five earlier exchanges and can accept a photo. Temporary photos are removed after processing. The server keeps History. ChatGPT usage is subject to Codex plan limits. **Settings → Brain** controls model choice, screenshots and unattended device access. Both device options default off. The normal numbered display text is sent to Codex for device tasks.
+**Command** can use ChatGPT for reasoning, multi-step screen control and dictation polish when connected. Simple commands such as opening Notes take a direct path. Voice recognition and the runner stay separate. Ask uses up to five earlier exchanges and can accept a photo. Temporary photos are removed after processing. The server keeps History. ChatGPT usage is subject to Codex plan limits. **Settings → Brain** controls model choice, screenshots and unattended device access. Both device options default off. The normal numbered display text is sent to Codex for device tasks.
 
 **Context and Tact** shows personal facts and lessons. Swipe a row to forget it locally. Start fresh clears the recent conversation across devices. Tact learns locally without a login. Connecting Tact MCP also sends redacted requests, corrections and summaries to Tact. Return to Wingman after browser authorization.
 
-Try “Autopilot: prepare a three-part checklist for tomorrow and save a draft.” Open **Activity**, resume if paused, and open **Drafts**. Use **Activity → +** to send a task to a specific device or repeat it daily, on weekdays, or on Mondays in your current time zone. Swipe a schedule to end it. Jobs already queued have their own stop buttons. For a device test, pair the runner and use “Open Calculator and tap 7.” Verify the screen changed. On an iPad keep the relay active while the runner is in use. Requests involving sensitive buttons require your confirmation. Autopilot cannot grant that confirmation itself.
+Try “make an agent that checks the weather every morning at 7 and tells me what to wear”. It appears on Home; tap it to read or write to it. **Activity** holds history, drafts, schedules and what Wingman improved about itself. For a device test, pair the runner and say “Open Calculator and tap 7.”
 
 ## Optional browser access
 
@@ -45,7 +45,7 @@ Open `https://wingman-brain-production.up.railway.app/app` in Safari on the iPad
 (Railway: service wingman-brain, then Variables, then `WINGMAN_TOKEN`), then Share and Add to Home Screen.
 Tap the dot and talk, or type. "Always listening" works while the page is open on screen; Safari stops the
 mic when it goes to the background. That needs the native app below. Screen control (tapping other apps)
-needs the iCTRL runner; everything else (answers, memory, rules, Autopilot, reports) works from the page.
+needs the iCTRL runner; everything else (answers, agents, memory, rules) works from the page.
 
 ## Your iPad: iPad Air (5th generation), iPadOS 27.2.1
 
@@ -85,19 +85,18 @@ still apply to sending).
 |---|---|---|
 | `WINGMAN_TOKEN` | set | Owner token for the app and API (already generated) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | yes | Output of `claude setup-token`: your Claude plan, personal use only |
-| `OPENROUTER_API_KEY` | yes | Cheap model for the screen loop (`WINGMAN_FAST_MODEL` picks it) |
+| `OPENROUTER_API_KEY` | optional | Another model for the screen loop. Without it the small model of the Claude plan does it |
 | `ANTHROPIC_API_KEY` | optional | Overflow when the plan's daily cap (`WINGMAN_CLAUDE_DAILY_TOKENS`) is reached |
 | `WINGMAN_CODEX`, `OPENAI_API_KEY` | optional | Codex CLI failover |
 | `TACT_MCP_URL`, `TACT_MCP_TOKEN` | optional | Tact start/finish on every task |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | optional | Commands, confirms and briefs in Telegram |
 | `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_OWNER_ID` | optional | The same in Slack (`/slack/events`) |
-| `GITHUB_TOKEN` | optional | Lets the nightly job open self-improvement PRs, which land only after the eval gate passes |
+| `GITHUB_TOKEN` | optional | Instead of connecting GitHub in Settings, which is the usual way |
 | `WINGMAN_TZ` | optional | Your time zone for briefs (07:00 and 21:00) and the nightly run (03:00) |
 
 ## Shortcuts the brain can call
 
-Create these in the Shortcuts app, each taking text input: **Wingman Timer**, **Wingman Alarm**,
-**Wingman Reminder** and **Wingman Focus**. Anything else you name, the brain can run with `run_shortcut`.
+Timers, alarms and reminders are Wingman's own and need nothing. Any shortcut you name, Wingman can run.
 
 ## Connections
 
@@ -119,10 +118,3 @@ Live acceptance runs (`src/evals/live.ts`) are labelled, never reach your device
 - The iPad hands in Claude Code:
   `claude mcp add --transport http wingman-hands <brain>/mcp/hands --header "Authorization: Bearer <token>"`
 - Extra MCP servers for the brain go in `WINGMAN_EXTRA_MCP` (JSON, in the SDK's `mcpServers` shape).
-
-## Projects
-
-Nothing is seeded. A project exists only when the owner creates it: say "new project Name: what it should
-achieve", or `POST /v1/projects`. Start one now with "work on Name now". Pause one with `POST /v1/projects`
-and `"active": false`. Until a model key is set, Autopilot keeps its work queued
-and shows one Needs-you line instead of failing.

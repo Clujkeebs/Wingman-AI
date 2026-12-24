@@ -92,6 +92,7 @@ export type Event =
   /** Something worth a buzz. `more`: how many others it stands for. `job`: the reminder it belongs to, which the app may have shown already. */
   | { type: "notice"; id: number; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; job?: number; more?: number }
   | { type: "agents" } | { type: "reminders" }
+  | { type: "connect"; service: string }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
 export interface HandleResult { task: number; lane: string; say: string; ok: boolean; ackMs: number; doneMs: number; tokens: number; duplicate?: boolean }
@@ -1518,6 +1519,17 @@ export class Wingman {
     }));
     return serviceList({ linked: checks, custom: this.mcpAdded(), githubCode: await this.github.available(), githubPending: this.github.pending, githubError: this.github.error });
   }
+  /** "Connect my Gmail": the app comes to the front with that sign-in open. Only the owner can sign in. */
+  async askToConnect(id: string): Promise<string> {
+    const s = (await this.services()).find(x => x.id === id);
+    if (!s) return "That one can't be linked.";
+    if (s.state === "connected") return `${s.name} is already linked and answers.`;
+    if (s.state === "blocked") return s.detail;
+    if (!this.audience) return "Wingman isn't open on a device right now. It is under Settings, Connections.";
+    if (this.hands.paired && this.hands.ownBundle()) await this.hands.openApp(this.hands.ownBundle()).catch(() => {});
+    this.emit({ type: "connect", service: id });
+    return "The sign-in page is open on their device. They finish it there; nothing else is needed.";
+  }
   /** Called after a sign-in or token refresh: reconnect Tact and restart the warm session with fresh headers. */
   oauthChanged(names: string[]) {
     if (!names.length) return;
@@ -2105,7 +2117,7 @@ export function connectedLine(w: Wingman): string {
   const linked = Object.keys(w.mcpAll());
   const oneTap = [...SIGN_IN.map(x => x.id), "github"].filter(n => !linked.includes(n) && !(n === "tact" && w.tact.remote));
   return [`Linked accounts: ${linked.length ? linked.join(", ") : "none yet"}.`,
-    oneTap.length ? `Not linked: ${oneTap.join(", ")}. The owner links each with one sign-in in Settings, Connections (no key). Gmail and Slack come through composio. Say that, and add it to needs_you.` : "",
+    oneTap.length ? `Not linked: ${oneTap.join(", ")}. The owner links each with one sign-in (no key); Gmail and Slack come through composio. When they want one, or their request needs one, connect_account opens it for them.` : "",
     w.tact.remote ? "Tact is linked: it is their memory across all their work, and what you know about them below comes from it. Look things up there with ask_tact." : "",
     "Never invent environment variable names or setup steps; only name the steps above."].filter(Boolean).join(" ");
 }

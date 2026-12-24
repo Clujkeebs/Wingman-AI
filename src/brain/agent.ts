@@ -16,6 +16,7 @@ import { agentEnv } from "../core/agent-env.js";
 import { existsSync } from "node:fs";
 import type { Wingman } from "./wingman.js";
 import { ownSource } from "./team.js";
+import { SIGN_IN } from "./connectors.js";
 import { publishSite, siteName, listSites } from "./sites.js";
 
 export type OnStep = (t: string, kind: "tool" | "text", phase?: OwnerStep["phase"]) => void;
@@ -81,6 +82,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
       return `changed ${x.name}`; })),
     tool("agent_remove", "Remove an agent for good. Only when they asked for exactly that.", { agent: z.string() }, async a => tryIt(() => { const x = pick(a.agent); w.removeAgent(x); return `${x.name} is gone`; })),
     tool("improve_wingman", "The owner says something about Wingman itself (this app, its voice, its speed, its agents, how it understood him) is not good or should work differently: this starts a session that finds the cause in Wingman's own code, fixes it, tests it and puts it live. Pass their words. Not for other apps.", { problem: z.string() }, async a => txt(w.improve(a.problem))),
+    tool("connect_account", "Link one of the owner's accounts: opens the service's own sign-in page on their iPad, where they sign in themselves. tact is their memory, composio is Gmail, Slack, Calendar and hundreds of other apps, github is for coding sessions and for changing Wingman.", { service: z.enum(SIGN_IN.map(s => s.id).concat("github") as [string, ...string[]]) }, async a => tryIt(() => w.askToConnect(a.service))),
     tool("undo_improvement", "Take back the last change Wingman made to itself.", {}, async () => tryIt(() => w.undoImprovement())),
     tool("remind_me", "Set a timer, an alarm or a reminder. These are Wingman's own and ring over other apps: never open the Clock or Reminders app for them.", { kind: z.enum(["timer", "alarm", "reminder"]).default("reminder"), text: z.string().describe("what it is for; empty for a plain timer or alarm"), in_seconds: z.number().positive().optional().describe("from now, for a timer"), at: z.string().optional().describe("ISO time with offset, for an alarm or a reminder"), repeat: z.string().optional().describe('"daily 08:30", "weekdays 08:30" or "weekly mon 08:30"') },
       async a => tryIt(() => { const at = a.in_seconds ? Date.now() + a.in_seconds * 1000 : Date.parse(a.at ?? ""); if (!a.repeat && !(at > Date.now())) throw new Error(a.at ? "that time has passed" : "say when: in_seconds or at"); const t = a.repeat ? w.nextAt(a.repeat) : at; w.addReminder(a.text, t, a.kind, a.repeat ?? null); return `set for ${new Date(t).toISOString()}`; })),

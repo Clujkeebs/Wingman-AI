@@ -24,9 +24,11 @@ before, and so does anything new while a question is open.
 
 ## When it asks
 
-The moment before the tap, from the control itself and the screen around it (`core/effects.ts`): buying, sending, posting,
-deleting, giving access, typing a password (blocked). Opening, searching, sorting, scrolling and reading never ask. The words
-of a request or a plan play no part.
+The moment before the tap, from the control itself and the screen around it (`core/effects.ts`). Opening, searching, sorting,
+scrolling and reading never ask. Neither does a message, a like or a single deletion that the owner asked for in their own
+words, when the person they named is the one on the screen. Buying, giving access, posting in public, deleting a lot or for
+good, and anything after a suspicious page always ask; typing a password is blocked. "Ask me before everything" in Settings
+brings back a question for every send and delete.
 
 - The model marks a tap it believes to be final. That can add a question, never remove one.
 - A tap that would delete, when nobody spoke of deleting, is turned back to the model once as a slip. If it insists, he is asked.

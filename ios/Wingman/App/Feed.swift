@@ -15,6 +15,8 @@ final class HomeFeed: ObservableObject {
     @Published var busy: Set<Int> = []
     /// An agent to open, asked for from a notification.
     @Published var wanted: String?
+    /// An account to sign in to, asked for by voice.
+    @Published var linking: String?
     /// The conversation on screen: it needs no notification.
     var reading = ""
     var frozen = false

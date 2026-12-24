@@ -382,6 +382,7 @@ final class Brain: ObservableObject {
             HomeFeed.shared.soon()
             if let n = NoticeItem(e) { Notify.shared.notice(n, job: e["job"] as? Int, several: (e["more"] as? Int ?? 0) > 0) }
         case "agents", "reminders": HomeFeed.shared.soon()
+        case "connect": HomeFeed.shared.linking = e["service"] as? String // you asked for it out loud
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
         case "pointer":

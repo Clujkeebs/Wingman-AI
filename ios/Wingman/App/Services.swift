@@ -69,6 +69,17 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         }
     }
 
+    /// By voice: Wingman is just coming to the front, and iOS shows a sign-in page only there.
+    func link(_ id: String) async {
+        if list.isEmpty { await load() }
+        for _ in 0..<40 {
+            if UIApplication.shared.applicationState == .active { break }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        try? await Task.sleep(for: .milliseconds(600)) // the page it opens over is still moving
+        if let s = list.first(where: { $0.id == id }), s.state != "connected" { connect(s) }
+    }
+
     func disconnect(_ s: Service) {
         busy = s.id
         Task {

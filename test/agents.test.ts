@@ -226,6 +226,21 @@ test("a complaint starts a session with what really happened; failed checks go b
   assert.equal(w.changelog()[0]!.text, "Fixed the slow part."); delete process.env.WINGMAN_SELF_REPO; delete process.env.WINGMAN_SELF_BRANCH;
 });
 
+test("'connect my Gmail' opens that sign-in on the iPad, and says so when it cannot", async () => {
+  const { w, events } = rig(); const t = (buildServers(w, "me", { on: false }) as any).wingman.instance._registeredTools.connect_account, go = async (service: string) => (await t.handler({ service })).content[0].text as string;
+  assert.match(await go("composio"), /isn't open on a device/); w.audience = 1;
+  assert.match(await go("composio"), /sign-in page is open/); assert.deepEqual(events.filter(e => e.type === "connect"), [{ type: "connect", service: "composio" }]);
+  assert.ok(!Object.keys((buildServers(w, "agent-x", { on: false }) as any).wingman.instance._registeredTools).includes("connect_account"), "only the owner's own session");
+});
+
+test("once a week Wingman looks into its own failures, only when there are some and it can act on them", async () => {
+  const { weekly } = await import("../src/evals/improve.ts"), { w } = rig(), told: string[] = []; w.improve = p => { told.push(p); return "On it."; };
+  const fail = (text: string, error: string) => w.db.prepare("insert into tasks(ts,lane,text,ok,error,origin) values(?,?,?,0,?,'owner')").run(Date.now(), "screen", text, error);
+  fail("open my orders", "no app called orders"); fail("play that", "You moved on before this was finished."); fail("open my bids", "no app called bids"); assert.match(await weekly(w), /nothing to change/);
+  fail("open my sales", "no app called sales"); assert.match(await weekly(w), /GitHub is not connected/); assert.equal(told.length, 0);
+  process.env.GITHUB_TOKEN = "stand-in"; try { await weekly(w); } finally { delete process.env.GITHUB_TOKEN; } assert.match(told[0]!, /my sales/); assert.doesNotMatch(told[0]!, /play that/);
+});
+
 test("the fresh start empties the app once, keeps sign-ins and pairing, and leaves a copy", async () => {
   const runner = new FakeRunner(), dir = mkdtempSync(join(tmpdir(), "wm-fresh-")), w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")), transport: new HttpTransport(await runner.listen()) });
   await w.pairDevice("ipad"); await w.handle("open calculator"); await w.memory.add("semantic", "old fact"); w.autopilot.upsert({ slug: "old", name: "Old", goal: "x", metric: "y" }); w.agents.create({ name: "Old", role: "x" }); kvSet(w.db, "paused", "1");

@@ -17,7 +17,7 @@
     "start": "node --no-warnings=ExperimentalWarning dist/brain/main.js",
     "dev": "tsx src/brain/main.ts",
     "hands": "tsx src/hands/stdio.ts",
-    "test": "node --no-warnings=ExperimentalWarning --import tsx --test --test-force-exit test/*.test.ts",
+    "test": "node --no-warnings=ExperimentalWarning --import tsx --test --test-force-exit --test-timeout=60000 test/*.test.ts",
     "eval": "tsx src/evals/run.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "fake-runner": "tsx src/ictrl/fake-main.ts"

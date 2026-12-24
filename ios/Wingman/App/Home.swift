@@ -133,6 +133,12 @@ struct HomeView: View {
             feed.wanted = nil
             showTalk = false; editing = false; sheet = .agent(slug)
         }
+        .onChange(of: feed.linking, initial: true) { _, id in
+            guard let id else { return }
+            feed.linking = nil
+            showTalk = false; editing = false; sheet = .connections
+            Task { await services.link(id) }
+        }
         .onChange(of: brain.connected) { _, on in if on { Task { await loadLinks(refresh: false) } } }
     }
 

@@ -1,11 +1,18 @@
 # Wingman
 
-A personal AI that lives as a dot on an iPad and a brain on Railway. You talk; it does the task on the
-iPad's screen, on the web, or through an API, and reports back in one line. It is for its owner only.
+A personal AI that lives as a dot on an iPad and a brain on Railway. You talk to one voice; it does the rest in three ways:
+
+1. **Now.** It uses the iPad for you, tap by tap, and answers while it works.
+2. **Agents.** Named workers you make by talking ("make an agent that watches the prices"). Each has its own job, memory,
+   files and schedule, keeps going when the iPad is off, and can be asked, corrected or paused at any time.
+3. **Coding sessions.** Long work on a repository, with its own branch and tests. "Wingman isn't good at …" starts one on
+   Wingman itself: the change goes live after its own checks, and "undo that change" takes it back.
+
+It is for its owner only. How they fit together: [conversation](docs/CONVERSATION.md) and [agents](docs/AGENTS.md).
 
 - **Brain** (`src/`, TypeScript, Node 22): Claude Agent SDK, a router with an instant lane, a screen loop,
-  replayable recipes, Autopilot projects, memory (SQLite FTS5 + embeddings), firewall, rules, audit log,
-  kill switch, teach mode, nightly evals. Runs on Railway (`Dockerfile`, `railway.toml`).
+  replayable recipes, agents and coding sessions, memory (SQLite FTS5 + embeddings, and Tact), firewall, rules,
+  audit log, kill switch, teach mode, nightly evals. Runs on Railway (`Dockerfile`, `railway.toml`).
 - **Web dot** (`/app` on the brain): the dot in any browser. Add it to the iPad Home Screen; no install.
 - **iPad app** (`ios/`, Swift, XcodeGen): the always-listening dot, PiP bubble, Lock Screen Live Activity,
   Siri / Control Center / widget / keyboard / AirPods triggers, and a relay that lets the brain reach the
@@ -19,8 +26,8 @@ iPad's screen, on the web, or through an API, and reports back in one line. It i
 ## Run
 
 ```
-npm ci && npm test            # 16 tests
-npx tsx src/evals/run.ts      # 250 eval cases; --gate fails on a regression
+npm ci && npm test
+npx tsx src/evals/run.ts      # eval cases; --gate fails on a regression
 npm run build && node dist/brain/main.js
 ```
 
