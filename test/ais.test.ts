@@ -13,7 +13,7 @@ import { CLAIMS } from "../src/brain/own.ts";
 import { persona } from "../src/brain/team.ts";
 import { Wingman } from "../src/brain/wingman.ts";
 
-process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York";
+process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; process.env.WINGMAN_CONFIRM_TIMEOUT_MS = "300"; // nobody answers here
 for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "WINGMAN_CLAUDE_LOGIN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "TACT_MCP_TOKEN", "WINGMAN_CODEX"]) delete process.env[k];
 const KEY = "sk-stand-in-1234567890abcd";
 type Call = { url: string; body: any; headers: Record<string, string> };
