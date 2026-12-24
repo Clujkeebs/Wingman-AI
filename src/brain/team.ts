@@ -2,9 +2,9 @@
 // while it works reach it between two steps, a restart of the brain resumes it, and what needs the owner is asked once and
 // waits while the agent goes on with something else. Coding sessions get a clone of their repository to work in.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, statfsSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { agentEnv } from "../core/agent-env.js";
@@ -75,8 +75,14 @@ const wentOnline = new Set<string>();
 /** A path in an agent's own folder, and not git's own files, which can run programs. */
 export function inOwnFolder(w: Wingman, scope: string, path: unknown): boolean {
   if (typeof path !== "string" || !path) return false;
-  const home = resolve(w.workdir(scope)), at = resolve(home, "repo", path);
-  return at.startsWith(home + sep) && !at.split(sep).includes(".git");
+  const home = resolve(w.workdir(scope)), at = resolve(home, "repo", path), inside = (p: string, root: string) => p.startsWith(root + sep) && !p.split(sep).includes(".git");
+  if (!inside(at, home)) return false;
+  // A repository can bring links that lead out of the folder: what counts is where the path really ends.
+  for (let p = at; p.length > home.length; p = dirname(p)) {
+    try { lstatSync(p); } catch { continue; } // not there yet: its folder decides
+    try { return inside(join(realpathSync(p), "x"), realpathSync(home)); } catch { return false; }
+  }
+  return true;
 }
 /** Wingman's own source is full of the very sentences its safety checks look for. Reading it, or running its tests, is not a
  *  stranger giving orders. Anything from the network still is. */

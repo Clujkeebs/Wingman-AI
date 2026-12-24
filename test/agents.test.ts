@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -82,6 +82,8 @@ test("a warning about what it read is one question for the job; its own folder n
   const go = async (name: string, input: any) => (await w.gateTool(name, input, at, t)).allow;
   assert.equal(await go("Edit", { file_path: join(home, "repo/src/a.ts") }), true); assert.equal(await go("Write", { file_path: "src/b.ts" }), true);
   assert.equal(await go("Write", { file_path: join(home, "repo/.git/hooks/pre-push") }), false); assert.equal(await go("Write", { file_path: join(home, "../other/x") }), false);
+  mkdirSync(join(home, "repo"), { recursive: true }); symlinkSync(tmpdir(), join(home, "repo/out")); symlinkSync("/nowhere/file", join(home, "repo/later"));
+  assert.equal(await go("Write", { file_path: join(home, "repo/out/x") }), false, "a link out of the folder"); assert.equal(await go("Write", { file_path: "later" }), false); assert.equal(await go("Write", { file_path: "new/deep/a.ts" }), true);
   assert.equal(await go("Bash", { command: "npm test" }), false); assert.equal(await go("Bash", { command: "ls" }), false);
   assert.equal(w.pendingApprovals().length, 1, "one question, not one a step"); assert.match(w.pendingApprovals()[0]!.text, /tried to give it orders/);
   w.answerConfirm(w.pendingApprovals()[0]!.id, true); await idle();
