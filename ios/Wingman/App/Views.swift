@@ -205,7 +205,7 @@ struct MemoryView: View {
             Section {
                 HStack {
                     TextField("Remember that I…", text: $fact, axis: .vertical).lineLimit(1...4)
-                    Button("Save") { save() }.buttonStyle(.borderedProminent).controlSize(.small)
+                    Button("Save") { save() }.buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.small)
                         .disabled(fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

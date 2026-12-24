@@ -237,12 +237,12 @@ struct HomeView: View {
     private var quiet: Bool { brain.requests.isEmpty && feed.work.isEmpty && asks == 0 }
 
     private var header: some View {
-        HStack(spacing: 4) {
-            Text("Wingman").font(.title3.weight(.semibold))
+        HStack(spacing: 2) {
+            Text("Wingman").font(.title3.weight(.semibold)).lineLimit(1).fixedSize()
             Spacer(minLength: 8)
             HStack(spacing: 7) {
                 Circle().fill(word == mood.word ? mood.dot : Palette.hold).frame(width: 9, height: 9)
-                Text(word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1)
+                Text(word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.trailing, 6).accessibilityElement(children: .combine)
             if !brain.requests.isEmpty { icon("square.and.pencil", "Start over") { withAnimation(Spring.snappy) { brain.startOver() } } }
@@ -255,7 +255,7 @@ struct HomeView: View {
         }
     }
     private func icon(_ name: String, _ label: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: name).font(.body).foregroundStyle(Palette.ink2).frame(width: 40, height: 44).contentShape(Rectangle()) }
+        Button(action: act) { Image(systemName: name).font(.body).foregroundStyle(Palette.ink2).frame(width: 38, height: 44).contentShape(Rectangle()) }
             .buttonStyle(.plain).accessibilityLabel(label)
     }
 
@@ -481,7 +481,7 @@ struct HomeView: View {
                     }
                     if !clean.isEmpty {
                         Button(action: send) {
-                            Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 40, height: 40).background(Palette.accentDeep, in: Circle())
+                            Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 40, height: 40).background(Palette.button, in: Circle())
                         }
                         .buttonStyle(.plain).disabled(preparing || (picture != nil && jpeg == nil)).accessibilityLabel("Send")
                     }
@@ -547,12 +547,12 @@ struct Decision: View {
             Text(text).font(.headline).fixedSize(horizontal: false, vertical: true)
             if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
             HStack(spacing: 10) {
-                Button(action: approve) { Text(yes).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.accentDeep)
+                Button(action: approve) { Text(yes).foregroundStyle(.white).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.button)
                 Button(action: decline) { Text(no).frame(maxWidth: .infinity) }.buttonStyle(.bordered).tint(.primary)
             }
             .controlSize(.large).padding(.top, 2)
         }
-        .padding(16).frame(maxWidth: 620).plate()
+        .padding(16).frame(maxWidth: .infinity).plate()
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hold, lineWidth: 1.5))
     }
 }
@@ -679,8 +679,8 @@ struct WelcomeView: View {
                         Text("Connect Wingman").font(.system(size: 34, weight: .semibold))
                         Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
                             .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-                        Button(action: paste) { Text("Paste my Wingman link").font(.headline).padding(.horizontal, 8) }
-                            .buttonStyle(.borderedProminent).tint(Palette.accentDeep).controlSize(.large)
+                        Button(action: paste) { Text("Paste my Wingman link").font(.headline).foregroundStyle(.white).padding(.horizontal, 8) }
+                            .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
                         if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout).foregroundStyle(Palette.holdText) }
                         DisclosureGroup("Enter it by hand") {
                             VStack(alignment: .leading, spacing: 10) {
@@ -694,7 +694,8 @@ struct WelcomeView: View {
                         }
                     }
                     .padding(28).frame(maxWidth: roomy ? 620 : .infinity, minHeight: roomy ? 0 : geo.size.height - 192, alignment: .topLeading)
-                    .background(Palette.page).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    // On a phone the page runs past the bottom edge, so no sky shows under it.
+                    .background { RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Palette.page).padding(.bottom, roomy ? 0 : -600) }
                 }
                 .frame(maxWidth: .infinity)
             }
