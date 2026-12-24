@@ -1,5 +1,5 @@
-// Home: the horizon says how things are, the earth below holds what Wingman is doing and what needs you.
-// You talk; it decides what to do now and what to run in the background.
+// Home: one panel. Ask at the top, watch it work underneath, stop it any time. Wingman decides what to do
+// now and what to run in the background.
 import SwiftUI
 import PhotosUI
 
@@ -7,7 +7,7 @@ import PhotosUI
 
 struct NeedItem: Identifiable, Equatable { let id: Int; let ids: [Int]; let text: String }
 struct DoneItem: Identifiable, Equatable { let id: Int; let text: String }
-struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String }
+struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let status: String; let step: String; var started = Date(); var steps: [StepLine] = [] }
 
 /// What the brain is doing and what it needs from you: open asks, finished work and active runs.
 @MainActor
@@ -42,7 +42,14 @@ final class HomeFeed: ObservableObject {
                 guard let id = row["id"] as? Int, let status = row["status"] as? String, status == "running" || status == "queued" else { return nil }
                 let waiting = row["waiting"] as? String == "device" ? "Waiting for your device" : status == "queued" ? "Queued" : "Working"
                 return WorkItem(id: id, title: row["title"] as? String ?? "Background job", status: status,
-                                step: row["last_step"] as? String ?? waiting)
+                                step: row["last_step"] as? String ?? waiting, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000))
+            }
+            for i in work.indices.prefix(3) where work[i].status == "running" {
+                guard let log = (try? await SharedConfig.get("/v1/queue/\(work[i].id)") as? [String: Any])?["log"] as? [[String: Any]], work.indices.contains(i) else { continue }
+                work[i].steps = log.suffix(5).compactMap { row in
+                    guard let text = row["text"] as? String, let ts = row["ts"] as? Double else { return nil }
+                    return StepLine(text: text, at: Date(timeIntervalSince1970: ts / 1000))
+                }
             }
             problem = ""
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
@@ -99,6 +106,7 @@ struct HomeView: View {
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var control = DeviceControl.shared
+    @ObservedObject private var pairing = Pairing.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @State private var typed = ""
@@ -108,12 +116,12 @@ struct HomeView: View {
     @State private var showTalk = false
     @State private var showDevice = false
     @State private var earlier = false
-    @State private var space: CGSize = .zero
     @State private var picture: PhotosPickerItem?
     @State private var jpeg: Data?
     @State private var preparing = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
+    @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @FocusState private var editing: Bool
 
     private var listening: Bool { voice.mode == .command }
@@ -122,24 +130,38 @@ struct HomeView: View {
     /// Only what is truly waiting on you. Wingman's own reminders are listed, not announced.
     private var asks: Int { brain.confirms.count + brain.rules.count }
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var wide: Bool { space.width >= 900 }
 
     private var mood: Mood {
         if listening { return .listening }
-        if !running.isEmpty { return .working }
-        return brain.confirms.isEmpty ? .idle : .attention
+        if !brain.confirms.isEmpty { return .waiting }
+        if let now = running.first { return now.steps.count > (now.spoken ? 1 : 0) ? .working : .thinking }
+        if !brain.connected { return .paused }
+        if feed.work.contains(where: { $0.status == "running" }) { return .working }
+        if let last = brain.requests.first, let ended = last.ended, Date().timeIntervalSince(ended) < 60 { return last.failed ? .error : .done }
+        return .idle
     }
 
     var body: some View {
         NavigationStack {
-            layout
-            .background { VStack(spacing: 0) { Palette.zenith; Palette.soil }.ignoresSafeArea() }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { space = $0 }
+            GeometryReader { geo in
+                let roomy = geo.size.width >= 700
+                VStack(spacing: 0) {
+                    Companion(mood: mood, level: voice.level, size: roomy ? 84 : 54)
+                        .padding(.vertical, roomy ? 34 : 20).frame(maxWidth: .infinity).contentShape(Rectangle())
+                        .onTapGesture { startTalking() }
+                    panel
+                        .frame(maxWidth: roomy ? 680 : .infinity, maxHeight: .infinity, alignment: .top)
+                        .background(Palette.page)
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: roomy ? 24 : 0, bottomTrailingRadius: roomy ? 24 : 0, topTrailingRadius: 24, style: .continuous))
+                        .shadow(color: .black.opacity(roomy ? 0.18 : 0.08), radius: 18, y: 10)
+                        .padding(.bottom, roomy ? 28 : 0)
+                        .ignoresSafeArea(.container, edges: roomy ? [] : .bottom)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .background { Sky() }
             .background { BubbleLayerView().frame(width: 240, height: 68).opacity(0.01) }
-            .toolbar { toolbar }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(Palette.zenith, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSettings) { SetupView(close: { showSettings = false }, onDone: { Wiring.start() }) }
             .fullScreenCover(isPresented: $showTalk) { TalkView() }
             .sheet(isPresented: $showDevice) { sheet($showDevice) { DeviceControlView() } }
@@ -147,7 +169,7 @@ struct HomeView: View {
             .onAppear {
                 switch Fixture.scene {
                 case "talk", "listen": showTalk = true
-                case "device": showDevice = true
+                case "device", "pair": showDevice = true
                 case "settings", "connections": showSettings = true
                 case "review": showReview = true
                 default: break
@@ -175,151 +197,96 @@ struct HomeView: View {
         NavigationStack { content().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open.wrappedValue = false } } } }
     }
 
-    // MARK: Layout
+    // MARK: The panel
 
-    /// Nothing said yet: the whole window is the instrument. In conversation it shrinks to a band on top,
-    /// or to a panel beside the talk when there is room.
-    @ViewBuilder private var layout: some View {
-        if brain.requests.isEmpty {
+    private var panel: some View {
+        VStack(spacing: 0) {
+            header.padding(.horizontal, 18).padding(.top, 14)
+            composer.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 16)
+            Divider()
             ScrollView {
-                VStack(spacing: 0) {
-                    sky(height: max(250, min(space.height * 0.5, 560)))
-                    earth.padding(.horizontal, 20).padding(.vertical, 22).frame(maxWidth: wide ? 1160 : 720).frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 24) {
+                    notices
+                    now
+                    background
+                    if !quiet { reminders; finished }
+                    earlierSection
+                    if quiet { hint; reminders; finished }
+                    setup
                 }
+                .padding(18).padding(.bottom, 24).frame(maxWidth: 680).frame(maxWidth: .infinity)
             }
-            .refreshable { await brain.recover(); await feed.load() }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-        } else if wide {
-            HStack(spacing: 0) {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        sky(height: 300)
-                        VStack(alignment: .leading, spacing: 26) { notices; decisions; background; reminders; finished; setup }
-                            .padding(.horizontal, 18).padding(.vertical, 22).ground()
-                    }
-                }
-                .frame(width: 370)
-                .refreshable { await brain.recover(); await feed.load() }
-                talk { conversation }
-            }
-        } else {
-            VStack(spacing: 0) {
-                Button { startTalking() } label: {
-                    HStack(spacing: 12) {
-                        Dial(mood: mood, size: 40)
-                        Text(state).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 20).padding(.bottom, 12).padding(.top, 2).frame(maxWidth: .infinity).background(Palette.zenith).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityHint("Starts talk mode")
-                talk { notices; background; conversation; decisions }
-            }
-        }
-    }
-
-    /// Sky with the state of things written in it. Tap it to talk.
-    private func sky(height: CGFloat) -> some View {
-        let small = height < 340 || space.width < 420
-        return Button { startTalking() } label: {
-            Horizon(mood: mood, level: voice.level, line: 0.72, symbol: small ? 0.9 : 1.25)
-                .overlay(alignment: .topLeading) {
-                    Text(state).font(.system(size: small ? 30 : 46, weight: .bold)).fontWidth(.expanded)
-                        .foregroundStyle(.white).multilineTextAlignment(.leading).minimumScaleFactor(0.6)
-                        .frame(maxWidth: 760, alignment: .leading).frame(maxHeight: height * 0.5, alignment: .topLeading)
-                        .padding(.horizontal, 20).padding(.top, 8)
-                }
-                .overlay(alignment: .bottom) {
-                    Text(listening ? "Listening" : "Tap to talk").font(.callout.weight(.semibold)).foregroundStyle(.white.opacity(0.9)).padding(.bottom, small ? 10 : 22)
-                }
-                .frame(height: height).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityLabel(state + " Talk to Wingman")
-    }
-
-    /// What Wingman is up to. Side by side when there is room.
-    @ViewBuilder private var earth: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            notices
-            decisions
-            if wide {
-                HStack(alignment: .top, spacing: 28) {
-                    column { if feed.work.isEmpty { quiet("Working on", "Nothing right now. Big jobs move here by themselves and keep going without you.") } else { background } }
-                    column { if feed.done.isEmpty { quiet("Done today", "Nothing yet.") } else { finished } }
-                    column { reminders; setup }
-                }
-            } else {
-                if feed.work.isEmpty && feed.done.isEmpty && feed.needs.isEmpty && asks == 0 {
-                    Text("Say what you need. Quick things happen now, long ones run in the background, and Wingman asks before anything risky.")
-                        .font(.body).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
-                }
-                background; finished; reminders; setup
-            }
-        }
-        .ground()
-    }
-
-    private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 26) { content() }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private func quiet(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(title, count: nil)
-            Text(text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// The conversation on an ordinary page, following the newest answer, with the composer under it.
-    private func talk<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let inner = content()
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    inner
-                    Color.clear.frame(height: 1).id("end")
-                }
-                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 16)
-                .frame(maxWidth: 720).frame(maxWidth: .infinity)
-            }
-            .background(Palette.page)
-            .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await brain.recover(); await feed.load() }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-            .onChange(of: running.first?.id) { _, id in
-                if id != nil { withAnimation(.smooth) { proxy.scrollTo("end", anchor: .bottom) } }
+        }
+        .foregroundStyle(Palette.ink)
+    }
+
+    private var quiet: Bool { brain.requests.isEmpty && feed.work.isEmpty && asks == 0 }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            Text("Wingman").font(.title3.weight(.semibold))
+            Spacer(minLength: 8)
+            HStack(spacing: 7) {
+                Circle().fill(mood.dot).frame(width: 9, height: 9)
+                Text(mood.word).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).lineLimit(1)
             }
-            .onChange(of: running.first?.reply.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+            .padding(.trailing, 6).accessibilityElement(children: .combine)
+            if !brain.requests.isEmpty { icon("square.and.pencil", "Start over") { withAnimation(Spring.snappy) { brain.startOver() } } }
+            icon("clock", "Activity") { showActivity = true }
+            icon(speak == .never ? "speaker.slash" : "speaker.wave.2", speak == .never ? "Turn spoken answers on" : "Mute spoken answers") {
+                speak = speak == .never ? .spoke : .never
+                if speak == .never { voice.stopSpeaking() }
+            }
+            icon("gearshape", "Settings") { showSettings = true }
+        }
+    }
+    private func icon(_ name: String, _ label: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: name).font(.body).foregroundStyle(Palette.ink2).frame(width: 40, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
+    /// The task in hand, with whatever needs your OK inside it.
+    @ViewBuilder private var now: some View {
+        if !running.isEmpty || asks > 0 {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle("Now", count: nil)
+                ForEach(running) { r in
+                    RunCard(title: r.text, started: r.started, steps: r.steps.isEmpty ? [StepLine(text: "Thinking", at: r.started)] : r.steps, waiting: !brain.confirms.isEmpty, stop: { brain.stop() }) {
+                        if !r.reply.isEmpty { Formatted(source: r.reply) }
+                    }
+                }
+                decisions
+            }
         }
     }
 
-    // MARK: State in words
-
-    private var state: String {
-        if !brain.connected { return "Reconnecting to your brain." }
-        if asks > 0 { return asks == 1 ? "One thing needs your OK." : "\(asks) things need your OK." }
-        if let now = running.first { return now.progress.hasSuffix("…") || now.progress.hasSuffix(".") ? now.progress : now.progress + "." }
-        if let job = feed.work.first(where: { $0.status == "running" }) { return "Working on “\(job.title.prefix(60))”." }
-        let hour = Calendar.current.component(.hour, from: Fixture.now ?? Date())
-        let hello = hour < 5 || hour >= 23 ? "Still up." : hour < 12 ? "Good morning." : hour < 17 ? "Good afternoon." : "Good evening."
-        return hello + " All clear."
+    /// One true line about what works right now.
+    private var hint: some View {
+        Text(relay.runnerUp ? "Try “Open Notes”, or ask for something bigger. Long jobs carry on in the background."
+             : "Ask for an answer, a page, a fix or some research. Long jobs carry on in the background.")
+            .font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button { showActivity = true } label: { Image(systemName: "square.stack.3d.up") }.tint(.white).accessibilityLabel("Activity")
-        }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            if !brain.requests.isEmpty {
-                Button { withAnimation(.snappy) { brain.startOver() } } label: { Image(systemName: "square.and.pencil") }.tint(.white)
-                    .accessibilityLabel("New conversation")
+    @ViewBuilder private var earlierSection: some View {
+        let past = brain.requests.filter { $0.finished || $0.uncertain }
+        if !past.isEmpty {
+            let shown = earlier ? past : Array(past.prefix(3))
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(running.isEmpty ? "Latest" : "Earlier", count: nil)
+                ForEach(shown) { request in
+                    Exchange(request: request, open: request.id == past.first?.id && running.isEmpty) {
+                        codex = request.codex
+                        flowMode = false
+                        typed = request.text
+                        editing = true
+                    }
+                }
+                if past.count > shown.count {
+                    Button("Show \(past.count - shown.count) more") { withAnimation(Spring.snappy) { earlier = true } }.font(.subheadline.weight(.semibold)).padding(.vertical, 6)
+                }
             }
-            if busy || listening {
-                Button { brain.kill() } label: { Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)) }
-                    .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
-                    .accessibilityLabel("Stop everything and pause Autopilot")
-            }
-            Button { showSettings = true } label: { Image(systemName: "gearshape") }.tint(.white).accessibilityLabel("Settings")
         }
     }
 
@@ -330,17 +297,18 @@ struct HomeView: View {
                     if control.busy.isEmpty {
                         HStack(spacing: 14) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(control.mounted ? "Open iCTRL Runner to finish" : "Let Wingman use your apps").font(.body.weight(.semibold))
-                                Text(control.mounted ? "Control is on." : control.paired ? "Turn on control" : "Set it up once").font(.footnote).foregroundStyle(.secondary)
+                                Text(pairing.paired || control.mounted ? "Open iCTRL Runner" : "Let Wingman use your apps").font(.body.weight(.semibold))
+                                Text(pairing.paired || control.mounted ? "It has stopped, so Wingman can’t use other apps." : "Set it up once").font(.footnote).foregroundStyle(Palette.ink2)
                             }
                             Spacer(minLength: 8)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
                         }
                     } else { ControlProgress() }
                 }
                 .multilineTextAlignment(.leading).padding(16).contentShape(Rectangle()).plate()
             }
             .buttonStyle(.plain)
+            .task { await pairing.check() }
         }
     }
 
@@ -395,46 +363,11 @@ struct HomeView: View {
 
     @ViewBuilder private var background: some View {
         if !feed.work.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("Working on", count: nil)
-                VStack(spacing: 0) {
-                    ForEach(Array(feed.work.enumerated()), id: \.element.id) { index, item in
-                        if index > 0 { Divider().padding(.leading, 54) }
-                        HStack(alignment: .top, spacing: 12) {
-                            Dial(mood: item.status == "running" ? .working : .idle, size: 28)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title).font(.body.weight(.medium)).lineLimit(2)
-                                Text(item.step).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Spacer(minLength: 8)
-                            Button(feed.busy.contains(item.id) ? "Stopping" : "Stop") { feed.stop(item) }
-                                .font(.footnote.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
-                                .disabled(feed.busy.contains(item.id))
-                        }
-                        .padding(14)
-                    }
-                }
-                .plate()
-            }
-        }
-    }
-
-    // MARK: Conversation
-
-    private var conversation: some View {
-        // Newest at the bottom, like any conversation. The last few show first; the rest are one tap away.
-        let shown = earlier ? brain.requests : Array(brain.requests.prefix(4))
-        return VStack(alignment: .leading, spacing: 30) {
-            if brain.requests.count > shown.count {
-                Button("Show \(brain.requests.count - shown.count) earlier") { earlier = true }
-                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
-            }
-            ForEach(shown.reversed()) { request in
-                Exchange(request: request) {
-                    codex = request.codex
-                    flowMode = false
-                    typed = request.text
-                    editing = true
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle("In the background", count: nil)
+                ForEach(feed.work) { item in
+                    RunCard(title: item.title, started: item.started, steps: item.steps.isEmpty ? [StepLine(text: item.step, at: item.started)] : item.steps,
+                            stop: feed.busy.contains(item.id) ? nil : { feed.stop(item) })
                 }
             }
         }
@@ -489,42 +422,36 @@ struct HomeView: View {
                     Button("Remove") { picture = nil; jpeg = nil }.font(.footnote)
                 }
             }
-            HStack(alignment: .bottom, spacing: 10) {
-                HStack(alignment: .bottom, spacing: 10) {
-                    if codex && !listening {
-                        PhotosPicker(selection: $picture, matching: .images) {
-                            Image(systemName: "photo").font(.body).foregroundStyle(.secondary).frame(height: 22)
-                        }.accessibilityLabel("Attach a screenshot or photo")
+            HStack(alignment: .center, spacing: 12) {
+                Button { listening ? voice.talk() : startTalking() } label: {
+                    Image(systemName: listening ? "stop.fill" : "mic.fill").font(.title3.weight(.semibold)).foregroundStyle(Palette.accent)
+                        .frame(width: 46, height: 46).background(Palette.raised, in: Circle())
+                        .overlay(Circle().strokeBorder(Palette.accent, lineWidth: 2 + CGFloat(listening ? voice.level * 4 : 0)))
+                }
+                .buttonStyle(.plain).accessibilityLabel(listening ? "Finish and send" : "Talk")
+                if listening {
+                    Text(voice.transcript.isEmpty ? "Listening" : voice.transcript).foregroundStyle(voice.transcript.isEmpty ? Palette.ink2 : Palette.ink)
+                        .lineLimit(5).frame(maxWidth: .infinity, alignment: .leading)
+                    Button { voice.cancelCommand() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.ink2).frame(width: 40, height: 44) }
+                        .buttonStyle(.plain).accessibilityLabel("Cancel")
+                } else {
+                    TextField(flowMode ? "Dictate or paste text to clean up" : codex ? "Ask ChatGPT" : "Ask Wingman to do something", text: $typed, axis: .vertical)
+                        .font(.body).lineLimit(1...6).focused($editing).submitLabel(.send)
+                        .onChange(of: typed) { _, t in if t.hasSuffix("\n") { typed = String(t.dropLast()); send() } } // Return sends
+                    if codex {
+                        PhotosPicker(selection: $picture, matching: .images) { Image(systemName: "photo").foregroundStyle(Palette.ink2).frame(width: 36, height: 44) }
+                            .accessibilityLabel("Attach a screenshot or photo")
                     }
-                    if listening {
-                        Text(voice.transcript.isEmpty ? "Listening…" : voice.transcript)
-                            .foregroundStyle(voice.transcript.isEmpty ? .secondary : .primary)
-                            .lineLimit(5).frame(maxWidth: .infinity, alignment: .leading)
-                        Button { voice.cancelCommand() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                            .accessibilityLabel("Cancel")
-                    } else {
-                        TextField(flowMode ? "Dictate or paste text to clean up" : codex ? "Ask ChatGPT" : "Or type it",
-                                  text: $typed, axis: .vertical)
-                            .lineLimit(1...6).focused($editing)
+                    if !clean.isEmpty {
+                        Button(action: send) {
+                            Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 40, height: 40).background(Palette.accentDeep, in: Circle())
+                        }
+                        .buttonStyle(.plain).disabled(preparing || (picture != nil && jpeg == nil)).accessibilityLabel("Send")
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                Button(action: primary) {
-                    Image(systemName: listening ? "stop.fill" : clean.isEmpty ? "mic.fill" : "arrow.up")
-                        .font(.title2.weight(.bold)).foregroundStyle(.black)
-                        .frame(width: 64, height: 50).background(Palette.symbol, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(!clean.isEmpty && (preparing || (picture != nil && jpeg == nil)))
-                .accessibilityLabel(listening ? "Finish and send" : clean.isEmpty ? "Talk" : "Send")
             }
+            .padding(8).plate().overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.line))
         }
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
-        .frame(maxWidth: 720).frame(maxWidth: .infinity)
-        .ground().tint(.white)
-        .background(Palette.soil)
     }
 
     private func startTalking() {
@@ -532,9 +459,8 @@ struct HomeView: View {
         if flowMode { voice.talk() } else { showTalk = true }
     }
 
-    private func primary() {
-        if listening { voice.talk(); return }
-        guard !clean.isEmpty else { startTalking(); return }
+    private func send() {
+        guard !clean.isEmpty, !preparing, picture == nil || jpeg != nil else { return }
         if flowMode { brain.dictate(clean) } else { brain.say(clean, codex: codex, jpeg: codex ? jpeg : nil) }
         Haptics.tick()
         typed = ""; editing = false; picture = nil; jpeg = nil
@@ -561,7 +487,7 @@ struct SectionTitle: View {
     init(_ title: String, count: Int?) { self.title = title; self.count = count }
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.headline).fontWidth(.expanded)
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2)
             if let count, count > 0 {
                 Text("\(count)").font(.footnote.weight(.semibold)).monospacedDigit()
                     .padding(.horizontal, 7).padding(.vertical, 2)
@@ -580,17 +506,17 @@ struct Decision: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(kind).font(.headline).fontWidth(.expanded)
-            Text(text).font(.body).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) { Companion(mood: .waiting, size: 24); Text(kind).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.holdText) }
+            Text(text).font(.headline).fixedSize(horizontal: false, vertical: true)
             if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
             HStack(spacing: 10) {
-                Button(action: approve) { Text(yes).foregroundStyle(.black).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.symbol)
+                Button(action: approve) { Text(yes).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.accentDeep)
                 Button(action: decline) { Text(no).frame(maxWidth: .infinity) }.buttonStyle(.bordered).tint(.primary)
             }
             .controlSize(.large).padding(.top, 2)
         }
         .padding(16).frame(maxWidth: 620).plate()
-        .overlay(alignment: .leading) { Palette.symbol.frame(width: 5).clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, style: .continuous)) }
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hold, lineWidth: 1.5))
     }
 }
 
@@ -703,46 +629,36 @@ struct WelcomeView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                Dial(mood: .idle, size: 190).padding(.top, 40)
-                VStack(spacing: 10) {
-                    Text("Wingman").font(.system(size: 42, weight: .bold)).fontWidth(.expanded)
-                    Text("Talk to it like a person. It does the work, shows you proof and asks before anything risky.")
-                        .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                VStack(spacing: 12) {
-                    Button(action: paste) {
-                        Label("Paste my Wingman link", systemImage: "doc.on.clipboard").foregroundStyle(.black).frame(maxWidth: .infinity)
+        GeometryReader { geo in
+            let roomy = geo.size.width >= 700
+            ScrollView {
+                VStack(spacing: 0) {
+                    Companion(mood: checking ? .thinking : .idle, size: 104).padding(.vertical, roomy ? 70 : 44)
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text("Connect Wingman").font(.system(size: 34, weight: .semibold))
+                        Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
+                            .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                        Button(action: paste) { Text("Paste my Wingman link").font(.headline).padding(.horizontal, 8) }
+                            .buttonStyle(.borderedProminent).tint(Palette.accentDeep).controlSize(.large)
+                        if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout).foregroundStyle(Palette.holdText) }
+                        DisclosureGroup("Enter it by hand") {
+                            VStack(alignment: .leading, spacing: 10) {
+                                TextField("Brain address", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).padding(14).plate()
+                                SecureField("Owner key", text: $token).focused($focused).padding(14).plate()
+                                Button { connect(ConnectLink(url: url, token: token)) } label: { Text(checking ? "Checking…" : "Connect") }
+                                    .buttonStyle(.bordered).controlSize(.large)
+                                    .disabled(checking || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                            .padding(.top, 12)
+                        }
                     }
-                    .buttonStyle(.borderedProminent).tint(Palette.symbol).controlSize(.large)
-                    Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
-                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .padding(28).frame(maxWidth: roomy ? 620 : .infinity, minHeight: roomy ? 0 : geo.size.height - 192, alignment: .topLeading)
+                    .background(Palette.page).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 }
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Or enter it yourself").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    TextField("Brain address", text: $url)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                        .padding(14).plate()
-                    SecureField("Owner key", text: $token)
-                        .focused($focused)
-                        .padding(14).plate()
-                    Button { connect(ConnectLink(url: url, token: token)) } label: {
-                        Text(checking ? "Checking…" : "Connect").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered).controlSize(.large)
-                    .disabled(checking || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                if !note.isEmpty || !links.note.isEmpty {
-                    Text(note.isEmpty ? links.note : note).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center)
-                }
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 24).padding(.bottom, 40)
-            .frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
-        .background(LinearGradient(colors: [Palette.zenith, Palette.sky], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-        .ground().tint(.white)
+        .foregroundStyle(Palette.ink).background { Sky() }.tint(Palette.signal)
         .connectPrompt(links, connected: onDone)
     }
 
@@ -823,35 +739,37 @@ enum Fixture {
             Service(id: "stripe", name: "Stripe", what: "Payments", state: "available"),
             Service(id: "vercel", name: "Vercel", what: "", state: "blocked", how: "none", detail: "Vercel only lets apps it has approved sign in, and Wingman isn’t one."),
         ]
+        if scene == "pair" { Relay.shared.connected = true; Relay.shared.runnerUp = true; Pairing.shared.until = Date().addingTimeInterval(47) }
         if scene == "device" || scene == "busy" {
             DeviceControl.shared.paired = true
             DeviceControl.shared.busy = "Downloading Apple’s files"
             DeviceControl.shared.progress = 0.42
         }
         if scene == "busy" {
-            feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")]
+            feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources", started: (Fixture.now ?? Date()).addingTimeInterval(-7), steps: [StepLine(text: "Searched for sales rankings", at: (Fixture.now ?? Date()).addingTimeInterval(-7)), StepLine(text: "Reading 4 sources", at: (Fixture.now ?? Date()).addingTimeInterval(-4))])]
             feed.done = [DoneItem(id: 1, text: "Moved Thursday’s dentist appointment to 3 PM"), DoneItem(id: 2, text: "Paid-order emails now include the tracking link")]
             feed.needs = (1...17).map { NeedItem(id: $0, ids: [$0], text: $0 == 1 ? "Pick a photo for the shop page." : "Autopilot couldn’t finish “TCG seller growth”: no metric recorded.") }
             return
         }
         if scene == "listen" { Voice.shared.mode = .command; Voice.shared.transcript = "Move my dentist appointment to Thursday and tell them why"; Voice.shared.level = 0.7; return }
-        guard scene == "full" || scene == "talk" else { return }
+        guard scene == "full" || scene == "talk" || scene == "answer" else { return }
+        let t = Fixture.now ?? Date()
+        func at(_ s: Double, _ text: String) -> StepLine { StepLine(text: text, at: t.addingTimeInterval(s)) }
         brain.requests = [
-            Brain.Request(id: "a", text: "Put up a one-page site for Good Boy Walks, my dog walking business", codex: false, task: 1,
-                          progress: "Publishing", reply: "Building the page and putting it online…", finished: false),
+            Brain.Request(id: "a", text: "Put up a one-page site for my dog walking business", codex: false, spoken: true, task: 1, progress: "Publishing",
+                          started: t.addingTimeInterval(-7), steps: [at(-7, "Heard “put up a one-page site for my dog walking business”"), at(-6.1, "Wrote the page"), at(-3, "Checked it on a phone size"), at(-1.2, "Putting it online")]),
             Brain.Request(id: "z", text: "Which plan should I ship first, and why?", codex: false, task: 3, progress: "Done",
-                          reply: "## Ship the label preview first\nIt fixes the step where most people stop.\n\n1. **Label preview**: one day, touches one screen\n2. **Bulk import**: four days, needs new storage\n3. **Dark mode**: nice, but nobody asked\n\n> Bulk import can follow next week.\n\n```\nnpm run deploy -- --project speed-shipper\n```",
-                          finished: true),
-            Brain.Request(id: "b", text: "What did Autopilot get done on TCG Speed Shipper today?", codex: false, task: 2, progress: "Done",
-                          reply: "Two things: the onboarding email now leads with the label preview, and the pricing page loads in 0.9s instead of 2.4s. Proof is in [Reports](https://example.com/reports).",
-                          finished: true),
+                          reply: "## Ship the label preview first\nIt fixes the step where most people stop.\n\n1. **Label preview**: one day, touches one screen\n2. **Bulk import**: four days, needs new storage\n\n> Bulk import can follow next week.",
+                          finished: true, started: t.addingTimeInterval(-90), ended: t.addingTimeInterval(-81), steps: [at(-90, "Read your project notes"), at(-85, "Compared the three plans")]),
+            Brain.Request(id: "b", text: "Open Notes", codex: false, task: 2, progress: "Done", reply: "Opening Notes.", finished: true, started: t.addingTimeInterval(-200), ended: t.addingTimeInterval(-199.4)),
         ]
+        if scene == "answer" { brain.requests.removeFirst(); return }
         brain.confirms = [PendingConfirm(id: "c1", text: "Post the TCG Speed Shipper launch thread on X", because: ["Posting as you needs your OK."])]
         feed.needs = [
             NeedItem(id: 1, ids: [1], text: "Link Tact in Settings so Wingman can use your rules, skills and lessons."),
             NeedItem(id: 2, ids: [2], text: "Add a GitHub token so nightly self-fixes can open pull requests."),
         ]
-        feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")]
+        feed.work = [WorkItem(id: 7, title: "Research the ten best-selling trading card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources", started: (Fixture.now ?? Date()).addingTimeInterval(-7), steps: [StepLine(text: "Searched for sales rankings", at: (Fixture.now ?? Date()).addingTimeInterval(-7)), StepLine(text: "Reading 4 sources", at: (Fixture.now ?? Date()).addingTimeInterval(-4))])]
         #endif
     }
 }

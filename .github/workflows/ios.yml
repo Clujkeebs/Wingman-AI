@@ -108,7 +108,7 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           # The first launch on a fresh simulator is slow; do it once before taking pictures.
           xcrun simctl launch "$UDID" "$BID" -WingmanScreens empty; sleep 40
-          SCENES="empty busy full talk listen setup device settings connections review"
+          SCENES="empty busy full answer talk listen setup device pair settings connections review"
           [ "$TAG" = ipad ] && SCENES="$SCENES empty@520x700 busy@520x700 full@520x700 talk@520x700 full@1000x620"
           for item in $SCENES; do
             scene=${item%@*}; win=""; [ "$item" != "$scene" ] && win="-WingmanWindow ${item#*@}"

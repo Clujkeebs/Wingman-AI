@@ -23,9 +23,9 @@ Install the runner with SideStore, not siboot: the runner's nested test bundle n
 
 1. In SideStore, open **Sources**, tap **+** and add `https://github.com/Clujkeebs/Wingman-AI/releases/download/ios-latest/source.json`. Install **Wingman** (and **iCTRL Runner** if you want Wingman to use your other apps). Every push that changes the app publishes a new build there. SideStore lists it under updates, and Wingman shows a banner with an **Open** button. One tap on Update installs it and keeps your setup.
 2. Open your Wingman key page and tap **Open in the Wingman app**, then confirm. Or tap **Paste my Wingman link** on the welcome screen. The green dot under the greeting means it is connected.
-3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Setup → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
-4. Just talk or type on the home screen. **Settings → Answer with ChatGPT** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → Disconnect ChatGPT** signs the server out.
-5. For control of other apps, install the iCTRL runner, start it, follow **Settings → Use my apps**, then select **Settings → Pair this device** and approve the pairing prompt. Say “Open Notes” and check the app that opens. **Activity** (top left) shows queued work and individual stop controls.
+3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Settings → ChatGPT → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
+4. Just talk or type on the home screen. **Settings → ChatGPT → Answer with ChatGPT** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → ChatGPT → Disconnect ChatGPT** signs the server out.
+5. For control of other apps, install the iCTRL runner, start it, follow **Settings → Use my apps**, then tap **Pair with your brain** there and approve the prompt. Apple's developer files (about 100 MB) download once, in the background: you can leave the app, and a stopped download carries on where it was. Say “Open Notes” and check the app that opens. **Activity** (top left) shows queued work and individual stop controls.
 
 The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
 
@@ -69,7 +69,7 @@ still apply to sending).
 ## Two devices and a second screen
 
 - Install Wingman on the iPad and the iPhone. Each connects as `ipad` or `iphone`. Pair each runner once
-  in Setup (Pair this device, then Allow on the device). Say "on my phone" or "on the iPad" to pick
+  in Settings → Use my apps (Pair with your brain, then Allow on the device). Say "on my phone" or "on the iPad" to pick
   one; otherwise the default (web dot → Devices → Make default) or whichever is connected.
 - Second screen: on iPad, Settings → Open the second window, then drag it to the external monitor (Stage
   Manager). On iPhone, plug into a display and the HUD shows there instead of a mirror. On the web, open
@@ -94,6 +94,19 @@ still apply to sending).
 
 Create these in the Shortcuts app, each taking text input: **Wingman Timer**, **Wingman Alarm**,
 **Wingman Reminder** and **Wingman Focus**. Anything else you name, the brain can run with `run_shortcut`.
+
+## Connections
+
+**Settings → Connections** lists each service with its real state: linked ones are called when you open the screen.
+**Connect** opens the service's own sign-in page and returns to the app. No keys. GitHub shows a one-time code to type
+on github.com. Gmail and Slack have no keyless sign-in of their own, so they come through Composio. Vercel refuses
+apps it hasn't approved. `npx tsx src/evals/signins.ts` checks that every offered service still opens its sign-in page.
+
+## Things you didn't start
+
+Requests, reminders, projects, runs, memories and pages carry who started them. **Settings → Not started by you** lists
+what Wingman or a test run made, ticks the obvious leftovers, and clears them in one go. Undo works for 30 days.
+Live acceptance runs (`src/evals/live.ts`) are labelled, never reach your devices, and remove their own traces.
 
 ## Connectors
 

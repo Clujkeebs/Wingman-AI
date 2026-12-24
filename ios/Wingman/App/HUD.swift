@@ -8,33 +8,31 @@ struct HUDView: View {
     @ObservedObject var brain = Brain.shared
     @ObservedObject var voice = Voice.shared
     @ObservedObject var relay = Relay.shared
-    var color: Color { switch voice.mode == .command ? "listening" : brain.state { case "listening": .blue; case "working": .orange; case "needs-you": .red; case "done": .green; default: .gray } }
+    private var now: Brain.Request? { brain.requests.first { !$0.finished && !$0.uncertain } }
+    private var mood: Mood {
+        if voice.mode == .command { return .listening }
+        if !brain.confirms.isEmpty { return .waiting }
+        if now != nil { return .working }
+        return brain.connected ? .idle : .paused
+    }
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
-            HStack(spacing: side * 0.08) {
-                Circle().fill(color.gradient).frame(width: side * 0.32, height: side * 0.32).shadow(color: color.opacity(0.6), radius: side * 0.05)
-                    .animation(.easeInOut(duration: 0.25), value: brain.state)
-                VStack(alignment: .leading, spacing: side * 0.025) {
-                    Text(SharedConfig.flowMode ? "Flow" : "Wingman").font(.system(size: side * 0.035, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(voice.mode == .command ? (voice.transcript.isEmpty ? "Listening…" : voice.transcript) : brain.statusText)
-                        .font(.system(size: side * 0.06, weight: .semibold)).lineLimit(3).minimumScaleFactor(0.5)
-                    if SharedConfig.flowMode, !brain.lastFlow.isEmpty {
-                        Text(brain.lastFlow).font(.system(size: side * 0.04)).lineLimit(6).minimumScaleFactor(0.5)
-                    } else if !brain.lastSay.isEmpty {
-                        Text(brain.lastSay).font(.system(size: side * 0.04)).foregroundStyle(.secondary).lineLimit(4).minimumScaleFactor(0.5)
+            HStack(spacing: side * 0.1) {
+                Companion(mood: mood, level: voice.level, size: side * 0.28)
+                VStack(alignment: .leading, spacing: side * 0.03) {
+                    Text(mood.word).font(.system(size: side * 0.045, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text(voice.mode == .command ? (voice.transcript.isEmpty ? "What do you need?" : voice.transcript) : now?.text ?? (brain.lastSay.isEmpty ? "All clear." : Speech.plain(brain.lastSay)))
+                        .font(.system(size: side * 0.065, weight: .semibold)).lineLimit(5).minimumScaleFactor(0.5)
+                    ForEach(Array((now?.steps.suffix(4) ?? []).enumerated()), id: \.offset) { _, step in
+                        Label(step.text, systemImage: "checkmark").font(.system(size: side * 0.036)).lineLimit(1)
                     }
-                    HStack(spacing: side * 0.05) {
-                        Label(brain.lastAckMs.map { "\(Int($0)) ms" } ?? "–", systemImage: "bolt.fill")
-                        Label(brain.connected ? "brain on" : "brain off", systemImage: "cloud")
-                        Label(relay.runnerUp ? "hands ready" : "hands away", systemImage: "hand.tap")
-                        if !brain.confirms.isEmpty { Label("\(brain.confirms.count) need you", systemImage: "exclamationmark.circle.fill").foregroundStyle(.red) }
-                    }.font(.system(size: side * 0.03)).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(side * 0.08).frame(width: geo.size.width, height: geo.size.height)
         }
-        .background(Color.black).preferredColorScheme(.dark)
+        .background { Sky() }.preferredColorScheme(.dark)
     }
 }
 

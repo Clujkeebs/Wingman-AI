@@ -25,6 +25,8 @@ This product includes or is derived from the following work. Every licence and a
 4. Freefall (https://github.com/walidboulanouar/freefall), MIT License:
    - The instant command grammar (src/core/router.ts), the risky-word safety floor (src/core/rules.ts)
      and bearer-token MCP auth follow Freefall's design.
+   - The app's colours, radii, springs, companion states and panel layout (ios/Wingman/App/Look.swift, Home.swift)
+     are adapted from Freefall's Theme.swift, BuddyViews.swift and PopoverView.swift. The companion's shape is ours.
 
    MIT License
    Copyright (c) 2026 Freefall contributors

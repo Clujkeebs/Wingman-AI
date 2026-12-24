@@ -37,7 +37,8 @@ final class Brain: ObservableObject {
     @Published var rules: [ProposedRule] = []
     @Published var lastFlow = ""             // last Flow dictation, cleaned
     @Published var lastFlowNote = ""         // "Typed on ipad" / "Copied"
-    var onSpeak: ((String) -> Void)?
+    /// The line, and whether it answers something you said out loud.
+    var onSpeak: ((String, Bool) -> Void)?
     var onState: ((String, String) -> Void)?
 
     private var ws: URLSessionWebSocketTask?
@@ -49,12 +50,20 @@ final class Brain: ObservableObject {
         let id: String
         let text: String
         let codex: Bool
+        var spoken = false
         var task: Int?
         var progress = "Sending…"
         var reply = ""
         var finished = false
         var failed = false
         var uncertain = false
+        var started = Date()
+        var ended: Date?
+        var steps: [StepLine] = []
+        mutating func step(_ text: String) {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty, steps.last?.text != t { steps.append(StepLine(text: t, at: Date())) }
+        }
     }
 
     func connect() {
@@ -111,6 +120,9 @@ final class Brain: ObservableObject {
         }
     }
 
+    /// You are in a spoken exchange right now.
+    private var talking: Bool { requests.first { !$0.finished }?.spoken ?? false }
+
     private func setState(_ s: String, _ text: String) {
         state = s; statusText = text; SharedConfig.lastStatus = text
         onState?(s, text)
@@ -135,10 +147,10 @@ final class Brain: ObservableObject {
             if type == "done" { complete(requests[i].id, e); return }
             if let text = e["text"] as? String {
                 if type == "delta" { requests[i].reply += text }
-                else { requests[i].progress = text; setState("working", text) }
+                else { requests[i].progress = text; requests[i].step(text); setState("working", text) }
             }
         case "speak":
-            if let t = e["text"] as? String { onSpeak?(t) }
+            if let t = e["text"] as? String { onSpeak?(t, talking) }
         case "approvals":
             let items = e["items"] as? [[String: Any]] ?? []
             confirms = items.compactMap { item in
@@ -150,14 +162,14 @@ final class Brain: ObservableObject {
         case "confirm":
             confirms.append(PendingConfirm(id: e["id"] as? String ?? "", text: e["text"] as? String ?? "", because: e["because"] as? [String] ?? []))
             Notify.shared.approval(e["id"] as? String ?? "", e["text"] as? String ?? "")
-            onSpeak?("Needs your OK.")
+            onSpeak?("Needs your OK.", talking)
             setState("needs-you", e["text"] as? String ?? "")
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
         case "flow":
             onFlow(e)
         case "brief":
-            if let s = e["spoken"] as? String { onSpeak?(s) }
+            if let s = e["spoken"] as? String { onSpeak?(s, false) }
         default: break
         }
     }
@@ -173,7 +185,7 @@ final class Brain: ObservableObject {
         setState("idle", "New ChatGPT conversation")
     }
 
-    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil) {
+    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         let id = UUID().uuidString
@@ -184,7 +196,9 @@ final class Brain: ObservableObject {
                 payload["previous"] = previous
             }
         }
-        requests.insert(Request(id: id, text: t, codex: codex), at: 0)
+        var request = Request(id: id, text: t, codex: codex, spoken: spoken)
+        if spoken { request.step("Heard “\(t.prefix(80))”") }
+        requests.insert(request, at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT…" : "Working…")
         // One POST owns delivery. The socket supplies progress, never a second attempt.
@@ -211,13 +225,14 @@ final class Brain: ObservableObject {
         let say = e["say"] as? String ?? ""
         requests[i].task = e["task"] as? Int ?? requests[i].task
         requests[i].finished = true
+        requests[i].ended = Date()
         requests[i].failed = !ok
         requests[i].uncertain = false
         requests[i].reply = say.isEmpty ? (ok ? "Done." : "Couldn’t complete this request.") : say
         requests[i].progress = ok ? "Done" : "Needs attention"
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
         lastSay = requests[i].reply
-        if speak, let line = Speech.reply(say) { onSpeak?(line) }
+        if speak, let line = Speech.reply(say) { onSpeak?(line, requests[i].spoken) }
         if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
         else { setState(ok ? "done" : "needs-you", lastSay) }
@@ -318,6 +333,11 @@ final class Brain: ObservableObject {
                 rules.removeAll { $0.id == r.id }
             } catch { notice = error.localizedDescription }
         }
+    }
+    /// Stop the task in hand. Other work and Autopilot are left alone.
+    func stop() {
+        Voice.shared.stopSpeaking()
+        Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "stop"]) } catch { notice = "Stop didn’t reach your brain. " + error.localizedDescription } }
     }
     func kill() {
         Voice.shared.cancelCommand()

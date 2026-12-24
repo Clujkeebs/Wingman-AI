@@ -117,6 +117,7 @@ final class DeviceControl: ObservableObject {
 struct DeviceControlView: View {
     @EnvironmentObject private var relay: Relay
     @ObservedObject private var control = DeviceControl.shared
+    @ObservedObject private var pairing = Pairing.shared
     @Environment(\.openURL) private var openURL
     @State private var picking = false
 
@@ -125,7 +126,7 @@ struct DeviceControlView: View {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(relay.runnerUp ? "Wingman can use your apps" : control.mounted ? "Now open iCTRL Runner" : "Let Wingman use your apps")
-                        .font(.title2.weight(.bold)).fontWidth(.expanded)
+                        .font(.title2.weight(.semibold))
                     Text(relay.runnerUp ? "Try “Open Notes and start a shopping list.”"
                          : control.mounted ? "Control is on. Tap iCTRL Runner on your Home Screen and allow what it asks."
                          : "After a restart, come back here, tap the button, then open iCTRL Runner.")
@@ -140,7 +141,7 @@ struct DeviceControlView: View {
                 }
                 .padding(.vertical, 4)
             }
-            if relay.runnerUp { PairSection() }
+            if relay.runnerUp || pairing.paired || pairing.until != nil { PairSection() }
             if control.available && !relay.runnerUp {
                 Section("Set up once") {
                     step(done: control.tunnel, "Tunnel", "Already on from installing? You’re done. Otherwise save Loopback.conf, then in WireGuard tap +, Create from file, choose it and turn it on. Stay on Wi-Fi.") {
@@ -161,6 +162,7 @@ struct DeviceControlView: View {
             if case .success(let url) = result { control.importPairing(url) }
         }
         .task {
+            await pairing.check()
             while !Task.isCancelled && !Fixture.on {
                 if control.busy.isEmpty { await control.check() }
                 try? await Task.sleep(for: .seconds(3))
@@ -198,36 +200,90 @@ struct ControlProgress: View {
     }
 }
 
-/// One tap once the runner is up: lets the brain talk to it.
+/// The three links between you, the runner and the brain, each with its own state, and pairing with every
+/// step spelled out: the only Allow button is hidden inside a notification.
 struct PairSection: View {
     @ObservedObject private var relay = Relay.shared
     @ObservedObject private var brain = Brain.shared
-    @State private var pairing = false
-    @State private var paired = false
-    @State private var note = ""
-    private let name = SharedConfig.deviceName
+    @ObservedObject private var pairing = Pairing.shared
 
     var body: some View {
         Section {
-            Button(pairing ? "Tap Allow when the runner asks" : paired ? "Pair again" : "Pair with your brain") {
-                pairing = true
-                note = ""
-                Task {
-                    defer { pairing = false }
-                    do {
-                        let result = try await SharedConfig.post("/v1/devices/" + name + "/pair")
-                        guard result["fingerprint"] is String else { throw SharedConfig.APIError.invalid }
-                        paired = true
-                        note = "Ready. Say “Open Notes.”"
-                    } catch { note = error.localizedDescription }
+            state("Wingman is connected", relay.connected)
+            state("iCTRL Runner is answering", relay.runnerUp)
+            state("Paired", pairing.paired)
+            if let until = pairing.until { allow(until) }
+            else if !relay.runnerUp {
+                Text("The runner has stopped. Open iCTRLUITests-Runner on your Home Screen, then come back.").font(.callout)
+            } else if !pairing.paired {
+                Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).disabled(!brain.connected)
+            }
+            if !pairing.note.isEmpty { Text(pairing.note).font(.callout) }
+        } footer: {
+            Text("While Wingman uses other apps, iPadOS may show its own “Automation Running” notice. That is Apple’s safety notice, not ours.")
+        }
+        .task { while !Task.isCancelled { await pairing.check(); try? await Task.sleep(for: .seconds(5)) } }
+    }
+
+    private func state(_ text: String, _ on: Bool) -> some View {
+        Label { Text(text) } icon: { Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.green : Color.secondary) }
+            .accessibilityValue(on ? "Yes" : "No")
+    }
+
+    private func allow(_ until: Date) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Now tap Allow").font(.headline)
+                Spacer()
+                Text(timerInterval: Date()...max(until, Date().addingTimeInterval(1)), countsDown: true).monospacedDigit().foregroundStyle(.secondary)
+            }
+            // What to look for.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "app.fill").font(.title).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("iCTRLUITests-Runner").font(.subheadline.weight(.semibold))
+                        Text("wingman-brain wants to control this device").font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-            }.disabled(pairing || !brain.connected)
-            if pairing { Text(brain.statusText).font(.footnote) }
-            if !note.isEmpty { Text(note).font(.callout) }
-        } footer: { Text(paired ? "Paired. Wingman asks before anything sensitive." : "Do this once so Wingman may tap and type for you.") }
-        .task {
-            let list = await brain.get("/v1/devices") as? [[String: Any]]
-            paired = list?.first(where: { $0["name"] as? String == name })?["paired"] as? Bool == true
+                .padding(12)
+                Divider()
+                Text("Allow").font(.body.weight(.semibold)).frame(maxWidth: .infinity).padding(10)
+            }
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
+            Text("1. Find this notification at the top of the screen, or swipe down from the top edge.\n2. Touch and hold it.\n3. Tap Allow.").font(.callout)
+            Text("No notification? In the Settings app open Notifications, iCTRLUITests-Runner, turn on Allow Notifications, then pair again.").font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// Shared, so leaving the screen to find the notification doesn't lose the pairing in progress.
+@MainActor
+final class Pairing: ObservableObject {
+    static let shared = Pairing()
+    @Published var paired = false
+    @Published var note = ""
+    @Published var until: Date?
+
+    func check() async {
+        guard !Fixture.on, let list = await Brain.shared.get("/v1/devices") as? [[String: Any]] else { return }
+        paired = list.first { $0["name"] as? String == SharedConfig.deviceName }?["paired"] as? Bool == true
+    }
+
+    func start() {
+        guard until == nil else { return }
+        note = ""
+        until = Date().addingTimeInterval(60) // the runner refuses after a minute
+        Task {
+            defer { until = nil }
+            do {
+                let result = try await SharedConfig.post("/v1/devices/" + SharedConfig.deviceName + "/pair")
+                guard result["fingerprint"] is String else { throw SharedConfig.APIError.invalid }
+                paired = true
+                await Relay.shared.checkRunner()
+                note = Relay.shared.runnerUp ? "Ready. Say “Open Notes.”" : "Paired, but the runner has stopped. Open it again. You don’t need to pair again."
+            } catch { note = error.localizedDescription }
         }
     }
 }

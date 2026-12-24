@@ -12,6 +12,12 @@ final class SpeechTests: XCTestCase {
         XCTAssertEqual(Speech.reply("See [the page](https://example.com)."), "See the page.")
     }
 
+    func testOnlySpokenQuestionsGetSpokenAnswers() {
+        XCTAssertTrue(Speech.When.spoke.allows(spoken: true)); XCTAssertFalse(Speech.When.spoke.allows(spoken: false))
+        XCTAssertTrue(Speech.When.always.allows(spoken: false)); XCTAssertFalse(Speech.When.never.allows(spoken: true))
+        UserDefaults.standard.removeObject(forKey: "speakWhen"); XCTAssertEqual(Speech.When.current, .spoke)
+    }
+
     private func wait(_ what: String, _ seconds: Double = 25, _ done: () -> Bool) async {
         for _ in 0..<Int(seconds * 10) where !done() { try? await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(done(), what)

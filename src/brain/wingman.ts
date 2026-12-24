@@ -880,7 +880,7 @@ export class Wingman {
     const removed: Record<string, number> = {};
     this.db.exec("begin immediate");
     try {
-      for (const t of ["memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes"])
+      for (const t of ["memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared"])
         removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
       kvSet(this.db, "products", "[]");
       this.db.exec("commit");

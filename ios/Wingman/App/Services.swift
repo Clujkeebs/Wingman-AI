@@ -176,7 +176,7 @@ struct ServicesView: View {
 
     private var codeSheet: some View {
         VStack(spacing: 22) {
-            Text("Type this code on GitHub").font(.title2.weight(.bold)).fontWidth(.expanded)
+            Text("Type this code on GitHub").font(.title2.weight(.semibold))
             Text(services.code).font(.system(size: 44, weight: .bold, design: .monospaced)).minimumScaleFactor(0.6).lineLimit(1).textSelection(.enabled).privacySensitive()
             Button { UIPasteboard.general.string = services.code; copied = true; openURL(URL(string: "https://github.com/login/device")!) } label: {
                 Text("Copy code and open GitHub").frame(maxWidth: .infinity)
