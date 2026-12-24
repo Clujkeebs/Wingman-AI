@@ -4,6 +4,26 @@
 oracle model. It catches routing, firewall and overhead regressions only. Whether Wingman actually works is
 judged by the live acceptance tests against the deployed brain (`test/live.test.ts`).
 
+## Spoken requests on a simulated iPad, with the real models (24 December 2026)
+
+`npx tsx src/evals/converse.ts` talks to whole pretend apps and checks what the iPad shows afterwards, never what Wingman says.
+Device time is what the owner's iPad measured, added on; model time is real. The held-out sets were written by someone who had
+not seen the code. Before the rewrite the everyday set passed 28 of 64, with p90 at 27.2 s.
+
+| Set | Passed | Needless questions | Missed questions | p50 | p90 |
+|---|---|---|---|---|---|
+| Everyday | 64 / 64 | 0 | 0 | 3.0 s | 6.6 s |
+| Held out | 115 / 115 | 0 | 0 | 3.4 s | 8.2 s |
+| Held out, second set | 66 / 68 (63 / 68 at first contact) | 0 | 0 | 4.4 s | 8.8 s |
+
+## Agents and self-improvement, with the real model
+
+`npx tsx src/evals/team-live.ts`: an agent made by voice answers in about 8 s, is asked and corrected while it runs, and sets
+its own schedule. A small coding session with 13 tests takes about 35 s. One spoken complaint about timers became a general
+fix with its own tests, went through every check in a fresh copy and was put live on a copy of the repository in 6 minutes.
+
+## Overhead, without a model
+
 From `npx tsx src/evals/run.ts` (2026-12-18, `evals/latest.json`, baseline in `evals/baseline.json`).
 The local run uses a fake iCTRL runner and an oracle model, so it measures Wingman's own overhead, not network
 or model time.
