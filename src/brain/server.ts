@@ -313,6 +313,11 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       if (p === "/v1/devices" && req.method === "GET") return json(res, 200, w.listDevices());
       if (p === "/v1/devices/default" && req.method === "POST") { const n = devName(JSON.parse(await body(req)).name); if (!n) return json(res, 400, { error: "bad name" }); w.setDefaultDevice(n); return json(res, 200, w.listDevices()); }
       if (p.match(/^\/v1\/devices\/[a-z0-9-]+\/pair$/) && req.method === "POST") { const n = devName(p.split("/")[3]); if (!n) return json(res, 400, { error: "bad name" }); return json(res, 200, await w.pairDevice(n)); }
+      if (p === "/v1/wipe" && req.method === "POST") {
+        if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
+        if (JSON.parse((await body(req)) || "{}").confirm !== "wipe") return json(res, 400, { error: "Send confirm: wipe" });
+        return json(res, 200, w.wipe());
+      }
       if (p === "/v1/kill" && req.method === "POST") return json(res, 200, await w.handle("stop everything", { source: "chat" }));
       return json(res, 404, { error: "not found" });
     } catch (e: any) {

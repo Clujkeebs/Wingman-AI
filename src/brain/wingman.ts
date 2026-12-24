@@ -676,8 +676,15 @@ export class Wingman {
   /** Pair the brain with a device's runner over its relay. The owner taps Allow on the device. */
   async pairDevice(name: string): Promise<{ fingerprint: string }> {
     const d = this.deviceFor(name);
+    // Only the runner can show the Allow prompt, so check it answers before telling the owner to look for one.
+    if (!await d.hands.online()) throw new Error("The runner isn't answering. Open iCTRLUITests-Runner from the Home Screen, come back to Wingman, and try again.");
+    // A saved key that still works needs no new approval.
+    if (d.hands.paired) {
+      const works = await d.hands.info().then(() => true, () => false);
+      if (works) return { fingerprint: d.hands.client.record!.tok };
+    }
     let fp = "";
-    const rec = await d.hands.client.pair("wingman-brain", f => { fp = f; this.emit({ type: "status", state: "needs-you", text: `Tap Allow on the ${name}. Key ${f}.` }); });
+    const rec = await d.hands.client.pair("wingman-brain", f => { fp = f; this.emit({ type: "status", state: "needs-you", text: `Look for a notification from iCTRLUITests-Runner on the ${name}. Touch and hold it, then tap Allow. Key ${f}.` }); });
     kvSet(this.db, `handskey:${name}`, JSON.stringify(rec));
     this.audit.log("owner", "device.pair", name, fp);
     void this.drainDeviceQueue(name).catch(e => this.log("drain: " + e.message));
@@ -862,6 +869,26 @@ export class Wingman {
     let db = false; try { db = (this.db.prepare("select 1 ok").get() as any)?.ok === 1; } catch {}
     const models = this.meter.available();
     return { db, thinking: Object.values(models).some(Boolean), why: models["claude-plan"] ? undefined : this.meter.why("claude-plan"), version: (process.env.RAILWAY_GIT_COMMIT_SHA ?? "").slice(0, 7) || undefined, last_backup: kvGet(this.db, "backup_day") ?? undefined };
+  }
+  /** The owner's fresh start: everything Wingman remembers or lists goes, after a full copy is saved on the
+   *  volume. Safety rules, sign-ins, the device pairing key and the tamper-evident audit log stay. */
+  wipe(): { backup: string; removed: Record<string, number> } {
+    if (this.running.size || this.db.prepare("select 1 from queue where status='running'").get()) throw new Error("Something is still running. Say stop everything, then try again.");
+    const file = `before-wipe-${Date.now()}.db`;
+    const dir = join(this.dataDir, "backups"); mkdirSync(dir, { recursive: true });
+    this.db.exec(`VACUUM INTO '${join(dir, file).replace(/'/g, "''")}'`);
+    const removed: Record<string, number> = {};
+    this.db.exec("begin immediate");
+    try {
+      for (const t of ["memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes"])
+        removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
+      kvSet(this.db, "products", "[]");
+      this.db.exec("commit");
+    } catch (e) { this.db.exec("rollback"); throw e; }
+    this.health.clear();
+    this.resetContext();
+    this.audit.log("owner", "wipe", file, JSON.stringify(removed));
+    return { backup: file, removed };
   }
   runProjectNow(slug: string, parentTask: number | null | undefined = this.parentTask.getStore()) {
     const p = this.autopilot.get(slug); if (!p) return null;
