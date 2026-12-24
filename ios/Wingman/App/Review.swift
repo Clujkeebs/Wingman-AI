@@ -83,8 +83,11 @@ struct ReviewView: View {
                     Text(item.title).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading)
                     Text(item.detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                 }
+                Spacer(minLength: 0)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain) // or the list paints every line in the button colour
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 

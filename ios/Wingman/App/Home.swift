@@ -172,7 +172,7 @@ struct HomeView: View {
             }
             .background { Sky() }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showSettings) { SetupView(close: { showSettings = false }, onDone: { Wiring.start() }) }
+            .sheet(isPresented: $showSettings) { SetupView(close: { showSettings = false }, onDone: { Wiring.start() }).presentationSizing(.page) }
             .fullScreenCover(isPresented: $showTalk) { TalkView() }
             .sheet(isPresented: $showDevice) { sheet($showDevice) { DeviceControlView() } }
             .sheet(isPresented: $showReview) { sheet($showReview) { ReviewView(groups: Fixture.review) } }
@@ -185,7 +185,7 @@ struct HomeView: View {
                 default: break
                 }
             }
-            .sheet(isPresented: $showActivity) { NavigationStack { RunsView(close: { showActivity = false }) } }
+            .sheet(isPresented: $showActivity) { NavigationStack { RunsView(close: { showActivity = false }) }.presentationSizing(.page) }
             .task(id: picture) { await prepareImage() }
             .task(id: phase) {
                 guard phase == .active else { return }
@@ -205,6 +205,7 @@ struct HomeView: View {
 
     private func sheet<Content: View>(_ open: Binding<Bool>, @ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack { content().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open.wrappedValue = false } } } }
+            .presentationSizing(.page) // use the iPad's room
     }
 
     // MARK: The panel
