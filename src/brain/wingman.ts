@@ -46,7 +46,9 @@ import { TeachSession, distill } from "../core/teach.js";
 import { flowClean, flowPolish, styleFor, Style } from "../core/flow.js";
 import { KeyRecord } from "../ictrl/crypto.js";
 import { WarmSession, runProject, AgentResult, type Taint } from "./agent.js";
-import { buildConnectors, connectorInfo, serviceList, SIGN_IN, testConnector, type Checked } from "./connectors.js";
+import { buildConnectors, connectorInfo, serviceList, signInUrl, testConnector, type Checked } from "./connectors.js";
+import { CATALOG, COMPOSIO, entry, named } from "./catalog.js";
+import { Composio, type AppState } from "../core/composio.js";
 import { transcribeProvider } from "./transcribe.js";
 import { openThread } from "./messages.js";
 import { Agents, type Agent, type AgentKind } from "../core/agents.js";
@@ -105,7 +107,7 @@ export type Event =
   /** Something worth a buzz. `more`: how many others it stands for. `job`: the reminder it belongs to, which the app may have shown already. */
   | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; job?: number; more?: number }
   | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
-  | { type: "connect"; service: string }
+  | { type: "connect" | "linked"; service: string }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
 export interface HandleResult { task: number; lane: string; say: string; ok: boolean; ackMs: number; doneMs: number; tokens: number; duplicate?: boolean }
@@ -129,6 +131,7 @@ export class Wingman {
   agents: Agents;
   notices: Notices;
   tact: Tact;
+  composio: Composio;
   meter: UsageMeter;
   chatgpt: ChatGPT;
   devices = new Map<string, Device>();
@@ -286,6 +289,7 @@ export class Wingman {
     this.web.busy = scope => /^(?:working|waiting)$/.test(this.agents.get(scope.replace(/^agent-/, ""))?.status ?? "");
     this.web.last = { get: s => safeJson(kvGet(this.db, `browser:${s}`)) ?? null, set: (s, v) => { if (v) kvSet(this.db, `browser:${s}`, JSON.stringify(v)); else this.db.prepare("delete from kv where k=?").run(`browser:${s}`); } };
     this.lock = new LockIn(this.db); this.notices.held = () => this.lock.on;
+    this.composio = new Composio(() => accessToken(this.db, COMPOSIO.id));
     this.tact = new Tact(undefined, () => process.env.TACT_MCP_TOKEN || accessToken(this.db, "tact"), undefined, this.db);
     this.meter = new UsageMeter(this.db);
     this.chatgpt = new ChatGPT(this.dataDir);
@@ -294,7 +298,7 @@ export class Wingman {
     this.addDevice("ipad");
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
-    this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); });
+    this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
     this.secret = kvGet(this.db, "secret") ?? (() => { const s = randomBytes(32).toString("hex"); kvSet(this.db, "secret", s); return s; })();
@@ -566,6 +570,11 @@ export class Wingman {
   private touched = 0;
   /** The open question a spoken yes or no can only be about: the one there is. */
   private ownQuestion() { return this.confirms.size === 1 ? [...this.confirms].map(([id, c]) => ({ id, text: c.text, does: c.does, shown: c.shown }))[0] : undefined; }
+
+  /** Sessions at work right now. An account linked in the middle of a job is there for the rest of it. */
+  private open = new Set<{ q: any; servers: Record<string, any> }>();
+  atWork(q: any, servers: Record<string, any> = {}): () => void { const o = { q, servers }; this.open.add(o); return () => this.open.delete(o); }
+  private async widen() { await Promise.all([...this.open].map(o => o.q.setMcpServers?.({ ...o.servers, ...this.mcpAll() }).catch((e: any) => this.log(`widen: ${e.message}`)))); }
 
   private get answering() { return this.warm?.busy ? this.warm : [...this.retiring].find(s => s.busy); }
   get warmTask() { return this.answering?.currentTask ?? null; }
@@ -1631,22 +1640,62 @@ export class Wingman {
   get oauthRedirect() { return `${this.publicUrl}/oauth/callback`; }
   /** The page to open for a sign-in, or null when the server let us in at once. Nothing is saved as
    *  connected until the sign-in finishes, so an abandoned one leaves no trace. */
-  async beginSignIn(name: string, url: string, app = false): Promise<string | null> {
-    const go = await startSignIn(this.db, name, url, this.oauthRedirect, app);
+  async beginSignIn(name: string, url: string, app = false, next?: string): Promise<string | null> {
+    const go = await startSignIn(this.db, name, url, this.oauthRedirect, app, next);
     if (!go) this.signedIn(name, url);
     return go;
   }
-  async completeSignIn(state: string, code: string): Promise<{ name: string; app: boolean }> {
-    const r = await finishSignIn(this.db, state, code, this.oauthRedirect);
-    this.signedIn(r.name, r.url);
-    return r;
+  /** `page` is where to go on: an app behind Composio opens its own sign-in right after Composio's. */
+  async completeSignIn(state: string, code: string): Promise<{ name: string; app: boolean; page?: string }> {
+    const { name, url, app, next } = await finishSignIn(this.db, state, code, this.oauthRedirect);
+    this.signedIn(name, url);
+    const e = next ? entry(next) : undefined; if (!e?.app) return { name, app };
+    const page = await this.composio.link(e.app);
+    this.log(`connect: ${e.id} ${page ? "page opened" : "was linked already"}`);
+    return { name: e.id, app, ...(page ? { page } : {}) };
   }
+  /** One tap on an account, whatever stands behind it: a page to open, a code to type, or it is linked already. */
+  async connectAccount(id: string, app = false, custom?: string): Promise<{ url?: string; code?: string; connected?: boolean }> {
+    const e = custom ? undefined : entry(id), name = e?.id ?? id;
+    try {
+      let r: { url?: string; code?: string; connected?: boolean };
+      if (name === "github" && !custom) r = await this.github.start();
+      else if (e?.app) {
+        const page = this.composio.linked ? await this.composio.link(e.app).catch(err => { if (/40[13]|unauthor|invalid.?token|expired/i.test(String(err.message))) return undefined; throw err; }) : undefined;
+        if (page === null) { this.refreshWarm(); r = { connected: true }; }
+        else { const go = page ?? await this.beginSignIn(COMPOSIO.id, COMPOSIO.url, app, e.id) ?? await this.composio.link(e.app); r = go ? { url: go } : { connected: true }; }
+      } else {
+        const target = custom ?? signInUrl(name) ?? this.mcpAdded()[name]?.url;
+        if (!target || !/^https:\/\//.test(target)) throw new Error("an https URL is required");
+        const go = await this.beginSignIn(name, target, app); r = go ? { url: go } : { connected: true };
+      }
+      this.log(`connect: ${name} ${r.connected ? "linked" : "sign-in opened"}`);
+      return r;
+    } catch (err: any) { this.log(`!! connect: ${name}: ${String(err.message ?? err).slice(0, 200)}`); throw err; }
+  }
+  /** Is this one linked now? Asked every few seconds while its sign-in page is open. */
+  async accountState(id: string): Promise<{ id: string; connected: boolean }> {
+    const e = entry(id), was = this.linkedApps();
+    if (e?.app && !(e.id in this.mcpAll())) {
+      const s = this.composio.linked ? (await this.composio.states([e.app], true))[e.app] : undefined, on = s?.state === "connected";
+      if (on !== was.includes(e.id)) { this.linkApps(on ? [...was, e.id] : was.filter(x => x !== e.id)); this.log(`connect: ${e.id} ${on ? "linked" : "gone"}`); if (on) this.linkedNow(e.id); }
+      return { id, connected: on };
+    }
+    return { id, connected: id === "github" ? !!this.github.token : e?.id === "tact" ? this.tact.remote : !!accessToken(this.db, id) };
+  }
+  /** The apps behind Composio that were linked when it was last asked. */
+  linkedApps(): string[] { return this.composio.linked ? safeJson(kvGet(this.db, "composio:apps") ?? "") ?? [] : []; }
+  private linkApps(ids: string[]) { const next = JSON.stringify([...new Set(ids)].sort()); if (next === kvGet(this.db, "composio:apps")) return; kvSet(this.db, "composio:apps", next); this.refreshWarm(); }
   private signedIn(name: string, url: string) {
     if (name !== "tact") this.mcpSet(name, { type: "http", url, oauth: true });
     this.audit.log("owner", "mcp.signin", name);
-    this.oauthChanged([name]);
+    this.log(`connect: ${name} linked`);
+    this.oauthChanged([name]); this.linkedNow(name);
   }
   async disconnect(name: string) {
+    const e = entry(name);
+    if (e?.app && !(name in this.mcpAdded())) { await this.composio.unlink(e.app); this.linkApps(this.linkedApps().filter(x => x !== e.id)); this.audit.log("owner", "mcp.signout", e.id); return; }
+    name = e?.id ?? name;
     if (name === "github") await this.github.signOut();
     signOut(this.db, name);
     if (name in this.mcpAdded()) this.mcpSet(name, null);
@@ -1656,27 +1705,57 @@ export class Wingman {
   /** Every service the owner can link, with its true state. Linked ones are called, not assumed. */
   async services() {
     const linked = Object.keys(this.mcpAll()), checks: Record<string, Checked> = {};
-    await Promise.all([...linked, ...(this.tact.remote ? ["tact"] : [])].map(async n => {
+    let apps: Record<string, AppState> = {};
+    const through = CATALOG.filter(e => e.app && !linked.includes(e.id));
+    const asked = this.composio.linked ? this.composio.states(through.map(e => e.app!)).then(r => { apps = r; this.linkApps(through.filter(e => r[e.app!]?.state === "connected").map(e => e.id)); }, e => { this.log(`!! composio: ${e.message}`); for (const x of this.linkedApps()) apps[entry(x)!.app!] = { state: "connected", accounts: [] }; }) : null;
+    await Promise.all([asked, ...[...linked, ...(this.tact.remote ? ["tact"] : [])].map(async n => {
       const r: any = n === "tact" ? await this.tact.ping() : await this.mcpTest(n);
       checks[n] = { ok: !!r.ok, detail: r.ok ? r.note ?? "" : String(r.error ?? "") };
-    }));
-    return serviceList({ linked: checks, custom: this.mcpAdded(), githubCode: await this.github.available(), githubPending: this.github.pending, githubError: this.github.error });
+      if (!r.ok) this.log(`!! ${n} does not answer: ${String(r.error ?? "").slice(0, 160)}`);
+    })]);
+    return serviceList({ linked: checks, custom: this.mcpAdded(), apps, githubCode: await this.github.available(), githubPending: this.github.pending, githubError: this.github.error });
   }
-  /** "Connect my Gmail": the app comes to the front with that sign-in open. Only the owner can sign in. */
-  async askToConnect(id: string): Promise<string> {
-    const s = (await this.services()).find(x => x.id === id);
-    if (!s) return "That one can't be linked.";
-    if (s.state === "connected") return `${s.name} is already linked and answers.`;
-    if (s.state === "blocked") return s.detail;
-    if (!this.apps) return "Wingman isn't open on a device right now. It is under Settings, Connections.";
-    const front = this.hands.paired && this.hands.ownBundle() ? await this.hands.openApp(this.hands.ownBundle()).then(() => true, () => false) : false;
-    this.emit({ type: "connect", service: id });
-    return front ? "The sign-in page is opening on their device. They finish it there; nothing else is needed." : "The sign-in is waiting in the Wingman app: tell them to open Wingman, it comes up by itself.";
+  /** "Connect my Gmail", or a job that needs it: the sign-in opens on the device, and this answers once it is linked, so
+   *  whoever asked simply goes on. Only the owner can sign in. */
+  async askToConnect(said: string, wait = 3 * 60_000, signal?: AbortSignal): Promise<string> {
+    const id = said === "github" ? said : named(said)?.id ?? said, e = entry(id), name = id === "github" ? "GitHub" : e?.name;
+    if (!name) return `There is no one-tap sign-in for "${said.slice(0, 40)}".`;
+    if ((await this.accountState(id)).connected) return `${name} is linked and answers.`;
+    if (id === "github" && !(await this.github.available())) return "GitHub sign-in isn't on this brain yet.";
+    if (!this.apps) { this.notices.add({ kind: "needs", title: `Sign in to ${name}`, body: "Open Wingman and it comes up.", key: `connect:${id}` }); this.wants = id; return `They have to sign in to ${name} first, and Wingman isn't open on a device. They got a notification; it opens by itself in Wingman.`; }
+    if (this.hands.paired && this.hands.ownBundle()) await this.hands.openApp(this.hands.ownBundle()).catch(() => {});
+    this.wants = id; this.emit({ type: "connect", service: id });
+    for (const till = Date.now() + wait; Date.now() < till && !signal?.aborted;) {
+      await new Promise(r => setTimeout(r, 3000));
+      if ((await this.accountState(id).catch(() => ({ connected: false }))).connected) { this.wants = ""; await this.widen(); return `${name} is linked now. Go on with what they asked for${e?.app ? ": find the right tool with COMPOSIO_SEARCH_TOOLS" : ""}.`; }
+    }
+    return `The ${name} sign-in is open on their device and not finished yet. Tell them in a few words that you go on when it is.`;
+  }
+  /** The sign-in a job waits for, so an app that opens later brings it up. */
+  wants = "";
+  /** An agent in the background needs an account: he hears it once, and the agent goes on by itself when it is linked. */
+  async agentNeeds(a: Agent, said: string): Promise<string> {
+    const id = /^github$/i.test(said.trim()) ? "github" : named(said)?.id, name = id === "github" ? "GitHub" : id ? entry(id)!.name : "";
+    if (!id) return `There is no one-tap sign-in for "${said.slice(0, 40)}".`;
+    if ((await this.accountState(id)).connected) { await this.widen(); return `${name} is linked. Go on.`; }
+    kvSet(this.db, `account:waits:${id}:${a.id}`, String(Date.now())); this.wants = id;
+    this.notices.add({ kind: "needs", title: `${a.name} needs your ${name}`, body: "Sign in once and it carries on by itself.", agent: a.slug, key: `connect:${id}:${a.slug}` });
+    return `${name} is not linked. They were asked to sign in, and you are started again the moment they have. Do what you can without it now, then finish.`;
+  }
+  /** An account was just linked: whoever waited for it goes on. */
+  private linkedNow(id: string) {
+    if (this.wants === id) this.wants = "";
+    this.emit({ type: "linked", service: id }); void this.widen();
+    for (const r of this.db.prepare("select k from kv where k like ?").all(`account:waits:${id}:%`) as { k: string }[]) {
+      this.db.prepare("delete from kv where k=?").run(r.k);
+      const a = this.agents.byId(Number(r.k.split(":").at(-1))); if (a?.active && a.status !== "working") this.startAgent(a, `${id === "github" ? "GitHub" : entry(id)?.name ?? id} is linked now`);
+    }
   }
   /** Called after a sign-in or token refresh: reconnect Tact and restart the warm session with fresh headers. */
   oauthChanged(names: string[]) {
     if (!names.length) return;
     if (names.includes("tact")) { this.tact.reset(); void this.refreshProfile(true); }
+    if (names.includes(COMPOSIO.id)) this.composio.reset();
     // A change that was ready and only missed GitHub goes on by itself.
     if (names.includes("github") && this.github.token) {
       const me = this.agents.get(SELF), waits = kvGet(this.db, "self:waits");
@@ -2532,10 +2611,11 @@ function buildSystem(w: Wingman) {
 
 /** What is linked right now, and the one real way to link the rest. Stops the model inventing key names. */
 export function connectedLine(w: Wingman): string {
-  const linked = Object.keys(w.mcpAll());
-  const oneTap = [...SIGN_IN.map(x => x.id), "github"].filter(n => !linked.includes(n) && !(n === "tact" && w.tact.remote));
-  return [`Linked accounts: ${linked.length ? linked.join(", ") : "none yet"}.`,
-    oneTap.length ? `Not linked: ${oneTap.join(", ")}. The owner links each with one sign-in (no key); Gmail and Slack come through composio. When they want one, or their request needs one, connect_account opens it for them.` : "",
+  const own = Object.keys(w.mcpAll()).filter(n => n !== COMPOSIO.id), apps = w.linkedApps(), all = [...own, ...apps];
+  const say = (id: string) => entry(id)?.name ?? id;
+  return [`Linked accounts: ${all.length ? all.map(say).join(", ") : "none yet"}.`,
+    apps.length ? `${apps.map(say).join(", ")} work through the composio tools: COMPOSIO_SEARCH_TOOLS finds the right tool, COMPOSIO_MULTI_EXECUTE_TOOL runs it.` : "",
+    `Not linked, and one tap away with no key: ${[...CATALOG.map(e => e.id), "github"].filter(id => !all.includes(id) && !(id === "tact" && w.tact.remote)).join(", ")}. The moment their request needs one of these, call connect_account with it: the sign-in opens on their device and you go on once it is linked. Never send them to Settings and never use a link from the composio tools for it.`,
     w.tact.remote ? "Tact is linked: it is their memory across all their work, and what you know about them below comes from it. Look things up there with ask_tact." : "",
     "Never invent environment variable names or setup steps; only name the steps above."].filter(Boolean).join(" ");
 }

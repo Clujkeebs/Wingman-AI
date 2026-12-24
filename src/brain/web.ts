@@ -473,7 +473,7 @@ async function loadSheet() {
   try {
     if (sheet !== "settings") return;
     if (setTab === "you") S.memory = await api("/v1/memory");
-    else if (setTab === "connections" || setTab === "voice") { S.conn = await api("/v1/connections"); S.services = await api("/v1/services").catch(() => []); }
+    else if (setTab === "connections" || setTab === "voice") { S.conn = await api("/v1/connections"); S.services = await api("/v1/services?v=2").catch(() => []); }
     else if (setTab === "sites") S.products = await api("/v1/products");
     else if (setTab === "rules") S.rules = await api("/v1/rules");
     else if (setTab === "devices") S.devices = await api("/v1/devices");

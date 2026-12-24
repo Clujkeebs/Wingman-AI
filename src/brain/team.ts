@@ -159,10 +159,12 @@ export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<Age
   let res: AgentResult = { text: "", sessionId: a.session_id ?? "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: run.provider }, acted = false;
   const watch = new StepWatch(s => run.onStep?.(s.text, "tool", s.phase), n => w.hands.last?.elements.find(e => e.n === n)?.text, a.kind === "code" ? codeWords : undefined);
   const lent = run.ai ? await w.aiRelay.lend(run.ai.env) : null;
+  let gone = () => {};
   try {
     const opts = baseOptions(w, scopeOf(a), { cwd, resume: a.session_id ?? undefined, abortController: ac, maxTurns: run.maxTurns ?? (a.kind === "code" ? 400 : 120),
       ...(run.ai ? { model: run.ai.model, fallbackModel: undefined } : run.model ? { model: run.model } : {}), systemPrompt: { type: "preset", preset: "claude_code", append: persona(w, a, run.first) } }, run.provider, run.taint, { signal: run.signal, onStep: run.onStep });
     const q = query({ prompt: input(), options: { ...opts, ...(me ? options(w, me) : {}), env: { ...(opts.env as Record<string, string>), ...lent?.env, ...gitEnv(w, a.origin === "wingman" && !!a.repo), ...(me ? envOf(me.uid, me.home) : {}) } } });
+    gone = w.atWork(q, opts.mcpServers);
     for await (const m of q as AsyncIterable<any>) {
       if (m.session_id && m.session_id !== res.sessionId) { res.sessionId = m.session_id; run.onSession?.(m.session_id); }
       acted = watch.see(m) || acted;
@@ -181,6 +183,6 @@ export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<Age
     }
   } catch (e: any) {
     if (!res.ok) res = { ...res, error: res.error ?? String(e?.message ?? e).slice(0, 300) };
-  } finally { over = true; wake(); ACTIVE.delete(a.id); lent?.end(); }
+  } finally { over = true; wake(); gone(); ACTIVE.delete(a.id); lent?.end(); }
   return { ...res, acted, ms: Date.now() - t0 };
 }

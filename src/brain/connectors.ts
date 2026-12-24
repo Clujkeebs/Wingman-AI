@@ -5,7 +5,8 @@
 // never treated as an instruction (see firewall.ts). Mutating tools go through Wingman's gate.
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { TACT_ENDPOINT } from "../core/tact.js";
+import { CATALOG, COMPOSIO, type Group } from "./catalog.js";
+import type { AppState } from "../core/composio.js";
 
 const txt = (text: string) => ({ content: [{ type: "text" as const, text: text.slice(0, 60_000) }] });
 const env = (k: string) => (process.env[k] ?? "").trim();
@@ -24,42 +25,36 @@ export function connectorInfo(): ConnectorInfo[] {
   ];
 }
 
-/** Services whose MCP server signs the owner in with no key. Each was checked against the live server
- *  (src/evals/signins.ts): it registers us and opens its own sign-in page. */
-export const SIGN_IN = [
-  { id: "tact", name: "Tact", what: "Your memory: who you are, your goals and projects", url: TACT_ENDPOINT },
-  { id: "composio", name: "Gmail, Slack and more", what: "Through Composio. Sign in once, then say which app to add", url: "https://connect.composio.dev/mcp" },
-  { id: "railway", name: "Railway", what: "Deployments and logs", url: "https://mcp.railway.com" },
-  { id: "notion", name: "Notion", what: "Docs and notes", url: "https://mcp.notion.com/mcp" },
-  { id: "stripe", name: "Stripe", what: "Payments", url: "https://mcp.stripe.com" },
-  { id: "supabase", name: "Supabase", what: "Databases", url: "https://mcp.supabase.com/mcp" },
-  { id: "netlify", name: "Netlify", what: "Sites and deploys", url: "https://netlify-mcp.netlify.app/mcp" },
-  { id: "cloudflare", name: "Cloudflare", what: "Domains and workers", url: "https://mcp.cloudflare.com/mcp" },
-  { id: "linear", name: "Linear", what: "Issues", url: "https://mcp.linear.app/mcp" },
-  { id: "sentry", name: "Sentry", what: "Errors", url: "https://mcp.sentry.dev/mcp" },
-  { id: "resend", name: "Resend", what: "Sending email", url: "https://mcp.resend.com/mcp" },
-];
+export { CATALOG, entry, named, TACT_ROW } from "./catalog.js";
+/** Services whose own MCP server signs the owner in with no key, and Composio, which signs in to the rest. */
+export const SIGN_IN = [...CATALOG.filter(e => e.url).map(e => ({ id: e.id, name: e.name, what: e.what, url: e.url! })), { id: COMPOSIO.id, name: COMPOSIO.name, what: "Signs you in to apps that only let partners in", url: COMPOSIO.url }];
 export const signInUrl = (id: string) => SIGN_IN.find(s => s.id === id)?.url;
 
 export interface Checked { ok: boolean; detail: string }
 /** state: connected (answered just now), broken (linked but failing), available (tapping works), blocked (it cannot). */
-export interface Service { id: string; name: string; what: string; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "none"; detail: string; removable: boolean }
+export interface Service { id: string; name: string; what: string; group: Group | "more"; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "none"; detail: string; removable: boolean; who?: string }
 
-export function serviceList(o: { linked: Record<string, Checked>; custom: Record<string, any>; githubCode: boolean; githubPending: string; githubError: string }): Service[] {
-  const at = (id: string, how: Service["how"], name: string, what: string, removable: boolean): Service => {
-    const c = o.linked[id];
-    if (!c) return { id, name, what, how, state: "available", detail: "", removable: false };
-    return { id, name, what, how, state: c.ok ? "connected" : "broken", removable, detail: c.ok ? c.detail : `Not answering. ${how === "none" ? "Check it on the brain." : "Sign in again."}` };
+/** Every account with its true state. `apps` is what Composio said about the ones that go through it. */
+export function serviceList(o: { linked: Record<string, Checked>; custom: Record<string, any>; apps?: Record<string, AppState>; githubCode: boolean; githubPending: string; githubError: string }): Service[] {
+  const at = (e: { id: string; name: string; what: string; group: Service["group"] }, how: Service["how"], removable: boolean): Service => {
+    const c = o.linked[e.id], base = { id: e.id, name: e.name, what: e.what, group: e.group, how };
+    if (!c) return { ...base, state: "available", detail: "", removable: false };
+    return { ...base, state: c.ok ? "connected" : "broken", removable, detail: c.ok ? c.detail : `Not answering. ${how === "none" ? "Check it on the brain." : "Sign in again."}` };
   };
-  const out = SIGN_IN.map(s => at(s.id, "page", s.name, s.what, !(s.id === "tact" ? env("TACT_MCP_TOKEN") : s.id === "railway" && env("RAILWAY_API_TOKEN"))));
-  const gh = at("github", env("GITHUB_TOKEN") ? "none" : "code", "GitHub", "Coding sessions, and Wingman improving itself", !env("GITHUB_TOKEN"));
-  if (gh.state === "available" && !o.githubCode) { gh.state = "blocked"; gh.how = "none"; gh.detail = "Sign-in isn't on this brain yet. Use Gmail, Slack and more, which includes GitHub."; }
+  const out = CATALOG.map((e): Service => {
+    if (e.url || o.linked[e.id]) return at(e, e.url ? "page" : "none", !(e.id === "tact" ? env("TACT_MCP_TOKEN") : e.id === "railway" && env("RAILWAY_API_TOKEN")) && !!e.url);
+    const s = o.apps?.[e.app!];
+    return { id: e.id, name: e.name, what: e.what, group: e.group, how: "page", state: s?.state === "connected" ? "connected" : "available", detail: "", removable: s?.state === "connected", ...(s?.who ? { who: s.who } : {}) };
+  });
+  const gh = at({ id: "github", name: "GitHub", what: "Code, coding sessions, and Wingman improving itself", group: "build" }, env("GITHUB_TOKEN") ? "none" : "code", !env("GITHUB_TOKEN"));
+  if (gh.state === "available" && !o.githubCode) { gh.state = "blocked"; gh.how = "none"; gh.detail = "Sign-in isn't on this brain yet."; }
   else if (gh.state === "available" && o.githubPending) gh.detail = `Waiting for code ${o.githubPending}`;
   else if (gh.state === "available" && o.githubError) gh.detail = o.githubError;
-  out.splice(2, 0, gh);
+  out.splice(3, 0, gh);
   const known = new Set(out.map(s => s.id));
-  for (const id of Object.keys(o.linked)) if (!known.has(id)) out.push(at(id, o.custom[id]?.oauth ? "page" : "none", id[0].toUpperCase() + id.slice(1), "", id in o.custom));
-  if (!o.linked.vercel) out.push({ id: "vercel", name: "Vercel", what: "", how: "none", state: "blocked", removable: false, detail: "Vercel only lets apps it has approved sign in, and Wingman isn't one." });
+  // Composio itself only shows once it is signed in: nobody should have to know it to link their mail.
+  if (o.linked.composio) out.push({ ...at({ id: "composio", name: "Composio", what: "Runs the sign-ins of the apps above", group: "more" }, "page", true) });
+  for (const id of Object.keys(o.linked)) if (!known.has(id) && id !== "composio") out.push(at({ id, name: id[0].toUpperCase() + id.slice(1), what: "", group: "more" }, o.custom[id]?.oauth ? "page" : "none", id in o.custom));
   return out;
 }
 

@@ -13,9 +13,9 @@ import { TACT_ENDPOINT } from "../core/tact.js";
 import { redactPrivate } from "../core/redact.js";
 import { transcribe, SttError } from "./transcribe.js";
 import { DEFAULT_VOICE, VOICES, speak } from "./speech.js";
-import { startedInApp } from "../core/oauth.js";
+import { clientDocument, CLIENT_PATH, startedInApp } from "../core/oauth.js";
 import { requestFrom, type Kind } from "../core/review.js";
-import { signInUrl } from "./connectors.js";
+import { TACT_ROW } from "./catalog.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import type { Duplex } from "node:stream";
@@ -125,6 +125,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/icon.svg") { res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=86400" }); return res.end(ICON); }
       if (p === connector) return serveMcp(() => wingmanConnector(w), req, res);
       if (p === "/slack/events" && req.method === "POST") return slackEvent(w, req, res);
+      if (p === CLIENT_PATH) { res.setHeader("cache-control", "public, max-age=300"); return json(res, 200, clientDocument(w.publicUrl)); }
       if (p === "/oauth/callback" && req.method === "GET") {
         const page = (msg: string) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", "referrer-policy": "no-referrer" }); res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="background:#06080D;color:#EEF1F6;font:17px system-ui;display:grid;place-items:center;height:90vh;text-align:center"><div><p>${msg.replace(/[<&>]/g, "")}</p><p><a style="color:#62D0FF" href="/app">Back to Wingman</a></p></div>`); };
         // A sign-in that began in the iPad app ends there: the app's sign-in sheet closes on this address.
@@ -132,7 +133,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const back = (q: string) => { res.writeHead(302, { location: `wingman://signed-in?${q}`, "referrer-policy": "no-referrer" }); res.end(); };
         if (url.searchParams.get("error")) return inApp ? back("error=" + encodeURIComponent("Sign-in was cancelled.")) : page(`Sign-in was cancelled: ${url.searchParams.get("error_description") ?? url.searchParams.get("error")}`);
         try {
-          const { name, app } = await w.completeSignIn(state, url.searchParams.get("code") ?? "");
+          const { name, app, page: on } = await w.completeSignIn(state, url.searchParams.get("code") ?? "");
+          if (on) { res.writeHead(302, { location: on, "referrer-policy": "no-referrer" }); return res.end(); }
           if (app) return back("name=" + encodeURIComponent(name));
           if (name === "tact") return page("Tact is connected. Return to the Wingman app.");
           res.writeHead(302, { location: `/app#signedin=${encodeURIComponent(name)}` }); return res.end();
@@ -265,17 +267,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const name = om[1];
         if (om[2] === "signout") { await w.disconnect(name); return json(res, 200, { ok: true }); }
         const b = JSON.parse((await body(req)) || "{}");
-        if (name === "github" && !b.url) { try { return json(res, 200, await w.github.start()); } catch (e: any) { return json(res, 502, { error: e.message }); } }
-        const target = name === "tact" ? TACT_ENDPOINT : String(b.url ?? signInUrl(name) ?? (w.mcpAdded()[name]?.url ?? ""));
-        if (!target || !/^https:\/\//.test(target)) return json(res, 400, { error: name === "tact" ? "TACT_MCP_URL is not set on the brain" : "an https URL is required" });
-        try {
-          const go = await w.beginSignIn(name, target, b.app === true);
-          return json(res, 200, go ? { url: go } : { connected: true });
-        } catch (e: any) { return json(res, 502, { error: `This server doesn't offer sign-in: ${String(e.message ?? e).slice(0, 200)}` }); }
+        try { return json(res, 200, await w.connectAccount(name!, b.app === true, b.url ? String(b.url) : undefined)); }
+        catch (e: any) { return json(res, 502, { error: `That sign-in didn't open: ${String(e.message ?? e).slice(0, 200)}` }); }
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), fresh: w.freshId, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
       // The owner's own AIs. A key goes in here and never comes out again.
       if (p === "/v1/ais") {
         if (req.method === "POST") {
@@ -459,7 +456,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { w.memory.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r) })));
-      if (p === "/v1/services") return json(res, 200, await w.services());
+      // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.
+      if (p === "/v1/services") { const all = await w.services(); return json(res, 200, url.searchParams.get("v") === "2" ? all : all.map(s => s.id === "tact" ? { ...s, id: TACT_ROW } : s)); }
+      const one = p.match(/^\/v1\/services\/([a-z0-9_-]+)$/); if (one) return json(res, 200, await w.accountState(one[1]!));
       if (p === "/v1/review" && req.method === "GET") return json(res, 200, w.review());
       if (p === "/v1/review/clear" && req.method === "POST") {
         const b = z.object({ items: z.array(z.object({ kind: z.enum(["needs", "project", "request", "run", "memory", "site"]), id: z.string().min(1).max(80) })).min(1).max(2000) }).safeParse(JSON.parse(await body(req)));

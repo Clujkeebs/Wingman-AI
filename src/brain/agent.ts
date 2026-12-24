@@ -18,7 +18,6 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Wingman } from "./wingman.js";
 import { inOwnFolder, strange, wroteItself } from "./team.js";
-import { SIGN_IN } from "./connectors.js";
 import { publishSite, siteName, listSites } from "./sites.js";
 
 export type OnStep = (t: string, kind: "tool" | "text", phase?: OwnerStep["phase"]) => void;
@@ -84,7 +83,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
       return `changed ${x.name}`; })),
     tool("agent_remove", "Remove an agent for good. Only when they asked for exactly that.", { agent: z.string() }, async a => tryIt(() => { const x = pick(a.agent); w.removeAgent(x); return `${x.name} is gone`; })),
     tool("improve_wingman", "The owner says something about Wingman itself (this app, its voice, its speed, its agents, how it understood him) is not good or should work differently: this starts a session that finds the cause in Wingman's own code, fixes it, tests it and puts it live. Pass their words. Not for other apps.", { problem: z.string() }, async a => txt(w.improve(a.problem))),
-    tool("connect_account", "Link one of the owner's accounts: opens the service's own sign-in page on their iPad, where they sign in themselves. tact is their memory, composio is Gmail, Slack, Calendar and hundreds of other apps, github is for coding sessions and for changing Wingman.", { service: z.enum(SIGN_IN.map(s => s.id).concat("github") as [string, ...string[]]) }, async a => tryIt(() => w.askToConnect(a.service))),
+    tool("connect_account", "Link one of the owner's accounts, by the name they use for it (Gmail, Google Calendar, Slack, Notion, GitHub, Spotify and so on). Its own sign-in page opens on their device and they sign in there; this returns once it is linked. Call it as soon as a request needs an account that is not linked.", { service: z.string().describe("the account, for example gmail") }, async a => tryIt(() => w.askToConnect(a.service, undefined, run?.signal))),
     tool("use_ai", "Which of the owner's own AIs does what, when they ask for it by name (\"use GPT for questions\", \"run Scout on DeepSeek\", \"go back to your own model\"). ai is its name, or empty for Wingman's usual model. for is answers, screen, agents, or one agent's name.", { ai: z.string(), for: z.string().default("answers") }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read; ask them again"); return w.useAi(a.ai, a.for); })),
     tool("teach", "The owner corrects how you or one of their agents should work or answer from now on: keep it. rule is one short sentence in their words. For a better answer to a question, pass ask and right instead. Leave agent out when it is about you.", { agent: z.string().optional(), rule: z.string().optional(), ask: z.string().optional(), right: z.string().optional() }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read; ask them again"); const x = a.agent ? pick(a.agent) : null; w.lessons.add(x?.id ?? 0, a.rule || a.right || "", a.rule ? "" : a.ask ?? ""); w.emit({ type: "agents" }); return `${x?.name ?? "I"} will remember that`; })),
     tool("lock_in", "A focus session: a stretch of time for one thing. Small notifications wait, apps that eat time are noticed on the iPad, and it rings at the end. end stops it, more adds minutes, break pauses it, resume ends the break.", { do: z.enum(["start", "end", "more", "break", "resume", "left"]), goal: z.string().optional().describe("what they work on, in their words"), avoid: z.array(z.string()).max(12).optional().describe("apps they want to stay out of this time"), minutes: z.number().positive().max(720).optional() }, async a => tryIt(() => w.locking(a.do === "start" ? { op: "start", goal: a.goal ?? "", ms: a.minutes ? a.minutes * 60_000 : null, until: null, avoid: a.avoid } : a.do === "more" || a.do === "break" ? { op: a.do, ms: (a.minutes ?? 5) * 60_000 } : { op: a.do }))),
@@ -97,6 +96,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     ...(Browsers.here ? [tool("browser", "Your own web browser, for pages that need clicking, forms or a sign-in; WebFetch is quicker for plain reading. You get the page as lines, and what can be used has a number. do: open (url), read, click (n), type (n, text; replaces what is there), press (key, Enter by default), scroll (up: true for up), back, close. It stays open and signed in between runs, and the owner can watch it and take over. Never type passwords or codes: they do that.", { do: z.enum(["open", "read", "click", "type", "press", "scroll", "back", "close"]), url: z.string().optional(), n: z.number().int().positive().optional(), text: z.string().max(5000).optional(), key: z.string().optional(), up: z.boolean().optional() }, async a => tryIt(async () => {
       const s = await w.browse(scope, a, taint); if (!s) return "closed";
       return `${s.url}\n${asData(`page "${s.title.slice(0, 80)}"`, s.text || "(nothing to read yet)").text}${s.more ? "\n(the page goes on below: scroll)" : ""}`; }))] : []),
+    tool("connect_account", "You need one of the owner's accounts that is not linked (Gmail, Google Calendar, Slack, Notion, GitHub and so on): they are asked to sign in, and you go on by yourself once they have.", { service: z.string() }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read; finish without it"); return w.agentNeeds(agent, a.service); })),
     tool("learned", "The owner corrected how you should work or answer, and it holds from now on: keep it as one short rule in their words. Only from the owner's own messages.", { rule: z.string() }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read"); w.lessons.add(agent.id, a.rule); w.emit({ type: "agents" }); return "kept"; })),
     tool("my_schedule", "Set when you run by yourself, when the owner asks for it. The only way that works. Empty text stops it.", { schedule: z.string().describe('one or more, comma separated: "daily 09:00", "weekdays 09:00", "weekly mon 09:00", "every 4h", in the owner\'s time zone'), task: z.string().describe("what each run does") }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read"); w.scheduleAgent(agent, a.schedule || null, a.task); w.emit({ type: "agents" }); return a.schedule ? `you run ${a.schedule}` : "stopped"; })),
     tool("tell_owner", "Tell them something before you are finished, only when it cannot wait. One sentence.", { text: z.string() }, async a => { w.agents.say(agent.id, "agent", a.text); w.notices.add({ kind: "done", title: agent.name, body: a.text, agent: agent.slug, key: `agent:${agent.slug}:${a.text.slice(0, 40)}` }); return txt("told"); }),
@@ -237,11 +237,13 @@ export class WarmSession {
   private open() {
     this.started = Date.now();
     this.about = this.w.aboutMe();
-    this.q = query({ prompt: this.input(), options: baseOptions(this.w, "me", { systemPrompt: { type: "preset", preset: "claude_code", append: this.system() } }, this.provider) });
+    const options = baseOptions(this.w, "me", { systemPrompt: { type: "preset", preset: "claude_code", append: this.system() } }, this.provider);
+    this.q = query({ prompt: this.input(), options });
+    const gone = this.w.atWork(this.q, options.mcpServers);
     (async () => {
       try { for await (const m of this.q!) this.onMessage(m); }
       catch (e: any) { this.lastError = e.message; this.w.log("warm session ended: " + e.message); }
-      finally { this.q = null; for (const p of this.waiting.splice(0)) p.resolve({ acted: p.acted, error: this.lastError || "Claude Code session ended", text: "", sessionId: this.sessionId, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: this.provider }); this.settle(); }
+      finally { gone(); this.q = null; for (const p of this.waiting.splice(0)) p.resolve({ acted: p.acted, error: this.lastError || "Claude Code session ended", text: "", sessionId: this.sessionId, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: this.provider }); this.settle(); }
     })();
   }
 
@@ -303,7 +305,8 @@ export async function runProject(w: Wingman, scope: string, prompt: string, resu
   const t0 = Date.now();
   const ac = new AbortController();
   signal.addEventListener("abort", () => ac.abort());
-  const q = query({ prompt, options: baseOptions(w, scope, { resume: resume ?? undefined, abortController: ac, maxTurns, systemPrompt: { type: "preset", preset: "claude_code", append: w.aboutMe() + `\nYou are running UNATTENDED on Autopilot for project "${scope}". Anything that would need the owner becomes a needs_you item; keep going with the rest.` } }, provider, taint, { signal, onStep }) });
+  const options = baseOptions(w, scope, { resume: resume ?? undefined, abortController: ac, maxTurns, systemPrompt: { type: "preset", preset: "claude_code", append: w.aboutMe() + `\nYou are running UNATTENDED on Autopilot for project "${scope}". Anything that would need the owner becomes a needs_you item; keep going with the rest.` } }, provider, taint, { signal, onStep });
+  const q = query({ prompt, options }), gone = w.atWork(q, options.mcpServers);
   const watch = new StepWatch(s => onStep?.(s.text, "tool", s.phase), n => w.hands.last?.elements.find(e => e.n === n)?.text);
   let res: AgentResult = { text: "", sessionId: resume ?? "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider };
   let acted = false;
@@ -321,7 +324,7 @@ export async function runProject(w: Wingman, scope: string, prompt: string, resu
   } catch (e: any) {
     if (!acted) throw e;
     if (!res.ok) res = { ...res, ok: false, error: String(e?.message ?? e).slice(0, 300) };
-  }
+  } finally { gone(); }
   return { ...res, acted };
 }
 

@@ -12,6 +12,10 @@ import { Wingman } from "../src/brain/wingman.ts";
 import { startServer } from "../src/brain/server.ts";
 import { openDb } from "../src/core/db.ts";
 import { GitHubSignIn } from "../src/core/github.ts";
+import { startSignIn } from "../src/core/oauth.ts";
+import { CATALOG, COMPOSIO, entry, named } from "../src/brain/catalog.ts";
+import { connectedLine } from "../src/brain/wingman.ts";
+import { z } from "zod";
 
 process.env.WINGMAN_QUIET = "1";
 process.env.WINGMAN_TOKEN = "test-owner-token";
@@ -19,14 +23,14 @@ process.env.GH_BIN = "/nonexistent/gh";
 for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "TACT_MCP_TOKEN", "GITHUB_TOKEN", "RAILWAY_API_TOKEN", "SLACK_BOT_TOKEN", "GMAIL_CLIENT_ID"]) delete process.env[k];
 
 const read = async (req: any) => { let s = ""; for await (const c of req) s += c; return s; };
-/** An OAuth server with self-registration and PKCE, guarding an MCP server with one tool. */
-async function service() {
+/** An OAuth server with self-registration and PKCE, guarding an MCP server with one tool, or Composio's. */
+async function service(add: (m: McpServer) => void = m => { m.tool("list_notes", "Notes.", {}, async () => ({ content: [{ type: "text", text: "one" }] })); }, o: { register?: boolean } = {}) {
   const codes = new Map<string, string>(), tokens = new Set<string>();
   let base = "";
   const srv = createServer(async (req, res) => {
     const u = new URL(req.url!, base), send = (c: number, o: unknown, h = {}) => { res.writeHead(c, { "content-type": "application/json", ...h }); res.end(JSON.stringify(o)); };
     if (u.pathname.startsWith("/.well-known/oauth-protected-resource")) return send(200, { resource: `${base}/mcp`, authorization_servers: [base] });
-    if (u.pathname.startsWith("/.well-known/oauth-authorization-server")) return send(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] });
+    if (u.pathname.startsWith("/.well-known/oauth-authorization-server")) return send(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, ...(o.register === false ? { client_id_metadata_document_supported: true } : { registration_endpoint: `${base}/register` }), response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] });
     if (u.pathname === "/register") return send(201, { ...JSON.parse(await read(req)), client_id: randomUUID() });
     if (u.pathname === "/authorize") { const code = randomUUID(); codes.set(code, u.searchParams.get("code_challenge")!); res.writeHead(302, { location: `${u.searchParams.get("redirect_uri")}?code=${code}&state=${u.searchParams.get("state")}` }); return res.end(); }
     if (u.pathname === "/token") {
@@ -37,7 +41,7 @@ async function service() {
     }
     if (u.pathname === "/mcp") {
       if (!tokens.has((req.headers.authorization ?? "").replace("Bearer ", ""))) return send(401, { error: "sign in" }, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
-      const m = new McpServer({ name: "notes", version: "1" }); m.tool("list_notes", "Notes.", {}, async () => ({ content: [{ type: "text", text: "one" }] }));
+      const m = new McpServer({ name: "notes", version: "1" }); add(m);
       const t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       await m.connect(t); return t.handleRequest(req, res);
     }
@@ -87,10 +91,71 @@ test("a cancelled, replayed or abandoned sign-in changes nothing that works", as
   s.close(); b.close();
 });
 
-test("nothing is offered that cannot work", async () => {
+/** What Composio's own server answers, as its clients see it: accounts for each app, and a page for a new one. */
+function composio() {
+  const live = new Map<string, string>(), asked: any[] = [], pages: string[] = [];
+  const add = (m: McpServer) => { m.tool("COMPOSIO_MANAGE_CONNECTIONS", "Connections.", { toolkits: z.array(z.object({ name: z.string(), action: z.enum(["list", "add", "remove"]), account_id: z.string().optional() })) }, async ({ toolkits }) => {
+    asked.push(...toolkits); const results: any = {};
+    for (const t of toolkits) {
+      if (t.action === "remove") live.delete(t.name);
+      if (t.action === "add") { pages.push(t.name); results[t.name] = { status: "initiated", redirect_url: `https://connect.composio.dev/link/${t.name}`, accounts: [] }; }
+      else results[t.name] = { status: "initiated", accounts: live.has(t.name) ? [{ id: `ca_${t.name}`, status: "active", current_user_info: { email: live.get(t.name) } }] : [] };
+    }
+    return { content: [{ type: "text", text: JSON.stringify({ successful: true, error: null, data: { message: "ok", results } }) }] };
+  }); };
+  return { live, asked, pages, add };
+}
+
+test("Gmail is one tap: Composio signs in once and Gmail's own page follows by itself", async () => {
+  const c = composio(), s = await service(c.add), b = await brain(); COMPOSIO.url = s.url; (b.w.composio as any).url = s.url;
+  const before = (await b.api("/v1/services?v=2")); assert.equal(before.find((x: any) => x.id === "gmail").state, "available");
+  assert.ok(!before.some((x: any) => x.id === "composio"), "nobody has to know Composio to link their mail");
+  const { url } = await b.w.connectAccount("gmail", true).catch(async () => { throw new Error("no page"); });
+  const back = await fetch(await follow(url!), { redirect: "manual" });
+  assert.equal(back.headers.get("location"), "https://connect.composio.dev/link/gmail", "straight on to Gmail, not back to a list");
+  assert.deepEqual(await b.api("/v1/services/gmail"), { id: "gmail", connected: false });
+  c.live.set("gmail", "me@example.com");
+  assert.deepEqual(await b.api("/v1/services/gmail"), { id: "gmail", connected: true });
+  const row = (await b.api("/v1/services?v=2")).find((x: any) => x.id === "gmail");
+  assert.equal(row.state, "connected"); assert.equal(row.who, "me@example.com"); assert.ok(row.removable);
+  assert.deepEqual(b.w.linkedApps(), ["gmail"]); assert.match(connectedLine(b.w), /Linked accounts: Gmail\./);
+  // The second app needs no Composio sign-in any more.
+  assert.equal((await b.w.connectAccount("slack", true)).url, "https://connect.composio.dev/link/slack");
+  assert.deepEqual(await b.w.connectAccount("gmail", true), { connected: true }, "linked already: no second account");
+  assert.deepEqual(c.pages, ["gmail", "slack"], "looking never starts a sign-in");
+  await b.api("/v1/oauth/gmail/signout", {}); assert.ok(!c.live.has("gmail")); assert.deepEqual(b.w.linkedApps(), []);
+  s.close(); b.close();
+});
+
+test("a job that needs an account waits for the sign-in and goes on", async () => {
+  const c = composio(), s = await service(c.add), b = await brain(); COMPOSIO.url = s.url; (b.w.composio as any).url = s.url;
+  await fetch(await follow((await b.w.connectAccount("gmail", true)).url!), { redirect: "manual" });
+  const seen: any[] = []; b.w.on((e: any) => seen.push(e)); Object.defineProperty(b.w, "apps", { get: () => 1 });
+  const wait = b.w.askToConnect("my email", 20_000); await new Promise(r => setTimeout(r, 400));
+  assert.ok(seen.some(e => e.type === "connect" && e.service === "gmail")); c.live.set("gmail", "me@example.com");
+  assert.match(await wait, /Gmail is linked now\. Go on/);
+  const a = b.w.agents.create({ name: "Scout", role: "reads mail" } as any); let started = ""; (b.w as any).startAgent = (x: any, why: string) => { started = `${x.name}: ${why}`; };
+  assert.match(await b.w.agentNeeds(a, "slack"), /started again the moment/); c.live.set("slack", ""); await b.api("/v1/services/slack");
+  assert.equal(started, "Scout: Slack is linked now");
+  s.close(); b.close();
+});
+
+test("a server that looks apps up instead of registering them still gets its page", async () => {
+  const s = await service(undefined, { register: false }), db = openDb(":memory:");
+  await assert.rejects(startSignIn(db, "x", s.url, "http://127.0.0.1/oauth/callback"), /registration/);
+  const page = new URL((await startSignIn(db, "x", s.url, "https://wingman.example/oauth/callback"))!);
+  assert.equal(page.searchParams.get("client_id"), "https://wingman.example/oauth/client.json");
+  const b = await brain(); b.w.publicUrl = "https://wingman.example";
+  const doc = await (await fetch(`${b.base}/oauth/client.json`)).json() as any;
+  assert.equal(doc.client_id, "https://wingman.example/oauth/client.json"); assert.deepEqual(doc.redirect_uris, ["https://wingman.example/oauth/callback"]);
+  s.close(); b.close();
+});
+
+test("nothing is offered that cannot work, and older apps can link Tact too", async () => {
   const b = await brain(), list = await b.api("/v1/services");
   const by = (id: string) => list.find((x: any) => x.id === id);
-  assert.equal(by("vercel").state, "blocked");
+  assert.ok(!by("tact"), "they drop that name"); assert.equal(by("tact-account").name, "Tact"); assert.equal(entry("tact-account")!.url, entry("tact")!.url);
+  assert.equal(new Set(CATALOG.map(e => e.id)).size, CATALOG.length); assert.equal(named("my email")!.id, "gmail"); assert.equal(named("Google Calendar")!.id, "calendar"); assert.equal(named("jira")!.id, "jira");
   assert.equal(by("github").state, "blocked", "no GitHub CLI on this brain");
   for (const x of list) { if (x.state === "blocked") assert.ok(x.detail, x.id); assert.doesNotMatch(x.detail, /[A-Z]+_(TOKEN|KEY|ID|SECRET)/); }
   assert.equal(by("railway").state, "available");

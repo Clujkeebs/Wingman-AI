@@ -263,9 +263,12 @@ test("a complaint starts a session with what really happened; failed checks go b
 
 test("'connect my Gmail' opens that sign-in on the iPad, and says so when it cannot", async () => {
   const { w, events } = rig(); const t = (buildServers(w, "me", { on: false }) as any).wingman.instance._registeredTools.connect_account, go = async (service: string) => (await t.handler({ service })).content[0].text as string;
-  assert.match(await go("composio"), /isn't open on a device/); w.apps = 1;
-  assert.match(await go("composio"), /waiting in the Wingman app/, "no helper to bring it to the front, so it does not claim that"); assert.deepEqual(events.filter(e => e.type === "connect"), [{ type: "connect", service: "composio" }]);
-  assert.ok(!Object.keys((buildServers(w, "agent-x", { on: false }) as any).wingman.instance._registeredTools).includes("connect_account"), "only the owner's own session");
+  assert.match(await go("Gmail"), /isn't open on a device/); assert.equal(w.wants, "gmail"); assert.equal(w.notices.list()[0]!.title, "Sign in to Gmail"); w.apps = 1;
+  assert.match(await w.askToConnect("gmail", 10), /not finished yet/); assert.deepEqual(events.filter(e => e.type === "connect"), [{ type: "connect", service: "gmail" }]);
+  // An agent in the background may only ask: it opens nothing on his screen, and nothing it read can make it ask.
+  const scout = w.agents.create({ name: "Scout", role: "x" }), taint = { on: false }, ask = (buildServers(w, "agent-scout", taint) as any).wingman.instance._registeredTools.connect_account;
+  assert.match((await ask.handler({ service: "slack" })).content[0].text, /asked to sign in/); assert.equal(events.filter(e => e.type === "connect").length, 1); assert.equal(w.notices.list()[0]!.title, "Scout needs your Slack");
+  taint.on = true; assert.match((await ask.handler({ service: "notion" })).content[0].text, /Not done/); assert.equal(w.notices.list().length, 2); assert.ok(scout);
 });
 
 test("what comes of a yes to an offer reaches the owner; with nothing known it does not look at all", async () => {

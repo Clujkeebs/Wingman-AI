@@ -100,10 +100,14 @@ Timers, alarms and reminders are Wingman's own and need nothing. Any shortcut yo
 
 ## Connections
 
-**Settings → Connections** lists each service with its real state: linked ones are called when you open the screen.
-**Connect** opens the service's own sign-in page and returns to the app. No keys. GitHub shows a one-time code to type
-on github.com. Gmail and Slack have no keyless sign-in of their own, so they come through Composio. Vercel refuses
-apps it hasn't approved. `npx tsx src/evals/signins.ts` checks that every offered service still opens its sign-in page.
+**Settings → Connections** lists about 85 accounts by the name you know them by, each with its real state. **Connect**
+opens that service's own sign-in page. No keys. Most register Wingman themselves; Gmail, Google Calendar, Slack and others
+that only let approved partners in go through Composio, which asks you to sign in once and then goes straight on to the
+app you wanted. GitHub shows a one-time code to type on github.com. The list is `src/brain/catalog.ts`.
+
+You don't have to go there first: ask for something that needs an account ("what did Anna mail me?") and the sign-in
+comes up; the request goes on by itself afterwards. An agent in the background sends one notification and starts again
+when you have signed in. `npx tsx src/evals/signins.ts` checks that every offered service still opens its sign-in page.
 
 ## Things you didn't start
 
