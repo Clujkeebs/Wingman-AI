@@ -17,6 +17,7 @@ import { clientDocument, CLIENT_PATH, startedInApp } from "../core/oauth.js";
 import { requestFrom, type Kind } from "../core/review.js";
 import { TACT_ROW } from "./catalog.js";
 import { guide } from "./mailbox.js";
+import { offers } from "./offers.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import type { Duplex } from "node:stream";
@@ -417,6 +418,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/notices/seen" && req.method === "POST") { const b = JSON.parse((await body(req)) || "{}"); w.notices.see(Array.isArray(b.ids) ? b.ids.filter(Number.isSafeInteger).slice(0, 400) : undefined); return json(res, 200, { ok: true }); }
       { const m = p.match(/^\/v1\/notices\/(\d+)\/do$/); if (m && req.method === "POST") return json(res, 200, { ok: w.acceptIdea(Number(m[1])) }); }
       { const m = p.match(/^\/v1\/back\/(\d+)$/); if (m && req.method === "POST") { const r = await w.back.take(Number(m[1])); return json(res, r.ok ? 200 : 409, r.ok ? r : { ...r, error: r.say }); } }
+      if (p === "/v1/offers" && req.method === "GET") return json(res, 200, offers(w));
       if (p === "/v1/reminders" && req.method === "GET") return json(res, 200, w.reminders());
       { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { w.cancelReminder(Number(m[1])); return json(res, 200, { ok: true }); } }
       if (p === "/v1/prefs") {

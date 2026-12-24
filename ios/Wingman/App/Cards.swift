@@ -10,10 +10,11 @@ struct ShownCard: Identifiable, Equatable {
     struct Fact: Equatable { let label: String, value: String, note: String, trend: String }
     struct Point: Equatable { let x: String, y: Double }
     struct Series: Equatable { let name: String, points: [Point] }
+    struct Try: Equatable { let say: String, what: String }
     struct Said: Equatable { let name: String, model: String, text: String, why: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said])
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try])
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -47,6 +48,9 @@ struct ShownCard: Identifiable, Equatable {
                 })
             }.filter { $0.points.count > 1 }
             return all.isEmpty ? nil : .chart(bars: words(c["type"]) == "bar", unit: words(c["unit"]), Array(all.prefix(4)))
+        case "try":
+            let list = items.map { Try(say: words($0["say"]), what: words($0["what"])) }.filter { !$0.say.isEmpty }
+            return list.isEmpty ? nil : .tries(list)
         case "voices":
             let list = items.map { Said(name: words($0["name"]), model: words($0["model"]), text: words($0["text"]), why: words($0["why"])) }
             return list.isEmpty ? nil : .voices(list)
@@ -147,6 +151,7 @@ struct CardView: View {
             case .mail(let thread): MailCard(thread: thread)
             case .file(let id): FileCard(id: id)
             case .voices(let list): RoundCard(list: list)
+            case .tries(let list): TryCard(list: list)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

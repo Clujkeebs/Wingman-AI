@@ -79,6 +79,14 @@ enum Fixture {
     }
 
     /// Where the app opens for this picture.
+    static let tries: [[String: Any]] = [
+        ["group": "Right now", "say": "Open my texts with Matt and say I'm running late", "what": "It taps and types on this screen while you watch", "short": true],
+        ["group": "Right now", "say": "Lock in for 25 minutes on my homework", "what": "Small news waits, and it notices apps that eat your time"],
+        ["group": "Your day", "say": "Remind me to buy milk when I get to the supermarket", "what": "It rings when you arrive there", "short": true],
+        ["group": "Mail", "say": "What should I answer Maria?", "what": "The reply is written the way you write", "short": true],
+        ["group": "Helpers", "say": "Every morning, tell me what's new in trading cards", "what": "A helper looks, also while your iPad is off", "short": true],
+        ["group": "Your AIs", "say": "Ask all my AIs which laptop I should get", "what": "Every AI you connected answers, side by side", "short": true],
+    ]
     @MainActor static func place() {
         let stage = Stage.shared
         switch scene {
@@ -87,7 +95,7 @@ enum Fixture {
         case "code": stage.at = .agent("shop-page")
         case "new": stage.at = .new
         case "lock", "locked": stage.at = .lock
-        case "settings", "ais", "connections", "voice", "alone", "whens", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
+        case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
         case "mailform": Services.shared.mailForm = true
@@ -163,6 +171,8 @@ enum Fixture {
             let gemini = "I would start with Python. It asks less of you in the first weeks, and there is more help for beginners. I am not sure how much time you have."
             let grok = "Swift, if you want to make iPad apps. You learn faster on the thing you care about. Python is easier, but you would learn two things instead of one."
             Cards.shared.take(cards(1, ["kind": "voices", "title": "", "items": [["name": "Claude", "model": "", "text": claude], ["name": "Gemini", "model": "gemini-flash", "text": gemini], ["name": "Grok", "model": "grok", "text": grok], ["name": "OpenRouter", "model": "", "text": "", "why": "It took too long."]]]))
+        case "try": brain.requests = [done("t", "What can you do?", "I use your iPad for you, keep your day and your lists, and give what takes days to helpers. Tap one to try it, or just say what you want.", 20, task: 92)]
+            Cards.shared.take(["id": 9, "task": 92, "card": ["kind": "try", "title": "", "items": tries.filter { $0["short"] != nil }], "state": [:]])
         case "undo": brain.requests = [done("u", "Put lunch with Sam on Saturday at noon and remind me to book a table", "Lunch with Sam is in for Saturday at noon, and I’ll remind you tomorrow at 10 to book a table.", 20, task: 91)]
             Cards.shared.undo(task: 91, 1)
         case "pick": brain.requests = [dentist]; feed.notices += [NoticeItem(["id": 12, "kind": "needs", "title": "Trips has a question", "body": "Which train on Friday?", "agent": "trips", "options": ["09:12, direct, $48", "10:40, one change, $31", "Neither, look at Saturday"], "ts": ms - minute])].compactMap { $0 }

@@ -69,6 +69,11 @@ or remove. One that goes off twenty times in a day pauses itself. `src/brain/whe
 for small things of one kind: mails, events, notes, photos. What goes to people, projects, databases, accounts, anything
 "forever", and anything after suspicious text was read are still asked about one by one.
 
+## What can you do?
+
+Ask it, and it names things that work for you right now, with your helpers and your small apps by name. A tap puts one in the
+field, so you can change the names first. All of them are in Settings, What you can say. `src/brain/offers.ts`.
+
 ## Undo that
 
 Wingman adds, changes and ticks off without asking. "Undo that", or Undo under the answer, turns it around: entries in your

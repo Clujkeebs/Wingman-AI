@@ -6,6 +6,7 @@
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
+  | { lane: "offers"; say: string }                            // "what can you do?"
   | { lane: "back"; say: string }                              // what Wingman just did, turned around
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
@@ -27,6 +28,8 @@ export type Lane =
   | { lane: "flow"; op: "type"; text: string; submit: boolean; say: string }               // Flow: clean dictation, type it where the cursor is
   | { lane: "flow"; op: "dictionary" | "snippet"; key: string; value: string; say: string };
 
+/** The whole sentence asks what there is to ask. "What can you do about my rent?" is a question of its own. */
+const HELP = /^(?:so )?(?:what (?:all |else )?can (?:you|i|wingman) (?:all |even |actually )?(?:do|say|ask(?: you)?|ask for)(?: (?:for me|here|now|with (?:you|this|wingman)))?|what are you able to do|(?:show|tell) me what you can do|what are you (?:good )?for|help)$/;
 export type Step = { tool: string; args: Record<string, unknown> };
 
 /** His name at the start, in the spellings speech recognition gives it. */
@@ -246,6 +249,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     : /^(thanks|thank you|thanks a lot|thank you (so|very) much|thx)$/.test(small) ? "thanks"
     : /^(what time is it|what's the time|what is the time|tell me the time)( now| right now)?$/.test(small) ? "time"
     : /^(what day is it|what's the date|what is the date|what's today's date|what is today's date|today's date)( today)?$/.test(small) ? "date" : null;
+  if (HELP.test(small)) return { lane: "offers", say: "" };
   if (op) return { lane: "local", op, goal: utterance.trim(), say: "" };
 
   if ((m = said.match(/^(?:put (?:it|this) on autopilot|autopilot)\b[: ,]*([\s\S]*)$/i))) return { lane: "autopilot", goal: m[1].trim() || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };

@@ -34,7 +34,8 @@ struct RootView: View {
 struct SettingsEntry: Identifiable, Hashable {
     let id: String, title: String, icon: String
     static func all(guest: Bool) -> [SettingsEntry] {
-        [SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
+        [SettingsEntry(id: "tries", title: "What you can say", icon: "text.bubble"),
+         SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
          SettingsEntry(id: "tact", title: "Tact", icon: "arrow.triangle.branch"),
          SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
@@ -128,6 +129,7 @@ struct SettingsPage: View {
         case "rules": RulesView()
         case "alone": alone
         case "whens": WhensPage()
+        case "tries": TriesPage()
         case "activity": RunsView()
         case "review": ReviewView(groups: Fixture.review)
         case "brain": BrainPage()

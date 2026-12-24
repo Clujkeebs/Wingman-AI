@@ -19,6 +19,7 @@ import { Autopilot, Project } from "../core/autopilot.js";
 import { Jobs } from "../core/jobs.js";
 import { runGPT, tactContext } from "./gpt.js";
 import { askAll } from "./round.js";
+import { few, offers } from "./offers.js";
 import { Back } from "./back.js";
 import { account, Mailbox, MAILBOX, type Account } from "./mailbox.js";
 import { Tact, TACT_ENDPOINT, type TactRun } from "../core/tact.js";
@@ -975,6 +976,10 @@ export class Wingman {
         return { ...none, ok: true, say: "Queued run #" + id + (this.paused ? ". Autopilot is paused. Resume it in Activity." : ". Check Activity for progress.") };
       }
       case "remind": { const say = this.remind(lane.kind, lane.text, task, this.zoneSent.getStore()); return say ? { ...none, ok: true, say } : this.quick(lane.goal, task, onText); }
+      case "offers": {
+        const some = few(offers(this)); this.show({ kind: "try", title: "", items: some.map(({ say, what }) => ({ say, what })) }, { task });
+        return { ...none, ok: true, say: "I use your iPad for you, keep your day and your lists, and give what takes days to helpers. Tap one to try it, or just say what you want." };
+      }
       case "back": { const r = await this.back.take(); return { ...none, ok: r.ok, say: r.say }; }
       case "round": {
         const r = await askAll(this, lane.question, { signal: this.focus.getStore()?.signal ?? AbortSignal.any([this.fg.signal, this.kill.signal]), step: s => this.liveStep(task, s) });

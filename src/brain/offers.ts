@@ -1,0 +1,29 @@
+// "What can you do?" Things to say that work right now for this owner: what is linked, which helpers and small apps there
+// are, and nothing that would only end in "connect this first". Every sentence is one that Wingman really understands.
+import type { Wingman } from "./wingman.js";
+
+export interface Offer { say: string; what: string; group: "Right now" | "Your day" | "Mail" | "Lists and small apps" | "Helpers" | "Building" | "Your AIs" }
+
+export function offers(w: Wingman): Offer[] {
+  const linked = new Set([...Object.keys(w.mcpAll()), ...w.linkedApps()]), helpers = w.agents.list().filter(a => !["wingman-self", "lookout"].includes(a.slug)), app = w.minis.list()[0], mail = w.mail.linked, waiting = mail ? w.mail.open()[0] : null, screen = !!w.hands.paired, out: Offer[] = [];
+  const add = (group: Offer["group"], say: string, what: string) => out.push({ group, say, what });
+  if (screen) { add("Right now", "Open my texts with Matt and say I'm running late", "It taps and types on this screen while you watch"); add("Right now", "What's on my screen, and what should I do here?", "It looks and says what it thinks"); }
+  add("Right now", "Set a timer for ten minutes", "It rings over every app");
+  add("Right now", "Lock in for 25 minutes on my homework", "Small news waits, and it notices apps that eat your time");
+  add("Your day", "Put lunch with Sam in my calendar on Saturday at noon", "In your own calendar. \"Undo that\" takes it out again");
+  add("Your day", "Remind me to buy milk when I get to the supermarket", "It rings when you arrive there");
+  add("Your day", "What's on tomorrow, and what could go wrong?", "It reads your calendar and Reminders");
+  if (mail) { add("Mail", waiting ? `What should I answer ${waiting.who.split(" ")[0]}?` : "Who is waiting for an answer?", "The reply is written the way you write"); add("Mail", "When my landlord writes, tell me right away", "It keeps an eye on it"); }
+  else add("Mail", "Connect my Gmail", "Then it reads what comes in and writes the answers ahead");
+  if (app) add("Lists and small apps", `Add something to ${app.spec.title}`, "Say it the way it comes to your mind");
+  add("Lists and small apps", app ? "Make me an app for my workouts, with a chart" : "Make me an app for my card sales, with the profit", "It's on your first screen a moment later");
+  if (helpers[0]) add("Helpers", `What did ${helpers[0].name} find?`, "Ask any of your helpers by name");
+  add("Helpers", "Every morning, tell me what's new in trading cards", "A helper looks, also while your iPad is off");
+  add("Helpers", "Find ten shops that could sell my pottery, in a table", "It works in its own browser and hands you the file");
+  add("Building", linked.has("github") || w.github.token ? "Build me a page for my shop, and show me before it goes live" : "Connect my GitHub", linked.has("github") || w.github.token ? "It writes, tests and shows it to you" : "Then it can build and fix things for days");
+  add("Building", "Your answers are too long, change that", "You can change Wingman itself by saying what bothers you");
+  if (w.ais.all().filter(a => a.model && a.preset !== "elevenlabs").length + (w.smallProvider() ? 1 : 0) + (w.chatgptThere ? 1 : 0) > 1) add("Your AIs", "Ask all my AIs which laptop I should get", "Every AI you connected answers, side by side");
+  return out;
+}
+/** One of each kind, for an answer that has to be short. */
+export function few(all: Offer[], most = 6): Offer[] { const seen = new Set<string>(), first = all.filter(o => !seen.has(o.group) && !!seen.add(o.group)); return first.slice(0, most); }

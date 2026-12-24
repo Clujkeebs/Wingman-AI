@@ -19,7 +19,9 @@ export const Card = z.discriminatedUnion("kind", [
 ]);
 /** What each AI said to the same question. Only the round itself makes one, so no model can put words in another's mouth. */
 export interface Voices { kind: "voices"; title: string; items: { name: string; model: string; text: string; why?: string }[] }
-export type Card = z.infer<typeof Card> | Voices;
+/** Things to say, each a tap away from the field. */
+export interface Tries { kind: "try"; title: string; items: { say: string; what: string }[] }
+export type Card = z.infer<typeof Card> | Voices | Tries;
 export interface Shown { id: number; card: Card; state: any }
 export interface Kept { id: number; name: string; type: string; size: number; from: string | null; ts: number }
 
