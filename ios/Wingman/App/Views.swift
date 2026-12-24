@@ -34,12 +34,12 @@ struct SetupView: View {
     @AppStorage("airpodsControl") private var airpods = false
     @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
-    @AppStorage("useChatGPT", store: SharedConfig.defaults) private var codex = false
     @ObservedObject private var bubble = Bubble.shared
     @ObservedObject private var voice = Voice.shared
     @ObservedObject private var relay = Relay.shared
     @ObservedObject private var control = DeviceControl.shared
     @ObservedObject private var services = Services.shared
+    @ObservedObject private var pairing = Pairing.shared
     @State private var check = ""
     @State private var copied = false
     @State private var path: [String] = Fixture.scene == "connections" ? ["connections"] : []
@@ -51,7 +51,7 @@ struct SetupView: View {
             List {
                 Section {
                     go("connections", "Connections", services.linked.isEmpty ? "Gmail, GitHub, Notion and more" : services.linked.map(\.name).joined(separator: ", "))
-                    go("apps", "Use my apps", relay.runnerUp ? "On" : control.busy.isEmpty ? control.mounted ? "Open iCTRL Runner to finish" : "Off" : control.busy)
+                    go("apps", "Use my apps", apps)
                 }
                 Section {
                     Picker("Speak answers", selection: $speak) { ForEach(Speech.When.allCases) { Text($0.title).tag($0) } }
@@ -77,17 +77,25 @@ struct SetupView: View {
                     if !wiped.isEmpty { Text(wiped).font(.callout) }
                 }
                 Section {
-                    go("chatgpt", "ChatGPT", codex ? "Answering your questions" : "")
+                    go("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
                     go("typing", "Dictation and keyboard", flowMode ? "Dictation is on" : "")
                     go("screens", "Bubble and second screen", bubble.active ? "Bubble is on" : "")
-                    go("server", "Your brain", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
+                    go("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
                 }
             }
             .navigationDestination(for: String.self) { page($0) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).tint(Palette.signal)
             .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
+            .task { await assistant.refresh(); await pairing.check() }
             .task { if SharedConfig.configured, services.list.isEmpty { await services.load() } }
         }
+    }
+
+    /// "On" only when all three links really hold.
+    private var apps: String {
+        if !control.busy.isEmpty { return control.busy }
+        if relay.runnerUp { return !pairing.paired ? "Pair it to finish" : relay.connected ? "On" : "Reconnecting" }
+        return pairing.paired || control.mounted ? "The runner has stopped. Open it." : "Not set up"
     }
 
     private func wipe() {
@@ -116,14 +124,8 @@ struct SetupView: View {
         case "connections": ServicesView()
         case "apps": DeviceControlView()
         case "review": ReviewView(groups: Fixture.review)
-        case "chatgpt":
-            Form {
-                ChatGPTSection()
-                if assistant.connected {
-                    Section { Toggle("Answer with ChatGPT", isOn: $codex) } footer: { Text("Read-only answers that can include a photo. Wingman does no work for you in this mode.") }
-                    AssistantSection()
-                }
-            }.navigationTitle("ChatGPT")
+        case "brain":
+            BrainPage()
         case "typing":
             Form {
                 Section {
@@ -157,7 +159,7 @@ struct SetupView: View {
                         }
                     } header: { Text("Use Wingman in Claude") } footer: { Text("Add it as a custom connector. The link works like a password, so don’t share it.") }
                 }
-            }.navigationTitle("Your brain")
+            }.navigationTitle("Server")
         }
     }
 
@@ -187,26 +189,16 @@ struct SetupView: View {
     }
 }
 
-struct ReportsView: View {
-    @State private var done: [[String: Any]] = []
-    @State private var needs: [[String: Any]] = []
-    var body: some View {
-        Group {
-            List {
-                Section("Needs you") { ForEach(needs.indices, id: \.self) { i in Text(needs[i]["text"] as? String ?? "") } }
-                Section("Done for you (24h)") { ForEach(done.indices, id: \.self) { i in VStack(alignment: .leading) { Text(done[i]["text"] as? String ?? ""); if let p = done[i]["proof"] as? String { Text(p).font(.caption).foregroundStyle(.secondary) } } } }
-            }.navigationTitle("Reports").refreshable { await load() }.task { await load() }
-        }
-    }
-    func load() async { let r = await Brain.shared.get("/v1/reports") as? [String: Any]; done = r?["done"] as? [[String: Any]] ?? []; needs = r?["needs"] as? [[String: Any]] ?? [] }
-}
-
+/// Everything Wingman keeps about you, in one list: facts, and lessons from your corrections.
 struct MemoryView: View {
-    @State private var items: [[String: Any]] = []
+    private struct Row: Identifiable { let id: String; let key: Int; let kind: String; let body: String }
+    @State private var facts: [Row] = []
+    @State private var lessons: [Row] = []
     @State private var q = ""
     @State private var fact = ""
     @State private var problem = ""
     @State private var loaded = false
+
     var body: some View {
         List {
             Section {
@@ -217,18 +209,29 @@ struct MemoryView: View {
                 }
             }
             if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
-            if loaded && items.isEmpty && problem.isEmpty {
+            if loaded && facts.isEmpty && lessons.isEmpty && problem.isEmpty {
                 ContentUnavailableView(q.isEmpty ? "Nothing remembered yet" : "No match", systemImage: "brain.head.profile",
                                        description: Text(q.isEmpty ? "Tell Wingman what you like and how you work." : "Try another word."))
             }
-            ForEach(items.indices, id: \.self) { i in
-                Text(items[i]["body"] as? String ?? "").textSelection(.enabled)
-            }
+            rows("About you", facts)
+            rows("Your corrections", lessons)
         }
         .searchable(text: $q, prompt: "Search memory").onSubmit(of: .search) { Task { await load() } }
         .onChange(of: q) { _, now in if now.isEmpty { Task { await load() } } }
         .navigationTitle("Memory").task { await load() }.refreshable { await load() }
     }
+
+    @ViewBuilder private func rows(_ title: String, _ list: [Row]) -> some View {
+        if !list.isEmpty {
+            Section(title) {
+                ForEach(list) { row in
+                    Text(row.body).textSelection(.enabled)
+                        .swipeActions(allowsFullSwipe: false) { Button("Forget", role: .destructive) { forget(row) } }
+                }
+            }
+        }
+    }
+
     private func save() {
         let text = fact.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
@@ -236,9 +239,27 @@ struct MemoryView: View {
             catch { problem = error.localizedDescription }
         }
     }
+    private func forget(_ row: Row) {
+        Task {
+            do { _ = try await SharedConfig.post("/v1/context/forget", ["kind": row.kind, "id": row.key]); await load() }
+            catch { problem = error.localizedDescription }
+        }
+    }
+    private func parse(_ list: Any?, _ kind: String) -> [Row] {
+        (list as? [[String: Any]] ?? []).compactMap { r in
+            guard let id = r["id"] as? Int, let body = r["body"] as? String else { return nil }
+            return Row(id: kind + String(id), key: id, kind: kind, body: body)
+        }
+    }
     private func load() async {
         do {
-            items = try await SharedConfig.get("/v1/memory" + (q.isEmpty ? "" : "?q=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))) as? [[String: Any]] ?? []
+            if q.isEmpty {
+                let all = try await SharedConfig.get("/v1/context") as? [String: Any]
+                facts = parse(all?["facts"], "fact"); lessons = parse(all?["lessons"], "lesson")
+            } else {
+                let hits = try await SharedConfig.get("/v1/memory?q=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")) as? [[String: Any]] ?? []
+                facts = parse(hits.filter { $0["layer"] as? String == "semantic" }, "fact"); lessons = []
+            }
             problem = ""
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
         loaded = true

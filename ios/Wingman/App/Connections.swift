@@ -30,10 +30,9 @@ struct ChatGPTSection: View {
             if busy { ProgressView() }
             if !note.isEmpty { Text(note).font(.callout) }
         } header: {
-            Text("ChatGPT via Codex")
+            Text("ChatGPT")
         } footer: {
-            Text(connected ? "Command can use your plan for device work, answers and Autopilot. Ask is read-only. Both use your Codex allowance." :
-                 "For plans with Codex. Enable device code login in ChatGPT → Settings → Security. Your private Wingman server keeps the Codex sign-in until you disconnect.")
+            Text(connected ? "Signed in through Codex, on your plan." : "For plans with Codex. First turn on device code login in ChatGPT, Settings, Security. The sign-in stays on your own server.")
         }
         .disabled(busy)
         .task(id: phase) {
