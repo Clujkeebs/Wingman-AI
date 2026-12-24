@@ -50,7 +50,7 @@ struct Formatted: View {
             ForEach(Array(Block.parse(source).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let text): Text(Rich.text(text)).fixedSize(horizontal: false, vertical: true)
-                case .heading(let text): Text(Rich.text(text)).font(.headline).fontWidth(.expanded).padding(.top, 4)
+                case .heading(let text): Text(Rich.text(text)).font(.headline).padding(.top, 4)
                 case .item(let marker, let text, let depth):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if !marker.isEmpty { Text(marker).foregroundStyle(.secondary).monospacedDigit() }
@@ -62,7 +62,7 @@ struct Formatted: View {
                         .overlay(alignment: .leading) { Rectangle().fill(Palette.signal).frame(width: 3) }
                 case .code(let text):
                     ScrollView(.horizontal, showsIndicators: false) { Text(text).font(.callout.monospaced()).padding(12) }
-                        .plate()
+                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 10))
                 case .rule: Divider()
                 }
             }
@@ -75,25 +75,33 @@ struct Formatted: View {
 
 struct Exchange: View {
     let request: Brain.Request
+    @State var open = false
     let edit: () -> Void
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Your words head the entry, like a log. It is a record of work, not a chat window.
-            Text(request.text).font(.title3.weight(.semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .contextMenu { Button("Edit and ask again", systemImage: "pencil", action: edit) }
-            if !request.reply.isEmpty { Formatted(source: request.reply) }
-            if !request.finished {
-                HStack(spacing: 10) {
-                    if request.uncertain { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                    else { Dial(mood: .working, size: 22) }
-                    Text(request.progress).font(.callout).foregroundStyle(request.uncertain ? Color.orange : Color.secondary)
-                        .contentTransition(.opacity)
+            Button { withAnimation(Spring.snappy) { open.toggle() } } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Image(systemName: request.uncertain ? "questionmark" : request.failed ? "exclamationmark" : "checkmark").font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(request.failed || request.uncertain ? Palette.bad : Palette.good).frame(width: 16)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(request.text).font(.headline).foregroundStyle(Palette.ink).lineLimit(open ? nil : 2)
+                        if !open { Text(request.reply.isEmpty ? request.progress : Speech.plain(request.reply)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1) }
+                    }
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 8)
+                    if let ended = request.ended { Text(RunCard<EmptyView>.seconds(ended.timeIntervalSince(request.started))).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.ink2).fixedSize() }
                 }
-            } else { actions }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityHint(open ? "Hides the answer" : "Shows the answer")
+            if open {
+                Formatted(source: request.reply.isEmpty ? request.progress : request.reply)
+                if !request.uncertain { actions }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).plate()
     }
 
     private var actions: some View {
@@ -110,7 +118,7 @@ struct Exchange: View {
             ShareLink(item: request.reply) { Label("Share", systemImage: "square.and.arrow.up") }
             if request.codex { Text("ChatGPT").font(.caption) }
         }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.subheadline).foregroundStyle(.secondary)
+        .labelStyle(.iconOnly).buttonStyle(.plain).font(.body).foregroundStyle(Palette.ink2)
     }
 }
 
@@ -218,8 +226,9 @@ struct TalkView: View {
 
     private var mood: Mood {
         if listening { return .listening }
-        if working { return .working }
-        return brain.confirms.isEmpty ? .idle : .attention
+        if !brain.confirms.isEmpty { return .waiting }
+        if working { return (latest?.steps.count ?? 0) > 1 ? .working : .thinking }
+        return latest?.failed == true && !voice.speaking ? .error : .idle
     }
     private var caption: String {
         if listening { return voice.transcript.isEmpty ? "Listening" : "Pause when you’re done" }
@@ -231,53 +240,52 @@ struct TalkView: View {
     }
     private var words: String {
         if listening { return voice.transcript.isEmpty ? "What do you need?" : voice.transcript }
+        if working { return "On it." }
         if let latest, !latest.reply.isEmpty { return Speech.plain(latest.reply) }
-        return latest?.text ?? "What do you need?"
+        return "What do you need?"
     }
 
     var body: some View {
         GeometryReader { geo in
-            let short = geo.size.height < 640
-            ZStack(alignment: .top) {
-                Button { tap() } label: {
-                    Horizon(mood: mood, level: voice.level, line: 0.6, symbol: min(1.9, max(0.9, geo.size.width / 440))).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).ignoresSafeArea().accessibilityLabel(caption)
-                VStack(alignment: .leading, spacing: 0) {
-                    ScrollView {
-                        Text(words).font(.system(size: words.count > 160 ? 22 : short ? 28 : 38, weight: .bold)).fontWidth(.expanded)
-                            .foregroundStyle(.white.opacity(listening && voice.transcript.isEmpty ? 0.75 : 1))
-                            .frame(maxWidth: 820, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
-                            .animation(reduceMotion ? nil : .smooth, value: words)
-                    }
-                    .scrollBounceBehavior(.basedOnSize).allowsHitTesting(words.count > 160)
-                    .padding(.trailing, 56).frame(height: geo.size.height * 0.6 - 70, alignment: .top)
-                    Spacer(minLength: 0)
-                    VStack(spacing: 14) {
-                        Text(caption).font(.title3.weight(.semibold)).multilineTextAlignment(.center).allowsHitTesting(false)
-                        ScrollView {
-                            VStack(spacing: 12) {
-                                ForEach(brain.confirms) { c in
-                                    Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "), yes: "Approve", no: "Decline") {
-                                        brain.answer(c, true)
-                                    } decline: { brain.answer(c, false) }
-                                }
-                            }
-                        }
-                        .scrollBounceBehavior(.basedOnSize).allowsHitTesting(!brain.confirms.isEmpty)
-                    }
-                    .frame(maxWidth: .infinity).frame(height: geo.size.height * 0.4 - 64).ground()
-                }
-                .padding(.horizontal, 24).padding(.vertical, 12)
+            let short = geo.size.height < 700
+            VStack(spacing: 0) {
                 HStack {
                     Spacer()
-                    Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.3), in: Circle()) }
+                    Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(Palette.ink).frame(width: 44, height: 44).background(Palette.raised.opacity(0.8), in: Circle()) }
                         .buttonStyle(.plain).accessibilityLabel("Close talk mode")
                 }
                 .padding(.horizontal, 16).padding(.top, 8)
+                Button { tap() } label: {
+                    VStack(spacing: short ? 26 : 44) {
+                        Companion(mood: mood, level: voice.level, size: short ? 96 : 150).padding(.top, short ? 20 : 60)
+                        Text(caption).font(.headline).padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(Palette.raised.opacity(0.85), in: Capsule()).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity).padding(.bottom, 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(caption)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(words).font(.system(size: words.count > 160 ? 20 : 28, weight: .semibold))
+                            .foregroundStyle(listening && voice.transcript.isEmpty ? Palette.ink2 : Palette.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading).animation(reduceMotion ? nil : Spring.soft, value: words)
+                        if working, let latest {
+                            RunCard(title: latest.text, started: latest.started, steps: latest.steps, waiting: !brain.confirms.isEmpty, stop: { brain.stop() })
+                        }
+                        ForEach(brain.confirms) { c in
+                            Decision(kind: "Approve this?", text: c.text, detail: c.because.joined(separator: " "), yes: "Approve", no: "Decline") {
+                                brain.answer(c, true)
+                            } decline: { brain.answer(c, false) }
+                        }
+                    }
+                    .padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .background(Palette.page).clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous))
+                .ignoresSafeArea(.container, edges: .bottom)
             }
         }
-        .background(Palette.zenith).tint(.white)
+        .foregroundStyle(Palette.ink).background { Sky() }.tint(Palette.signal)
         .onAppear {
             guard !Fixture.on else { return }
             voice.talkMode = true

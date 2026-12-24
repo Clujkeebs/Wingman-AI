@@ -126,7 +126,7 @@ struct DeviceControlView: View {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(relay.runnerUp ? "Wingman can use your apps" : control.mounted ? "Now open iCTRL Runner" : "Let Wingman use your apps")
-                        .font(.title2.weight(.bold)).fontWidth(.expanded)
+                        .font(.title2.weight(.semibold))
                     Text(relay.runnerUp ? "Try “Open Notes and start a shopping list.”"
                          : control.mounted ? "Control is on. Tap iCTRL Runner on your Home Screen and allow what it asks."
                          : "After a restart, come back here, tap the button, then open iCTRL Runner.")

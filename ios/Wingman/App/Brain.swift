@@ -57,6 +57,13 @@ final class Brain: ObservableObject {
         var finished = false
         var failed = false
         var uncertain = false
+        var started = Date()
+        var ended: Date?
+        var steps: [StepLine] = []
+        mutating func step(_ text: String) {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty, steps.last?.text != t { steps.append(StepLine(text: t, at: Date())) }
+        }
     }
 
     func connect() {
@@ -140,7 +147,7 @@ final class Brain: ObservableObject {
             if type == "done" { complete(requests[i].id, e); return }
             if let text = e["text"] as? String {
                 if type == "delta" { requests[i].reply += text }
-                else { requests[i].progress = text; setState("working", text) }
+                else { requests[i].progress = text; requests[i].step(text); setState("working", text) }
             }
         case "speak":
             if let t = e["text"] as? String { onSpeak?(t, talking) }
@@ -189,7 +196,9 @@ final class Brain: ObservableObject {
                 payload["previous"] = previous
             }
         }
-        requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken), at: 0)
+        var request = Request(id: id, text: t, codex: codex, spoken: spoken)
+        if spoken { request.step("Heard “\(t.prefix(80))”") }
+        requests.insert(request, at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT…" : "Working…")
         // One POST owns delivery. The socket supplies progress, never a second attempt.
@@ -216,6 +225,7 @@ final class Brain: ObservableObject {
         let say = e["say"] as? String ?? ""
         requests[i].task = e["task"] as? Int ?? requests[i].task
         requests[i].finished = true
+        requests[i].ended = Date()
         requests[i].failed = !ok
         requests[i].uncertain = false
         requests[i].reply = say.isEmpty ? (ok ? "Done." : "Couldn’t complete this request.") : say
@@ -323,6 +333,11 @@ final class Brain: ObservableObject {
                 rules.removeAll { $0.id == r.id }
             } catch { notice = error.localizedDescription }
         }
+    }
+    /// Stop the task in hand. Other work and Autopilot are left alone.
+    func stop() {
+        Voice.shared.stopSpeaking()
+        Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "stop"]) } catch { notice = "Stop didn’t reach your brain. " + error.localizedDescription } }
     }
     func kill() {
         Voice.shared.cancelCommand()
