@@ -408,6 +408,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       } }
       if (p === "/v1/improve" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); return t ? json(res, 200, { say: w.improve(t) }) : json(res, 400, { error: "Say what is not good." }); }
       if (p === "/v1/notices" && req.method === "GET") return json(res, 200, w.notices.list(Number(url.searchParams.get("n") ?? 60)));
+      { const m = p.match(/^\/v1\/notices\/(\d+)\/(opened|dismissed)$/); if (m && req.method === "POST") { w.noticeDid(Number(m[1]), m[2] as "opened"); return json(res, 200, { ok: true }); } }
       if (p === "/v1/notices/seen" && req.method === "POST") { const b = JSON.parse((await body(req)) || "{}"); w.notices.see(Array.isArray(b.ids) ? b.ids.filter(Number.isSafeInteger).slice(0, 400) : undefined); return json(res, 200, { ok: true }); }
       { const m = p.match(/^\/v1\/notices\/(\d+)\/do$/); if (m && req.method === "POST") return json(res, 200, { ok: w.acceptIdea(Number(m[1])) }); }
       if (p === "/v1/reminders" && req.method === "GET") return json(res, 200, w.reminders());

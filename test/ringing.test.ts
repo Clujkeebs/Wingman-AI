@@ -1,0 +1,33 @@
+// What may ring: news that is put away unread four times stops ringing by itself, says so once, and comes back when asked for.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Wingman } from "../src/brain/wingman.ts";
+import { startServer } from "../src/brain/server.ts";
+import { aboutOf } from "../src/core/notices.ts";
+import { openDb } from "../src/core/db.ts";
+
+process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_TOKEN = "owner"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York";
+for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "TACT_MCP_TOKEN"]) delete process.env[k];
+
+test("four put away unread, and that sort is only there to read; questions and trouble still ring", async () => {
+  const d = mkdtempSync(join(tmpdir(), "wr-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }); w.startAgent = () => {}; w.notices.setQuiet("off");
+  const a = w.makeAgent({ name: "Scout", role: "prices" }), rang: string[] = []; w.notices.out = (n: any) => rang.push(n.title);
+  const news = (title: string, o: object = {}) => { w.notices.lastBuzz = 0; return w.notices.add({ kind: "done", title, agent: a.slug, key: `agent:scout:${title}`, ...o }) as number; };
+  const s = await startServer(w, 0), base = `http://127.0.0.1:${(s.address() as any).port}`, h = { authorization: "Bearer owner" }, did = (id: number, how: string) => fetch(`${base}/v1/notices/${id}/${how}`, { method: "POST", headers: h });
+  try {
+    await did(news("one"), "dismissed"); await did(news("two"), "opened"); for (const t of ["three", "four", "five"]) await did(news(t), "dismissed"); assert.deepEqual(w.notices.hushed(), [], "one of the last four was opened");
+    await did(news("six"), "dismissed"); assert.deepEqual(w.notices.hushed(), ["scout"]); assert.equal(rang.length, 6);
+    const told = w.notices.list()[0]!; assert.match(told.title, /Scout doesn’t ring any more/); assert.match(told.body, /ring for Scout/); assert.equal(rang.length, 6, "and that is not rung either");
+    news("seven"); assert.equal(rang.length, 6); assert.equal(w.notices.list()[0]!.title, "seven", "still there to read"); news("Which one?", { kind: "needs" }); news("It broke", { kind: "problem" }); assert.deepEqual(rang.slice(6), ["Which one?", "It broke"]);
+    assert.match(w.ringFor("scout", true), /rings again/); news("eight"); assert.equal(rang.at(-1), "eight"); for (const t of ["a", "b", "c", "d", "e"]) await did(news(t), "dismissed"); assert.deepEqual(w.notices.hushed(), [], "what the owner switched on stays on");
+    assert.match(w.ringFor("my mail", false), /stays silent/); assert.deepEqual(w.notices.hushed(), ["mail"]); assert.throws(() => w.ringFor("Bob", false), /no agent/);
+    assert.equal((await fetch(`${base}/v1/notices/1/dismissed`, { method: "POST" })).status, 401);
+  } finally { s.close(); }
+});
+
+test("what a piece of news is about", () => {
+  assert.equal(aboutOf({ agent: "scout", key: "agent:scout:1" }), "scout"); assert.equal(aboutOf({ key: "mail" }), "mail"); assert.equal(aboutOf({ key: "when:3:99:x" }), "when:3"); assert.equal(aboutOf({ key: "app:12" }), "app"); assert.equal(aboutOf({}), "");
+});

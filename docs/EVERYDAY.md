@@ -56,3 +56,9 @@ or remove. One that goes off twenty times in a day pauses itself. `src/brain/whe
 "Delete all of these" asks once, for the first one and "the others the same way", and then does the rest of that request. Only
 for small things of one kind: mails, events, notes, photos. What goes to people, projects, databases, accounts, anything
 "forever", and anything after suspicious text was read are still asked about one by one.
+
+## What may ring
+
+Reminders, questions and trouble always ring. Small news rings too, until you put four in a row from the same helper away
+unread: then it only waits in the app, and one line says so. "Ring for Scout" brings it back, "don't ring for my mail" does it
+at once. What you decided is never changed again by itself. `src/core/notices.ts`.

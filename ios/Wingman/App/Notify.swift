@@ -34,7 +34,9 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         ], intentIdentifiers: []), UNNotificationCategory(identifier: "idea", actions: [
             UNNotificationAction(identifier: "do", title: "Do it", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "no", title: "No thanks", options: [.destructive]),
-        ], intentIdentifiers: []), UNNotificationCategory(identifier: "agent", actions: [reply], intentIdentifiers: [])]
+        ], intentIdentifiers: [], options: .customDismissAction), UNNotificationCategory(identifier: "agent", actions: [reply], intentIdentifiers: [], options: .customDismissAction),
+        // iOS says when one of these is swiped away: news you never open stops ringing.
+        UNNotificationCategory(identifier: "news", actions: [], intentIdentifiers: [], options: .customDismissAction)]
     }
 
     func ask() { center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in } }
@@ -201,14 +203,16 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
 
     @MainActor private func answered(_ id: Int, agent: String, action: String, words: String) async {
         do {
+            if action != UNNotificationDismissActionIdentifier { _ = try? await SharedConfig.post("/v1/notices/\(id)/opened") }
             switch action {
+            case UNNotificationDismissActionIdentifier: _ = try? await SharedConfig.post("/v1/notices/\(id)/dismissed"); return
             case "do":
                 let r = try await SharedConfig.post("/v1/notices/\(id)/do")
                 if r["ok"] as? Bool != true { tell("That didn’t start", "Ask Wingman for it instead.") }
             case "reply" where !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                 _ = try await SharedConfig.post("/v1/agents/\(agent)/say", ["text": words])
                 _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
-            case "no": _ = try await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
+            case "no": _ = try await SharedConfig.post("/v1/notices/\(id)/dismissed")
             case UNNotificationDefaultActionIdentifier:
                 // An offer, or several at once, are on Home. An agent opens only when you have it.
                 if !agent.isEmpty, !HomeFeed.shared.has(agent) { await HomeFeed.shared.load() }

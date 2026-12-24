@@ -2608,6 +2608,18 @@ export class Wingman {
     if (aloud) this.emit({ type: "speak", always: true, text: `${text}${/[?.!]$/.test(text) ? "" : "?"} Yes or no?` });
     if (!this.audience) this.pushOut?.({ title: n.title, body: n.body, url: n.agent ? `/app#agent=${n.agent}` : "/app", tag: `n${n.id}` });
   }
+  /** How a piece of news is called when it is spoken of. */
+  private ringName(about: string) { return this.agents.get(about)?.name ?? (about === "mail" ? "Your mail" : about.startsWith("when:") ? this.whens.get(Number(about.slice(5)))?.spec.title ?? "That" : about); }
+  /** Opened or put away unread, on any device. */
+  noticeDid(id: number, how: "opened" | "dismissed") {
+    const about = this.notices.did(id, how); if (!about) return; const name = this.ringName(about); this.audit.log("wingman", "notify.hush", about);
+    this.notices.add({ kind: "brief", title: `${name} doesn’t ring any more`, body: `You put the last four away unread, so its news just waits here. Say “ring for ${name}” to have it back.`, key: `hush:${about}`, still: true });
+  }
+  /** "Don't ring for Scout", "ring for my mail". */
+  ringFor(said: string, on: boolean): string {
+    const s = said.trim().toLowerCase(), a = this.agents.find(said), w = this.whens.list().find(x => x.spec.title.toLowerCase().includes(s)), about = /\bmail|replies\b/.test(s) ? "mail" : a ? a.slug : w ? `when:${w.id}` : null;
+    if (!about) throw new Error(`there is no agent, rule or mail called ${said}`); this.notices.setRings(about, on); return on ? `${this.ringName(about)} rings again` : `${this.ringName(about)} stays silent; questions and trouble still ring`;
+  }
   /** When he last said something else to it, or got an answer. */
   private turnAt = 0;
   private lastNotice: { id: number; at: number; approval?: string; idea: boolean; text: string; heard: boolean } | null = null;

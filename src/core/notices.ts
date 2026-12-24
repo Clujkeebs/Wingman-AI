@@ -25,9 +25,13 @@ export interface NewNotice { kind: NoticeKind; title: string; body?: string; age
   /** What the owner can answer it with, one tap each. */
   options?: string[];
   /** Goes out at once, at night too. */
-  urgent?: boolean }
+  urgent?: boolean;
+  /** Only to read in the app. */
+  still?: boolean }
 
-const GAP = 5 * 60_000, SAME = 12 * 3_600_000;
+const GAP = 5 * 60_000, SAME = 12 * 3_600_000, UNREAD = 4, SMALL = new Set<string>(["done", "idea"]);
+/** What a piece of news is about, for what may ring: the agent, or the first word of its key ("mail", "when:3"). */
+export const aboutOf = (n: { agent?: string | null; key?: string | null }): string => n.agent || (n.key?.match(/^(?:when:\d+|[a-z]+)/)?.[0] ?? "");
 
 export class Notices {
   /** Set by Wingman: a test run stays silent. */
@@ -38,7 +42,7 @@ export class Notices {
   constructor(private db: DB, private out: (n: Notice, more: number, all: Notice[]) => void, private zone: () => string, private now: () => number = Date.now) {
     db.exec("create table if not exists notices (id integer primary key, ts integer not null, kind text not null, title text not null, body text not null default '', agent text, run text, approval text, key text, seen integer default 0, sent integer default 0, taken integer default 0)");
     if (!(db.prepare("pragma table_info(notices)").all() as any[]).some(c => c.name === "taken")) db.exec("alter table notices add column taken integer default 0");
-    if (!(db.prepare("pragma table_info(notices)").all() as any[]).some(c => c.name === "options")) db.exec("alter table notices add column options text");
+    for (const c of ["options", "did"]) if (!(db.prepare("pragma table_info(notices)").all() as any[]).some(x => x.name === c)) db.exec(`alter table notices add column ${c} text`);
   }
   private hour(at: number) { return Number(new Intl.DateTimeFormat("en-US", { timeZone: this.zone(), hour: "2-digit", hourCycle: "h23" }).format(at)); }
   /** "22-8", or "off". */
@@ -58,8 +62,26 @@ export class Notices {
     }
     const id = Number(this.db.prepare("insert into notices(ts,kind,title,body,agent,run,approval,key,options) values(?,?,?,?,?,?,?,?,?)").run(now, n.kind, title, body, n.agent ?? null, n.run?.slice(0, 2000) ?? null, n.approval ?? null, n.key ?? null, n.options?.length ? JSON.stringify(n.options.slice(0, 4).map(o => redactPrivate(o, false).slice(0, 60))) : null).lastInsertRowid);
     this.db.prepare("delete from notices where id not in (select id from notices order by id desc limit 400)").run();
-    if (n.urgent || n.kind === "remind") this.buzz([this.get(id)!]); else this.flush();
+    if (n.urgent || n.kind === "remind") this.buzz([this.get(id)!]);
+    else if (n.still || SMALL.has(n.kind) && !this.rings(aboutOf(n))) this.db.prepare("update notices set sent=1 where id=?").run(id); // it is there to read, and does not ring
+    else this.flush();
     return id;
+  }
+
+  // ---------- what may ring ----------
+  /** Small news of one sort: an agent's, the mail's, or one rule's. Questions, trouble and what the owner set always ring. */
+  rings(about: string): boolean { return kvGet(this.db, `notify:ring:${about}`) !== "off"; }
+  /** The owner said it, or put four in a row away unread. */
+  setRings(about: string, on: boolean) { kvSet(this.db, `notify:ring:${about}`, on ? "on" : "off"); }
+  /** Which sorts do not ring. */
+  hushed(): string[] { return (this.db.prepare("select k from kv where k like 'notify:ring:%' and v='off'").all() as any[]).map(r => String(r.k).slice(12)); }
+  /** What was done with one that rang. After four of a sort in a row that were put away unread, that sort stops ringing, and the
+   *  owner reads so once. Opening one starts the count again. A sort the owner switched on by hand is never switched off by this. */
+  did(id: number, how: "opened" | "dismissed"): string | null {
+    const n = this.db.prepare("select id, kind, agent, key from notices where id=?").get(id) as any; if (!n) return null;
+    this.db.prepare("update notices set did=?, seen=1 where id=?").run(how, id); const about = aboutOf(n); if (!SMALL.has(n.kind) || !about || kvGet(this.db, `notify:ring:${about}`)) return null;
+    const last = (this.db.prepare("select kind, agent, key, did from notices where did is not null order by id desc limit 60").all() as any[]).filter(x => SMALL.has(x.kind) && aboutOf(x) === about).slice(0, UNREAD);
+    if (last.length < UNREAD || last.some(x => x.did !== "dismissed")) return null; this.setRings(about, false); return about;
   }
   private buzz(list: Notice[]) {
     if (!list.length) return;
