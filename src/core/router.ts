@@ -65,8 +65,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   active?: boolean;
   /** A question to the owner is open: what it asks, and what it would do. */
   question?: string; questionDoes?: string[];
-  /** The last thing Wingman did can be taken back, and nothing was tapped since. */
-  back?: boolean;
+  /** now: the last answer did something that can be taken back. maybe: an older one did. */
+  back?: "now" | "maybe";
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -175,7 +175,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )((?:no|ok)\\b.*|.{3,})$`, "i"));
     if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
   }
-  if (ctx.back && !ctx.teaching && /^(?:(?:no|never ?mind|wait|oops|actually)[, ]+)*(?:please )?(?:undo|undo (?:that|it|this|them|all of (?:that|it)|the last (?:one|thing))|(?:take|put) (?:that|it|them|this) back)(?: (?:again|please|then))*$/.test(u)) return { lane: "back", say: "" };
+  const undo = !!ctx.back && !ctx.teaching && /^(?:(?:no|never ?mind|wait|oops|actually)[, ]+)*(?:please )?(?:undo|undo (?:that|it|this|them|all of (?:that|it)|the last (?:one|thing))|(?:take|put) (?:that|it|them|this) back)(?: (?:again|please|then))*$/.test(u);
+  if (undo && (ctx.back === "now" || !ctx.active)) return ctx.back === "now" ? { lane: "back", say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
   if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
@@ -217,7 +218,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     if (m[2] && target.split(" ").length <= 3) return { lane: "direct", steps: [{ tool: "open_app", args: { app: titleCase(target) } }], say: `Opening ${titleCase(target)}.` };
   }
   // "Ask all my AIs which laptop is best." With "that" or "it" in front, a model that knows the talk puts the question first.
-  if ((m = said.match(/^(?:please |can you |could you )?(?:ask|check with|hear from) (?:all|every|each|both)(?: one)?(?: of)?(?: (?:my|the|our))?(?: other)? (?:ais?|a\.i\.'?s?|models?)\b[,:]?\s+(?:about |whether |if )?(\S[\s\S]{7,})$/i)) && !/^(?:this|that|it|these|those|them|the same|what (?:they|you) think)\b/i.test(m[1]!)) return { lane: "round", question: m[1]!.trim(), goal: utterance.trim(), say: "" };
+  if ((m = said.match(/^(?:please |can you |could you )?(?:ask|check with|hear from) (?:all|every|each|both)(?: one)?(?: of)?(?: (?:my|the|our))?(?: other)? (?:ais?|a\.i\.'?s?|models)\b[,:]?\s+(?=(?:if|whether|about|what|which|who|when|where|why|how|is|are|do|does|did|can|could|should|would|will)\b)(?:about |whether |if )?(\S[\s\S]{7,})$/i)) && !/^(?:this|that|it|these|those|them|the same|what (?:they|you) think)\b/i.test(m[1]!)) return { lane: "round", question: m[1]!.trim(), goal: utterance.trim(), say: "" };
   const goalOf = utterance.trim(), mind = (kind: "timer" | "alarm" | "reminder", text: string): Lane => ({ lane: "remind", kind, text, goal: goalOf, say: "" });
   if ((m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an |me a )?(?:timer|countdown) (?:for |of )?(.+)$/)) || (m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an )?(.+?) timer((?: for| called) .+)?$/))) return mind("timer", (m[1]! + (m[2] ?? "")).trim());
   if ((m = u.match(/^(?:set (?:an |my )?)?alarm (?:for |at )?(.+)$/)) || (m = u.match(/^wake me (?:up )?(?:at )?(.+)$/))) return mind("alarm", m[1]!);

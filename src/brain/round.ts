@@ -28,9 +28,11 @@ const NOBODY = (w: Wingman, one?: string) => `${one ? `Only ${one} is connected,
 /** Asks them all. `end` adds the last look; without it the model that asked says it itself. */
 export async function askAll(w: Wingman, question: string, o: { who?: string[]; signal: AbortSignal; step?: (s: string) => void; end?: boolean }): Promise<{ ok: boolean; say: string; card: Voices | null }> {
   const q = redact(question.trim()).slice(0, 4000), there = seats(w), flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const wanted = (o.who ?? []).map(n => there.find(s => flat(s.name) === flat(n) || flat(s.name + s.model).includes(flat(n)))).filter((s): s is Seat => !!s), asked = [...new Set(wanted.length > 1 ? wanted : there)].slice(0, MOST);
-  if (asked.length < 2) return { ok: false, say: NOBODY(w, asked[0]?.name), card: null };
-  const names = asked.map(s => s.name); o.step?.(`Asking ${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+  const wanted = (o.who ?? []).map(n => there.find(s => flat(s.name) === flat(n) || flat(s.name + s.model).includes(flat(n)))).filter((s): s is Seat => !!s), asked = [...new Set(o.who?.length ? wanted : there)].slice(0, MOST);
+  // Only the ones that were named, also when that is just one. Nobody else hears the question.
+  if (o.who?.length && !asked.length) return { ok: false, say: `${o.who.slice(0, 3).join(" and ")} ${o.who.length > 1 ? "aren't" : "isn't"} connected. ${there.length ? `Connected: ${there.map(s => s.name).join(", ")}.` : ""}`.trim(), card: null };
+  if (!o.who?.length && asked.length < 2) return { ok: false, say: NOBODY(w, asked[0]?.name), card: null };
+  const names = asked.map(s => s.name); o.step?.(`Asking ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ` : ""}${names.at(-1)}`);
   const items = await Promise.all(asked.map(async s => {
     try { const text = (await s.ask(q, AbortSignal.any([o.signal, AbortSignal.timeout(WAIT)]))).replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").replace(/\*\*|^#+ /gm, "").trim(); if (!text) throw new Error("It gave no answer."); return { name: s.name, model: s.model, text: text.slice(0, 1500) }; }
     catch (e: any) { o.signal.throwIfAborted(); return { name: s.name, model: s.model, text: "", why: e?.name === "TimeoutError" || /timed? ?out|aborted/i.test(String(e?.message)) ? "It took too long." : redact(String(e?.message ?? e)).slice(0, 160) }; }

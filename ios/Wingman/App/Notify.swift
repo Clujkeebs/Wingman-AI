@@ -203,7 +203,9 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
 
     @MainActor private func answered(_ id: Int, agent: String, action: String, words: String) async {
         do {
-            if action != UNNotificationDismissActionIdentifier { _ = try? await SharedConfig.post("/v1/notices/\(id)/opened") }
+            // A tap opens the page at once. That it was read is said beside it.
+            if action == UNNotificationDefaultActionIdentifier { Task { _ = try? await SharedConfig.post("/v1/notices/\(id)/opened", timeout: 20) } }
+            else if action != UNNotificationDismissActionIdentifier { _ = try? await SharedConfig.post("/v1/notices/\(id)/opened", timeout: 5) }
             switch action {
             case UNNotificationDismissActionIdentifier: _ = try? await SharedConfig.post("/v1/notices/\(id)/dismissed"); return
             case "do":

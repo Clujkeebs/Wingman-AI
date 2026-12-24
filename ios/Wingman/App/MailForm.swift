@@ -22,6 +22,7 @@ struct MailForm: View {
     @State private var problem = ""
     @State private var note = ""
     @State private var busy = false
+    @State private var again = 0
     @FocusState private var at: Field?
     private enum Field { case address, password }
     private var whole: Bool { address.range(of: #"^\S+@\S+\.[A-Za-z]{2,}$"#, options: .regularExpression) != nil }
@@ -42,7 +43,7 @@ struct MailForm: View {
             .padding(28).frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively).background(Palette.room.ignoresSafeArea()).foregroundStyle(Palette.ink).tint(Palette.signal)
-        .task(id: address) { await ask() }
+        .task(id: address + " \(again)") { await ask() }
         .onAppear { if Fixture.on { address = "sam@aol.example" } else { at = .address } }
         .interactiveDismissDisabled(busy)
     }
@@ -57,6 +58,7 @@ struct MailForm: View {
             } else { password(guide) }
         }
         if !problem.isEmpty { Text(problem).font(.callout.weight(.semibold)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
+        if guide == nil, whole, !problem.isEmpty { Button { problem = ""; again += 1 } label: { QuietLabel(text: "Try again") }.buttonStyle(Pressed()) }
     }
     @ViewBuilder private func password(_ g: Guide) -> some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -598,8 +598,10 @@ export class Wingman {
     const h = this.hands, seen = h.last && Date.now() - h.last.at < 10 * 60_000 ? h.last.blind ? "unnamed.app" : h.last.app : h.fronts.at(-1);
     // A yes that was already being said when the question came up is about something else.
     const q = this.ownQuestion(), open = q && !(source === "voice" && Date.now() - q.shown < 900) ? q : undefined;
-    const last = this.back.last();
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, back: !!last && (last.task ?? 0) >= this.touchedBy, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
+    const last = this.back.last(), newest = this.db.prepare("select id, ts from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number } | undefined;
+    const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
       recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
@@ -980,7 +982,7 @@ export class Wingman {
         const some = few(offers(this)); this.show({ kind: "try", title: "", items: some.map(({ say, what }) => ({ say, what })) }, { task });
         return { ...none, ok: true, say: "I use your iPad for you, keep your day and your lists, and give what takes days to helpers. Tap one to try it, or just say what you want." };
       }
-      case "back": { const r = await this.back.take(); return { ...none, ok: r.ok, say: r.say }; }
+      case "back": { const held = this.mail.holding(); if (held && this.mail.back(held)) return { ...none, ok: true, say: "Held back. The mail is still here." }; const r = await this.back.take(); return { ...none, ok: r.ok, say: r.say }; }
       case "round": {
         const r = await askAll(this, lane.question, { signal: this.focus.getStore()?.signal ?? AbortSignal.any([this.fg.signal, this.kill.signal]), step: s => this.liveStep(task, s) });
         if (r.card) this.show(r.card, { task }); return { ...none, ok: r.ok, say: r.say };
@@ -1764,7 +1766,7 @@ export class Wingman {
   }
   /** A mailbox with an app password, when there is one. It goes before Gmail through Composio. */
   mailbox: Mailbox | null = null;
-  private openMailbox() { const a = safeJson(kvGet(this.db, "mailbox") ?? "") as Account | null; this.mailbox?.close(); this.mailbox = a?.address ? new Mailbox(a) : null; }
+  private openMailbox() { const a = safeJson(kvGet(this.db, "mailbox") ?? "") as Account | null; this.mailbox?.end(); this.mailbox = a?.address ? new Mailbox(a) : null; }
   /** Signs in first, and keeps it only when that worked. */
   async linkMailbox(o: { address: string; password: string; name?: string; imap?: string; smtp?: string }): Promise<{ address: string; sends: boolean }> {
     const a = account(o), box = new Mailbox(a), r = await box.check().finally(() => box.close());
@@ -1772,7 +1774,7 @@ export class Wingman {
     void this.mail.check().catch(() => 0); return { address: a.address, sends: r.sends };
   }
   /** What was read in one mailbox means nothing in the next. How the owner writes stays. */
-  private otherMail() { this.db.prepare("delete from kv where k='mail:me'").run(); this.db.prepare("delete from mails").run(); this.db.prepare("delete from promises where state='offered'").run(); this.mail.problem = ""; this.emit({ type: "mail" }); }
+  private otherMail() { this.db.prepare("delete from kv where k='mail:me'").run(); this.db.prepare("delete from mails").run(); this.db.prepare("delete from promises where state='offered'").run(); this.mail.reset(); this.emit({ type: "mail" }); }
   /** The apps behind Composio that were linked when it was last asked. */
   linkedApps(): string[] { return this.composio.linked ? safeJson(kvGet(this.db, "composio:apps") ?? "") ?? [] : []; }
   private linkApps(ids: string[]) { const next = JSON.stringify([...new Set(ids)].sort()); if (next === kvGet(this.db, "composio:apps")) return; kvSet(this.db, "composio:apps", next); this.refreshWarm(); }
@@ -2485,7 +2487,10 @@ export class Wingman {
   /** Taking the end of a session out of the list ends the session. */
   cancelReminder(id: number) { if (this.lock.get()?.job === id) return void this.endLock(false); this.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(id); this.emit({ type: "reminders" }); }
   /** Sets one again that was cancelled. False when its time has passed. */
-  reinstate(id: number): boolean { const n = this.db.prepare("update jobs set active=1 where kind='remind' and id=? and next_at>?").run(id, Date.now()).changes; if (n) { this.armReminders(); this.emit({ type: "reminders" }); } return !!n; }
+  reinstate(id: number): boolean {
+    const j = this.db.prepare("select schedule, next_at, spec from jobs where kind='remind' and id=?").get(id) as any, now = Date.now(); if (!j) return false;
+    if (j.schedule && j.next_at <= now) this.db.prepare("update jobs set next_at=? where id=?").run(nextRun(j.schedule, now, JSON.parse(j.spec).timezone), id);
+    const n = this.db.prepare("update jobs set active=1 where kind='remind' and id=? and next_at>?").run(id, now).changes; if (n) { this.armReminders(); this.emit({ type: "reminders" }); } return !!n; }
   private armed = new Map<number, NodeJS.Timeout>();
   /** The heartbeat is half a minute; a timer has to be on the second. */
   private armReminders(now = Date.now()) {
@@ -2616,7 +2621,7 @@ export class Wingman {
     if (kind === "reminder" && !what) return null;
     const clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(w.at), day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(w.at).toLowerCase();
     const schedule = w.every === "day" ? `daily ${clock}` : w.every === "weekday" ? `weekdays ${clock}` : w.every === "week" ? `weekly ${day} ${clock}` : null;
-    this.back.note({ on: "job", id: this.addReminder(kind === "alarm" ? "" : what[0]!.toUpperCase() + what.slice(1), schedule ? nextRun(schedule, now, tz) : w.at, kind, schedule), active: false }, kind === "alarm" ? "The alarm is off." : "That reminder is gone.", task);
+    this.back.note({ on: "job", id: this.addReminder(kind === "alarm" ? "" : what[0]!.toUpperCase() + what.slice(1), schedule ? nextRun(schedule, now, tz) : w.at, kind, schedule), active: false }, kind === "alarm" ? "The alarm is off." : `The reminder “${(what[0]!.toUpperCase() + what.slice(1)).slice(0, 60)}” is gone.`, task);
     const say = schedule ? `${w.every === "day" ? "every day" : w.every === "weekday" ? "every weekday" : "every week"}, next ${sayWhen(nextRun(schedule, now, tz), now, tz)}` : sayWhen(w.at, now, tz);
     return kind === "alarm" ? `Alarm set, ${say}.` : `I'll remind you ${say}: ${what}.`;
   }

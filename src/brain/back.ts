@@ -9,8 +9,8 @@ export type Act =
   | { on: "day"; what: string; args: Record<string, unknown> }
   /** A reminder, timer or alarm: gone again, or set again. */
   | { on: "job"; id: number; active: boolean }
-  /** An entry of a small app as it was. Null: there was none. */
-  | { on: "row"; app: string; id: number; was: string | null }
+  /** An entry of a small app as it was, and as it was left. Null: there was none. */
+  | { on: "row"; app: string; id: number; was: string | null; now: string | null }
   | { on: "when"; id: number };
 interface Row { id: number; ts: number; task: number | null; acts: string }
 interface Part { act: Act; say: string }
@@ -28,10 +28,18 @@ export class Back {
   private row(where: string, ...a: (number | null)[]) { return this.db.prepare(`select * from back where ts>? and ${where} order by ts desc, id desc limit 1`).get(Date.now() - DAY, ...a) as Row | undefined; }
   /** The newest thing that can go back, not older than this. */
   last(ms = 3_600_000): { id: number; ts: number; task: number | null } | null { const r = this.row("ts>?", Date.now() - ms); return r ? { id: r.id, ts: r.ts, task: r.task } : null; }
+  /** What could go back, each with what would be said then. */
+  recent(): { id: number; say: string }[] { return (this.db.prepare("select * from back where ts>? order by ts desc limit 8").all(Date.now() - DAY) as unknown as Row[]).map(r => ({ id: r.id, say: (JSON.parse(r.acts) as Part[]).map(p => p.say).join(" ") })); }
   ofTask(task: number): number | null { return this.row("task=?", task)?.id ?? null; }
+  private taking = new Set<number>();
   /** Turns it around. What does not work stays, so it can be tried again. */
   async take(id = this.last()?.id): Promise<{ ok: boolean; say: string }> {
     const r = id == null ? undefined : this.row("id=?", id); if (!r) return { ok: false, say: "There is nothing I can take back." };
+    // Two taps, or a tap and a word, are one wish.
+    if (this.taking.has(r.id)) return { ok: false, say: "I'm already on it." }; this.taking.add(r.id);
+    try { return await this.turnAll(r); } finally { this.taking.delete(r.id); }
+  }
+  private async turnAll(r: Row): Promise<{ ok: boolean; say: string }> {
     const left = JSON.parse(r.acts) as Part[], said: string[] = []; let why = "";
     while (left.length) { const p = left.at(-1)!; try { await this.turn(p.act); } catch (e: any) { why = String(e?.message ?? e); break; } said.push(p.say); left.pop(); }
     if (left.length) this.db.prepare("update back set acts=? where id=?").run(JSON.stringify(left), r.id); else this.db.prepare("delete from back where id=?").run(r.id);
@@ -43,7 +51,7 @@ export class Back {
     const w = this.w;
     if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
     if (a.on === "when") return w.whens.remove(a.id);
-    if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was); w.emit({ type: "minis" }); return; }
+    if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was, a.now); w.emit({ type: "minis" }); return; }
     if (!a.active) return w.cancelReminder(a.id);
     if (!w.reinstate(a.id)) throw new Error("Its time has passed.");
   }

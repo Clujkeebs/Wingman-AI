@@ -10,7 +10,7 @@ import { jsonOf, think } from "./think.js";
 import { MailTrouble } from "./mailbox.js";
 import type { Wingman } from "./wingman.js";
 
-export interface Msg { id: string; thread: string; from: string; to: string; subject: string; text: string; at: number; labels: string[] }
+export interface Msg { id: string; thread: string; from: string; to: string; subject: string; text: string; at: number; labels: string[]; /** Where an answer should go, when that is not the sender. */ answer?: string; /** It lay under Sent, so the owner wrote it. */ mine?: boolean }
 /** A mailbox, whichever way it is linked. */
 export interface Box { name: string; me(): Promise<string>; list(query: string, max: number): Promise<Msg[]>; thread(id: string): Promise<Msg[]>; reply(thread: string, to: string, body: string, subject: string): Promise<void>; search(words: string, max?: number): Promise<Msg[]> }
 export interface Owed { owes: "me" | "them"; what: string; due: string | null; quote: string }
@@ -18,7 +18,10 @@ export interface Mail { thread: string; subject: string; who: string; to: string
 
 const EVERY = 10 * 60_000, /** While the owner waits for a certain mail. */ SOON = 3 * 60_000, HOLD = 8_000, ROUND = 8;
 const MACHINE = /(?:^|[<\s])(?:no-?reply|do-?not-?reply|notifications?|newsletter|mailer|updates?|news|marketing|info|alerts?|billing|receipts?|support\+)[\w.+-]*@/i;
-const addr = (s: string) => (s.match(/[\w.+'-]+@[\w.-]+\.\w+/)?.[0] ?? "").toLowerCase();
+/** The address behind the name. A name can hold an address too, and that one is only a name. */
+const addr = (s: string) => (s.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$/)?.[1] ?? s.match(/[\w.+'-]+@[\w.-]+\.\w+/)?.[0] ?? "").toLowerCase();
+/** Anyone can write the owner's address into From. Where the mailbox says what was sent, that counts. */
+const own = (m: Msg, me: string) => m.mine ?? (m.labels.length ? m.labels.includes("SENT") : addr(m.from) === me);
 const nameOf = (s: string) => s.replace(/<[^>]*>/, "").replace(/["']/g, "").trim() || addr(s).split("@")[0] || "Someone";
 /** Without the older messages quoted below, the legal footer and the tracking links. */
 export function fresh(text: string): string {
@@ -49,6 +52,11 @@ export class Mailroom {
   }
   private get db(): DB { return this.w.db; }
   get linked() { return !!this.box(); }
+  private gen = 0;
+  /** Another mailbox, or none: what still runs for the last one is dropped, and nothing leaves for it. */
+  reset() { this.gen++; this.busy = false; this.next = 0; this.problem = ""; for (const t of this.holds.values()) clearTimeout(t); this.holds.clear(); }
+  /** The mail that went out last and can still be held. */
+  holding(): string | null { return [...this.holds.keys()].at(-1) ?? null; }
   private row(r: any): Mail { return { thread: r.thread, subject: r.subject, who: r.who, to: r.addr, summary: r.summary, draft: r.draft, ask: r.ask, state: r.state, sure: r.sure, at: r.at, owed: JSON.parse(r.owed), last: r.last }; }
   get(thread: string): Mail | null { const r = this.db.prepare("select * from mails where thread=?").get(thread); return r ? this.row(r) : null; }
   /** Waiting for the owner, newest first: the ones with a finished reply on top. */
@@ -60,38 +68,38 @@ export class Mailroom {
   /** Heartbeat: looks every ten minutes while there is a mailbox and a model. */
   async tick(now = Date.now()) { if (now < this.next || !this.linked) return; this.next = now + (this.w.whens.waitsForMail ? SOON : EVERY); await this.check().catch(e => this.w.log(`mail: ${e.message}`)); }
   async check(max = 25): Promise<number> {
-    const box = this.box(); if (!box || this.busy) return 0; this.busy = true; let ready = 0, newest: Mail | null = null;
+    const box = this.box(); if (!box || this.busy) return 0; this.busy = true; const gen = this.gen, live = () => gen === this.gen; let ready = 0, newest: Mail | null = null;
     try {
       const me = kvGet(this.db, "mail:me") || await box.me().then(a => { kvSet(this.db, "mail:me", a); return a; });
       const found = await box.list("in:inbox newer_than:14d -category:promotions -category:social -category:forums", max), heads = new Map<string, Msg>();
       for (const m of found) { const h = heads.get(m.thread); if (!h || m.at > h.at) heads.set(m.thread, m); }
       let left = ROUND; const fresh: Msg[] = [];
       for (const h of [...heads.values()].sort((a, b) => b.at - a.at)) {
-        const was = this.get(h.thread); if (was?.last === h.id || left <= 0) continue; if (addr(h.from) !== me) fresh.push(h);
+        if (!live()) return 0; const was = this.get(h.thread); if (was?.last === h.id || left <= 0) continue; if (!own(h, me!)) fresh.push(h);
         if ((MACHINE.test(h.from) || h.labels.includes("bulk")) && !was) { this.save({ thread: h.thread, subject: h.subject, who: nameOf(h.from), to: addr(h.from), summary: "", draft: "", ask: "", state: "fyi", sure: "low", at: h.at, owed: [], last: h.id }); continue; }
-        left--; const m = await this.judge(box, me!, h).catch(e => { this.problem = why(e); this.w.log(`mail judge: ${e.message}`); return null; }); if (!m) { if (this.problem) break; continue; }
+        left--; const m = await this.judge(box, me!, h, live).catch(e => { if (live()) this.problem = why(e); this.w.log(`mail judge: ${e.message}`); return null; }); if (!m) { if (this.problem) break; continue; }
         if (m.state === "reply") { ready++; if (!newest || m.at > newest.at) newest = m; }
       }
       if (left > 0 || found.length) this.problem = left === ROUND && this.problem ? this.problem : "";
       kvSet(this.db, "mail:checked", String(Date.now()));
       if (fresh.length) await this.w.whens.mail(fresh).catch(e => this.w.log(`when: ${e.message}`));
-    } catch (e: any) { this.problem = why(e); throw e; } finally { this.busy = false; if (ready) this.w.emit({ type: "mail" }); }
+    } catch (e: any) { if (!live()) return 0; this.problem = why(e); throw e; } finally { if (live()) this.busy = false; if (ready && live()) this.w.emit({ type: "mail" }); }
     if (ready && newest) this.w.notices.add({ kind: "done", title: ready > 1 ? `${ready} replies are ready to send` : newest.draft ? `Your reply to ${newest.who} is ready` : `${newest.who} is waiting for you`, body: ready > 1 ? `${newest.who}: ${newest.summary}` : newest.summary, key: "mail" });
     return ready;
   }
   private save(m: Mail, first = m.draft) { this.db.prepare("insert into mails(thread,subject,who,addr,summary,draft,ask,state,sure,at,last,owed,first) values(?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(thread) do update set subject=excluded.subject, who=excluded.who, addr=excluded.addr, summary=excluded.summary, draft=excluded.draft, ask=excluded.ask, state=excluded.state, sure=excluded.sure, at=excluded.at, last=excluded.last, owed=excluded.owed, first=excluded.first")
     .run(m.thread, m.subject.slice(0, 200), m.who.slice(0, 80), m.to, m.summary.slice(0, 300), m.draft, m.ask.slice(0, 300), m.state, m.sure, m.at, m.last, JSON.stringify(m.owed), first); }
-  private said(all: Msg[], me: string) { return all.slice(-10).map(m => `${addr(m.from) === me ? "THE OWNER" : nameOf(m.from)} (${new Date(m.at).toISOString().slice(0, 16).replace("T", " ")} UTC):\n${fresh(m.text)}`).join("\n\n---\n\n"); }
-  private async judge(box: Box, me: string, h: Msg): Promise<Mail | null> {
+  private said(all: Msg[], me: string) { return all.slice(-10).map(m => `${own(m, me) ? "THE OWNER" : nameOf(m.from)} (${new Date(m.at).toISOString().slice(0, 16).replace("T", " ")} UTC):\n${fresh(m.text)}`).join("\n\n---\n\n"); }
+  private async judge(box: Box, me: string, h: Msg, live: () => boolean = () => true): Promise<Mail | null> {
     const all = (await box.thread(h.thread)).sort((a, b) => a.at - b.at); if (!all.length) return null;
-    const last = all.at(-1)!, theirs = [...all].reverse().find(m => addr(m.from) !== me) ?? last, talk = this.said(all, me);
-    const base: Mail = { thread: h.thread, subject: last.subject || h.subject, who: nameOf(theirs.from), to: addr(theirs.from), summary: "", draft: "", ask: "", state: "fyi", sure: "low", at: last.at, owed: [], last: h.id };
-    if (scan(talk).flagged) { const m: Mail = { ...base, state: "reply", summary: "This mail tries to give orders to an assistant, so I didn't draft anything. Read it yourself." }; this.save(m); return m; }
+    const last = all.at(-1)!, theirs = [...all].reverse().find(m => !own(m, me)) ?? last, answer = addr(theirs.answer ?? ""), talk = this.said(all, me);
+    const base: Mail = { thread: h.thread, subject: last.subject || h.subject, who: nameOf(theirs.from), to: answer && answer !== me ? answer : addr(theirs.from), summary: "", draft: "", ask: "", state: "fyi", sure: "low", at: last.at, owed: [], last: h.id };
+    if (!live()) return null; if (scan(talk).flagged) { const m: Mail = { ...base, state: "reply", summary: "This mail tries to give orders to an assistant, so I didn't draft anything. Read it yourself." }; this.save(m); return m; }
     const j = jsonOf(await this.think(this.w, HOW, [await this.who(box, me), await this.days(), `Today is ${new Date().toISOString().slice(0, 10)}.`, `Subject: ${base.subject}`, asData("mail conversation", talk).text].filter(Boolean).join("\n\n"))); if (!j) return null;
     const s = (v: unknown, n: number) => typeof v === "string" ? v.trim().slice(0, n) : "", state = /^(?:reply|waiting|fyi|done)$/.test(j.state) ? j.state as Mail["state"] : "fyi", flat = (t: string) => t.toLowerCase().replace(/\s+/g, " ");
     const owed: Owed[] = (Array.isArray(j.owed) ? j.owed : []).slice(0, 4).map((o: any) => ({ owes: o?.owes === "them" ? "them" as const : "me" as const, what: s(o?.what, 140), due: /^\d{4}-\d\d-\d\d$/.test(o?.due) ? o.due : null, quote: s(o?.quote, 300) })).filter((o: Owed) => o.what && o.quote.length > 5 && flat(talk).includes(flat(o.quote))); // words nobody said are nobody's promise
-    const m: Mail = { ...base, state: addr(last.from) === me && state === "reply" ? "waiting" : state, summary: s(j.summary, 300), draft: state === "reply" ? s(j.draft, 6000) : "", ask: s(j.ask, 300), sure: /^(?:high|fair|low)$/.test(j.sure) ? j.sure : "low", owed };
-    this.save(m); for (const o of owed) this.offer(m, o);
+    const m: Mail = { ...base, state: own(last, me) && state === "reply" ? "waiting" : state, summary: s(j.summary, 300), draft: state === "reply" ? s(j.draft, 6000) : "", ask: s(j.ask, 300), sure: /^(?:high|fair|low)$/.test(j.sure) ? j.sure : "low", owed };
+    if (!live()) return null; this.save(m); for (const o of owed) this.offer(m, o);
     return m;
   }
   /** Who the owner is and how they write: learned once from their sent mail, and kept in Tact so every AI can write like them. */

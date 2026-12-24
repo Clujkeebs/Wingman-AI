@@ -28,6 +28,13 @@ test("four put away unread, and that sort is only there to read; questions and t
   } finally { s.close(); }
 });
 
+test("a rule the owner silenced is silent although it tells at once; what was opened somewhere counts as read; an offer stays until it is answered", () => {
+  const d = mkdtempSync(join(tmpdir(), "wr2-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), rang: string[] = []; w.notices.setQuiet("off"); w.notices.out = (n: any) => rang.push(n.title);
+  const rule = () => w.notices.add({ kind: "done", title: "Landlord writes", key: `when:3:${Math.random()}`, urgent: true }); rule(); assert.equal(rang.length, 1); w.notices.setRings("when:3", false); rule(); assert.equal(rang.length, 1);
+  for (let i = 0; i < 4; i++) { const id = w.notices.add({ kind: "done", title: `n${i}`, agent: "scout", key: `agent:scout:${i}` }); w.noticeDid(id, "opened"); w.noticeDid(id, "dismissed"); } assert.deepEqual(w.notices.hushed(), ["when:3"]);
+  const idea = w.notices.add({ kind: "idea", title: "Take the earlier train?", key: "idea:1" }); w.noticeDid(idea, "opened"); assert.equal(!!w.notices.get(idea).seen, false); w.noticeDid(idea, "dismissed"); assert.equal(!!w.notices.get(idea).seen, true);
+});
+
 test("what a piece of news is about", () => {
   assert.equal(aboutOf({ agent: "scout", key: "agent:scout:1" }), "scout"); assert.equal(aboutOf({ key: "mail" }), "mail"); assert.equal(aboutOf({ key: "when:3:99:x" }), "when:3"); assert.equal(aboutOf({ key: "app:12" }), "app"); assert.equal(aboutOf({}), "");
 });

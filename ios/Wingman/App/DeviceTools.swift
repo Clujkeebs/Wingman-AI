@@ -26,14 +26,15 @@ enum DeviceTools {
             guard let start = date(text("start")), !text("title").isEmpty else { throw Problem("An event needs a title and a start.") }
             guard let home = store.defaultCalendarForNewEvents else { throw Problem("There is no calendar on this device that new events can go into.") }
             let e = EKEvent(eventStore: store)
-            e.calendar = home
+            e.calendar = store.calendar(withIdentifier: text("calendar_id")) ?? home
             try fill(e, a, start: start)
             try store.save(e, span: .thisEvent, commit: true)
             return row(e)
         case "change_event":
             try await allow(.event)
             guard let e = event(text("id")) else { throw Problem("That event is gone.") }
-            let was = whole(e)
+            // Its alerts only go along when this touches them: there may be more than one.
+            let was = whole(e).filter { $0.key != "remind_minutes" || a["remind_minutes"] != nil }
             try fill(e, a, start: date(text("start")) ?? e.startDate)
             try store.save(e, span: .thisEvent, commit: true)
             return row(e).merging(["was": was]) { $1 }
@@ -145,6 +146,7 @@ enum DeviceTools {
         all["end"] = e.endDate.formatted(.iso8601)
         all["place"] = e.location ?? ""
         all["notes"] = e.notes ?? ""
+        all["calendar_id"] = e.calendar?.calendarIdentifier ?? ""
         return all
     }
     /// Every date of a repeating event has the same identifier, so the date goes along.

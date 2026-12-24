@@ -162,18 +162,24 @@ struct ShellView: View {
         .sheet(isPresented: $services.mailForm) { MailForm() }
         .task(id: phase) { await poll() }
         .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
-        .onChange(of: brain.showApproval, initial: true) { _, on in if on { brain.showApproval = false; stage.go(.wingman) } }
+        .onChange(of: brain.showApproval, initial: true) { _, on in if on { brain.showApproval = false; if brain.pressing.isEmpty { toTalk() } else { stage.go(.wingman) } } }
         // What you ask Wingman, and what it has to ask you, are said where you can see them.
         .onChange(of: brain.pressing.map(\.id)) { was, now in if now.count > was.count { stage.go(.wingman) } }
-        .onChange(of: brain.requests.first?.id) { _, _ in if stage.at != .lock, brain.requests.first?.running == true { stage.go(.wingman) } }
+        .onChange(of: brain.requests.first?.id) { _, _ in if stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() } }
         .onChange(of: feed.wanted, initial: true) { _, slug in
             guard let slug else { return }
             feed.wanted = nil
-            stage.go(slug.isEmpty ? .wingman : .agent(slug))
+            if slug.isEmpty { toTalk() } else { stage.go(.agent(slug)) }
         }
         .onChange(of: feed.linking, initial: true) { _, _ in openLink() }
         .onChange(of: feed.agents.map(\.slug)) { _, now in if case .agent(let slug) = stage.at, !now.contains(slug), !Fixture.on { stage.go(.wingman) } }
         .onChange(of: brain.connected) { _, on in if on, services.list.isEmpty { Task { await loadLinks() } } }
+    }
+
+    /// Where everything that was said and asked stands. Beside three columns it always does; else an open corner makes way.
+    private func toTalk() {
+        if !Page(width: window.width, height: window.height).three { stage.show(.day) }
+        stage.go(.wingman)
     }
 
     // MARK: Three columns
@@ -206,7 +212,7 @@ struct ShellView: View {
                     if deep || room || !page.short {
                         RoomColumn(page: Page(width: rest, height: deep ? page.height - 130 : whole ? high : most), shape: .top).frame(minHeight: deep ? 0 : high, maxHeight: deep ? .infinity : high)
                     }
-                    if deep { if !stage.cornerTyping { CornerFoot(page: Page(width: rest, height: page.height)) } }
+                    if deep { if !stage.cornerTyping || !page.short || !brain.pressing.isEmpty { CornerFoot(page: Page(width: rest, height: page.height)) } }
                     else if !whole { MiddleColumn(page: Page(width: rest, height: page.short ? page.height : page.height - high)) }
                 }
                 // The room stands under the clock, so the time and the battery never lie on its colours.
@@ -235,7 +241,7 @@ struct ShellView: View {
 
     private var atRest: Bool {
         UIApplication.shared.applicationState == .active && control.busy.isEmpty && services.busy.isEmpty && !busy && voice.mode != .command && !voice.speaking
-            && brain.pressing.isEmpty && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
+            && brain.pressing.isEmpty && !services.mailForm && !stage.cornerTyping && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
     }
     /// A sign-in you asked for by voice. iOS shows its page only with Wingman in front, so it waits for that.
     private func openLink() {
@@ -478,6 +484,7 @@ enum WingmanLine {
 
 struct PhoneShell: View {
     let page: Page
+    @EnvironmentObject private var brain: Brain
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
     var body: some View {
@@ -499,7 +506,7 @@ struct PhoneShell: View {
         default:
             if stage.corner != .day {
                 CornerRoom(corner: stage.corner, page: page).background { Palette.room.ignoresSafeArea() }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { if !stage.cornerTyping { CornerFoot(page: page) } }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { if !stage.cornerTyping || !brain.pressing.isEmpty { CornerFoot(page: page) } }
             } else {
                 VStack(spacing: 0) {
                     PhoneBand(short: page.short)
@@ -644,7 +651,10 @@ struct CornerFoot: View {
                 HStack(spacing: 12) {
                     if brain.requests.first?.running == true, voice.mode != .command { Spinner() }
                     Text(line).font(.body.weight(.medium)).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                    if voice.mode != .command { Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2) }
                 }
+                .contentShape(Rectangle()).onTapGesture { stage.show(.day) } // all of it, with its cards
+                .accessibilityAddTraits(.isButton).accessibilityHint("Shows the whole answer")
                 .padding(.horizontal, page.gutter + 4).padding(.top, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             }
             WingmanDock(page: page)

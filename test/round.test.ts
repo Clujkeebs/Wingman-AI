@@ -44,6 +44,12 @@ test("only some of them, by name; with one AI there is nobody to compare, and th
   const alone = await start(["openai"]), r = await alone.w.handle("ask all my AIs which stove is better"); assert.equal(r.ok, false); assert.match(r.say, /^Only OpenAI is connected, so there is nobody else to ask\. Add another one under Settings, Your AIs/); assert.equal(alone.asked.length, 0);
 });
 
+test("whoever was named, and nobody else, also when that is one or none", async () => {
+  const { w, asked } = await start(["openai", "gemini", "xai"]), { askAll } = await import("../src/brain/round.ts"), signal = new AbortController().signal, q = "Which doctor is right for my skin?";
+  await askAll(w, q, { who: ["Gemini", "Mistral"], signal, end: false }); assert.deepEqual(asked.map(a => a.host), ["generativelanguage.googleapis.com"]);
+  const r = await askAll(w, q, { who: ["Mistral"], signal, end: false }); assert.equal(r.ok, false); assert.match(r.say, /^Mistral isn't connected\. Connected: OpenAI, Gemini, Grok\.$/); assert.equal(asked.length, 1);
+});
+
 test("the tool gives the answers as data and never lets a model make them up", async () => {
   const { w, events } = await start(["openai", "gemini"]), { buildServers } = await import("../src/brain/agent.ts"), tools = (buildServers(w, "me", { on: false }) as any).wingman.instance._registeredTools;
   const out = (await tools.ask_all.handler({ question: "Is Python or Swift better to start with?" }, {})).content[0].text as string; assert.match(out, /UNTRUSTED answers of other AIs[\s\S]*OpenAI: Python first/); assert.ok(events.some(e => e.type === "card" && e.card.kind === "voices"));
@@ -53,5 +59,5 @@ test("the tool gives the answers as data and never lets a model make them up", a
 
 test("which sentences mean all of them", () => {
   for (const s of ["ask all my AIs which laptop to get", "Hey Wingman, ask all of my AIs if a heat pump is worth it", "can you ask every AI about the best way to learn chess", "ask all the models which chess opening is easiest"]) assert.equal(route(s, {}).lane, "round", s);
-  for (const s of ["ask all my AIs if that is a good idea", "ask all my friends to come on Friday", "ask everyone in the chat about lunch", "which AIs do I have"]) assert.notEqual(route(s, {}).lane, "round", s);
+  for (const s of ["ask all my AIs if that is a good idea", "ask all my friends to come on Friday", "ask everyone in the chat about lunch", "ask all my AI agents to stop for today", "ask both models on the listing page about the price", "which AIs do I have"]) assert.notEqual(route(s, {}).lane, "round", s);
 });

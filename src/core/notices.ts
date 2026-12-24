@@ -62,8 +62,9 @@ export class Notices {
     }
     const id = Number(this.db.prepare("insert into notices(ts,kind,title,body,agent,run,approval,key,options) values(?,?,?,?,?,?,?,?,?)").run(now, n.kind, title, body, n.agent ?? null, n.run?.slice(0, 2000) ?? null, n.approval ?? null, n.key ?? null, n.options?.length ? JSON.stringify(n.options.slice(0, 4).map(o => redactPrivate(o, false).slice(0, 60))) : null).lastInsertRowid);
     this.db.prepare("delete from notices where id not in (select id from notices order by id desc limit 400)").run();
-    if (n.urgent || n.kind === "remind") this.buzz([this.get(id)!]);
-    else if (n.still || SMALL.has(n.kind) && !this.rings(aboutOf(n))) this.db.prepare("update notices set sent=1 where id=?").run(id); // it is there to read, and does not ring
+    const hushed = SMALL.has(n.kind) && !this.rings(aboutOf(n)); // what the owner silenced is silent, whoever calls it urgent
+    if (!hushed && (n.urgent || n.kind === "remind")) this.buzz([this.get(id)!]);
+    else if (n.still || hushed) this.db.prepare("update notices set sent=1 where id=?").run(id); // it is there to read, and does not ring
     else this.flush();
     return id;
   }
@@ -79,7 +80,7 @@ export class Notices {
    *  owner reads so once. Opening one starts the count again. A sort the owner switched on by hand is never switched off by this. */
   did(id: number, how: "opened" | "dismissed"): string | null {
     const n = this.db.prepare("select id, kind, agent, key from notices where id=?").get(id) as any; if (!n) return null;
-    this.db.prepare("update notices set did=?, seen=1 where id=?").run(how, id); const about = aboutOf(n); if (!SMALL.has(n.kind) || !about || kvGet(this.db, `notify:ring:${about}`)) return null;
+    this.db.prepare("update notices set did = case when did='opened' then did else ? end, seen = case when kind='idea' and ?='opened' then seen else 1 end where id=?").run(how, how, id); const about = aboutOf(n); if (!SMALL.has(n.kind) || !about || kvGet(this.db, `notify:ring:${about}`)) return null;
     const last = (this.db.prepare("select kind, agent, key, did from notices where did is not null order by id desc limit 60").all() as any[]).filter(x => SMALL.has(x.kind) && aboutOf(x) === about).slice(0, UNREAD);
     if (last.length < UNREAD || last.some(x => x.did !== "dismissed")) return null; this.setRings(about, false); return about;
   }

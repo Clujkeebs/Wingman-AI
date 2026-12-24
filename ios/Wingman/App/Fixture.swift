@@ -232,7 +232,7 @@ enum Fixture {
         feed.mail = 3
         Post.shared.linked = true
         Post.shared.take(["linked": true, "mails": [
-            ["thread": "t1", "who": "Maria Lopez", "subject": "Keyboard order", "summary": "Asks if order 1182 has shipped, and if you gift wrap.", "draft": "Hey Maria,\n\nit went out this morning, so it should be with you on Saturday. Yes, I can wrap it, no extra cost. Any color your brother likes?\n\nSam", "state": "reply", "at": now - 2 * hour],
+            ["thread": "t1", "who": "Maria Lopez", "to": "maria@example.com", "subject": "Keyboard order", "summary": "Asks if order 1182 has shipped, and if you gift wrap.", "draft": "Hey Maria,\n\nit went out this morning, so it should be with you on Saturday. Yes, I can wrap it, no extra cost. Any color your brother likes?\n\nSam", "state": "reply", "at": now - 2 * hour],
             ["thread": "t2", "who": "Tom Becker", "subject": "Saturday", "summary": "Wants to know if Saturday at noon still works and if you bring the speaker.", "draft": "", "ask": "Does noon still work, and do you have the speaker?", "state": "reply", "at": now - 5 * hour],
             ["thread": "t3", "who": "Lena Fischer", "subject": "Invoice 31", "summary": "Needs the invoice with the new address.", "draft": "Hi Lena, here it is with the new address. Sam", "state": "reply", "at": now - 20 * hour]],
             "owed": [["id": 1, "owes": "me", "who": "Lena Fischer", "what": "Send the invoice with the new address", "due": "2026-12-28", "quote": "I’ll send it over on Monday", "state": "offered"], ["id": 2, "owes": "them", "who": "Tom Becker", "what": "Bring the drinks on Saturday", "due": "2026-12-26", "quote": "I’ll bring the drinks", "state": "offered"]]])

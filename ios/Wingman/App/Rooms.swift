@@ -345,7 +345,8 @@ struct BrowserRoom: View {
             .frame(maxWidth: .infinity, minHeight: 34).background(Color(hex: 0xEEF1F8))
             if let picture = feed.picture, !mine {
                 // Watching: as wide as the room and from the top. What does not fit is cut off below, never shrunk.
-                Color.clear.frame(maxWidth: .infinity, maxHeight: wide * picture.size.height / max(1, picture.size.width))
+                let tall = wide * picture.size.height / max(1, picture.size.width)
+                Color.clear.frame(maxWidth: .infinity, idealHeight: tall, maxHeight: tall)
                     .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFill() }.clipped().accessibilityElement().accessibilityLabel("The page it is on")
             } else if let picture = feed.picture {
                 Image(uiImage: picture).resizable().scaledToFit()
@@ -353,7 +354,7 @@ struct BrowserRoom: View {
                     .accessibilityLabel("The page it is on").frame(maxWidth: .infinity).background(Color(hex: 0xEEF1F8))
             } else {
                 VStack(spacing: 12) { Spinner(color: Color(hex: 0x545C84), size: 26); if agent.browserClosed { Text("Opening its page").font(.callout).foregroundStyle(Color(hex: 0x545C84)) } }
-                    .frame(maxWidth: .infinity, maxHeight: wide / 1.4).background(Color.white)
+                    .frame(maxWidth: .infinity, idealHeight: wide / 1.4, maxHeight: wide / 1.4).background(Color.white)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -464,7 +465,7 @@ struct AgentTalk: View {
             VStack(alignment: .leading, spacing: 16) {
                 if listening { SpokenWords(text: voice.transcript) } else {
                     if alone, let agent, agent.browserURL != nil, !typing {
-                        BrowserRoom(agent: agent, kin: kin, page: Page(width: page.width, height: 420)).foregroundStyle(kin.roomText).background(kin.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous))
+                        BrowserRoom(agent: agent, kin: kin, page: Page(width: min(page.width, Page.column) - 2 * page.gutter, height: 420)).foregroundStyle(kin.roomText).background(kin.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous))
                     } else if alone, chat.messages.count < 2, let agent { Text(agent.job).font(.title3.weight(.medium)).foregroundStyle(Palette.ink2) }
                     ForEach(chat.messages) { m in bubble(m); CardStack(cards: beside(m), helper: slug) }
                     CardStack(cards: cards.of(helper: slug).filter { c in chat.messages.last.map { c.at > $0.at } ?? true }, helper: slug)

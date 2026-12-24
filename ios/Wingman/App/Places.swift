@@ -20,7 +20,10 @@ enum Places {
         let ask = MKLocalSearch.Request()
         ask.naturalLanguageQuery = words
         ask.resultTypes = [.address, .pointOfInterest]
-        let me = await here()
+        // A full address needs no nearest one, so it never asks where you are.
+        let whole = NSRange(words.startIndex..., in: words)
+        let address = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.address.rawValue)
+        let me = address?.firstMatch(in: words, range: whole) == nil ? await here() : nil
         if let me { ask.region = MKCoordinateRegion(center: me.coordinate, latitudinalMeters: 30_000, longitudinalMeters: 30_000) }
         guard let items = try? await MKLocalSearch(request: ask).start().mapItems, !items.isEmpty else { throw DeviceTools.Problem("Maps finds no place called “\(words)”. Try its address.") }
         let all = items.compactMap { item -> Found? in

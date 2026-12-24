@@ -2,6 +2,7 @@
 // own, over IMAP and SMTP. The owner makes the app password on their provider's page and types it into the app; it is kept
 // here like a key, never listed, logged or given to a model, and it can be taken back at the provider at any time.
 import { ImapFlow, type ImapFlowOptions } from "imapflow";
+import { createHash } from "node:crypto";
 import nodemailer from "nodemailer";
 import { publicAddress } from "../hands/gate.js";
 import type { Box, Msg } from "./mail.js";
@@ -41,8 +42,10 @@ export function account(o: { address: string; password: string; name?: string; i
 
 /** An error with words for the owner in it. */
 export class MailTrouble extends Error { constructor(readonly plain: string) { super(plain); } }
-const DAY = 86_400_000, TEXT = 60_000, KEEP = 600;
+const DAY = 86_400_000, TEXT = 60_000, KEEP = 600, UNREACHED = /^(?:ETIMEDOUT|ECONNECTION|ECONNREFUSED|ESOCKET|ECONNRESET|ENETUNREACH|EHOSTUNREACH|EDNS|ETLS)$/;
 interface Head extends Msg { box: "in" | "out"; uid: number; mid: string; refs: string[]; full: boolean; part?: { id: string; html: boolean } | null }
+/** A conversation goes by a short name that fits in an address; the ids that mails carry do not. */
+const key = (mid: string) => createHash("sha256").update(mid).digest("base64url").slice(0, 22);
 const ids = (s: string) => s.match(/<[^<>\s]+>/g) ?? [];
 
 /** Plain words from a mail that only came as a web page. One pass, so a hostile one costs nothing. */
@@ -61,19 +64,20 @@ export function wordsOf(html: string): string {
 /** The part with the words: plain text when there is one, else the page. */
 function textPart(s: any): { id: string; html: boolean } | null {
   let html: { id: string; html: boolean } | null = null;
-  const walk = (n: any): { id: string; html: boolean } | null => { if (!n) return null; if (n.disposition === "attachment") return null; if (n.type === "text/plain") return { id: n.part || "1", html: false }; if (n.type === "text/html") html ??= { id: n.part || "1", html: true }; for (const c of n.childNodes ?? []) { const f = walk(c); if (f) return f; } return null; };
+  const walk = (n: any): { id: string; html: boolean } | null => { if (!n || n.disposition === "attachment" || n.dispositionParameters?.filename || n.parameters?.name) return null; if (n.type === "text/plain" && !(n.size <= 2)) return { id: n.part || "1", html: false }; if (n.type === "text/html") html ??= { id: n.part || "1", html: true }; for (const c of n.childNodes ?? []) { const f = walk(c); if (f) return f; } return null; };
   return walk(s) ?? html;
 }
 
 export class Mailbox implements Box {
   name = "Mail";
   private c: ImapFlow | null = null; private closing?: ReturnType<typeof setTimeout>; private line: Promise<unknown> = Promise.resolve();
+  private over = false;
   private paths: { out: string; drafts: string } | null = null; private kept = new Map<string, Head>(); private valid = new Map<string, string>();
   constructor(readonly a: Account, /** Set in tests: a stand-in on this machine, without encryption. */ private local = false) {}
   async me() { return this.a.address; }
 
   private async dial(): Promise<ImapFlow> {
-    if (this.c?.usable) return this.c;
+    if (this.over) throw new MailTrouble("This mailbox isn't connected any more."); if (this.c?.usable) return this.c;
     const { imap, address, password } = this.a, ip = this.local ? imap.host : await publicAddress(imap.host); if (!ip) throw new MailTrouble(`There is no mail server called ${imap.host}.`);
     const o: ImapFlowOptions = { host: ip, port: imap.port, secure: !this.local, servername: imap.host, auth: { user: address, pass: password }, logger: false, emitLogs: false, disableAutoIdle: true, connectionTimeout: 15_000, greetingTimeout: 10_000, socketTimeout: 60_000, ...(this.local ? { doSTARTTLS: false } : {}) } as ImapFlowOptions;
     const c = new ImapFlow(o); c.on("error", () => { if (this.c === c) this.c = null; }); c.on("close", () => { if (this.c === c) this.c = null; });
@@ -89,6 +93,8 @@ export class Mailbox implements Box {
     });
     this.line = job; return job;
   }
+  /** It was disconnected: nothing that still runs may sign in again. */
+  end() { this.over = true; this.close(); }
   close() { clearTimeout(this.closing); const c = this.c; this.c = null; if (c) void c.logout().catch(() => c.close()); }
   private async folders() {
     if (this.paths) return this.paths;
@@ -96,26 +102,33 @@ export class Mailbox implements Box {
     return (this.paths = { out: by("\\Sent", /^(?:sent|sent items|sent messages|sent mail|gesendet|gesendete objekte|envoy[ée]s?|enviados)$/i), drafts: by("\\Drafts", /^(?:drafts?|entw[üu]rfe|brouillons|borradores)$/i) });
   }
   /** The heads of the last days in one folder, newest first. Each is fetched once. */
-  private async heads(box: "in" | "out", days: number, max: number): Promise<Head[]> {
+  private async heads(box: "in" | "out", days: number, max: number, only?: number[]): Promise<Head[]> {
     const path = box === "in" ? "INBOX" : (await this.folders()).out; if (!path) return [];
     return this.use(path, async c => {
-      const since = new Date(Date.now() - days * DAY), found = ((await c.search({ since }, { uid: true })) || []).sort((a, b) => b - a).slice(0, max), missing = found.filter(u => !this.kept.has(`${box}:${u}`));
+      const since = new Date(Date.now() - days * DAY), found = (only ?? ((await c.search({ since }, { uid: true })) || [])).sort((a, b) => b - a).slice(0, max), missing = found.filter(u => !this.kept.has(`${box}:${u}`));
       if (missing.length) for await (const m of c.fetch(missing, { uid: true, envelope: true, internalDate: true, bodyStructure: true, headers: ["references", "in-reply-to", "list-unsubscribe", "precedence", "auto-submitted"] }, { uid: true })) {
         const e = m.envelope ?? {}, raw = (m.headers?.toString("utf8") ?? "").replace(/\r?\n[ \t]+/g, " "), head = (n: string) => raw.match(new RegExp(`^${n}: *(.*)$`, "im"))?.[1]?.trim() ?? "", who = (l: any[] | undefined) => (l ?? []).map(x => x.name ? `${String(x.name).replace(/[<>]/g, "")} <${x.address}>` : String(x.address ?? "")).join(", ");
         const mid = e.messageId ?? `<${box}.${m.uid}@here>`, refs = [...ids(head("references")), ...ids(head("in-reply-to"))], bulk = !!head("list-unsubscribe") || /bulk|list|junk/i.test(head("precedence")) || /^auto-/i.test(head("auto-submitted"));
         const at = +new Date((m.internalDate ?? e.date) as any) || Date.now();
-        this.kept.set(`${box}:${m.uid}`, { id: mid, thread: refs[0] ?? mid, from: who(e.replyTo?.length && box === "in" ? [{ name: e.from?.[0]?.name, address: e.replyTo[0]!.address }] : e.from), to: who(e.to), subject: e.subject ?? "", text: "", at, labels: bulk ? ["bulk"] : [], box, uid: m.uid, mid, refs, full: false, part: textPart(m.bodyStructure) });
+        this.kept.set(`${box}:${m.uid}`, { id: mid, thread: key(refs[0] ?? mid), from: who(e.from), mine: box === "out", ...(box === "in" && e.replyTo?.[0]?.address ? { answer: e.replyTo[0].address } : {}), to: who(e.to), subject: e.subject ?? "", text: "", at, labels: bulk ? ["bulk"] : [], box, uid: m.uid, mid, refs, full: false, part: textPart(m.bodyStructure) });
       }
-      while (this.kept.size > KEEP) this.kept.delete(this.kept.keys().next().value!);
-      return found.map(u => this.kept.get(`${box}:${u}`)).filter((h): h is Head => !!h);
+      const out = found.map(u => this.kept.get(`${box}:${u}`)).filter((h): h is Head => !!h);
+      // Too many: the oldest go, never one that was just asked for.
+      if (this.kept.size > KEEP) { const stay = new Set(out); for (const [k] of [...this.kept].filter(([, h]) => !stay.has(h)).sort((a, b) => a[1].at - b[1].at).slice(0, this.kept.size - KEEP)) this.kept.delete(k); }
+      return out;
     });
   }
   private async fill(list: Head[]): Promise<Msg[]> {
     for (const box of ["in", "out"] as const) {
       const need = list.filter(h => h.box === box && !h.full); if (!need.length) continue; const path = box === "in" ? "INBOX" : (await this.folders()).out;
-      await this.use(path, async c => { for (const h of need) { if (h.part) { const d: any = await c.download(h.uid as any, h.part.id, { uid: true, maxBytes: TEXT }); const parts: Buffer[] = []; if (d?.content) for await (const p of d.content) parts.push(p as Buffer); const t = Buffer.concat(parts).toString("utf8"); h.text = h.part.html ? wordsOf(t) : t.trim(); } h.full = true; } });
+      await this.use(path, async c => { for (const h of need) {
+        // One mail the server can't hand out never holds up the others.
+        try { if (h.part) { const d: any = await c.download(h.uid as any, h.part.id, { uid: true, maxBytes: TEXT }); const parts: Buffer[] = []; if (d?.content) for await (const p of d.content) parts.push(p as Buffer); const t = Buffer.concat(parts).toString("utf8"); h.text = h.part.html ? wordsOf(t) : t.trim(); } }
+        catch (e) { if (!c.usable) throw e; h.text = "(This mail could not be read.)"; }
+        h.full = true;
+      } });
     }
-    return list.map(({ id, thread, from, to, subject, text, at, labels }) => ({ id, thread, from, to, subject, text, at, labels }));
+    return list.map(({ id, thread, from, answer, mine, to, subject, text, at, labels }) => ({ id, thread, from, ...(answer ? { answer } : {}), mine, to, subject, text, at, labels }));
   }
   /** Understands the two questions the mail room asks: what came in, and what the owner sent. */
   async list(query: string, max: number): Promise<Msg[]> { return this.fill((await this.heads(/\bin:sent\b/.test(query) ? "out" : "in", Number(query.match(/newer_than:(\d+)d/)?.[1] ?? 14), Math.min(max, 60))).slice(0, max)); }
@@ -127,18 +140,21 @@ export class Mailbox implements Box {
   }
   async thread(id: string): Promise<Msg[]> { return this.fill((await this.talk(id)).slice(-10)); }
   async search(words: string, max = 15): Promise<Msg[]> {
-    const w = words.trim().slice(0, 100); if (!w) return this.list("in:inbox newer_than:14d", max);
-    const uids = new Set(await this.use("INBOX", async c => (await c.search({ since: new Date(Date.now() - 730 * DAY), or: [{ subject: w }, { from: w }, { body: w }] }, { uid: true })) || [])); if (!uids.size) return [];
-    // Older hits are not in the cache yet: fetch their heads the same way.
-    const newest = [...uids].sort((a, b) => b - a).slice(0, max), near = await this.heads("in", 730, 400); return this.fill(near.filter(h => newest.includes(h.uid)).slice(0, max));
+    const all = words.trim().split(/\s+/).filter(w => w.length > 1).slice(0, 5); if (!all.length) return this.list("in:inbox newer_than:14d", max);
+    // Every word has to be in it, wherever.
+    let hits: number[] | null = null;
+    await this.use("INBOX", async c => { for (const w of all) { const u: number[] = (await c.search({ or: [{ subject: w }, { from: w }, { body: w }] }, { uid: true })) || []; hits = hits ? (hits as number[]).filter(x => u.includes(x)) : u; if (!hits!.length) break; } });
+    return hits!.length ? this.fill(await this.heads("in", 0, max, hits!)) : [];
   }
 
   private mail(o: { to: string; subject: string; text: string; answers?: Head }) {
     const last = o.answers; return { from: this.a.name ? { name: this.a.name, address: this.a.address } : this.a.address, to: o.to, subject: o.subject, text: o.text, ...(last ? { inReplyTo: last.mid, references: [...new Set([...last.refs, last.mid])].slice(-20) } : {}) };
   }
   private async post(m: object, port: number) {
-    const { smtp, address, password } = this.a, ip = this.local ? smtp.host : await publicAddress(smtp.host); if (!ip) throw Object.assign(new Error("no such server"), { code: "ECONNECTION" });
+    const { smtp, address, password } = this.a, ip = this.local ? smtp.host : await publicAddress(smtp.host); if (!ip) throw Object.assign(new Error("no such server"), { code: "ECONNECTION", before: true });
     const t = nodemailer.createTransport({ host: ip, port, secure: !this.local && port === 465, requireTLS: !this.local && port !== 465, ignoreTLS: this.local, tls: { servername: smtp.host }, auth: { user: address, pass: password }, connectionTimeout: 12_000, greetingTimeout: 10_000, socketTimeout: 30_000 } as any);
+    // What fails here never left. What fails after it may have arrived all the same.
+    try { await t.verify(); } catch (e: any) { t.close(); throw Object.assign(e, { before: true }); }
     try { return await t.sendMail(m); } finally { t.close(); }
   }
   /** Sends the answer into its conversation. When this server may not send mail, it goes into the owner's drafts and says so. */
@@ -146,10 +162,11 @@ export class Mailbox implements Box {
     const last = (await this.talk(thread).catch(() => [] as Head[])).filter(h => h.box === "in").at(-1), m = this.mail({ to, text: body, subject: /^\s*(?:re|aw|sv|antw):/i.test(subject) ? subject : `Re: ${subject}`, answers: last }), usual = this.a.smtp.port;
     let why: any; for (const port of this.local ? [usual] : [usual, usual === 465 ? 587 : 465]) {
       try { const r: any = await this.post(m, port); void this.file(r.messageId, m).catch(() => {}); return; }
-      catch (e: any) { why = e; if (!/^(?:ETIMEDOUT|ECONNECTION|ECONNREFUSED|ESOCKET|ECONNRESET|ENETUNREACH|EDNS)$/.test(e?.code ?? "")) break; }
+      catch (e: any) { why = e; if (!e?.before || !UNREACHED.test(e?.code ?? "")) break; }
     }
     if (why?.code === "EAUTH") throw new MailTrouble("Your mail didn't accept the app password for sending. Make a new one and connect again.");
-    if (/^(?:ETIMEDOUT|ECONNECTION|ECONNREFUSED|ESOCKET|ECONNRESET|ENETUNREACH|EDNS)$/.test(why?.code ?? "") && await this.draft(m)) throw new MailTrouble("This server isn't allowed to send mail itself, so the finished reply lies in the Drafts of your mail app. Send it from there.");
+    if (!why?.before && !why?.responseCode) throw new MailTrouble("The line broke while it was going out, so it may have arrived. Look under Sent before you send it again.");
+    if (UNREACHED.test(why?.code ?? "") && await this.draft(m)) throw new MailTrouble("This server isn't allowed to send mail itself, so the finished reply lies in the Drafts of your mail app. Send it from there.");
     throw new MailTrouble(`Your mail didn't take it${why?.responseCode ? ` (${why.responseCode})` : ""}.`);
   }
   private async raw(m: object): Promise<Buffer> { const r: any = await nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" } as any).sendMail(m); return r.message as Buffer; }

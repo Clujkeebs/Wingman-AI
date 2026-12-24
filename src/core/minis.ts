@@ -144,7 +144,11 @@ export class Minis {
   drop(a: MiniApp, id: number): Row | null { const r = this.rows(a).find(x => x.id === id) ?? null; this.db.prepare("delete from mini_rows where app=? and id=?").run(a.id, id); this.touch(a); return r; }
   /** An entry exactly as it is kept, to put it back later. */
   raw(a: MiniApp, id: number): string | null { return (this.db.prepare("select data from mini_rows where app=? and id=?").get(a.id, id) as any)?.data ?? null; }
-  put(a: MiniApp, id: number, was: string | null) { if (was === null) this.db.prepare("delete from mini_rows where app=? and id=?").run(a.id, id); else this.db.prepare("insert into mini_rows(id,app,at,data) values(?,?,?,?) on conflict(id) do update set data=excluded.data where app=excluded.app").run(id, a.id, Date.now(), was); this.touch(a); }
+  /** Puts an entry back to `was`, when it still is as it was left (`now`). Its number may have gone to another entry since: that one is never touched. */
+  put(a: MiniApp, id: number, was: string | null, now: string | null) {
+    if (this.raw(a, id) !== now) { if (now !== null || was === null) throw new Error(`That entry in ${a.spec.title} was changed since.`); this.db.prepare("insert into mini_rows(app,at,data) values(?,?,?)").run(a.id, Date.now(), was); return this.touch(a); }
+    if (was === null) this.db.prepare("delete from mini_rows where app=? and id=?").run(a.id, id); else this.db.prepare("insert into mini_rows(id,app,at,data) values(?,?,?,?) on conflict(id) do update set data=excluded.data where app=excluded.app").run(id, a.id, Date.now(), was); this.touch(a);
+  }
   /** The rows a few words mean, best first. */
   match(a: MiniApp, words: string): Row[] { const w = words.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []; if (!w.length) return this.rows(a); return this.rows(a).map(r => { const text = Object.values(r.data).join(" ").toLowerCase(); return { r, n: w.filter(x => text.includes(x)).length }; }).filter(x => x.n).sort((x, y) => y.n - x.n || y.r.id - x.r.id).map(x => x.r); }
   view(a: MiniApp, all = true) { const rows = this.rows(a); return { slug: a.slug, ...a.spec, at: a.at, undo: a.undo, count: rows.length, totals: this.totals(a, rows), ...(all ? { rows } : {}) }; }

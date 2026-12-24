@@ -3,12 +3,12 @@
 import SwiftUI
 
 struct Letter: Identifiable, Equatable {
-    let thread: String, who: String, subject: String, summary: String, draft: String, ask: String, sending: Bool, at: Date
+    let thread: String, who: String, subject: String, summary: String, draft: String, ask: String, to: String, sending: Bool, at: Date
     var id: String { thread }
     init?(_ r: [String: Any]) {
         guard let thread = r["thread"] as? String, let who = r["who"] as? String else { return nil }
         self.thread = thread; self.who = who
-        subject = r["subject"] as? String ?? ""; summary = r["summary"] as? String ?? ""; draft = r["draft"] as? String ?? ""; ask = r["ask"] as? String ?? ""
+        subject = r["subject"] as? String ?? ""; summary = r["summary"] as? String ?? ""; draft = r["draft"] as? String ?? ""; ask = r["ask"] as? String ?? ""; to = r["to"] as? String ?? ""
         sending = r["state"] as? String == "sending"
         at = (r["at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
     }
@@ -188,6 +188,8 @@ struct LetterBlock: View {
             TextField("Your reply", text: $text, axis: .vertical).focused($writing).lineLimit(1...16).font(.body).lineSpacing(3)
                 .padding(.leading, 16).overlay(alignment: .leading) { Capsule().fill(Palette.accent).frame(width: 3) }
                 .onChange(of: text) { _, now in post.edited[letter.thread] = now == letter.draft ? nil : now }
+            // A name can say anything. This is where it really goes.
+            if !letter.to.isEmpty { Text("Goes to \(letter.to)").font(.footnote).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.middle) }
             if changing { sayIt("Say what should be different", "Change it") } else {
                 HStack(spacing: 10) {
                     Button { writing = false; post.send(letter) } label: { QuietLabel(text: "Send", filled: true) }.disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
