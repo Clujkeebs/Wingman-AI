@@ -48,6 +48,18 @@ export function toolWords(name: string, input: any = {}, target?: string): Words
 }
 
 /** Follows one agent session: says what starts, and says it is done only when its result came back without an error. */
+/** The outline of a screen for the owner's map: where things are, never what they say. */
+export function outline(els: Array<{ kind: string; x: number; y: number; w: number; h: number }>, w: number, h: number, max = 60): number[][] {
+  const to = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000, out: number[][] = [];
+  for (const e of els) {
+    if (out.length === max) break;
+    const l = to((e.x - e.w / 2) / w), t = to((e.y - e.h / 2) / h), r = to((e.x + e.w / 2) / w), b = to((e.y + e.h / 2) / h);
+    if (r - l < 0.004 || b - t < 0.004 || (r - l) * (b - t) > 0.6) continue;
+    out.push([l, t, to(r - l), to(b - t), e.kind === "StaticText" ? 0 : e.kind === "Image" ? 2 : 1]);
+  }
+  return out;
+}
+
 export class StepWatch {
   private open = new Map<string, Words>();
   constructor(private say: (s: OwnerStep) => void, private nameOf: (n: number) => string | undefined = () => undefined) {}

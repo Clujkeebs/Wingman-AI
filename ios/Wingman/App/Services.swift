@@ -142,7 +142,7 @@ struct ServicesView: View {
             if !rows("available").isEmpty {
                 Section {
                     ForEach(rows("available")) { s in row(s) { connect(s, "Connect") } }
-                } header: { Text("Sign in to add") } footer: { Text("You sign in on the service’s own page. Wingman never sees your password, and asks before anything that spends, sends or deletes.") }
+                } header: { Text("Sign in to add") } footer: { Footnote("You sign in on the service’s own page. Wingman never sees your password, and asks before anything that spends, sends or deletes.") }
             }
             if !rows("blocked").isEmpty {
                 Section("Can’t be added") { ForEach(rows("blocked")) { s in row(s) { EmptyView() } } }
@@ -163,7 +163,7 @@ struct ServicesView: View {
 
     private func connect(_ s: Service, _ label: String) -> some View {
         Button { services.connect(s) } label: { if services.busy == s.id { ProgressView() } else { Text(label) } }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold)).disabled(!services.busy.isEmpty)
+            .buttonStyle(.bordered).tint(Palette.ink).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold)).disabled(!services.busy.isEmpty)
     }
 
     private func row<Action: View>(_ s: Service, @ViewBuilder action: () -> Action) -> some View {

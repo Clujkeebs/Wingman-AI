@@ -119,7 +119,10 @@ test("the app hears where it points, when it leaves and when the bubble must mov
   const { w, events, runner } = await rig(t);
   await w.hands.read(); await until(() => (w.hands as any).size);
   await w.hands.tap([{ x: 590, y: 205 }]);
-  assert.deepEqual(events.filter(e => e.type === "pointer"), ["move", "press"].map(phase => ({ type: "pointer", device: "ipad", x: 0.5, y: 0.25, aspect: 1.439, phase })));
+  const moves = events.filter(e => e.type === "pointer"), { boxes, ...move } = moves[0];
+  assert.ok(boxes.length && boxes.length <= 60 && boxes.flat().every((v: any) => typeof v === "number"), "shapes only, never words");
+  assert.ok(!("boxes" in moves[1]));
+  assert.deepEqual([move, ...moves.slice(1)], ["move", "press"].map(phase => ({ type: "pointer", device: "ipad", x: 0.5, y: 0.25, aspect: 1.439, phase })));
   events.length = 0; let first = "";
   w.on(e => { if (e.type === "leaving") first ||= `before ${runner.calls.filter(c => /launch|resolve|open_url/.test(c)).length}`; });
   await w.handle("open eBay");

@@ -303,10 +303,10 @@ struct DeviceControlView: View {
                         Button { control.startHelper() } label: { Text("Start").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
                         if control.available && control.mounted && !control.problem.isEmpty {
-                            Button("Turn on control again") { Task { await control.turnOn(remount: true) } }.buttonStyle(.bordered)
+                            Button("Turn on control again") { Task { await control.turnOn(remount: true) } }.buttonStyle(.bordered).tint(Palette.ink)
                         }
                     } else if control.note.isEmpty {
-                        Button("Turn off") { control.turnOff() }.buttonStyle(.bordered)
+                        Button("Turn off") { control.turnOff() }.buttonStyle(.bordered).tint(Palette.ink)
                     }
                     if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(Palette.holdText) }
                     if !control.note.isEmpty { Text(control.note).font(.footnote) }
@@ -370,7 +370,7 @@ struct DeviceControlView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(.body.weight(.medium))
                 Text(detail).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) { actions() }.lineLimit(1).fixedSize().buttonStyle(.bordered).controlSize(.small)
+                HStack(spacing: 10) { actions() }.lineLimit(1).fixedSize().buttonStyle(.bordered).tint(Palette.ink).controlSize(.small)
             }
         }
         .padding(.vertical, 4)

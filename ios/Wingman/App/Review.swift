@@ -42,7 +42,7 @@ struct ReviewView: View {
                 HStack {
                     Text(done)
                     Spacer()
-                    if !batch.isEmpty { Button("Undo") { undo() }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
+                    if !batch.isEmpty { Button("Undo") { undo() }.buttonStyle(.bordered).tint(Palette.ink).buttonBorderShape(.capsule) }
                 }
             }
             if !loaded { ProgressView() }
@@ -62,7 +62,7 @@ struct ReviewView: View {
                         Button(every ? "Untick all" : "Tick all") { group.items.forEach { if every { picked.remove($0.id) } else { picked.insert($0.id) } } }
                             .font(.footnote.weight(.semibold)).textCase(nil)
                     }
-                } footer: { if !group.note.isEmpty { Text(group.note) } }
+                } footer: { if !group.note.isEmpty { Footnote(group.note) } }
             }
         }
         .navigationTitle("Not started by you").navigationBarTitleDisplayMode(.inline)

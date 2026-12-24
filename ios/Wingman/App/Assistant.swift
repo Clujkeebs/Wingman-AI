@@ -56,16 +56,16 @@ struct BrainPage: View {
                     }.pickerStyle(.inline).labelsHidden()
                 } else { LabeledContent("Claude Code", value: "In use") }
                 if !assistant.error.isEmpty { Text(assistant.error).foregroundStyle(Palette.bad) }
-            } header: { Text("Does the work") } footer: { Text("Uses your own plan. Sensitive actions need your OK either way.") }
+            } header: { Text("Does the work") } footer: { Footnote("Uses your own plan. Sensitive actions need your OK either way.") }
             if assistant.active {
                 Section {
                     Toggle("Allow screen images", isOn: assistant.value("vision"))
                     Toggle("Use paired devices in the background", isOn: assistant.value("unattended"))
-                } footer: { Text("Both are off unless you turn them on. Without images, ChatGPT works from the text on the screen.") }
+                } footer: { Footnote("Both are off unless you turn them on. Without images, ChatGPT works from the text on the screen.") }
             }
             ChatGPTSection()
             if assistant.connected {
-                Section { Toggle("Ask ChatGPT about photos", isOn: $photos) } footer: { Text("Adds a photo button to the ask field. Answers only: Wingman does no work while this is on.") }
+                Section { Toggle("Ask ChatGPT about photos", isOn: $photos) } footer: { Footnote("Adds a photo button to the ask field. Answers only: Wingman does no work while this is on.") }
             }
         }
         .disabled(assistant.saving).navigationTitle("Brain").navigationBarTitleDisplayMode(.inline)

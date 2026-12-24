@@ -31,7 +31,7 @@ struct ChatGPTSection: View {
         } header: {
             Text("ChatGPT account")
         } footer: {
-            Text(connected ? "Signed in through Codex, on your plan." : "For plans with Codex. First turn on device code login in ChatGPT, Settings, Security. The sign-in stays on your own server.")
+            Footnote(connected ? "Signed in through Codex, on your plan." : "For plans with Codex. First turn on device code login in ChatGPT, Settings, Security. The sign-in stays on your own server.")
         }
         .disabled(busy)
         .task(id: phase) {

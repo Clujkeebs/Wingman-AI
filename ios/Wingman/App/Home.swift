@@ -552,7 +552,7 @@ struct WelcomeView: View {
                                 TextField("Server address", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).padding(12).plate()
                                 SecureField("Owner key", text: $token).focused($focused).padding(12).plate()
                                 Button { connect(ConnectLink(url: url, token: token)) } label: { Text(checking ? "Checking" : "Connect") }
-                                    .buttonStyle(.bordered).controlSize(.large)
+                                    .buttonStyle(.bordered).tint(Palette.ink).controlSize(.large)
                                     .disabled(checking || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             .padding(.top, 12)
@@ -661,6 +661,20 @@ enum Fixture {
         #endif
     }
 
+    /// The outline of a conversation in Messages, as the server sends it.
+    private static var messages: [Aim.Box] {
+        func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ kind: Int) -> Aim.Box { Aim.Box(frame: CGRect(x: x, y: y, width: w, height: h), kind: kind) }
+        var all = [box(0.03, 0.09, 0.2, 0.05, 0), box(0.02, 0.16, 0.29, 0.05, 1), box(0.61, 0.03, 0.05, 0.07, 2), box(0.59, 0.11, 0.09, 0.03, 0), box(0.4, 0.89, 0.5, 0.06, 1), box(0.35, 0.895, 0.035, 0.05, 1), box(0.91, 0.895, 0.035, 0.05, 1)]
+        for i in 0..<7 {
+            let y = 0.24 + Double(i) * 0.105
+            all += [box(0.015, y, 0.3, 0.095, 1), box(0.025, y + 0.02, 0.035, 0.055, 2), box(0.07, y + 0.015, 0.1, 0.03, 0), box(0.07, y + 0.05, 0.22 - Double(i % 3) * 0.04, 0.025, 0)]
+        }
+        for (y, w, mine) in [(0.2, 0.26, false), (0.3, 0.2, true), (0.39, 0.33, false), (0.52, 0.17, true), (0.62, 0.28, true), (0.74, 0.22, false)] {
+            all.append(box(mine ? 0.97 - w : 0.35, y, w, 0.07, 1)); all.append(box((mine ? 0.97 - w : 0.35) + 0.015, y + 0.02, w - 0.03, 0.03, 0))
+        }
+        return all
+    }
+
     @MainActor static func seed() {
         #if DEBUG
         let feed = HomeFeed.shared
@@ -704,8 +718,8 @@ enum Fixture {
         case "full", "talk":
             brain.requests = [Brain.Request(id: "a", text: "Go to my texts with Matt and tell him I’m running ten minutes late", codex: false, spoken: true, task: 1, progress: "Tapping Send",
                                             heard: "Go to my texts with math and tell him I’m running ten minutes late", started: t.addingTimeInterval(-9),
-                                            steps: [at(-7, "Opened Messages"), at(-5, "Opened Matt’s conversation"), at(-2, "Typed “Running ten minutes late, sorry”")])] + earlier
-            brain.aim = Aim(x: 0.93, y: 0.92, aspect: 1180.0 / 820, pressed: true)
+                                            steps: [at(-7, "Opened Messages"), at(-5, "Opened Matt’s texts"), at(-2, "Typed it in")])] + earlier
+            brain.aim = Aim(x: 0.93, y: 0.92, aspect: 1180.0 / 820, pressed: true, boxes: messages)
             if scene == "full" { brain.confirms = [PendingConfirm(id: "c1", text: "Send “Running ten minutes late, sorry” to Matt", because: ["Sending a message needs your OK."])] }
         case "answer":
             brain.requests = [done("z", "Which plan should I ship first, and why?", "Ship the label preview first. It takes one day and fixes the step where most people stop. Bulk import can follow next week.", 90,

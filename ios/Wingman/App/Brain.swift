@@ -17,12 +17,23 @@ struct ProposedRule: Identifiable, Equatable { let id: Int; let text: String; le
 
 /// Where Wingman is acting: 0 to 1 across and down the screen, and the screen's width over its height.
 struct Aim: Equatable {
+    /// Something on that screen: its place and what sort of thing it is. The words on it are never sent.
+    struct Box: Equatable { var frame: CGRect; var kind: Int }
     var x: Double; var y: Double; var aspect: Double; var pressed: Bool
-    init(x: Double, y: Double, aspect: Double, pressed: Bool) { self.x = x; self.y = y; self.aspect = aspect; self.pressed = pressed }
+    var boxes: [Box] = []
+    init(x: Double, y: Double, aspect: Double, pressed: Bool, boxes: [Box] = []) { self.x = x; self.y = y; self.aspect = aspect; self.pressed = pressed; self.boxes = boxes }
+    static func boxes(_ raw: Any?) -> [Box] {
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        return (raw as? [[Double]] ?? []).prefix(60).compactMap { b in
+            guard b.count == 5, b.allSatisfy(\.isFinite) else { return nil }
+            let r = CGRect(x: b[0], y: b[1], width: b[2], height: b[3]).intersection(whole)
+            return r.isNull || r.isEmpty ? nil : Box(frame: r, kind: b[4] == 0 ? 0 : b[4] == 2 ? 2 : 1)
+        }
+    }
     init?(_ e: [String: Any]) {
         guard let x = e["x"] as? Double, let y = e["y"] as? Double, let aspect = e["aspect"] as? Double,
               x.isFinite, y.isFinite, aspect.isFinite, aspect > 0 else { return nil }
-        self.init(x: min(max(x, 0), 1), y: min(max(y, 0), 1), aspect: aspect, pressed: e["phase"] as? String == "press")
+        self.init(x: min(max(x, 0), 1), y: min(max(y, 0), 1), aspect: aspect, pressed: e["phase"] as? String == "press", boxes: Aim.boxes(e["boxes"]))
     }
 }
 
@@ -284,6 +295,9 @@ final class Brain: ObservableObject {
     var liveLine: String { requests.first(where: \.running)?.progress ?? "" }
 
     private func point(_ to: Aim) {
+        var to = to
+        // The press follows a move and leaves the outline out.
+        if to.pressed, to.boxes.isEmpty, let aim, aim.aspect == to.aspect { to.boxes = aim.boxes }
         aim = to
         aimOver?.cancel()
         aimOver = Task { [weak self] in

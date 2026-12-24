@@ -31,7 +31,8 @@ export interface Screen { app: string; elements: Element[]; text: string; finger
   note?: string }
 type Point = { x: number; y: number };
 /** Where Wingman acts, in points on a screen of w by h. */
-export interface Aim { x: number; y: number; w: number; h: number; phase: "move" | "press" }
+/** `on`: what lies on the screen that is being tapped. */
+export interface Aim { x: number; y: number; w: number; h: number; phase: "move" | "press"; on?: Element[] }
 export const same = (a: Screen, b: Screen) => a.app === b.app && a.fingerprint === b.fingerprint && a.keyboard === b.keyboard && a.alert === b.alert;
 /** The app is not on this device, or nothing carries that name. */
 export class NoSuchApp extends RunnerError {}
@@ -212,7 +213,7 @@ export class Hands {
     return { x: e.x, y: e.y };
   }
 
-  private aim(p: Point, phase: Aim["phase"]) { if (this.size && p.x >= 0 && p.y >= 0 && p.x <= this.size.w && p.y <= this.size.h) this.onAim?.({ x: p.x, y: p.y, ...this.size, phase }); }
+  private aim(p: Point, phase: Aim["phase"]) { if (this.size && p.x >= 0 && p.y >= 0 && p.x <= this.size.w && p.y <= this.size.h) this.onAim?.({ x: p.x, y: p.y, ...this.size, phase, ...(phase === "move" && this.last?.elements.length ? { on: this.last.elements } : {}) }); }
 
   private async tapOne(p: Point, how: object = { settle: false }) {
     this.aim(p, "move");

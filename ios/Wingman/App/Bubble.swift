@@ -13,7 +13,7 @@ struct BubbleFace: Equatable {
     static let size = CGSize(width: 360, height: 132)
 
     /// Where Wingman acts: 0...1 of the screen, and the screen's width divided by its height.
-    struct Map: Equatable { var x: CGFloat, y: CGFloat, aspect: CGFloat, pressed = false }
+    struct Map: Equatable { var x: CGFloat, y: CGFloat, aspect: CGFloat, pressed = false, boxes: [Aim.Box] = [] }
 
     /// Everything the bubble knows at one moment.
     struct Now {
@@ -158,7 +158,18 @@ struct BubbleFace: Equatable {
 
     @MainActor private func drawMap(_ c: CGContext, _ map: Map, in r: CGRect) {
         let screen = UIBezierPath(roundedRect: r, cornerRadius: 9)
-        Self.hex(0x282B34).setFill(); screen.fill()
+        Self.hex(0x1D1F26).setFill(); screen.fill()
+        c.saveGState()
+        screen.addClip()
+        for kind in [1, 2, 0] {
+            for b in map.boxes where b.kind == kind {
+                var f = CGRect(x: r.minX + b.frame.minX * r.width, y: r.minY + b.frame.minY * r.height, width: b.frame.width * r.width, height: b.frame.height * r.height)
+                if kind == 0 { f = f.insetBy(dx: 0, dy: f.height * 0.25) }
+                (kind == 1 ? Self.hex(0x343843) : Self.quiet.withAlphaComponent(kind == 0 ? 0.4 : 0.22)).setFill()
+                UIBezierPath(roundedRect: f, cornerRadius: min(2.5, min(f.width, f.height) / 2)).fill()
+            }
+        }
+        c.restoreGState()
         UIColor.white.withAlphaComponent(0.28).setStroke(); screen.lineWidth = 1.5; screen.stroke()
         let p = Self.place(map, in: r)
         c.saveGState()
@@ -508,7 +519,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     /// Follows the brain's pointer, and keeps the last spot a moment so the words do not jump about.
     private func follow(_ now: Date) -> BubbleFace.Map? {
         if let aim = Brain.shared.aim {
-            let next = BubbleFace.Map(x: aim.x, y: aim.y, aspect: aim.aspect, pressed: aim.pressed)
+            let next = BubbleFace.Map(x: aim.x, y: aim.y, aspect: aim.aspect, pressed: aim.pressed, boxes: aim.boxes)
             if let old = target, old.x != next.x || old.y != next.y { from = spot(old, now); movedAt = now }
             else if target == nil { from = CGPoint(x: 0.5, y: 0.5); movedAt = now }
             target = next

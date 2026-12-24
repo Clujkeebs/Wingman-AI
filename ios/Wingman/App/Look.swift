@@ -50,7 +50,7 @@ struct Page: Equatable {
     /// No room for an approval and the input: the approval wins.
     var tight: Bool { height < 344 }
     /// The room for the map of the screen.
-    var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(320, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
+    var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(400, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
 }
 enum Radius { static let small: CGFloat = 12, card: CGFloat = 20, field: CGFloat = 26 }
 
@@ -177,7 +177,14 @@ extension View {
     /// A quiet card on the page.
     func plate() -> some View { background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)) }
     /// Lists and forms sit on the same page colour as the rest of Wingman.
-    func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.page).tint(Palette.signal) }
+    func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.page).tint(Palette.signal).textCase(nil) }
+}
+
+/// The quiet line under a group of rows.
+struct Footnote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).foregroundStyle(Palette.ink2) }
 }
 
 /// A list whose rows are Wingman's cards.
@@ -187,6 +194,27 @@ struct Listing<Content: View>: View {
 }
 
 // MARK: - Where Wingman is acting
+
+/// The layout of the screen in hand, as plain shapes: rows and buttons as cards, words as bars, pictures as blocks.
+struct ScreenOutline: View {
+    let boxes: [Aim.Box]
+    var body: some View {
+        Canvas { c, size in
+            for kind in [1, 2, 0] {
+                for b in boxes where b.kind == kind {
+                    var r = CGRect(x: b.frame.minX * size.width, y: b.frame.minY * size.height, width: b.frame.width * size.width, height: b.frame.height * size.height)
+                    if kind == 0 { r = r.insetBy(dx: 0, dy: r.height * 0.25) } else if r.width > 8, r.height > 8 { r = r.insetBy(dx: 1, dy: 1) }
+                    let path = Path(roundedRect: r, cornerRadius: min(kind == 0 ? 3 : 6, min(r.width, r.height) / 2))
+                    switch kind {
+                    case 1: c.fill(path, with: .color(Palette.raised)); c.stroke(path, with: .color(Palette.ink2.opacity(0.35)), lineWidth: 1)
+                    case 2: c.fill(path, with: .color(Palette.ink2.opacity(0.22)))
+                    default: c.fill(path, with: .color(Palette.ink2.opacity(0.42)))
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// The screen in its real shape, with Wingman's pointer gliding to the point and pressing. Earlier presses stay as small marks.
 struct AimMap: View {
@@ -208,7 +236,8 @@ struct AimMap: View {
         let shape = RoundedRectangle(cornerRadius: min(size.width, size.height) * 0.09, style: .continuous)
         let x = CGFloat(aim.x) * size.width, y = CGFloat(aim.y) * size.height
         ZStack(alignment: .topLeading) {
-            shape.fill(Palette.card)
+            ScreenOutline(boxes: aim.boxes).background(Palette.card).clipShape(shape)
+                .overlay(shape.strokeBorder(Palette.ink2.opacity(0.6), lineWidth: 2))
             ForEach(marks.indices, id: \.self) { i in
                 Circle().fill(Palette.accent.opacity(0.35)).frame(width: 6, height: 6).position(x: marks[i].x * size.width, y: marks[i].y * size.height)
             }
@@ -220,8 +249,7 @@ struct AimMap: View {
                 .frame(width: 28, height: 28).scaleEffect(aim.pressed ? 0.84 : 1, anchor: .topLeading)
                 .offset(x: x - 4, y: y - 4).opacity(resting ? 0.55 : 1)
         }
-        .frame(width: size.width, height: size.height).clipShape(shape)
-        .overlay(shape.strokeBorder(Palette.ink2.opacity(0.6), lineWidth: 2))
+        .frame(width: size.width, height: size.height)
         .animation(still ? nil : Spring.soft, value: aim).animation(still ? nil : Spring.soft, value: resting)
         .onChange(of: aim.pressed, initial: true) { _, down in
             if down { marks = Array((marks + [CGPoint(x: aim.x, y: aim.y)]).suffix(5)) }

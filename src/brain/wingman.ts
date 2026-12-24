@@ -27,7 +27,7 @@ import { buildContext, Turn, estTokens } from "../core/context.js";
 import { redactPrivate } from "../core/redact.js";
 import { scan } from "../core/firewall.js";
 import { nextRun } from "../core/schedule.js";
-import { cardWords, deviceWords, toolCard, appName, type Card, type OwnerStep } from "../core/steps.js";
+import { cardWords, deviceWords, outline, toolCard, appName, type Card, type OwnerStep } from "../core/steps.js";
 import { Hands, DeviceOffline, NoSuchApp } from "../hands/hands.js";
 import { RelayTransport } from "../hands/relay.js";
 import { HAND_TOOLS, handTool } from "../hands/tools.js";
@@ -78,7 +78,7 @@ export type Event =
   | { type: "confirm"; id: string; text: string; because: string[]; expiresAt: number }
   | { type: "rule-proposed"; id: number; text: string; effect: Effect }
   | { type: "step"; task?: number; qid?: number; kind: StepKind; phase?: Phase; text: string; ts: number }
-  | { type: "pointer"; device: string; x: number; y: number; aspect: number; phase: "move" | "press" }
+  | { type: "pointer"; device: string; x: number; y: number; aspect: number; phase: "move" | "press"; /** [left, top, width, height, 0 text 1 control 2 picture], 0..1. Shapes only, never words. */ boxes?: number[][] }
   | { type: "leaving"; device: string }
   | { type: "bubble"; device: string; show: boolean }
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
@@ -928,7 +928,7 @@ export class Wingman {
     const hands = new Hands(name === "ipad" && this.defaultTransport ? this.defaultTransport : relay, key);
     hands.onAction = (m, p, ms) => { if (m !== "page_source" && m !== "screenshot") this.audit.log("wingman", `hands.${m}`, name, `${JSON.stringify(redactPrivate(JSON.stringify(p), false)).slice(0, 200)} ${ms.toFixed(0)}ms`); };
     const device = name;
-    hands.onAim = ({ x, y, w, h, phase }) => this.emit({ type: "pointer", device, x: round(x / w), y: round(y / h), aspect: round(w / h), phase });
+    hands.onAim = ({ x, y, w, h, phase, on }) => this.emit({ type: "pointer", device, x: round(x / w), y: round(y / h), aspect: round(w / h), phase, ...(on ? { boxes: outline(on, w, h) } : {}) });
     hands.onLeaving = () => this.emit({ type: "leaving", device });
     hands.onBubble = show => this.emit({ type: "bubble", device, show });
     hands.hold = () => this.clearToAct();

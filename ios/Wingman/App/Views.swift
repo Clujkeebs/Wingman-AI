@@ -70,7 +70,7 @@ struct SetupView: View {
                 }
                 Section {
                     Toggle("Floating bubble", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
-                } footer: { Text(bubble.problem.isEmpty ? "Shows what Wingman is doing on top of other apps." : bubble.problem) }
+                } footer: { Footnote(bubble.problem.isEmpty ? "Shows what Wingman is doing on top of other apps." : bubble.problem) }
                 Section {
                     go("memory", "Memory", "")
                     go("rules", "Rules", "")
@@ -136,10 +136,10 @@ struct SetupView: View {
                 go("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
                 go("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
             }
-            Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Text("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
+            Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Footnote("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
             Section {
                 if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
-            } header: { Text("Second screen") } footer: { Text("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.") }
+            } header: { Text("Second screen") } footer: { Footnote("On iPad, drag it to your external monitor. On iPhone, plug into a display and it appears there.") }
             Section {
                 go("review", "Not started by you", "See what Wingman did on its own and clear it")
                 Button("Start fresh", role: .destructive) { wiping = true }
@@ -157,7 +157,7 @@ struct SetupView: View {
             Section {
                 Toggle("Dictation mode", isOn: $flowMode)
                 if flowMode { Toggle("Polish long dictation with AI", isOn: $polish) }
-            } footer: { Text("What you say is typed into the current text field instead of being done.") }
+            } footer: { Footnote("What you say is typed into the current text field instead of being done.") }
             Section("Wingman keyboard") {
                 Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
             }
@@ -183,7 +183,7 @@ struct SetupView: View {
                             copied = true
                         }
                     }
-                } header: { Text("Use Wingman in Claude") } footer: { Text("Add it as a custom connector. The link works like a password, so don’t share it.") }
+                } header: { Text("Use Wingman in Claude") } footer: { Footnote("Add it as a custom connector. The link works like a password, so don’t share it.") }
             }
         }
         .navigationTitle("Server").navigationBarTitleDisplayMode(.inline)
@@ -223,14 +223,14 @@ struct VoicePage: View {
                 Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
             }
-            Section { Toggle("Press AirPods to talk", isOn: $airpods).onChange(of: airpods) { _, _ in Voice.shared.applySettings() } } footer: { Text("This pauses your music.") }
+            Section { Toggle("Press AirPods to talk", isOn: $airpods).onChange(of: airpods) { _, _ in Voice.shared.applySettings() } } footer: { Footnote("This pauses your music.") }
             Section {
                 if words.unasked, !asked { Button("Use names from my contacts") { Task { await words.askForContacts(); asked = true } } }
                 ForEach(words.lessons) { l in
                     LabeledContent(l.heard, value: l.meant)
                         .swipeActions(allowsFullSwipe: false) { Button("Forget", role: .destructive) { words.forget(l) } }
                 }
-            } header: { Text("Names") } footer: { Text("When a name is heard wrong, edit your request and ask again. Wingman remembers it. Your contacts stay on this device.") }
+            } header: { Text("Names") } footer: { Footnote("When a name is heard wrong, edit your request and ask again. Wingman remembers it. Your contacts stay on this device.") }
         }
         .navigationTitle("Voice and names").navigationBarTitleDisplayMode(.inline)
     }
@@ -330,7 +330,7 @@ struct RulesView: View {
                         Text(rules[i]["effect"] as? String == "block" ? "Wingman refuses" : "Wingman asks first")
                     }
                 }
-            } footer: { if !rules.isEmpty { Text("Rules apply to everything Wingman does, including background work.") } }
+            } footer: { if !rules.isEmpty { Footnote("Rules apply to everything Wingman does, including background work.") } }
         }
         .navigationTitle("Rules").navigationBarTitleDisplayMode(.inline).task { await load() }.refreshable { await load() }
     }

@@ -183,6 +183,10 @@ final class StepTests: XCTestCase {
         XCTAssertEqual(b.aim, Aim(x: 1, y: 0.5, aspect: 1.44, pressed: true), "kept on the screen")
         b.handle(["type": "pointer", "x": 0.2, "y": 0.5, "aspect": 0.0, "phase": "move"])
         XCTAssertEqual(b.aim?.x, 1, "a bad shape is ignored")
+        b.handle(["type": "pointer", "x": 0.2, "y": 0.5, "aspect": 1.44, "phase": "move", "boxes": [[0.1, 0.1, 0.3, 0.05, 0], [0.9, 0.5, 0.4, 0.1, 1], [0.1, 0.2], [2, 2, 0.1, 0.1, 1]] as [[Double]]])
+        b.handle(["type": "pointer", "x": 0.2, "y": 0.5, "aspect": 1.44, "phase": "press"])
+        XCTAssertEqual(b.aim?.boxes.count, 2, "the press keeps the outline, and a bad box is dropped")
+        XCTAssertEqual(b.aim?.boxes.last?.frame.maxX ?? 0, 1, accuracy: 0.001)
         try? await Task.sleep(for: .seconds(2.5))
         XCTAssertNil(b.aim)
     }

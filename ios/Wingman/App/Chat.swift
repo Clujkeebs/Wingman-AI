@@ -133,14 +133,14 @@ struct VoicePicker: View {
     private var all: [AVSpeechSynthesisVoice] { Speech.voices }
     var body: some View {
         Listing {
-            Section { row("Puck", detail: "Default", id: Self.puck) } footer: { Text("Made by your Wingman server. If it is slow or away, the iPad voice speaks instead.") }
+            Section { row("Puck", detail: "Default", id: Self.puck) } footer: { Footnote("Made by your Wingman server. If it is slow or away, the iPad voice speaks instead.") }
             Section {
                 row("Best available", detail: Speech.voice()?.name ?? "", id: "")
                 ForEach(all, id: \.identifier) { voice in
                     row(voice.name, detail: voice.quality == .premium ? "Premium" : voice.quality == .enhanced ? "Enhanced" : "Basic", id: voice.identifier)
                 }
             } header: { Text("On this device") } footer: {
-                Text("For a natural voice, download a Premium or Enhanced one in the Settings app: Accessibility, Read & Speak (or Spoken Content), Voices.")
+                Footnote("For a natural voice, download a Premium or Enhanced one in the Settings app: Accessibility, Read & Speak (or Spoken Content), Voices.")
             }
         }
         .navigationTitle("Voice").navigationBarTitleDisplayMode(.inline)
@@ -201,11 +201,12 @@ struct TalkView: View {
     var body: some View {
         GeometryReader { geo in
             let page = Page(width: geo.size.width, height: geo.size.height)
+            let small = page.short && working && !listening   // the job needs the room
             ScrollView {
-                VStack(spacing: 24) {
+                VStack(spacing: small ? 12 : 24) {
                     Button(action: tap) {
-                        VStack(spacing: 24) {
-                            Companion(mood: mood, level: voice.level, size: page.short ? 64 : 96).padding(.top, page.short ? 12 : 48)
+                        VStack(spacing: small ? 4 : 24) {
+                            Companion(mood: mood, level: voice.level, size: small ? 40 : page.short ? 64 : 96).padding(.top, small ? 0 : page.short ? 12 : 48)
                             Text(hint).font(.subheadline).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity).contentShape(Rectangle())

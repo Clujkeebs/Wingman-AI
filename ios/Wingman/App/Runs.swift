@@ -58,13 +58,13 @@ struct RunsView: View {
                                         await load()
                                     } catch { errorText = error.localizedDescription }
                                 }
-                            }.buttonStyle(.bordered).disabled(changing)
+                            }.buttonStyle(.bordered).tint(Palette.ink).disabled(changing)
                         }
                     }
                     NavigationLink { DraftsView() } label: { Label("Drafts", systemImage: "doc.on.doc") }
                     NavigationLink { HistoryView() } label: { Label("History", systemImage: "clock") }
                 } footer: {
-                    Text("Pause holds new background jobs. What you ask yourself still gets done.")
+                    Footnote("Pause holds new background jobs. What you ask yourself still gets done.")
                 }
                 if !routines.isEmpty {
                     Section("Scheduled") {
@@ -108,7 +108,7 @@ struct RunsView: View {
                                         if active {
                                             Button(stopping.contains(item.id) ? "Stopping" : "Stop") {
                                                 Task { await stop(item.id) }
-                                            }.buttonStyle(.bordered).disabled(stopping.contains(item.id))
+                                            }.buttonStyle(.bordered).tint(Palette.ink).disabled(stopping.contains(item.id))
                                         }
                                     }
                                 }
@@ -250,7 +250,7 @@ private struct NewRunView: View {
                     if devices.count > 1 {
                         Picker("On", selection: $device) { ForEach(devices, id: \.self) { Text($0 == "iphone" ? "iPhone" : $0 == "ipad" ? "iPad" : $0).tag($0) } }
                     }
-                } footer: { Text("Research and writing run even when your devices are off. Work inside other apps waits until the device is connected.") }
+                } footer: { Footnote("Research and writing run even when your devices are off. Work inside other apps waits until the device is connected.") }
                 if assistant.paused { Text("Background work is paused, so this waits until you tap Resume in Activity.").foregroundStyle(Palette.bad) }
                 if !note.isEmpty { Text(note).foregroundStyle(Palette.bad) }
             }

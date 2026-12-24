@@ -112,6 +112,6 @@ export async function openThread(heard: string, d: ThreadDeps): Promise<ThreadRe
   const no = await act("tap", s, name, at);
   if (no) return no;
   if (!openIs(await wait(x => openIs(x, name)), name)) return { kind: "fallback", why: "name not at the top" };
-  d.onStatus?.(`Opened ${shown}`, "done");
+  d.onStatus?.(`Opened ${shown}’s texts`, "done");
   return done;
 }
