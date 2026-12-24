@@ -481,7 +481,7 @@ struct HomeView: View {
                     }
                     if !clean.isEmpty {
                         Button(action: send) {
-                            Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 40, height: 40).background(Palette.accentDeep, in: Circle())
+                            Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 40, height: 40).background(Palette.button, in: Circle())
                         }
                         .buttonStyle(.plain).disabled(preparing || (picture != nil && jpeg == nil)).accessibilityLabel("Send")
                     }
@@ -547,7 +547,7 @@ struct Decision: View {
             Text(text).font(.headline).fixedSize(horizontal: false, vertical: true)
             if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
             HStack(spacing: 10) {
-                Button(action: approve) { Text(yes).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.accentDeep)
+                Button(action: approve) { Text(yes).foregroundStyle(.white).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Palette.button)
                 Button(action: decline) { Text(no).frame(maxWidth: .infinity) }.buttonStyle(.bordered).tint(.primary)
             }
             .controlSize(.large).padding(.top, 2)
@@ -679,8 +679,8 @@ struct WelcomeView: View {
                         Text("Connect Wingman").font(.system(size: 34, weight: .semibold))
                         Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
                             .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-                        Button(action: paste) { Text("Paste my Wingman link").font(.headline).padding(.horizontal, 8) }
-                            .buttonStyle(.borderedProminent).tint(Palette.accentDeep).controlSize(.large)
+                        Button(action: paste) { Text("Paste my Wingman link").font(.headline).foregroundStyle(.white).padding(.horizontal, 8) }
+                            .buttonStyle(.borderedProminent).tint(Palette.button).controlSize(.large)
                         if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout).foregroundStyle(Palette.holdText) }
                         DisclosureGroup("Enter it by hand") {
                             VStack(alignment: .leading, spacing: 10) {

@@ -13,6 +13,8 @@ enum Palette {
     static let accent = pair(0xFF6233, 0xFF7246)
     static let accentHi = pair(0xFF8F61, 0xFF9C73)
     static let accentDeep = pair(0xE34A1C, 0xF0582B)
+    /// Behind white button text: dark enough to read in both modes.
+    static let button = pair(0xC63D12, 0xCC4218)
     static let accentSoft = pair(0xFF6233, 0xFF7246, 0.12, 0.18)
     /// Accent-coloured words: darker in light mode so they stay readable.
     static let signal = pair(0xC63D12, 0xFF8A62)
