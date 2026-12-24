@@ -7,7 +7,8 @@ set -euo pipefail
 COMMIT=bd053710b614963fe9dfd50862b596ec791bc7f6   # the commit Stardive vendors too
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$1"
-git clone "${ICTRL_REPO:-https://github.com/OpenMinis/iCTRL}" "$OUT"
+# A build machine can lose the internet for a moment.
+for try in 1 2 3 4; do git clone "${ICTRL_REPO:-https://github.com/OpenMinis/iCTRL}" "$OUT" && break; [ "$try" = 4 ] && exit 1; sleep $((try * 15)); done
 cd "$OUT"
 git checkout -q "$COMMIT"
 [ "$(git rev-parse HEAD)" = "$COMMIT" ]
