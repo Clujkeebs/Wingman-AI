@@ -418,13 +418,13 @@ function onRelay(w: Wingman, ws: WebSocket, device: string) {
 function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
   const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
   // The app shows notifications itself while it is connected. A browser page does not.
-  let hears = app; if (hears) w.audience++;
+  let hears = app, knows = false; if (hears) w.audience++;
   ws.send(JSON.stringify({ type: "status", state: "idle", text: w.statusLine() }));
   ws.send(JSON.stringify({ type: "approvals", items: w.pendingApprovals() }));
   ws.on("message", async raw => {
     let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
-    if (m.type === "hello") { const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } return; }
+    if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } return; }
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
     if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
@@ -439,7 +439,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));
   });
-  ws.on("close", () => { off(); if (hears) w.audience--; });
+  ws.on("close", () => { off(); if (hears) w.audience--; if (knows) w.knowing--; });
 }
 
 // ---------- Slack (owner-only) ----------

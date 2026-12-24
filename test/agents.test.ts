@@ -251,6 +251,13 @@ test("what comes of a yes to an offer reaches the owner; with nothing known it d
   const n = w.notices.list()[0]!; assert.equal(n.kind, "done"); assert.equal(n.title, "Your letter is drafted"); assert.match(n.body, /Dear team/); assert.equal(n.agent, "looking-ahead");
 });
 
+test("an app from before notices still rings for a timer and an offer, as a question; a newer one gets only the notice", async () => {
+  const { w, events, given, idle } = rig(); const asked = () => events.filter(e => e.type === "confirm" && /^n/.test(e.id)); w.audience = 1;
+  w.agents.create({ name: "Looking ahead", role: "x", origin: "wingman" }); w.addReminder("tea", Date.now() + 20, "timer"); await until(() => asked().length); assert.equal(asked()[0].text, "Time's up: tea"); assert.ok(w.answerConfirm(asked()[0].id, true)); assert.equal(w.notices.unseen(), 0);
+  w.notices.add({ kind: "idea", title: "Renew it?", run: "renew it", agent: "looking-ahead", urgent: true }); w.answerConfirm(asked()[1].id, true); await idle(); assert.match(given.at(-1)!, /renew it/);
+  w.knowing = 1; w.notices.add({ kind: "problem", title: "Down", urgent: true }); assert.equal(asked().length, 2);
+});
+
 test("a change that only missed GitHub goes live by itself once it is connected", async () => {
   const { w } = rig(), r = repo(w); w.shipCheck = pass; r.change("src/core/router.ts", "two\n");
   g(r.dir, "remote", "set-url", "--push", "origin", "/nowhere/403"); await (w as any).ship(r.a); assert.equal(r.live("src/core/router.ts"), "one"); assert.ok(w.notices.list().some(n => /ready to improve/.test(n.title)) || kvGet(w.db, "self:waits") !== "1");

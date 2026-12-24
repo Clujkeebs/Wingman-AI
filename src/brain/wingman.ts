@@ -330,7 +330,11 @@ export class Wingman {
     return [...Array.from(this.confirms, ([id, { text, because, expiresAt }]) => ({ id, text, because, expiresAt })),
       ...this.agents.openAsks().map(a => ({ id: `a${a.id}`, text: a.text, because: [] as string[], expiresAt: a.ts + 7 * 86_400_000 }))];
   }
-  answerConfirm(id: string, ok: boolean): boolean { return /^a\d+$/.test(id) ? this.answerAsk(Number(id.slice(1)), ok) : this.closeConfirm(id, ok ? "approved" : "declined"); }
+  answerConfirm(id: string, ok: boolean): boolean {
+    const n = /^n\d+$/.test(id) ? this.notices.get(Number(id.slice(1))) : undefined;
+    if (n) { this.emit({ type: "confirm-closed", id }); if (ok && n.kind === "idea") return this.acceptIdea(n.id); this.notices.see([n.id]); return true; }
+    return /^a\d+$/.test(id) ? this.answerAsk(Number(id.slice(1)), ok) : this.closeConfirm(id, ok ? "approved" : "declined");
+  }
   private closeConfirm(id: string, answer: Answer): boolean {
     const c = this.confirms.get(id);
     if (!c) return false;
@@ -2034,10 +2038,14 @@ export class Wingman {
 
   // ---------- what reaches him ----------
   /** How many of his devices are listening right now, and what to do when none is. */
-  audience = 0; pushOut?: (n: { title: string; body: string; url: string; tag: string }) => void;
+  audience = 0;
+  /** Of those, how many know what a notice is. An app from before 25 December only rings for a question. */
+  knowing = 0;
+  pushOut?: (n: { title: string; body: string; url: string; tag: string }) => void;
   private buzz(n: Notice, more: number) {
     if (n.approval && !more) this.emit({ type: "confirm", id: n.approval, text: n.body || n.title, because: [], expiresAt: Date.now() + 7 * 86_400_000 });
     else this.emit({ type: "notice", id: n.id, kind: n.kind, title: n.title, body: n.body, ...(n.agent ? { agent: n.agent } : {}), ...(n.kind === "idea" && !more ? { idea: true } : {}), ...(this.reminding ? { job: this.reminding } : {}), ...(more ? { more } : {}) });
+    if (this.audience && !this.knowing && !n.approval && n.kind !== "brief") this.emit({ type: "confirm", id: `n${n.id}`, text: [n.title, n.body].filter(Boolean).join(": "), because: [], expiresAt: Date.now() + 30 * 60_000 });
     this.lastNotice = { id: n.id, at: Date.now(), approval: n.approval ?? undefined, idea: n.kind === "idea" && !more, text: n.body || n.title };
     if (!this.audience) this.pushOut?.({ title: n.title, body: n.body, url: n.agent ? `/app#agent=${n.agent}` : "/app", tag: `n${n.id}` });
   }
