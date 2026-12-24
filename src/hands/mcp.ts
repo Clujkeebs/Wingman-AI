@@ -16,6 +16,12 @@ export function toMcpContent(out: ToolOut) {
 
 export async function runTool(hands: Hands, t: ToolSpec, args: any, gate?: Gate) {
   try {
+    if (t.name === "tap") {
+      const list: any[] = args.targets ?? [], on = list.map(p => typeof p === "number" ? hands.last?.elements.find(e => e.n === p) : hands.elementAt(p));
+      // The page may have put another button under the same number, or under the finger after the first tap.
+      if (hands.stale) return failed("Something was done since the last screen_read. Read the screen again, then tap.");
+      if (list.length > 1 && !on.every(e => e && (e.kind === "Key" || /^(?:[\d*#+a-z]|delete|space)$/i.test(e.text)))) return failed("One tap at a time, except for keys. Tap the first one, then read the screen.");
+    }
     // Looking needs no gate. Everything else does: an app, a link or a swipe can also lead somewhere it should not.
     if (gate && (t.mutates || (t.name !== "screen_read" && t.name !== "screenshot"))) {
       const was = hands.last;

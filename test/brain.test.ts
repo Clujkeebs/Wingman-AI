@@ -35,8 +35,8 @@ test("instant lane: direct steps ack fast and run on the iPad; rules, memory, ki
   assert.equal((await w.hands.read()).screen.app, "com.apple.calculator");
   assert.ok(events.find(e => e.type === "ack" && e.say === "Opening Calculator."));
 
-  const r2 = await w.handle("set a timer for 10 minutes");
-  assert.ok(r2.ok); assert.deepEqual(runner.ipad.ranShortcuts, ["Wingman Timer"]);
+  const r2 = await w.handle("set a timer for 10 minutes", { tz: "America/New_York" });
+  assert.ok(r2.ok); assert.equal(r2.lane, "remind"); assert.deepEqual(runner.ipad.ranShortcuts, []); assert.ok(Math.abs(w.reminders()[0]!.at - Date.now() - 600_000) < 2_000);
 
   // "do that again but for eBay" reuses the last goal
   await w.handle("search for lego 10305 on amazon");

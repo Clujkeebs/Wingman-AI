@@ -29,6 +29,7 @@ import { randomBytes } from "node:crypto";
 import { APP_HTML, MANIFEST, ICON, CSP } from "./web.js";
 import { ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
+import { pushCount, pushKey, SERVICE_WORKER, subscribe } from "./push.js";
 
 export function ownerToken(w: Wingman): string {
   if (process.env.WINGMAN_TOKEN) return process.env.WINGMAN_TOKEN;
@@ -106,6 +107,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
       }
       if ((p === "/" || p === "/app") && req.method === "GET") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-cache" }); return res.end(APP_HTML); }
       if (p === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json" }); return res.end(MANIFEST); }
+      if (p === "/sw.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "service-worker-allowed": "/" }); return res.end(SERVICE_WORKER); }
       if (p === "/icon-180.png" || p === "/icon-512.png" || p === "/apple-touch-icon.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" }); return res.end(p === "/icon-512.png" ? ICON_512 : ICON_180); }
       if (p === "/icon.svg") { res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=86400" }); return res.end(ICON); }
       if (p === connector) return serveMcp(() => wingmanConnector(w), req, res);
@@ -231,6 +233,50 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
         } catch (e: any) { return json(res, 502, { error: `This server doesn't offer sign-in: ${String(e.message ?? e).slice(0, 200)}` }); }
       }
 
+      // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), changes: w.changelog().slice(0, 5) });
+      if (p === "/v1/agents" && req.method === "GET") return json(res, 200, w.agentList());
+      if (p === "/v1/agents" && req.method === "POST") {
+        const b = z.object({ name: z.string().trim().min(1).max(40), role: z.string().trim().min(1).max(4000), kind: z.enum(["agent", "code"]).optional(), repo: z.string().max(200).optional(), schedule: z.string().max(200).optional(), start: z.boolean().optional() }).safeParse(JSON.parse(await body(req)));
+        if (!b.success) return json(res, 400, { error: "An agent needs a name and a job." });
+        try { const a = w.makeAgent({ ...b.data, repo: b.data.repo || undefined, schedule: b.data.schedule || undefined }, b.data.start === false ? undefined : b.data.role); return json(res, 200, w.agentView(a)); } catch (e: any) { return json(res, 400, { error: e.message }); }
+      }
+      { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen))?$/); if (m) {
+        const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
+        if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); w.tellAgent(a, t); return json(res, 200, { ok: true }); }
+        if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.text })) });
+        if (!m[2] && req.method === "DELETE") { w.removeAgent(a); return json(res, 200, { ok: true }); }
+        if (!m[2] && req.method === "POST") {
+          const b = z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional() }).strict().safeParse(JSON.parse(await body(req)));
+          if (!b.success) return json(res, 400, { error: "Check what you changed." });
+          const { paused, schedule, ...rest } = b.data;
+          try { if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
+          w.agents.set(a.id, rest); if (paused !== undefined) w.pauseAgent(a, paused); w.emit({ type: "agents" });
+          w.audit.log("owner", "agent.change", a.slug, Object.keys(b.data).join(", "));
+          return json(res, 200, w.agentView(w.agents.byId(a.id)!));
+        }
+      } }
+      if (p === "/v1/improve" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); return t ? json(res, 200, { say: w.improve(t) }) : json(res, 400, { error: "Say what is not good." }); }
+      if (p === "/v1/notices" && req.method === "GET") return json(res, 200, w.notices.list(Number(url.searchParams.get("n") ?? 60)));
+      if (p === "/v1/notices/seen" && req.method === "POST") { const b = JSON.parse((await body(req)) || "{}"); w.notices.see(Array.isArray(b.ids) ? b.ids.filter(Number.isSafeInteger).slice(0, 400) : undefined); return json(res, 200, { ok: true }); }
+      { const m = p.match(/^\/v1\/notices\/(\d+)\/do$/); if (m && req.method === "POST") return json(res, 200, { ok: w.acceptIdea(Number(m[1])) }); }
+      if (p === "/v1/reminders" && req.method === "GET") return json(res, 200, w.reminders());
+      { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { w.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(Number(m[1])); w.emit({ type: "reminders" }); return json(res, 200, { ok: true }); } }
+      if (p === "/v1/prefs") {
+        if (req.method === "POST") {
+          const b = z.object({ proactive: z.boolean().optional(), ask: z.enum(["big", "everything"]).optional(), quiet: z.string().regex(/^(?:off|\d{1,2}-\d{1,2})$/).optional() }).strict().safeParse(JSON.parse(await body(req)));
+          if (!b.success) return json(res, 400, { error: "Unknown setting." });
+          if (b.data.proactive !== undefined) w.setProactive(b.data.proactive);
+          if (b.data.ask) w.setAskLevel(b.data.ask);
+          if (b.data.quiet) w.notices.setQuiet(b.data.quiet);
+        }
+        return json(res, 200, { proactive: w.proactive, ask: w.lenient ? "big" : "everything", quiet: w.notices.quiet, push: pushCount(w) });
+      }
+      if (p === "/v1/push/key" && req.method === "GET") return json(res, 200, { key: pushKey(w) });
+      if (p === "/v1/push/subscribe" && req.method === "POST") return subscribe(w, JSON.parse(await body(req))) ? json(res, 200, { ok: true }) : json(res, 400, { error: "This browser's push service is not known." });
+      if (p === "/v1/push/test" && req.method === "POST") { w.pushOut?.({ title: "Wingman", body: "Notifications work.", url: "/app", tag: "test" }); return json(res, 200, { ok: pushCount(w) > 0 }); }
+
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
       if (p === "/v1/say" && req.method === "POST") {
         const b = JSON.parse(await body(req));
@@ -352,7 +398,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787))
     if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
     const device = devName(url.searchParams.get("device") ?? "ipad");
     if (!device) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
-    wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws, device) : onDot(w, ws, device));
+    wss.handleUpgrade(req, socket, head, ws => url.pathname === "/v1/relay" ? onRelay(w, ws, device) : onDot(w, ws, device, /CFNetwork|Darwin/i.test(String(req.headers["user-agent"] ?? ""))));
   });
 
   server.once("close", () => w.chatgpt.close());
@@ -369,13 +415,16 @@ function onRelay(w: Wingman, ws: WebSocket, device: string) {
   ws.on("close", () => w.audit.log(device, "relay.close", `socket ${id}`));
 }
 
-function onDot(w: Wingman, ws: WebSocket, from: string) {
+function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
   const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
+  // The app shows notifications itself while it is connected. A browser page does not.
+  let hears = app; if (hears) w.audience++;
   ws.send(JSON.stringify({ type: "status", state: "idle", text: w.statusLine() }));
   ws.send(JSON.stringify({ type: "approvals", items: w.pendingApprovals() }));
   ws.on("message", async raw => {
     let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
+    if (m.type === "hello") { const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } return; }
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
     if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
@@ -390,7 +439,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string) {
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));
   });
-  ws.on("close", off);
+  ws.on("close", () => { off(); if (hears) w.audience--; });
 }
 
 // ---------- Slack (owner-only) ----------

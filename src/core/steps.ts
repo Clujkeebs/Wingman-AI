@@ -106,7 +106,9 @@ export function effectCard(does: string[], target: string | undefined, app: stri
   if (!screen || !does.length) return null;
   const els = screen.elements, name = appName(app), where = name !== "the app" ? ` in ${name}` : "", t = plain(target, 80);
   if (does.includes("buy")) {
-    const total = els.map(e => plain(e.text, 120)).find(x => /\b(?:total|due|amount)\b/i.test(x) && /[$€£¥]\s?\d/.test(x))?.match(/[$€£¥]\s?\d[\d.,]*/)?.[0] ?? t.match(/[$€£¥]\s?\d[\d.,]*/)?.[0];
+    // The amount to pay, by the strongest name for it. When the page disagrees with itself, the largest one is shown.
+    const sum = (re: RegExp) => els.map(e => plain(e.text, 120)).filter(x => re.test(x) && !/\b(?:sav(?:e|ed|ings)|discount|off|credit|points|reward|before|was)\b/i.test(x)).flatMap(x => x.match(/[$€£¥]\s?\d[\d.,]*/g) ?? []).sort((a, b) => Number(b.replace(/[^\d.]/g, "")) - Number(a.replace(/[^\d.]/g, "")))[0];
+    const total = sum(/\b(?:order total|grand total|total due|amount due|total to pay|estimated total|estimated cost)\b/i) ?? sum(/\b(?:total|due|amount|pay)\b/i) ?? t.match(/[$€£¥]\s?\d[\d.,]*/)?.[0] ?? sum(/^[$€£¥]\s?\d[\d.,]*$/);
     return total ? { text: `Spend ${total}${where}? The button says ${t}`, doing: "paying" } : null;
   }
   if (does.includes("send")) {

@@ -169,6 +169,7 @@ test("gate: an approved tap lands on the screen it was approved on, or nowhere",
   await calc(); await nothing(() => { pad.draft = ""; }); pad.draft = null; // the keyboard came up
   await calc(); await nothing(() => { pad.alert = "Allow?"; }); pad.alert = "";
   await calc(); await nothing(() => {}, [{ x: 5, y: 5 }]); // a point on nothing
+  await calc(); assert.equal(text(await runTool(hands, tap, { targets: [pick("7")] })), "tapped 7"); assert.match(text(await runTool(hands, tap, { targets: [1] })), /Read the screen again/, "never twice on one read");
   // Without a card: another read in between must not move the numbers.
   await calc();
   const eight = pick("8"), n = pad.taps;

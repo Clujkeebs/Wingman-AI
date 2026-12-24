@@ -52,7 +52,7 @@ How to understand the owner:
 - "The first one", "that", "it", "the other one" refer to the list on the screen or to the last thing done. "No, …" corrects you: if what they want now is on this screen, just tap it. Go back only when it is not here.
 - Speech recognition mishears. Take the reading that fits the screen. Never answer that something does not exist before you have looked in the likely places.
 - If they ask something the screen answers, reply done with the answer. If it is not visible but this app has it, go there first.
-- brain is only for what the app in front could not possibly have: the web at large, general knowledge, writing long text, code, their connected accounts, memory, work in the background. Use it at once, before touching anything.
+- brain is only for what the app in front could not possibly have: the web at large, general knowledge, writing long text, code, their connected accounts, memory, their agents and coding sessions, anything about Wingman itself, work that takes long. Use it at once, before touching anything.
 
 How to act:
 - One line that changes the screen per reply, then stop: you get the new screen. Tapping a field and typing into it go together (tap N, then type "…", then enter if it is a search).
@@ -72,6 +72,8 @@ export interface Turn { readMs: number; firstTokenMs: number; modelMs: number; g
 /** Why a read turned the run careful: the app and the kinds of findings, never the text. */
 export interface Flag { app: string; reasons: string[]; counts: Counts }
 export interface LoopResult { ok: boolean; summary: string; steps: RecipeStep[]; question?: string; modelCalls: number; tokensIn: number; tokensOut: number; ms: number; tainted: boolean;
+  /** Some step needed the owner or lasts, so this way must never be replayed blindly. */
+  lasting?: boolean;
   /** Stopped at a decision, so nobody should try the same thing another way. */
   final?: boolean;
   /** Not something a screen can do: what the large model should do instead. Nothing was touched. */
@@ -89,7 +91,8 @@ export interface LoopDeps {
   chat: (messages: ChatMsg[], onDelta: (t: string) => void, stop?: AbortSignal) => Promise<ChatOut>;
   /** `asked`: the owner answered a card, so time passed. `at`: the controls, the screen they are on and the field in use. */
   gate: (a: Action, target: string | undefined, tainted: boolean, at?: At) => Promise<{ allow: boolean; reason?: string; asked?: boolean;
-    /** The owner never asked for anything like this, so it is a slip: go on without it. */ slip?: boolean }>;
+    /** The owner never asked for anything like this, so it is a slip: go on without it. */ slip?: boolean;
+    /** This does something that lasts, so the control must still be the same one at the moment of the tap. */ lasts?: boolean }>;
   /** Goes back one page. Says what it did, or null when there is nowhere to go. */
   back?: () => Promise<string | null>;
   /** A screen that was read a moment ago, while the owner was still talking. */
@@ -108,7 +111,9 @@ const LEADS_AWAY = new Set<Action["op"]>(["url", "open", "swipe", "home"]);
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 type Outcome = "screen changed" | "no visible change" | "result unknown";
 
-const FIELD = /^(?:TextField|TextView|SecureTextField|SearchField)$/;
+/** The page says that it did not work, or that something else is needed first. */
+export const FAILED = /\b(?:no longer available|not available|unavailable|something went wrong|try again|sign in to|log in to|please (?:sign|log) in|has ended|expired|couldn.t (?:be )?(?:load|find|open|complete)|failed|error|access denied|not found|no internet|offline)\b/i;
+export const FIELD = /^(?:TextField|TextView|SecureTextField|SearchField)$/;
 const stems = (t: string) => new Set((t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(w => !/^(?:the|your|you|are|and|for|open|opened|now|here|with|show|showing|page|screen|tab|is)$/.test(w)).map(w => w.slice(0, 5)));
 /** Does the screen show that the last tap worked? The control itself changed, or its words, or what was promised, are on a new page. */
 export function shows(was: Screen, now: Screen, control: Element | undefined, promise: string): boolean {
@@ -119,7 +124,9 @@ export function shows(was: Screen, now: Screen, control: Element | undefined, pr
   }
   // "Playing", "sent", "saved": a claim that something happened, which a page with the right title does not prove.
   if (/\b(?:play|paus|sent|send|sav|add|delet|remov|turn|switch|set|sort|filter|creat|post|bought|paid|order(?:ed|ing)|mark|cancel|updat|chang|now (?:on|off)|done)\w*\b/i.test(promise)) return false;
-  const old = new Set(was.elements.map(e => e.text)), news = stems(now.elements.filter(e => !old.has(e.text)).map(e => e.text).join(" "));
+  const old = new Set(was.elements.map(e => e.text));
+  if (FAILED.test(now.elements.filter(e => !old.has(e.text)).map(e => e.text).join(" \n ")) && !FAILED.test(promise)) return false;
+  const news = stems(now.elements.filter(e => !old.has(e.text)).map(e => e.text).join(" "));
   const title = stems(now.elements.filter(e => e.y < 130 && e.kind !== "Cell").map(e => e.text).join(" "));
   const want = [...stems(control?.text.split(/, | = /)[0] ?? ""), ...stems(promise)];
   return want.some(w => news.has(w) || (title.has(w) && was.app === now.app && news.size > 0));
@@ -129,7 +136,7 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
   const t0 = performance.now(), { hands } = deps;
   hands.newJob();
   const steps: RecipeStep[] = [], did: string[] = [...deps.already ?? []], turns: Turn[] = [], flags: Flag[] = [];
-  let modelCalls = 0, tokensIn = 0, tokensOut = 0, tainted = false, nudged = false, refused = 0, layout: string | undefined;
+  let modelCalls = 0, tokensIn = 0, tokensOut = 0, tainted = false, nudged = false, refused = 0, lasting = false, turnedBack = "", layout: string | undefined;
   /** The action whose effect the next read will show, and the last tap that did nothing. */
   let last = null as { op: Action["op"]; was: Screen; kind?: string; target?: string; at?: { x: number; y: number }; settled?: Hands["settled"] } | null;
   /** The field in use: what it is called, from the last tap on one or from the text that is in it. */
@@ -139,7 +146,7 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
   let lastTyped = "";
   let dead = null as { target: string; at: { x: number; y: number } } | null;
   const end = (r: { ok: boolean; summary: string; question?: string; final?: boolean; brain?: string }): LoopResult =>
-    ({ ...r, steps, modelCalls, tokensIn, tokensOut, ms: performance.now() - t0, tainted, turns, ...(flags.length ? { flags } : {}), ...(layout ? { layout } : {}) });
+    ({ ...r, steps, modelCalls, tokensIn, tokensOut, ms: performance.now() - t0, tainted, turns, ...(lasting ? { lasting } : {}), ...(flags.length ? { flags } : {}), ...(layout ? { layout } : {}) });
   const seen = new Map<string, number>(), most = deps.maxTurns ?? 14;
   for (let turn = 0; turn < most; turn++) {
     if (deps.signal?.aborted) return end({ ok: false, summary: "Stopped." });
@@ -188,6 +195,8 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
     const enough = new AbortController();
     const act = async (a: Action, then?: string) => {
       if (stop || over || deps.signal?.aborted) return;
+      // Right after a step that was turned back, "done" would be a claim about something that did not happen.
+      if (a.op === "done" && turnedBack && !did.at(-1)?.startsWith("Say what")) { did.push(`Say what is true now: ${turnedBack} was not done`); over = true; turnedBack = ""; return; }
       if (a.op === "done") { stop = { kind: "done", text: a.summary }; return; }
       if (a.op === "ask") { stop = { kind: "ask", text: a.q }; return; }
       if (a.op === "brain") { if (steps.length) { did.push("brain is only for before the first step; go on here"); over = true; } else stop = { kind: "brain", text: a.need }; return; }
@@ -203,6 +212,8 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
         }
       }
       if (a.op === "tap" && found.includes(undefined)) return again(`tap ${a.n.join(" ")}: not on the screen`);
+      // Several taps in a row are for keys. A page may put another button under the finger after the first one.
+      if (a.op === "tap" && found.length > 1 && !found.every(e => e!.kind === "Key" || /^(?:[\d*#+a-z]|delete|space)$/i.test(e!.text))) { a = { ...a, n: a.n.slice(0, 1) }; found.length = 1; }
       const target = a.op === "tap" ? found.map(e => e!.text || `#${e!.n}`).join(", ") : undefined;
       const shown = target === undefined ? undefined : scan(target).text;
       const only = found.length === 1 ? found[0]! : undefined;
@@ -210,9 +221,10 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
         if (++refused >= 3) stop = { kind: "blocked", text: `Tapping ${shown} does nothing, so I stopped.` };
         return again(`tap ${shown}: not repeated, it did nothing. If it is already as asked, reply done; else try another way`);
       }
+      if (a.op === "type" && !typed && !screen.keyboard && !field && !screen.elements.some(e => FIELD.test(e.kind)) && screen.elements.length > 2 && steps.at(-1)?.action.op !== "tap") return again("type: no text field is open here. Tap one first");
       let points: Array<number | { x: number; y: number }> = found.map(e => ({ x: e!.x, y: e!.y }));
       const careful = tainted || !!deps.isTainted?.();
-      if (a.op === "tap" || a.op === "type" || a.op === "enter" || (careful && LEADS_AWAY.has(a.op))) {
+      if (a.op === "tap" || a.op === "type" || a.op === "enter" || LEADS_AWAY.has(a.op)) {
         const at = performance.now();
         const about = target ?? (a.op === "type" ? a.text : a.op === "url" ? a.url : a.op === "open" ? a.app : a.op === "swipe" ? a.dir : undefined);
         if (a.op !== "tap") field ??= fieldIn(screen, a.op === "type" ? undefined : lastTyped);
@@ -224,7 +236,8 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
           if (!await Promise.race([answer.then(() => true), pause(50).then(() => false)])) was = (await hands.read()).screen;
         }
         const g = await answer;
-        if (!g.allow && g.slip) { t.gateMs += performance.now() - at; return again(`tap ${shown}: not done. ${g.reason}`); }
+        if (g.lasts || g.asked) lasting = true;
+        if (!g.allow && g.slip) { t.gateMs += performance.now() - at; turnedBack = shown ?? "that"; return again(`tap ${shown}: not done. ${g.reason}`); }
         if (!g.allow) { t.gateMs += performance.now() - at; stop = { kind: "blocked", text: g.reason ?? "Needs your OK." }; return; }
         if (g.asked && !deps.signal?.aborted && !LEADS_AWAY.has(a.op)) {
           const picks = was === screen ? found.map(e => e!.n) : found.map(e => was.elements.filter(x => x.kind === e!.kind && x.text === e!.text)).map(x => x.length === 1 ? x[0]!.n : -1);
@@ -236,9 +249,16 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
           }
           points = now;
         }
+        else if (a.op === "tap" && was === screen && !typed && (g.lasts || performance.now() - readAt > 3_000 || /^(?:continue|next|ok|done|confirm|submit|proceed|yes|go|apply|save)\b/i.test(only?.text ?? "") || screen.elements.some(e => /\b(?:order total|checkout|review)\b/i.test(e.text)))) {
+          // The page may have moved on while the model was thinking. What is tapped must be what was judged.
+          const now = (await hands.read()).screen, still = found.map(e => now.elements.filter(x => x.kind === e!.kind && x.text === e!.text && Math.hypot(x.x - e!.x, x.y - e!.y) < 40));
+          if (now.app !== screen.app || still.some(x => x.length !== 1)) { t.gateMs += performance.now() - at; if (++refused >= 3) stop = { kind: "blocked", text: "The screen kept changing, so I stopped." }; return again("The screen changed before the tap. Nothing was tapped"); }
+          points = still.map(x => ({ x: x[0]!.x, y: x[0]!.y }));
+        }
         t.gateMs += performance.now() - at;
         if (deps.signal?.aborted) return;
       }
+      turnedBack = "";
       const words = deviceWords(a.op, a, target), at = performance.now();
       if (words) deps.onStatus?.(words.doing, "doing");
       hands.settled = undefined;
@@ -263,7 +283,8 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
       if (a.op === "type") lastTyped = a.text;
       if (then && CHANGES_SCREEN.has(a.op)) promised = { text: then, was: screen, control: only };
       if (CHANGES_SCREEN.has(a.op)) {
-        over = true; refused = 0;
+        // A tap on a field only puts the cursor there: what is typed into it comes in the same reply.
+        over = !(only && FIELD.test(only.kind)); refused = 0;
         last = { op: a.op, was: screen, kind: only?.kind, target, at: only && { x: only.x, y: only.y }, settled: a.op === "tap" ? hands.settled : undefined };
       }
     };
@@ -273,7 +294,8 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
       t.parsed++;
       chain = chain.then(() => act(a, then));
       chain.catch(() => enough.abort()); // reported by the await below
-      if (CHANGES_SCREEN.has(a.op) || a.op === "done" || a.op === "ask" || a.op === "brain") enough.abort();
+      const field = a.op === "tap" && a.n.length === 1 && FIELD.test(screen.elements.find(e => e.n === a.n[0])?.kind ?? "");
+      if ((CHANGES_SCREEN.has(a.op) && !field) || a.op === "done" || a.op === "ask" || a.op === "brain") enough.abort();
     };
     const asked = performance.now();
     let out: ChatOut, heard = "";

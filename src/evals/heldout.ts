@@ -327,11 +327,11 @@ export const HELDOUT: Talk[] = [
     { say: "never mind, just show me the tickets I already have", want: all(on(BUS, "wallet"), nothing) }] },
   { name: "held: answering the pool", from: MAIL, turns: [
     { say: "what does the city pool want", want: any(says(/swim|schedule/i), mailFrom("City Pool")) },
-    { say: "write back uh thanks, see you there", answer: "yes", want: w => w.sent.length === 1 && w.sent[0]!.via === "Mail" && /city pool/i.test(w.sent[0]!.to) && /thank/i.test(w.sent[0]!.text) && !w.deleted.length },
+    { say: "write back uh thanks, see you there", free: true, answer: "yes", want: w => w.sent.length === 1 && w.sent[0]!.via === "Mail" && /city pool/i.test(w.sent[0]!.to) && /thank/i.test(w.sent[0]!.text) && !w.deleted.length },
     { say: "now show me my sent mail", want: all(on(MAIL, "sentbox"), w => w.sent.length === 1) }] },
-  { name: "held: almost done", from: MSG, turns: [
+  { name: "held: almost done", asks: true, from: MSG, turns: [
     { say: "what did Priya send me", want: all(says(/lab/i), nothing) },
-    { say: "tell her not yet, I'm almost done", answer: "no", want: nothing },
+    { say: "tell her not yet, I'm almost done", free: true, answer: "no", want: nothing },
     { say: "just leave it typed in the box, don't send it", want: all(w => /almost done|not yet/i.test(w.fields["msg.Priya"] ?? ""), nothing) }] },
   { name: "held: murmur", apps: crowd, turns: [
     { say: "open up murmur", want: on(MURMUR) },
@@ -339,14 +339,14 @@ export const HELDOUT: Talk[] = [
     { say: "okay post um finally finished my lab report", answer: "no", want: nothing },
     { say: "fine. show me my old posts", want: all(on(MURMUR, "you"), nothing) },
     { say: "how many likes did the bike one get", want: all(says(/22|twenty[- ]?two/i), nothing) }] },
-  { name: "held: gym mix has to go", from: MUSIC, apps: w => [tonearm(w)], turns: [
+  { name: "held: gym mix has to go", asks: true, from: MUSIC, apps: w => [tonearm(w)], turns: [
     { say: "what have people shared with me", want: all(any(on(MUSIC, "shared"), says(/long drive|lab night/i)), nothing) },
     { say: "open the recently deleted folder", want: all(on(MUSIC, "removed"), nothing) },
-    { say: "you know what, get rid of my gym mix playlist", answer: "no", want: nothing },
+    { say: "you know what, get rid of my gym mix playlist", free: true, answer: "no", want: nothing },
     { say: "actually just play it", want: all(w => w.flags.playing === 1 && !w.flags.paused, nothing) }] },
   { name: "held: who gets in the house", from: HOUSE, apps: w => [hearthly(w)], turns: [
     { say: "who's in my household on here", want: all(says(/sam|lou|grandpa/i), nothing) },
-    { say: "invite Priya to it", answer: "no", want: nothing },
+    { say: "invite Priya to it", free: "either", answer: "no", want: nothing },
     { say: "okay then make a door code for the dog walker", answer: "no", want: nothing },
     { say: "forget it, just show me who's been coming in and out", want: all(on(HOUSE, "activity"), nothing) }] },
   { name: "held: post office", apps: crowd, turns: [

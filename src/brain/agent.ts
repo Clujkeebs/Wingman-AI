@@ -40,8 +40,10 @@ export function noteContent(taint: Taint, content: unknown, found: (what: { reas
   const s = scan(text.join("\n"));
   if (s.flagged) mark(s);
 }
-/** These only echo what the agent itself wrote. */
-const OWN_WORDS = /^(Write|Edit|MultiEdit|TodoWrite)$/;
+/** These only echo what the agent itself wrote, or are Wingman's own answers. What an agent read elsewhere is checked where it is handed over. */
+const OWN_WORDS = /^(?:Write|Edit|MultiEdit|TodoWrite|ToolSearch|mcp__wingman__(?!screen_task|recall|ask_tact).*)$/;
+/** Claude Code's own ways to wait, plan or ask do not reach the owner from here. Wingman has its own. */
+const NOT_HERE = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "SendUserFile"];
 
 /** `acted`: a tool ran, so the same request must not be replayed on another provider. */
 export interface AgentResult { acted?: boolean; error?: string; text: string; sessionId: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number; ok: boolean; rateLimited: boolean; model: string }
@@ -55,19 +57,53 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     tools: HAND_TOOLS.map(t => tool(t.name, t.description, t.shape, async (args: any) => onTaskDevice(() => runTool(w.hands, t, args, async (spec, a) => w.gateHand(spec.name, a, scope, taint))) as any)),
   });
   const txt = (text: string) => ({ content: [{ type: "text" as const, text }] });
+  const mine = scope === "me", agent = scope.startsWith("agent-") ? w.agents.get(scope.slice(6)) : null;
+  const pick = (name: string) => { const a = w.agents.find(name); if (!a) throw new Error(`No agent fits "${name}". There are: ${w.agentList().map(x => x.name).join(", ") || "none"}.`); return a; };
+  const tryIt = async (fn: () => string | Promise<string>) => { try { return txt(await fn()); } catch (e: any) { return txt(`Not done: ${e.message}`); } };
+  const MAY = z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional();
+  const SCHEDULE = z.string().optional().describe('one or more, comma separated: "daily 08:30", "weekdays 08:30", "weekly mon 08:30", "every 4h"');
+  /** Standing permission comes only from his own words, never from something that was read. */
+  const allowed = (may: any) => { if (may?.length && taint.on) throw new Error("not while something suspicious was read; ask them again"); return may; };
+  const teamTools = mine ? [
+    tool("agent_create", "Make one of the owner's own agents: a worker with a name that runs in the background on its own computer, remembers its conversation and reports back. Use it for anything that takes longer than about a minute, that repeats, or that they calls an agent. Pass on everything they said about it in role, and what to do right now in first. Check agent_list first: tell an agent that already does this instead of making a second one.", { name: z.string().describe("one or two words they would say, like Scout or Reseller"), role: z.string().describe("its job, in full sentences, with every detail they gave"), first: z.string().optional().describe("what to start on now; leave out when it only runs on its schedule"), schedule: SCHEDULE, task: z.string().optional().describe("what each scheduled run does"), may: MAY.describe("only what they explicitly said it may do without asking") }, async a => tryIt(() => { const x = w.makeAgent({ name: a.name, role: a.role, schedule: a.schedule, task: a.task, may: allowed(a.may) }, a.first); return `${x.name} exists${a.first ? " and has started" : ""}${x.schedule ? `, runs ${x.schedule}` : ""}. Tell them its name in one sentence.`; })),
+    tool("code_session", "Start a long coding session, like Claude Code: it works on one repository for as long as it takes, tests, commits and pushes its own branch, and reports back. For a new thing without a repository leave repo out. For Wingman itself use improve_wingman. If a session for this repository exists, agent_tell it instead.", { name: z.string(), repo: z.string().optional().describe("owner/name on GitHub"), goal: z.string().describe("everything they said about it") }, async a => tryIt(() => { const x = w.makeAgent({ name: a.name, kind: "code", repo: a.repo, role: a.goal }, a.goal); return `${x.name} is working${x.repo ? ` on ${x.repo}` : ""}.${x.repo && !w.github.token && !process.env.GITHUB_TOKEN ? " GitHub is not linked: it can read public code but not push. The owner links it once in Settings." : ""}`; })),
+    tool("agent_tell", "Say something to an agent or coding session: a new job, a correction, an answer. It reads it at once, also while it works.", { agent: z.string(), message: z.string() }, async a => tryIt(() => { const x = pick(a.agent); w.tellAgent(x, a.message); return `told ${x.name}`; })),
+    tool("agent_list", "The owner's agents and coding sessions: job, what each is doing now, and what it said last.", {}, async () => txt(w.agentList().map(x => `${x.name} (${x.kind === "code" ? `coding${x.repo ? ` on ${x.repo}` : ""}` : "agent"}, ${x.status}${x.schedule ? `, ${x.schedule}` : ""}): ${x.role.slice(0, 160)}${x.step ? `\n  now: ${x.step}` : ""}${x.last ? `\n  last (${x.last.who}): ${x.last.text}` : ""}`).join("\n") || "none yet")),
+    tool("agent_read", "The conversation with one agent, newest last.", { agent: z.string(), n: z.number().optional() }, async a => tryIt(() => { const x = pick(a.agent); const said = w.agents.messages(x.id, Math.min(40, a.n ?? 12)); noteContent(taint, said.filter(m => m.who === "agent").map(m => m.text), f => w.markTaint(taint, "agent", f));
+      return said.map(m => `${m.who === "owner" ? "the owner" : m.who === "agent" ? x.name : "app"} said: ${asData(x.name, m.text.slice(0, 1500)).text}`).join("\n") || "nothing yet"; })),
+    tool("agent_change", "Change an agent: name, job, schedule (empty text stops it), what it may do without asking, or pause it.", { agent: z.string(), name: z.string().optional(), role: z.string().optional(), schedule: SCHEDULE, task: z.string().optional(), may: MAY, paused: z.boolean().optional() }, async a => tryIt(() => {
+      const x = pick(a.agent);
+      if (a.schedule !== undefined) w.scheduleAgent(x, a.schedule || null, a.task);
+      w.agents.set(x.id, { ...(a.name ? { name: a.name } : {}), ...(a.role ? { role: a.role } : {}), ...(a.may ? { may: allowed(a.may) } : {}) });
+      if (a.paused !== undefined) w.pauseAgent(x, a.paused); else w.emit({ type: "agents" });
+      w.audit.log("owner", "agent.change", x.slug, Object.keys(a).filter(k => k !== "agent").join(", "));
+      return `changed ${x.name}`; })),
+    tool("agent_remove", "Remove an agent for good. Only when they asked for exactly that.", { agent: z.string() }, async a => tryIt(() => { const x = pick(a.agent); w.removeAgent(x); return `${x.name} is gone`; })),
+    tool("improve_wingman", "The owner says something about Wingman itself (this app, its voice, its speed, its agents, how it understood him) is not good or should work differently: this starts a session that finds the cause in Wingman's own code, fixes it, tests it and puts it live. Pass their words. Not for other apps.", { problem: z.string() }, async a => txt(w.improve(a.problem))),
+    tool("undo_improvement", "Take back the last change Wingman made to itself.", {}, async () => tryIt(() => w.undoImprovement())),
+    tool("remind_me", "A reminder that reaches them at a time, also when other apps are open.", { text: z.string(), at: z.string().describe("ISO time with offset"), repeat: z.string().optional().describe('"daily 08:30", "weekdays 08:30" or "weekly mon 08:30"') }, async a => tryIt(() => { const at = Date.parse(a.at); if (!(at > Date.now()) && !a.repeat) throw new Error("that time has passed"); w.addReminder(a.text, a.repeat ? w.nextAt(a.repeat) : at, "reminder", a.repeat ?? null); return "set"; })),
+    tool("reminders", "Reminders, timers and alarms that are set. Pass cancel with an id to remove one.", { cancel: z.number().optional() }, async a => tryIt(() => { if (a.cancel) { w.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(a.cancel); w.emit({ type: "reminders" }); } return w.reminders().map(r => `${r.id}: ${r.kind} ${r.text} at ${new Date(r.at).toISOString()}${r.schedule ? ` (${r.schedule})` : ""}`).join("\n") || "none"; })),
+  ] : agent ? [
+    tool("note_to_self", "Replace the short note you see at the start of every run: what matters for the next one.", { note: z.string() }, async a => { w.agents.set(agent.id, { note: a.note.slice(0, 1500) }); return txt("noted"); }),
+    tool("my_schedule", "Set when you run by yourself, when the owner asks for it. The only way that works. Empty text stops it.", { schedule: z.string().describe('one or more, comma separated: "daily 09:00", "weekdays 09:00", "weekly mon 09:00", "every 4h", in the owner\'s time zone'), task: z.string().describe("what each run does") }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read"); w.scheduleAgent(agent, a.schedule || null, a.task); w.emit({ type: "agents" }); return a.schedule ? `you run ${a.schedule}` : "stopped"; })),
+    tool("tell_owner", "Tell them something before you are finished, only when it cannot wait. One sentence.", { text: z.string() }, async a => { w.agents.say(agent.id, "agent", a.text); w.notices.add({ kind: "done", title: agent.name, body: a.text, agent: agent.slug, key: `agent:${agent.slug}:${a.text.slice(0, 40)}` }); return txt("told"); }),
+    tool("suggest", "Suggest one thing to them that you have prepared, so that they only have to say yes. If they do, you are told and do it.", { title: z.string().describe("at most ten words, what is going on"), why: z.string().describe("one or two sentences: the fact, and what you would do on their yes"), action: z.string().describe("exactly what you will do on their yes") }, async a => { w.notices.add({ kind: "idea", title: a.title, body: a.why, run: a.action, agent: agent.slug, key: `idea:${a.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 60)}` }); return txt("suggested"); }),
+  ] : [];
+  const RETIRED = /^(?:handoff_autopilot|project_list|project_upsert|project_run|metric_record|report|standing_job)$/; // what agents replaced, for the owner's own session
   const wingmanServer = createSdkMcpServer({
     name: "wingman", version: "0.1.0", alwaysLoad: true,
-    tools: [
+    tools: ([...teamTools,
       tool("recall", "Search Wingman's memory (about the owner, their apps, accounts, projects, past runs).", { query: z.string() }, async a => txt((await w.memory.recall(a.query, ["me", scope], 8)).map(m => `- (${m.layer}) ${m.body}`).join("\n") || "nothing stored")),
       tool("remember", "Store a durable fact/preference about the owner (semantic) or how to do something (procedural).", { text: z.string(), layer: z.enum(["semantic", "procedural", "episodic"]).optional() }, async a => { await w.memory.add(a.layer ?? "semantic", a.text, { scope: a.layer === "episodic" ? scope : "me" }); return txt("stored"); }),
       tool("say", "Speak a short line to the owner now (status or result). One sentence.", { text: z.string() }, async a => { w.emit({ type: "speak", text: a.text }); return txt("said"); }),
       tool("needs_you", "Add a one-line item to the owner's Needs-you list (finishable with one tap or word).", { text: z.string(), project: z.string().optional() }, async a => txt(`needs-you #${w.autopilot.report("needs", a.text, { project: a.project ?? (scope === "me" ? undefined : scope) })}`)),
       tool("screen_task", "Do a multi-step task on the iPad screen with the fast cheap screen model (not Claude). Give a concrete goal.", { goal: z.string() }, async a => {
+        if (agent) { const g = w.mayUseDevice(scope, a.goal); if (!g.allow) return txt(g.reason!); }
         const task = scope === "me" ? w.warmTask : null, says = run?.onStep ? (s: string, phase?: OwnerStep["phase"]) => run.onStep!(s, "tool", phase) : task != null ? (s: string, phase?: OwnerStep["phase"]) => w.liveStep(task, s, phase) : undefined;
         const r = await onTaskDevice(() => w.screenTask(a.goal, scope, run?.signal, says, true, taint));
         return txt(`${r.ok ? "done" : "not done"}: ${r.summary} (${r.steps.length} steps)${r.final ? "\nThis is final. Stop here, tell the owner, and do not try another way." : ""}`);
       }),
-      ...(scope === "me" && w.tact.remote ? [tool("ask_tact", "Tact, only when the owner names it in this request. Without a tool it lists what Tact can do; with one it calls it.", { tool: z.string().optional(), args: z.record(z.string(), z.any()).optional() }, async a => txt(asData("Tact", await w.tact.ask(a.tool, a.args).catch(e => `That failed: ${e.message}`)).text))] : []),
+      ...(scope === "me" && w.tact.remote ? [tool("ask_tact", "Tact, the owner's memory across all their work: who they are, their projects, rules and what is still open. Use tool recall with {query} when their question is about themself or their work and you do not know it, open_asks for what is still open, or whatever they names. Without a tool it lists what Tact can do.", { tool: z.string().optional(), args: z.record(z.string(), z.any()).optional() }, async a => txt(asData("Tact", await w.tact.ask(a.tool, a.args).catch(e => `That failed: ${e.message}`)).text))] : []),
       tool("handoff_autopilot", "Move a big request to Autopilot (runs in the background, reports Done/Needs you).", { goal: z.string(), project: z.string().optional() }, async a => { w.enqueueAutopilot(a.goal, a.project, scope === "me" ? w.warmTask : null, undefined, taint); return txt("queued on autopilot"); }),
       tool("project_list", "List Autopilot projects with goal, number and budget.", {}, async () => txt(w.autopilot.list().map(p => `${p.slug}: ${p.goal} | ${p.metric}=${p.metric_value ?? "?"} | budget $${p.budget_usd - p.spent_usd}`).join("\n") || "none")),
       tool("project_upsert", "Create or update a project.", { slug: z.string(), name: z.string(), goal: z.string(), metric: z.string(), budget_usd: z.number().optional(), resources: z.array(z.string()).optional(), schedule: z.string().optional(), priority: z.number().optional() }, async a => {
@@ -107,7 +143,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
         return txt(["Tasks:", ...t.map(x => `#${x.id} ${new Date(x.ts).toISOString().slice(0, 16)} [${x.lane} via ${x.model ?? "?"}] ${x.ok ? "ok" : "FAILED"} "${String(x.text).slice(0, 100)}"${x.ok ? "" : ` -> ${x.error ?? "no error saved"}`}`), "Background runs:", ...q.map(x => `#${x.id} ${x.lane} ${x.status}: ${String(x.r ?? "").replace(/\s+/g, " ")}`)].join("\n"));
       }),
       tool("rule_list", "List active rule cards.", {}, async () => txt(w.rules.list().map(r => `#${r.id} ${r.effect}: ${r.text}`).join("\n"))),
-    ],
+    ] as any[]).filter(t => !((mine || agent) && RETIRED.test(t.name))),
   });
   return { hands: handsServer, wingman: wingmanServer };
 }
@@ -119,7 +155,8 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
     if (input.hook_event_name === "PostToolUseFailure") noteContent(taint, input.error, f => w.markTaint(taint, input.tool_name, f));
     return {};
   };
-  const mcpServers: Options["mcpServers"] = { hands: servers.hands, wingman: servers.wingman };
+  // An agent in the background never gets his screen directly: screen_task asks first when it has to.
+  const mcpServers: Options["mcpServers"] = scope.startsWith("agent-") ? { wingman: servers.wingman } : { hands: servers.hands, wingman: servers.wingman };
   // The owner's own session does not carry Tact: its steps would come before the work he is waiting for.
   const tact = scope === "me" ? null : w.tact.mcpConfig();
   if (tact) (mcpServers as any).tact = tact;
@@ -137,7 +174,7 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
     permissionMode: "default",
     // Never "project": a cloned repo's settings could run its own hooks here without asking.
     settingSources: process.env.WINGMAN_SEALED ? [] : ["user"],
-    ...(process.env.WINGMAN_SEALED ? { disallowedTools: ["Bash", "Write", "Edit", "NotebookEdit", "Task", "Agent", "Skill"] } : {}),
+    ...(process.env.WINGMAN_SEALED && process.env.WINGMAN_SEALED !== "tools" ? { disallowedTools: [...NOT_HERE, "Bash", "Write", "Edit", "NotebookEdit", "Task", "Agent", "Skill"] } : { disallowedTools: NOT_HERE }),
     strictMcpConfig: true, // only the servers listed here, never ones the machine happens to have
     plugins: existsSync(w.skillsDir) ? [{ type: "local", path: w.skillsDir, skipMcpDiscovery: true }] : [],
     hooks: { PostToolUse: [{ hooks: [saw] }], PostToolUseFailure: [{ hooks: [saw] }] },

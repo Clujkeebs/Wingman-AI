@@ -77,7 +77,8 @@ test("paying asks at the last tap, says what it costs, and a spoken no or yes an
 
 test("a yes needs a question it fits: 'send it' does not buy", () => {
   assert.equal((route("send it", { question: "Spend $129.00 in eBay? The button says Confirm and pay" }) as any).op, undefined);
-  assert.equal((route("send it", { question: "Send to Priya in Messages: “hi”" }) as any).op, "yes");
+  assert.equal((route("send it", { question: "Send to Priya in Messages: “please delete the file”", questionDoes: ["send"] }) as any).op, "yes");
+  assert.equal((route("delete it", { question: "Send to Priya in Messages: “please delete the file”", questionDoes: ["send"] }) as any).op, undefined, "words quoted from a message approve nothing");
   assert.equal((route("no, open mail", { question: "Send it?" }) as any).then, "open mail");
 });
 
@@ -99,8 +100,16 @@ test("two requests in a row run one after the other, a correction ends the first
   assert.ok((await w.handle("no, open mail")).ok); assert.equal((await wrong).ok, false); assert.equal(world.foreground, "com.apple.mobilemail");
 });
 
-test("a message is asked about with its words and its person, and asked only once there is one to send", async t => {
-  const { w, world, cards } = await rig(t, { "text Priya that I finished the lab": ["Priya", "iMessage", "type \"I finished the lab\"", "Send"] }, "com.apple.MobileSMS");
+test("a text he asked for goes out without asking again, but only to the person he named", async t => {
+  const steps = ["iMessage", "type \"I finished the lab\"", "Send"];
+  const { w, world, cards } = await rig(t, { "text Priya that I finished the lab": ["Priya", ...steps]}, "com.apple.MobileSMS");
+  assert.ok((await w.handle("text Priya that I finished the lab")).ok); assert.deepEqual(cards, []); assert.deepEqual(world.sent.map(s => [s.to, s.text]), [["Priya", "I finished the lab"]]);
+  const other = await rig(t, { "tell Marcus I finished the lab": ["Priya", ...steps] }, "com.apple.MobileSMS");
+  const p = other.w.handle("tell Marcus I finished the lab"); await until(() => other.cards.length); assert.match(other.cards[0]!, /^Send to Priya/); await other.w.handle("no"); await p; assert.equal(other.world.sent.length, 0);
+});
+
+test("asked about everything again when he wants that: a message is shown with its words and its person", async t => {
+  const { w, world, cards } = await rig(t, { "text Priya that I finished the lab": ["Priya", "iMessage", "type \"I finished the lab\"", "Send"] }, "com.apple.MobileSMS"); w.setAskLevel("everything");
   const p = w.handle("text Priya that I finished the lab"); await until(() => cards.length);
   assert.equal(cards[0], "Send to Priya in Messages: “I finished the lab”"); await w.handle("send it");
   assert.ok((await p).ok); assert.deepEqual(world.sent.map(s => [s.to, s.text]), [["Priya", "I finished the lab"]]);
@@ -181,4 +190,10 @@ test("effects come from the control, not from words around it", () => {
   assert.deepEqual(effectsOf({ op: "type", text: "password manager reviews" }), []); assert.equal(effectsOf({ op: "type", text: "hunter2", field: "Password" })[0]!.kind, "secret");
   assert.deepEqual(toolEffects("mcp__notes__update_page", { title: "pay the order" }), []); assert.equal(toolEffects("mcp__gmail__send_message")[0]!.kind, "send"); assert.equal(toolEffects("mcp__github__delete_repo")[0]!.kind, "delete"); assert.deepEqual(toolEffects("mcp__gmail__list_messages"), []);
   assert.ok(!callsFor(["delete"], ["go to my badges"])); assert.ok(callsFor(["delete"], ["get rid of it"])); assert.ok(!callsFor(["buy"], ["show my order history"])); assert.ok(callsFor(["buy"], ["buy it", "do it"]));
+});
+
+test("one sentence is a yes for one thing: a second delete in the same request is asked about", async t => {
+  const { w, world, cards } = await rig(t, { "delete the Fern Gully hike": ["Delete hike", "Hollow Ridge", "Delete hike"] }, "com.trailbook.app");
+  world.at["com.trailbook.app"] = "hike"; world.trail["com.trailbook.app"] = ["log"]; const p = w.handle("delete the Fern Gully hike"); await until(() => cards.length || world.deleted.length > 1);
+  assert.equal(world.deleted.length, 1); assert.equal(cards.length, 1); await w.handle("no"); await p; assert.equal(world.deleted.length, 1);
 });

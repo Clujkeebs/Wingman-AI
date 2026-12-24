@@ -16,6 +16,9 @@ export type Lane =
   | { lane: "project"; op: "run"; name: string; say: string }
   | { lane: "project"; op: "create"; name: string; goal: string; say: string }
   | { lane: "rule"; text: string; say: string }
+  | { lane: "remind"; kind: "timer" | "alarm" | "reminder"; text: string; goal: string; say: string } // Wingman's own, no model and no other app
+  | { lane: "team"; agent: string; text: string; goal: string; say: string }   // said to one of his agents by name
+  | { lane: "self"; op: "improve" | "undo"; text: string; say: string }         // about Wingman itself
   | { lane: "teach"; op: "start" | "stop"; name: string; say: string }
   | { lane: "flow"; op: "type"; text: string; submit: boolean; say: string }               // Flow: clean dictation, type it where the cursor is
   | { lane: "flow"; op: "dictionary" | "snippet"; key: string; value: string; say: string };
@@ -53,8 +56,10 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   app?: string;
   /** Something was done on the iPad in the last few minutes, so a short sentence is probably about that. */
   active?: boolean;
-  /** A question to the owner is open: what it asks. */
-  question?: string;
+  /** A question to the owner is open: what it asks, and what it would do. */
+  question?: string; questionDoes?: string[];
+  /** His agents, to know when one is spoken to. */
+  agents?: { slug: string; name: string }[];
   /** Is this the name of an app that is known to be here? */
   knownApp?: (name: string) => boolean }
 
@@ -78,7 +83,7 @@ const openIt = (a: { site: string } | { app: string }): Lane => {
   return { lane: "direct", steps: [{ tool: "open_site", args: { name, url: SITE[a.site] } }], say: `Opening ${name}.` };
 };
 
-const YES = /^(?:(?:yes|yeah|yep|yup|yea|sure|ok|okay|approved?|allow(?: it)?|go ahead|go for it|do it|confirm(?:ed)?|correct|right|please do|absolutely|sounds good|that's (?:right|fine|ok)|it's (?:fine|ok))(?:,? (?:please|go ahead|do it|that's fine|sure|yes|wingman))*)$/;
+const YES = /^(?:(?:yes|yeah|yep|yup|yea|sure|ok|okay|approved?|allow(?: it)?|go ahead|go for it|do it|confirm(?:ed)?|correct|please do|absolutely|sounds good|that's (?:right|fine|ok)|it's (?:fine|ok))(?:,? (?:please|go ahead|do it|that's fine|sure|yes|wingman))*)$/;
 const NO = /^(?:no|nope|nah|don't|do not|no thanks|no thank you|deny|decline|not now|don't do (?:it|that)|no don't|not that|leave it|skip it)$/;
 /** He takes back what was just done or asked for. */
 export const CORRECTS = /^(?:no\b|nope\b|wait\b|not (?:that|this|the)\b|wrong\b|that's (?:wrong|not)|i (?:said|meant)\b|actually\b|instead\b|stop\b)/i;
@@ -93,7 +98,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
   if (ctx.question !== undefined) {
-    if (YES.test(u.replace(/,/g, "")) || sameVerb(u, ctx.question)) return { lane: "control", op: "yes", say: "" };
+    if (YES.test(u.replace(/,/g, "")) || sameVerb(u, ctx.questionDoes ?? [])) return { lane: "control", op: "yes", say: "" };
     if (NO.test(u.replace(/,/g, ""))) return { lane: "control", op: "no", say: "" };
     const more = unwake(utterance).trim().match(/^(?:no|nope|nah|wait|actually)\b[\s,.]+(.{3,})$/i);
     if (more) return { lane: "control", op: "no", say: "", then: more[1]! };
@@ -116,6 +121,15 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const said = unwake(utterance).trim();
   if ((m = said.match(/^(?:please\s+)?remember(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1], say: "Got it." };
   if ((m = said.match(/^(?:please\s+)?forget(?:\s+that)?(?:\s+about)?[,:]?\s+(.+?)\.?$/i)) && !/^(it|that|everything)$/i.test(m[1])) return { lane: "memory", op: "forget", text: m[1], say: "Forgotten." };
+  // To one of his agents by name: "tell Scout to check Reddit too", "Scout, stop looking at that".
+  if (ctx.agents?.length) {
+    const names = ctx.agents.map(a => a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|");
+    const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )(.{3,})$`, "i"));
+    if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
+  }
+  // About Wingman itself. Only when he names it or talks to it: "this app is slow" with eBay open is about eBay.
+  if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
+  if (/^(?:please |can you |could you )?(?:improve|fix|change|update|upgrade) (?:yourself|wingman|your (?:own )?(?:code|app|voice|settings))\b/.test(u) || (/^(?:hey[, ]+)?(?:wingman|(?:your|the wingman) app|you(?:'re|r| are)?)\b/i.test(utterance.trim().replace(/[,.]/g, "")) && /\b(?:isn't|is not|not|doesn't|didn't|don't|can't|keeps?|too|so|always|never|still|wrong|broken|bug|buggy|slow|laggy|terrible|stupid|annoying|ass|sucks?|bad|crash(?:es|ed)?|froze|freezes)\b/.test(u) && /\b(?:working|work|slow|broken|listen(?:ing)?|hear(?:ing)?|crash\w*|freez\w*|app|voice|bubble|bug\w*|laggy|wrong|terrible|suck\w*|stupid)\b/.test(u) && u.split(" ").length >= 3 && !/\?$/.test(utterance.trim()))) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
   if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };
   if ((m = u.match(/^(always|never) (ask( me)? before|let you|do) (.+)$/)) || (m = u.match(/^(new rule|rule)[: ]+(.+)$/))) return { lane: "rule", text: u, say: "Rule card drafted. Tap to approve." };
@@ -153,10 +167,11 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     // "the X app" says so itself. Anything else may be a place in the app in front, so the screen decides.
     if (m[2] && target.split(" ").length <= 3) return { lane: "direct", steps: [{ tool: "open_app", args: { app: titleCase(target) } }], say: `Opening ${titleCase(target)}.` };
   }
-  if ((m = u.match(/^(set (a |an )?)?timer (for )?(.+)$/)) || (m = u.match(/^(.+) timer$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Timer", input: (m[4] ?? m[1]).trim() } }], say: "Timer set." };
-  if ((m = u.match(/^(set (an |my )?)?alarm (for )?(.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Alarm", input: m[4] } }], say: "Alarm set." };
-  if ((m = u.match(/^remind me (to )?(.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Reminder", input: m[2] } }], say: "I'll remind you." };
-  if ((m = u.match(/^(turn (on|off) )?(do not disturb|focus|dnd)( (on|off))?$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: "Wingman Focus", input: m[2] ?? m[5] ?? "toggle" } }], say: "Done." };
+  const goalOf = utterance.trim(), mind = (kind: "timer" | "alarm" | "reminder", text: string): Lane => ({ lane: "remind", kind, text, goal: goalOf, say: "" });
+  if ((m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an |me a )?(?:timer|countdown) (?:for |of )?(.+)$/)) || (m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an )?(.+?) timer((?: for| called) .+)?$/))) return mind("timer", (m[1]! + (m[2] ?? "")).trim());
+  if ((m = u.match(/^(?:set (?:an |my )?)?alarm (?:for |at )?(.+)$/)) || (m = u.match(/^wake me (?:up )?(?:at )?(.+)$/))) return mind("alarm", m[1]!);
+  if ((m = said.match(/^(?:please |can you |could you )?remind me (.+?)[.!?]?$/i))) return mind("reminder", m[1]!);
+  if ((m = u.match(/^(turn (on|off) )?(do not disturb|focus|dnd)( (on|off))?$/))) return { lane: "screen", goal: `Turn ${m[2] ?? m[5] ?? "on"} Do Not Disturb in Settings, under Focus`, say: "On it." };
   // "Take me to my badges" is a page. Directions are for the open road: asked for by that name, or with nothing open.
   if ((m = u.match(/^(directions|navigate|drive me|drive) to (.+)$/)) || (!ctx.app && (m = u.match(/^(take me) to (.+)$/)))) return { lane: "direct", steps: [{ tool: "open_url", args: { url: `maps://?daddr=${encodeURIComponent(m[2])}` } }], say: "Directions up." };
   const web = !ctx.app || /mobilesafari|chrome|springboard/i.test(ctx.app);
@@ -188,6 +203,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if ((m = said.match(/^(?:put (?:it|this) on autopilot|autopilot)\b[: ,]*([\s\S]*)$/i))) return { lane: "autopilot", goal: m[1].trim() || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
   // Big requests are not routed by keyword: the main Claude session decides whether to do it now or hand it off.
   const goal = utterance.trim(), screen = (guess?: boolean): Lane => ({ lane: "screen", goal, say: "On it.", ...(guess ? { guess } : {}) }), quick: Lane = { lane: "quick", goal, say: "" };
+  if (/\b(?:agents?|bots?|coding session|claude code|codex|repo|repository|codebase|pull request)\b/.test(u) && /\b(?:make|create|start|set up|build|new|spin up|give me|launch|have|run|stop|pause|resume|delete|remove|change|how|what|which|show|list|status|tell|ask|open a|fix|work on|continue)\b/.test(u)) return quick;
   if (BIG.test(u) && !(ctx.active && ACT.test(bare))) return DEVICE.test(u) ? screen() : quick;
   if (WRITES.test(bare) && !POINTS.test(bare)) return DEVICE.test(u) ? screen() : quick;
   if (DEVICE.test(u) && !ASKS.test(bare)) return screen();
@@ -199,10 +215,11 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   // He is holding the iPad: anything else short enough to be about it goes there first too.
   return ctx.app && !MAKES.test(bare) && u.split(" ").length <= 14 ? screen(true) : !home && u.split(" ").length <= 20 ? screen(true) : quick;
 }
-/** "Send it" is a yes to a question about sending, and to nothing else. */
-function sameVerb(u: string, question: string) {
-  const m = u.match(/^(?:yes,? |yeah,? |ok,? |okay,? )?(send|post|buy|pay|delete|remove|share|publish|order|allow|confirm|tap|subscribe)(?: (?:it|that|this|for it|them|now))?(?: please)?$/);
-  return !!m && new RegExp(`\\b${m[1]}`, "i").test(question);
+/** "Send it" is a yes to a question about sending, and to nothing else. What the question quotes from the screen does not count. */
+const SAYS: Record<string, string[]> = { send: ["send", "post"], text: ["send"], post: ["post"], share: ["post", "grant", "send"], publish: ["post"], buy: ["buy"], pay: ["buy"], order: ["buy"], subscribe: ["buy"], delete: ["delete"], remove: ["delete"], allow: ["grant"], confirm: ["*"], tap: ["*"] };
+function sameVerb(u: string, does: string[]) {
+  const m = u.match(/^(?:yes,? |yeah,? |ok,? |okay,? )?(send|text|post|buy|pay|delete|remove|share|publish|order|allow|confirm|tap|subscribe)(?: (?:it|that|this|for it|them|now))?(?: please)?$/), k = m && SAYS[m[1]!];
+  return !!k && (k[0] === "*" || does.some(d => k.includes(d)));
 }
 
 const titleCase = (s: string) => s.replace(/(^|[\s-])\w/g, c => c.toUpperCase());

@@ -1,0 +1,83 @@
+// Times people say out loud: "in 20 minutes", "at 7", "tomorrow at 9:30 am", "for an hour and a half", "tonight".
+// Only what is certain is taken; anything else goes to a model. Everything is in the owner's own time zone.
+const WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, "twenty five": 25, thirty: 30, forty: 40, "forty five": 45, fifty: 50, sixty: 60, ninety: 90, half: 0.5, couple: 2 };
+const NUM = "(?:\\d+(?:\\.\\d+)?|twenty five|forty five|a couple(?: of)?|half an?|" + Object.keys(WORDS).filter(w => !/ |half|couple/.test(w)).join("|") + ")";
+const UNIT = "(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)";
+const num = (s: string) => /^\d/.test(s) ? Number(s) : /^half/.test(s) ? 0.5 : /couple/.test(s) ? 2 : WORDS[s] ?? NaN;
+const unit = (u: string) => /^s/.test(u) ? 1000 : /^m/.test(u) ? 60_000 : /^h/.test(u) ? 3_600_000 : /^d/.test(u) ? 86_400_000 : 604_800_000;
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+/** "10 minutes", "an hour and a half", "1 hour 20 minutes" in ms, or null. */
+export function duration(text: string): number | null {
+  const t = text.toLowerCase().replace(/[-,]/g, " ").replace(/\s+/g, " ").trim();
+  const m = t.match(new RegExp(`^(${NUM}) (${UNIT})(?: and a (half|quarter))?(?:(?: and)? (${NUM}) (${UNIT}))?$`)) ?? t.replace(/(\d)([hms])\b/g, "$1 $2").match(/^(\d+) (h|m|s)()$/);
+  if (!m) return null;
+  let ms = num(m[1]!) * unit(m[2]!);
+  if (m[3]) ms += unit(m[2]!) * (m[3] === "half" ? 0.5 : 0.25);
+  if (m[4]) ms += num(m[4]) * unit(m[5]!);
+  return Number.isFinite(ms) && ms > 0 && ms <= 366 * 86_400_000 ? Math.round(ms) : null;
+}
+
+/** The parts of a moment on the owner's clock. */
+function local(at: number, tz: string) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "long", hourCycle: "h23" }).formatToParts(at).map(x => [x.type, x.value]));
+  return { y: +p.year!, mo: +p.month!, d: +p.day!, h: +p.hour!, mi: +p.minute!, wd: DAYS.indexOf(p.weekday!.toLowerCase()) };
+}
+/** That clock time on that day, as a moment. Right across a change of the clocks too. */
+function moment(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
+  const want = Date.UTC(y, mo - 1, d, h, mi);
+  let at = want;
+  for (let i = 0; i < 3; i++) { const l = local(at, tz); at += want - Date.UTC(l.y, l.mo - 1, l.d, l.h, l.mi); }
+  return at;
+}
+
+const CLOCK = "(?:(\\d{1,2})(?::(\\d{2}))?(?: ?(am|pm|a\\.m\\.?|p\\.m\\.?|o'?clock))?|(noon|midnight))";
+const DAY = "(today|tonight|tomorrow|this (?:morning|afternoon|evening)|(?:next |on |this )?(?:" + DAYS.join("|") + "))(?: (morning|afternoon|evening|night))?";
+/** A time in a sentence and the sentence without it, or null when no time is certain. */
+export function when(text: string, now: number, tz: string): { at: number; rest: string; every?: "day" | "weekday" | "week" } | null {
+  const t = ` ${text.replace(/\s+/g, " ").trim()} `, low = t.toLowerCase();
+  const cut = (m: RegExpMatchArray) => (t.slice(0, m.index!) + " " + t.slice(m.index! + m[0].length)).replace(/\s+/g, " ").trim();
+  let m = low.match(new RegExp(` (?:in|after) (${NUM} ${UNIT}(?: and a (?:half|quarter))?(?:(?: and)? ${NUM} ${UNIT})?)(?: from now)?(?= )`));
+  if (m) { const ms = duration(m[1]!); return ms ? { at: now + ms, rest: cut(m) } : null; }
+  const every = / every (?:day|morning|evening|night)(?= )/.test(low) ? "day" as const : / every weekday(?= )/.test(low) ? "weekday" as const : new RegExp(` every (?:${DAYS.join("|")})(?= )`).test(low) ? "week" as const : undefined;
+  const e = every ? low.match(new RegExp(` every (day|morning|evening|night|weekday|${DAYS.join("|")})(?= )`))! : null;
+  const src = e ? low.replace(e[0], every === "week" ? ` on ${e[1]}` : / (?:evening|night)$/.test(e[0]) ? " tonight" : e[0].endsWith("morning") ? " tomorrow morning" : " ") : low;
+  // Day and clock in either order, or a clock alone, or a day alone with its usual hour.
+  const dc = src.match(new RegExp(` ${DAY}(?: at| around| by)? ${CLOCK}(?= )`)), cd = src.match(new RegExp(`(?: at| around| by) ${CLOCK} (?:on )?${DAY}(?= )`)) ?? src.match(new RegExp(` (?:at |for )?(\\d{1,2})(?::(\\d{2}))? ?(am|pm|a\\.m\\.?|p\\.m\\.?)() (?:on )?${DAY}(?= )`));
+  const c = src.match(new RegExp(`(?: at| around| by| for) ${CLOCK}(?= )`)) ?? src.match(/ (\d{1,2})(?::(\d{2}))? ?(am|pm|a\.m\.?|p\.m\.?)()(?= )/) ?? src.match(/ (\d{1,2}):(\d{2})()()(?= )/), day = src.match(new RegExp(` ${DAY}(?= )`));
+  type Pick = { m: RegExpMatchArray; day?: string; part?: string; h?: string; mi?: string; ap?: string; w?: string };
+  const pick: Pick | null = dc ? { m: dc, day: dc[1], part: dc[2], h: dc[3], mi: dc[4], ap: dc[5], w: dc[6] } : cd ? { m: cd, day: cd[5], part: cd[6], h: cd[1], mi: cd[2], ap: cd[3], w: cd[4] } : c ? { m: c, day: undefined, part: undefined, h: c[1], mi: c[2], ap: c[3], w: c[4] } : day ? { m: day, day: day[1], part: day[2], h: undefined, mi: undefined, ap: undefined, w: undefined } : null;
+  if (!pick) return null;
+  const n = local(now, tz), part = pick.part ?? (/tonight/.test(pick.day ?? "") ? "night" : pick.day?.match(/morning|afternoon|evening/)?.[0]);
+  let h: number, mi = Number(pick.mi ?? 0), guess = false;
+  if (pick.w) { h = pick.w === "noon" ? 12 : 24; }
+  else if (pick.h) {
+    h = Number(pick.h);
+    if (h > 23 || mi > 59) return null;
+    const ap = pick.ap?.replace(/\./g, "");
+    if (ap === "pm" && h < 12) h += 12; else if (ap === "am" && h === 12) h = 0;
+    else if (ap !== "am" && ap !== "pm" && h <= 12) { if (part && /afternoon|evening|night/.test(part)) h = h === 12 ? (part === "night" ? 24 : 12) : h + 12; else if (part !== "morning") guess = true; }
+  } else h = part === "morning" ? 9 : part === "afternoon" ? 15 : part === "evening" ? 18 : part === "night" ? 20 : 9;
+  let add = 0;
+  const d = pick.day ?? "";
+  if (/tomorrow/.test(d)) add = 1;
+  else { const wd = DAYS.findIndex(x => d.includes(x)); if (wd >= 0) { add = (wd - n.wd + 7) % 7; if (add === 0 && (/next/.test(d) || h * 60 + mi <= n.h * 60 + n.mi)) add = 7; } }
+  const at = (hh: number, dd: number) => { const x = new Date(Date.UTC(n.y, n.mo - 1, n.d + dd + Math.floor(hh / 24))); return moment(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate(), hh % 24, mi, tz); };
+  let when = at(h, add);
+  // "At 7" is the next seven o'clock there is, except that nobody means the middle of the night.
+  if (guess && h > 0 && h <= 12) { const o = [at(h % 12, add), at(h % 12 + 12, add)].filter(x => x > now + 30_000); const sane = o.filter(x => { const l = local(x, tz); return l.h >= 6 || add === 0 && n.h < 5; }); when = (sane.length ? sane : o)[0] ?? at(h % 12 + (h < 6 ? 12 : 0), add + 1); }
+  else if (!pick.day && when <= now) when = at(h, 1);
+  if (when <= now) return null;
+  const at0 = low.indexOf(pick.m[0].trim());
+  let rest = at0 >= 0 ? (t.slice(0, at0) + " " + t.slice(at0 + pick.m[0].trim().length)) : t;
+  if (e) rest = ` ${rest} `.replace(new RegExp(` every ${e[1]}(?= )`, "i"), " ").replace(new RegExp(` (?:at|around|by) ${CLOCK}(?= )`, "i"), " ");
+  return { at: when, rest: rest.replace(/\s+/g, " ").trim(), ...(every ? { every } : {}) };
+}
+/** "at 7:00 PM", "tomorrow at 9 AM", "in 10 minutes", for saying it back. */
+export function sayWhen(at: number, now: number, tz: string): string {
+  const mins = (at - now) / 60_000;
+  if (mins < 59.5) return `in ${Math.max(1, Math.round(mins))} minute${Math.round(mins) <= 1 ? "" : "s"}`;
+  const time = new Date(at).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).replace(":00", "");
+  const a = local(at, tz), n = local(now, tz), days = Math.round((Date.UTC(a.y, a.mo - 1, a.d) - Date.UTC(n.y, n.mo - 1, n.d)) / 86_400_000);
+  return days === 0 ? `at ${time}` : days === 1 ? `tomorrow at ${time}` : `${new Date(at).toLocaleDateString("en-US", { timeZone: tz, weekday: "long", ...(days > 6 ? { month: "long", day: "numeric" } : {}) })} at ${time}`;
+}

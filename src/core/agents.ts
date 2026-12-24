@@ -1,0 +1,87 @@
+// The owner's agents: named workers that keep running when nobody is looking. Each has one job, its own memory, folder and
+// conversation, and carries on where it stopped. A coding session is an agent with a repository. The owner makes, tells and
+// stops them by talking to Wingman; this file only keeps what they are and what was said. team.ts runs them.
+import { DB } from "./db.js";
+import type { EffectKind } from "./effects.js";
+import { redactPrivate } from "./redact.js";
+
+export type AgentKind = "agent" | "code";
+/** idle: nothing to do. working. waiting: it asked something. paused: the owner stopped it. */
+export type AgentStatus = "idle" | "working" | "waiting" | "paused";
+export interface Agent { id: number; slug: string; name: string; kind: AgentKind; role: string; repo: string | null; branch: string | null; base: string | null;
+  schedule: string | null; task: string | null; may: EffectKind[]; status: AgentStatus; session_id: string | null; note: string | null; active: number; created: number; last_at: number | null; origin: string | null }
+export interface AgentMsg { id: number; agent: number; ts: number; who: "owner" | "agent" | "note"; text: string; taken: number; seen: number }
+export interface Ask { id: number; agent: number | null; ts: number; key: string; text: string; does: EffectKind[]; status: "open" | "yes" | "no" | "used" }
+
+export const slugOf = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "agent";
+const words = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !/^(?:the|and|for|my|agent|bot|session|one|that|this|does|with)$/.test(w)));
+
+export class Agents {
+  constructor(private db: DB) {
+    db.exec(`create table if not exists agents (id integer primary key, slug text unique not null, name text not null, kind text not null default 'agent', role text not null, repo text, branch text, base text, schedule text, task text, may text not null default '[]', status text not null default 'idle', session_id text, note text, active integer not null default 1, created integer not null, last_at integer, origin text);
+      create table if not exists agent_msgs (id integer primary key, agent integer not null, ts integer not null, who text not null, text text not null, taken integer not null default 0, seen integer not null default 0);
+      create index if not exists agent_msgs_by on agent_msgs(agent, id);
+      create table if not exists asks (id integer primary key, agent integer, ts integer not null, key text not null, text text not null, does text not null default '[]', status text not null default 'open');`);
+  }
+  private row(r: any): Agent | null { return r ? { ...r, may: JSON.parse(r.may ?? "[]") } : null; }
+  create(a: { name: string; role: string; kind?: AgentKind; repo?: string; branch?: string; base?: string; schedule?: string; task?: string; may?: EffectKind[]; origin?: string }): Agent {
+    let slug = slugOf(a.name);
+    for (let i = 2; this.get(slug); i++) slug = `${slugOf(a.name).slice(0, 28)}-${i}`;
+    this.db.prepare("insert into agents(slug,name,kind,role,repo,branch,base,schedule,task,may,created,origin) values(?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(slug, a.name.trim().slice(0, 40), a.kind ?? "agent", a.role.trim().slice(0, 4000), a.repo ?? null, a.branch ?? null, a.base ?? null, a.schedule ?? null, a.task ?? null, JSON.stringify(a.may ?? []), Date.now(), a.origin ?? "owner");
+    return this.get(slug)!;
+  }
+  get(slug: string): Agent | null { return this.row(this.db.prepare("select * from agents where slug=? and active=1").get(slug)); }
+  byId(id: number): Agent | null { return this.row(this.db.prepare("select * from agents where id=?").get(id)); }
+  list(): Agent[] { return (this.db.prepare("select * from agents where active=1 order by case status when 'waiting' then 0 when 'working' then 1 else 2 end, coalesce(last_at,created) desc").all() as any[]).map(r => this.row(r)!); }
+  /** The one he means: its name, however speech wrote it, else the words of its job, when only one fits. */
+  find(said: string): Agent | null {
+    const all = this.list(), flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ""), k = flat(said.replace(/\b(?:the|my|agent|bot|session)\b/gi, ""));
+    const exact = all.filter(a => flat(a.name) === k || a.slug === slugOf(said) || flat(a.slug) === k);
+    if (exact.length === 1) return exact[0]!;
+    if (k.length >= 3) { const near = all.filter(a => flat(a.name).includes(k) || k.includes(flat(a.name))); if (near.length === 1) return near[0]!; }
+    const want = words(said), score = all.map(a => { const h = words(`${a.name} ${a.role} ${a.repo ?? ""}`); return { a, n: [...want].filter(w => h.has(w)).length }; }).filter(x => x.n).sort((x, y) => y.n - x.n);
+    return score.length && (score.length === 1 || score[0]!.n > score[1]!.n) ? score[0]!.a : null;
+  }
+  set(id: number, p: Partial<Pick<Agent, "name" | "role" | "repo" | "branch" | "base" | "schedule" | "task" | "may" | "status" | "session_id" | "note" | "last_at">>) {
+    for (const [k, v] of Object.entries(p)) this.db.prepare(`update agents set ${k}=? where id=?`).run(k === "may" ? JSON.stringify(v) : v as any, id);
+  }
+  /** Gone from the list. What it wrote stays in its folder. */
+  remove(id: number) { this.db.prepare("update agents set active=0, status='idle', slug=slug||'-'||id where id=?").run(id); this.db.prepare("update asks set status='no' where agent=? and status='open'").run(id); }
+
+  say(id: number, who: AgentMsg["who"], text: string): number {
+    const m = Number(this.db.prepare("insert into agent_msgs(agent,ts,who,text,taken,seen) values(?,?,?,?,?,?)").run(id, Date.now(), who, redactPrivate(text, false).slice(0, 16_000), who === "agent" ? 1 : 0, who === "agent" ? 0 : 1).lastInsertRowid);
+    this.set(id, { last_at: Date.now() });
+    return m;
+  }
+  /** What the agent has not read yet, as one message. Taking it means it was given. */
+  take(id: number): string | null {
+    const rows = this.db.prepare("select id, who, text from agent_msgs where agent=? and taken=0 order by id").all(id) as any[];
+    if (!rows.length) return null;
+    this.db.prepare(`update agent_msgs set taken=1 where id in (${rows.map(() => "?").join(",")})`).run(...rows.map(r => r.id));
+    return rows.map(r => r.who === "owner" ? r.text : `[Wingman] ${r.text}`).join("\n\n");
+  }
+  hasNew(id: number): boolean { return !!this.db.prepare("select 1 from agent_msgs where agent=? and taken=0 limit 1").get(id); }
+  messages(id: number, n = 60): AgentMsg[] { return (this.db.prepare("select * from agent_msgs where agent=? order by id desc limit ?").all(id, n) as unknown as AgentMsg[]).reverse(); }
+  unseen(id: number): number { return Number((this.db.prepare("select count(*) n from agent_msgs where agent=? and who='agent' and seen=0").get(id) as any).n); }
+  see(id: number) { this.db.prepare("update agent_msgs set seen=1 where agent=?").run(id); }
+
+  // ---------- questions that wait for hours: an agent goes on with other work and is told the answer ----------
+  /** A yes covers exactly the action it was asked for, once. */
+  ask(agent: number | null, key: string, text: string, does: EffectKind[]): Ask {
+    const same = this.db.prepare("select * from asks where agent is ? and key=? and status='open'").get(agent, key) as any;
+    if (same) return { ...same, does: JSON.parse(same.does) };
+    const id = Number(this.db.prepare("insert into asks(agent,ts,key,text,does) values(?,?,?,?,?)").run(agent, Date.now(), key, text.slice(0, 600), JSON.stringify(does)).lastInsertRowid);
+    return this.asked(id)!;
+  }
+  asked(id: number): Ask | null { const r = this.db.prepare("select * from asks where id=?").get(id) as any; return r ? { ...r, does: JSON.parse(r.does) } : null; }
+  openAsks(): Ask[] { return (this.db.prepare("select * from asks where status='open' order by id desc").all() as any[]).map(r => ({ ...r, does: JSON.parse(r.does) })); }
+  answer(id: number, yes: boolean): Ask | null {
+    if (!this.db.prepare("update asks set status=? where id=? and status='open'").run(yes ? "yes" : "no", id).changes) return null;
+    return this.asked(id);
+  }
+  /** Was exactly this approved, and not used yet? Uses it up. A yes is good for a day. */
+  approved(agent: number | null, key: string): boolean {
+    return !!this.db.prepare("update asks set status='used' where id=(select id from asks where agent is ? and key=? and status='yes' and ts>? order by id desc limit 1)").run(agent, key, Date.now() - 86_400_000).changes;
+  }
+}

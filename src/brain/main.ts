@@ -2,11 +2,13 @@
 // the scheduler heartbeat and a warm Claude session so the first request has no cold start.
 import { mkdirSync } from "node:fs";
 import { connectorInfo } from "./connectors.js";
+import { kvGet, kvSet } from "../core/db.js";
 import { transcribeProvider, localAsr } from "./transcribe.js";
 import { speechEnabled, warmSpeech } from "./speech.js";
 import { Wingman } from "./wingman.js";
 import { startServer } from "./server.js";
 import { startTelegram } from "./telegram.js";
+import { startPush } from "./push.js";
 
 /** The 7 projects an old build seeded from config/projects.json. Removed once; projects now exist
  *  only when the owner creates them. */
@@ -39,6 +41,18 @@ export function cleanTestData(w: Wingman) {
   w.audit.log("wingman", "migration.clean-test-data", "queue, test project, test outcomes");
 }
 
+/** The owner asked on 24 December to start over with an empty app and keep only the connections. Once, with a full copy kept. */
+export function freshOnce(w: Wingman, id = "2026-12-24"): boolean {
+  if (kvGet(w.db, `fresh:${id}`)) return false;
+  kvSet(w.db, `fresh:${id}`, String(Date.now())); // first, so that a crash in the middle never repeats it
+  const had = (w.db.prepare("select count(*) n from tasks").get() as any).n;
+  if (!had) return false; // a new brain is empty already
+  const r = w.freshStart();
+  kvSet(w.db, "paused", "0"); // an empty app has nothing to hold back
+  w.log(`fresh start: ${JSON.stringify(r.removed)}; copy in ${r.backup}`);
+  return true;
+}
+
 /** Loud boot banner: what is on, what is off, and why. */
 export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
@@ -59,11 +73,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
   cleanTestData(w);
+  freshOnce(w);
   await w.github.refresh();
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
   bootBanner(w);
   startServer(w);
   startTelegram(w);
+  startPush(w);
   if (process.env.WINGMAN_WARM !== "0") {
     w.ensureWarm(); w.warmUp();
     if (transcribeProvider() === "local") { const t0 = Date.now(); localAsr().then(() => w.log(`speech model ready in ${Date.now() - t0}ms`), e => w.log(`speech model failed to load: ${e.message}`)); }

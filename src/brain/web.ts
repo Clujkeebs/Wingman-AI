@@ -12,7 +12,7 @@ export const MANIFEST = JSON.stringify({
 
 export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><radialGradient id="g" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#FFE6BC"/><stop offset=".42" stop-color="#FFB45E"/><stop offset="1" stop-color="#FF7448"/></radialGradient></defs><rect width="512" height="512" fill="#0B0E14"/><circle cx="256" cy="256" r="196" fill="#FF7448" opacity=".10"/><circle cx="256" cy="256" r="148" fill="url(#g)"/></svg>`;
 
-export const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' wss: ws:; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+export const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' wss: ws:; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 export const APP_HTML = `<!doctype html>
 <html lang="en"><head>
@@ -464,6 +464,7 @@ function settings() {
   } else if (setTab === "history") {
     h += "<p class='lbl'>Everything Wingman did, from every device</p>" + group(S.tasks.map(t => item(t.ok === 0 ? "bad" : t.ok === 1 ? "ok" : "warn", esc(t.text), esc(ago(t.ts) + (t.reply ? ": " + String(t.reply).slice(0, 160) : t.error ? ": " + String(t.error).slice(0, 160) : "")))).join("") || item(null, "Nothing yet."));
   } else if (setTab === "account") {
+    h += group(item(null, "Notifications when Wingman is closed", "Add this page to the Home Screen, open it from there, then turn them on once", "<button class='btn small pri' id='pushOn'>Turn on</button>"));
     h += group(item(null, "This device is signed in", "With your owner key", "<button class='btn small stop' id='logout'>Sign out</button>") + item(null, "Clear this conversation", "Only on this device", "<button class='btn small' id='clearChat'>Clear</button>"));
   }
   return h;
@@ -514,6 +515,18 @@ function bind(root) {
   if (q("swWake")) q("swWake").onchange = e => { localStorage.wingmanWake = e.target.checked ? "1" : ""; if (e.target.checked) startWake(); else stopWake(); };
   if (q("micTest")) q("micTest").onclick = () => { closeSheet(); micTap(); };
   if (q("logout")) q("logout").onclick = logout;
+  if (q("pushOn")) q("pushOn").onclick = async e => {
+    const b = e.target;
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw new Error("Add this page to the Home Screen first, then open it from there.");
+      if (await Notification.requestPermission() !== "granted") throw new Error("Notifications are off for this page in Settings.");
+      const reg = await navigator.serviceWorker.register("/sw.js"), k = (await api("/v1/push/key")).key;
+      const raw = atob(k.replace(/-/g, "+").replace(/_/g, "/")), key = Uint8Array.from(raw, c => c.charCodeAt(0));
+      const sub = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      await api("/v1/push/subscribe", { method: "POST", body: JSON.stringify(sub) });
+      await api("/v1/push/test", { method: "POST" }); b.textContent = "On";
+    } catch (x) { alert(x.message); }
+  };
   if (q("clearChat")) q("clearChat").onclick = () => { chat = []; home = true; save(); closeSheet(); draw(); head(); };
   if (q("memForm")) q("memForm").onsubmit = ev => { ev.preventDefault(); api("/v1/memory", { method: "POST", body: JSON.stringify({ text: q("memT").value, layer: "semantic" }) }).then(loadSheet); };
   if (q("mcpForm")) q("mcpForm").onsubmit = ev => { ev.preventDefault(); const nm = q("mName").value.toLowerCase().replace(/[^a-z0-9_-]/g, ""); signIn(nm, q("mUrl").value, q("mMsg")); };

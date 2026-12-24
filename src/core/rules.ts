@@ -7,13 +7,17 @@ import { DB, kvGet, kvSet } from "./db.js";
 import { effectsOf, toolEffects, type EffectKind } from "./effects.js";
 
 export type Effect = "allow" | "confirm" | "block";
-export interface Facts { action: string; app?: string; text?: string; amount_usd?: number; recipient?: string; domain?: string; mutates: boolean; tainted?: boolean; source: "owner" | "autopilot" | "standing-job";
+export interface Facts { action: string; app?: string; text?: string; amount_usd?: number; recipient?: string; domain?: string; mutates: boolean; tainted?: boolean; source: "owner" | "autopilot" | "standing-job" | "agent";
   /** What it does. Worked out from the action and its text when the caller does not know the screen. */
   effects?: EffectKind[];
   /** The owner named this control in their own words, and using it changes nothing for good. */
-  named?: boolean }
+  named?: boolean;
+  /** The owner asked for exactly this in the sentence being carried out, so asking again would only be in the way. */
+  asked?: boolean }
 export interface Card { id: number; text: string; match: Match; effect: Effect; active: number }
-export interface Match { action?: string[]; app?: string[]; words?: string[]; amount_over?: number; any_mutation?: boolean; effects?: EffectKind[] }
+export interface Match { action?: string[]; app?: string[]; words?: string[]; amount_over?: number; any_mutation?: boolean; effects?: EffectKind[];
+  /** Does not hold when the owner just asked for exactly this one thing. */
+  unless_asked?: boolean }
 
 const RISK_WORDS = ["send", "post", "publish", "pay", "purchase", "buy", "delete", "remove", "transfer", "sign in", "log in", "password", "submit", "order", "tweet", "venmo", "cash app"];
 
@@ -26,10 +30,10 @@ const V1: Record<string, { match: Match; effect: Effect; now: number }> = {
 };
 export const DEFAULT_CARDS: Omit<Card, "id" | "active">[] = [
   { text: "Spending money always needs my OK", match: { effects: ["buy", "unclear"], amount_over: 0 }, effect: "confirm" },
-  { text: "Deleting anything needs my OK", match: { effects: ["delete"] }, effect: "confirm" },
+  { text: "Deleting needs my OK, unless I just asked for that one thing", match: { effects: ["delete"], unless_asked: true }, effect: "confirm" },
   { text: "Never type passwords or one-time codes", match: { effects: ["secret"] }, effect: "block" },
-  { text: "Posting in public needs my OK", match: { action: ["post", "publish"], effects: ["post"] }, effect: "confirm" },
-  { text: "Sending anything to someone needs my OK", match: { effects: ["send"] }, effect: "confirm" },
+  { text: "Posting in public needs my OK", match: { action: ["post", "publish"], effects: ["post"], unless_asked: true }, effect: "confirm" },
+  { text: "Sending needs my OK, unless I just asked for it", match: { effects: ["send"], unless_asked: true }, effect: "confirm" },
   { text: "Giving anyone or anything access needs my OK", match: { effects: ["grant"] }, effect: "confirm" },
 ];
 const OPS: Record<string, Parameters<typeof effectsOf>[0]["op"]> = { tap: "tap", type: "type", type_text: "type", enter: "enter", url: "url", open_url: "url", run_shortcut: "shortcut" };
@@ -73,6 +77,7 @@ export class Rules {
     for (const c of this.list()) {
       const m = c.match;
       let hit = false;
+      if (m.unless_asked && f.asked && !f.tainted) continue;
       if (m.any_mutation) hit = true;
       if (m.action?.some(a => f.action === a || f.action.startsWith(a + "."))) hit = true;
       if (m.app?.some(a => (f.app ?? "").toLowerCase().includes(a.toLowerCase()))) hit = true;
@@ -82,7 +87,8 @@ export class Rules {
       if (hit) bump(c.effect, c.text);
     }
     if (f.tainted && !(f.named && !effects.length)) bump("confirm", "this turn read content that tried to give instructions");
-    if (f.source !== "owner" && RISK_WORDS.some(w => hay.includes(w) || seen.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");
+    // An agent's tools are judged by what they do, and one that nobody can place is "unclear" already.
+    if (f.source !== "owner" && f.source !== "agent" && RISK_WORDS.some(w => hay.includes(w) || seen.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");
     return { effect, because };
   }
 }

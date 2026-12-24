@@ -11,6 +11,7 @@ export function startTelegram(w: Wingman) {
   w.on((e: Event) => {
     if (e.type === "confirm") send(`Needs your OK: ${e.text}\n(${e.because.join("; ")})`, { reply_markup: { inline_keyboard: [[{ text: "Yes", callback_data: `c:${e.id}:1` }, { text: "No", callback_data: `c:${e.id}:0` }]] } });
     if (e.type === "rule-proposed") send(`New rule card: ${e.text} → ${e.effect}`, { reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: `r:${e.id}:1` }, { text: "Reject", callback_data: `r:${e.id}:0` }]] } });
+    if (e.type === "notice" && !e.job) send(`${e.title}${e.body ? `\n${e.body}` : ""}`);
     if (e.type === "brief") send(`${e.spoken}\n\n${e.bubble}`);
   });
 

@@ -85,7 +85,7 @@ async function main() {
   const acks: number[] = [], dones: number[] = [];
   const instant = ["open calculator", "go home", "open notes", "set a timer for 5 minutes", "search for keycaps on ebay", "open safari", "go home", "remind me to study at 7"];
   let instantOk = 0;
-  for (let i = 0; i < 120; i++) { const r = await w.handle(instant[i % instant.length], { source: "voice" }); if (i >= 20) { acks.push(r.ackMs); dones.push(r.doneMs); } if (r.ok) instantOk++; }
+  for (let i = 0; i < 120; i++) { const r = await w.handle(instant[i % instant.length], { source: "voice", tz: "America/New_York" }); if (i >= 20) { acks.push(r.ackMs); dones.push(r.doneMs); } if (r.ok) instantOk++; }
   suites.push({ name: "instant_lane", cases: 120, passed: instantOk, failures: instantOk < 120 ? ["some direct steps failed"] : [], extra: { ack_p50_ms: pct(acks, 0.5), ack_p95_ms: pct(acks, 0.95), done_p50_ms: pct(dones, 0.5), done_p95_ms: pct(dones, 0.95) } });
 
   // 7. screen tasks + replay

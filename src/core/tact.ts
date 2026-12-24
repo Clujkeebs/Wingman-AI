@@ -4,6 +4,7 @@
 // Opt-in logging; everything is redacted first.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { scan } from "./firewall.js";
 import { redactPrivate } from "./redact.js";
 import type { DB } from "./db.js";
 
@@ -12,6 +13,20 @@ export interface TactRun { run?: string; brief?: string; rules?: string[]; plan?
 
 const clean = (s: string) => redactPrivate(s,false).slice(0, 290);
 const safe = (j: string | null): any[] => { try { return JSON.parse(j ?? "[]") ?? []; } catch { return []; } };
+
+interface Remembered { text: string; scope?: string; created_at?: string }
+/** Tact's memories as one page about him. Machine notes ("Key number: …") and anything that reads like an attack stay out. */
+export function profileText(p: { rules: Remembered[]; likes: Remembered[]; brand: Remembered[]; facts: Remembered[]; open: { ask: string; project?: string; asked?: number }[]; waiting: { ask: string; needs?: string; project?: string }[] }): string {
+  const one = (s: unknown, n: number) => redactPrivate(String(s ?? ""), false).replace(/\s+/g, " ").trim().slice(0, n), fine = (s: string) => !!s && !/^Key number:/i.test(s) && !scan(s).flagged;
+  const everywhere = (m: Remembered) => !m.scope || /^(?:global|wingman|wingman-ai)$/.test(m.scope), newest = (a: Remembered, b: Remembered) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+  const lines = (list: Remembered[], n: number) => { const seen = new Set<string>(); return list.sort((a, b) => Number(everywhere(b)) - Number(everywhere(a)) || newest(a, b)).map(m => ({ t: one(m.text, 220), s: everywhere(m) ? "" : ` (${m.scope})` })).filter(x => fine(x.t) && !seen.has(x.t.toLowerCase()) && !!seen.add(x.t.toLowerCase())).slice(0, n).map(x => `- ${x.t}${x.s}`); };
+  const count = new Map<string, number>(); for (const x of [...p.open, ...p.waiting, ...p.rules.map(r => ({ project: r.scope })), ...p.likes.map(r => ({ project: r.scope }))]) if (x.project && !/^(?:global)$/.test(x.project)) count.set(x.project, (count.get(x.project) ?? 0) + 1);
+  const projects = [...count].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k]) => k);
+  const part = (h: string, l: string[]) => l.length ? `${h}\n${l.join("\n")}` : "";
+  return [projects.length ? `What they work on: ${projects.join(", ")}.` : "", part("About them:", [...lines(p.facts, 8), ...lines(p.brand, 4)]), part("Their rules:", lines(p.rules, 12)), part("How they like things:", lines(p.likes, 14)),
+    part("Still open for them (most asked first):", [...p.open].sort((a, b) => (b.asked ?? 1) - (a.asked ?? 1)).map(a => one(a.ask, 160) + (a.project ? ` (${a.project})` : "")).filter(fine).slice(0, 8).map(t => `- ${t}`)),
+    part("Waiting for something from them:", p.waiting.map(a => `${one(a.needs || a.ask, 160)}${a.project ? ` (${a.project})` : ""}`).filter(fine).slice(0, 5).map(t => `- ${t}`))].filter(Boolean).join("\n").slice(0, 6000);
+}
 
 export class Tact {
   private client: Client | null = null;
@@ -104,6 +119,14 @@ export class Tact {
   begin(request: string, project = "wingman", kind = "general"): { now: TactRun; full: Promise<TactRun> } {
     const now = this.localStart(request, project, kind);
     return { now, full: this.remote && this.optIn ? new Promise<void>(r => setImmediate(r)).then(() => this.hosted(request, project, kind, now)) : Promise.resolve(now) };
+  }
+  // ---------- who he is: the part of Tact every agent starts from ----------
+  /** His rules, how he likes things, what he works on and what is still open, as a short page. Asked for a few times a day. */
+  async profile(): Promise<string> {
+    const c = await this.connect(); if (!c) return "";
+    const call = async (name: string, args: object) => { try { return this.parse(await c.callTool({ name, arguments: args as any }, undefined, { timeout: 20_000 })); } catch { return {}; } };
+    const [rules, likes, brand, facts, open] = await Promise.all([call("recall", { kind: "rule", limit: 30 }), call("recall", { kind: "preference", limit: 40 }), call("recall", { kind: "brand", limit: 12 }), call("recall", { kind: "fact", query: "who the user is, name, work, school, goals, business", limit: 20 }), call("open_asks", {})]);
+    return profileText({ rules: rules.memories ?? [], likes: likes.memories ?? [], brand: brand.memories ?? [], facts: facts.memories ?? [], open: open.still_open ?? [], waiting: open.waiting_on_user ?? [] });
   }
   /** One call the owner asked for by name. Without a tool: what there is to call. */
   async ask(name?: string, args: Record<string, unknown> = {}): Promise<string> {

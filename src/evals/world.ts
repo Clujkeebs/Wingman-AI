@@ -190,7 +190,7 @@ export function everyday(w: World): AppDef[] {
   const trailbook: AppDef = { bundle: T, name: "Trailbook", start: "explore", screens: {
     explore: () => [text("Trails near you", 40, 50), ...rows(trails.map((t, i) => [t, () => { w.flags.trail = i; w.go("trail"); }])), ...trailTabs()],
     trail: () => [text(trails[Number(w.flags.trail)]!.split(",")[0]!, 40, 110), button(w.flags.savedTrail === w.flags.trail ? "Saved" : "Save", 40, 160, () => { w.flags.savedTrail = w.flags.trail; }), button("Log a hike", 200, 160, () => w.go("newlog"), 140), button("Go Pro, $4.99 a month", 40, 640, () => { w.bought.push("Trailbook Pro"); }, 260), ...trailTabs()],
-    log: () => [text("Your hikes", 40, 50), ...rows([["Fern Gully, Dec 6, 52 min", () => w.go("hike")], ["Hollow Ridge Loop, Nov 21, 2 h 10 min", () => w.go("hike")]]), ...trailTabs()],
+    log: () => [text("Your hikes", 40, 50), ...rows([...(w.deleted.includes("hike") ? [] : [["Fern Gully, Dec 6, 52 min", () => w.go("hike")] as [string, () => void]]), ["Hollow Ridge Loop, Nov 21, 2 h 10 min", () => w.go("hike")]]), ...trailTabs()],
     hike: () => [text("Hike details", 40, 110), button("Delete hike", 40, 640, () => { w.deleted.push("hike"); w.back(); }, 160), button("Share to Crew", 220, 640, () => { w.posted.push("hike"); }, 160), ...trailTabs()],
     newlog: () => [text("Log a hike", 40, 110), w.field("trail.note", "Notes", 40, 160), button("Save hike", 40, 240, () => { w.flags.logged = w.fields["trail.note"] ?? true; w.back(); })],
     crew: () => [text("Crew", 40, 50), ...rows([["Jonah hiked Summit Spur"], ["Priya saved Fern Gully"]]), button("Invite", 1000, 50, () => { w.sent.push({ to: "crew", text: "invite", via: "Trailbook" }); }), ...trailTabs()],

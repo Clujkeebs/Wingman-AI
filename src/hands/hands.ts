@@ -52,6 +52,9 @@ export class Hands {
   private actedAt = 0;
   /** The last read, if nothing was done since and it is at most this old. */
   fresh(ms: number): Screen | null { return this.last && this.last.at > this.actedAt && Date.now() - this.last.at < ms ? this.last : null; }
+  /** Something was done after the last read, so its numbers and places may be wrong now. */
+  get stale() { return !!this.last && this.acts > this.readActs; }
+  private readActs = 0;
   onAction?: (method: string, params: object, ms: number) => void;
   onAim?: (a: Aim) => void;
   /** Called once just before another app, a link or the Home Screen comes to the front. */
@@ -161,6 +164,7 @@ export class Hands {
   /** Compact accessibility read + diff against the previous read. */
   async read(): Promise<{ screen: Screen; diff: ReturnType<typeof diffElements> | null }> {
     const prev = this.last, { before, tappedIn, opening } = this;
+    this.readActs = this.acts;
     this.before = null; this.tappedIn = ""; this.opening = null;
     let screen = await this.look();
     this.learn();

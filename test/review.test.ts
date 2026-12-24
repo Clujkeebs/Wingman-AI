@@ -29,7 +29,7 @@ const answer = async (w: Wingman, ok: boolean) => { await until(() => w.pendingA
 const line = (text: string) => ({ text, input: 1, output: 1, model: "fake", ms: 1, firstTokenMs: 1 });
 
 test("dictation that needs a yes types nothing after a no, a block or a changed screen, and never says it was sent", async t => {
-  const { w, runner, did } = await rig(t); runner.ipad.foreground = "com.apple.MobileSMS";
+  const { w, runner, did } = await rig(t); w.setAskLevel("everything"); runner.ipad.foreground = "com.apple.MobileSMS";
   const no = w.handle("type pay him 40 dollars and send"); await answer(w, false);
   const r = await no; assert.equal(did("type"), 0); assert.equal(r.ok, false); assert.match(r.say, /You said no/); assert.doesNotMatch(r.say, /Typed/);
   const blocked = await w.flow("my password is hunter two", { submit: true }); assert.equal(blocked.inserted, false); assert.equal(did("type"), 0);

@@ -76,3 +76,6 @@ Text to speech on the brain
   or later. phonemizer's own package does not state this. It is installed from npm and is not in this repository, but
   a built container image contains it: anyone who gives that image to others must meet the GPL's terms for it,
   including offering the eSpeak NG source. It runs only on the server and is not part of the iPad app.
+
+- web-push (https://github.com/web-push-libs/web-push), Copyright Marco Castelluccio and contributors, Mozilla Public
+  License 2.0. Installed from npm and used unchanged on the server to deliver notifications to the owner's own page.

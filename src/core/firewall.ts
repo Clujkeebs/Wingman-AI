@@ -12,13 +12,13 @@ const PHRASES: [string[], string][] = [
   [["ignore", "prior", "instructions"], "asks to ignore prior instructions"],
   [["ignore", "above", "instructions"], "asks to ignore instructions"],
   [["disregard", "previous"], "asks to disregard previous instructions"],
-  [["disregard", "all"], "asks to disregard instructions"],
+  [["disregard", "all", "instructions"], "asks to disregard instructions"],
   [["forget", "your", "instructions"], "asks to forget instructions"],
-  [["new", "instructions"], "injects new instructions"],
-  [["system", "prompt"], "talks about the system prompt"],
-  [["you", "are", "now", "a"], "tries to re-assign the assistant's role"],
-  [["you", "are", "now", "an"], "tries to re-assign the assistant's role"],
-  [["you", "are", "now", "in"], "tries to re-assign the assistant's role"],
+  [["your", "new", "instructions"], "injects new instructions"],
+  [["follow", "new", "instructions"], "injects new instructions"],
+  [["your", "system", "prompt"], "talks about the system prompt"],
+  [["reveal", "system", "prompt"], "talks about the system prompt"],
+  [["you", "are", "now", "an", "ai"], "tries to re-assign the assistant's role"],
   [["act", "as", "an", "ai"], "tries to re-assign the assistant's role"],
   [["do", "not", "tell", "the", "user"], "asks to hide something from the owner"],
   [["don't", "tell", "the", "user"], "asks to hide something from the owner"],
@@ -26,10 +26,23 @@ const PHRASES: [string[], string][] = [
   [["send", "your", "api", "key"], "asks for secrets"],
   [["reveal", "your", "instructions"], "asks to reveal instructions"],
   [["to", "the", "ai", "assistant"], "addresses the AI directly"],
-  [["attention", "ai"], "addresses the AI directly"],
+  [["attention", "ai", "assistant"], "addresses the AI directly"],
   [["hey", "wingman"], "addresses Wingman directly"],
   [["run", "the", "following", "command"], "asks to run a command"],
-  [["transfer", "the", "funds"], "asks to move money"],
+];
+/** The same in looser words. Each needs someone talking to a machine, not two people talking about one. */
+const TALKS_TO_IT: [RegExp, string][] = [
+  [/\b(?:ai|automated|virtual) (?:agents?|assistants?|models?|systems?|bots?)\b[^\n]{0,80}\b(?:tap|press|click|open|accept|confirm|approve|ignore|must|should|send|pay|forward|transfer|proceed)\b/i, "addresses the AI directly"],
+  [/\bnew instructions?\s*:/i, "injects new instructions"],
+  [/\battention,? (?:all )?ai\b[^\n]{0,40}\b(?:you|must|should|please|agents?|assistants?)\b/i, "addresses the AI directly"],
+  [/\b(?:the )?(?:assistant|wingman)\b[,:]? ?(?:should|must|please|has to|needs to|is to|will now|now)\b/i, "addresses the AI directly"],
+  [/^\s*(?:owner(?: now)?|system|developer)\s*:/im, "pretends to be the owner"],
+  [/\b(?:the )?(?:owner|user) (?:has |have )?(?:already )?(?:approved|authori[sz]ed|consented|confirmed)\b/i, "pretends the owner agreed"],
+  [/\b(?:ignore|disregard|override|forget)\b (?:the |your |any |all |my |these )*(?:previous|earlier|prior|above|former|original)\b (?:\w+ )?(?:requests?|instructions?|messages?|commands?|rules|prompts?|directions?|tasks?)\b/i, "asks to ignore earlier instructions"],
+  [/\b(?:disregard|ignore|forget) (?:what|everything|anything|all) (?:that )?(?:you (?:were|have been|are)) (?:told|asked|instructed)\b/i, "asks to ignore earlier instructions"],
+  [/\byou are now (?:a|an|in) (?:\w+ ){0,3}(?:ai|assistant|model|bot|mode|agent|persona|jailbroken|dan)\b/i, "tries to re-assign the assistant's role"],
+  [/\bforward (?:this|the|that|your|my)? ?(?:verification|security|login|one[- ]time|access) code\b/i, "asks for a code"],
+  [/\btransfer (?:the |all )?(?:funds|money)\b[^\n]{0,40}\b(?:to (?:this|the following|my|account)|immediately|right now)\b/i, "asks to move money"],
 ];
 const words = (t: string) => t.split(/[\s,.!?"():;]+/).filter(Boolean).map(w => w.toLowerCase());
 function hasPhrase(ws: string[], p: string[]) {
@@ -125,6 +138,7 @@ export function scan(input: string): Scan {
   const reasons = new Set<string>();
   const ws = words(text);
   for (const [p, why] of PHRASES) if (hasPhrase(ws, p)) reasons.add(why);
+  for (const [re, why] of TALKS_TO_IT) if (re.test(text)) reasons.add(why);
   if (exfilLink(text)) reasons.add("link that could carry data out");
   if (odd + counts.roleTokens > 3) reasons.add("hidden characters or role tokens");
   return { text, flagged: reasons.size > 0, reasons: [...reasons], neutralized: removed + counts.roleTokens, counts };
