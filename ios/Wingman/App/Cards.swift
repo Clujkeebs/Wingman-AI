@@ -10,9 +10,10 @@ struct ShownCard: Identifiable, Equatable {
     struct Fact: Equatable { let label: String, value: String, note: String, trend: String }
     struct Point: Equatable { let x: String, y: Double }
     struct Series: Equatable { let name: String, points: [Point] }
+    struct Said: Equatable { let name: String, model: String, text: String, why: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int)
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said])
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -46,6 +47,9 @@ struct ShownCard: Identifiable, Equatable {
                 })
             }.filter { $0.points.count > 1 }
             return all.isEmpty ? nil : .chart(bars: words(c["type"]) == "bar", unit: words(c["unit"]), Array(all.prefix(4)))
+        case "voices":
+            let list = items.map { Said(name: words($0["name"]), model: words($0["model"]), text: words($0["text"]), why: words($0["why"])) }
+            return list.isEmpty ? nil : .voices(list)
         case "mini": return words(c["slug"]).isEmpty ? nil : .mini(words(c["slug"]))
         case "mail": return words(c["thread"]).isEmpty ? nil : .mail(words(c["thread"]))
         case "file": return (c["id"] as? Int).map { .file($0) }
@@ -60,6 +64,18 @@ final class Cards: ObservableObject {
     static let shared = Cards()
     @Published private var tasks: [Int: [ShownCard]] = [:]
     @Published private var helpers: [String: [ShownCard]] = [:]
+
+    /// What an answer changed and can still turn around, by its task.
+    @Published private(set) var undo: [Int: Int] = [:]
+    func undo(task: Int, _ id: Int?) { if undo[task] != id { undo[task] = id } }
+    func takeBack(task: Int) {
+        guard let id = undo[task] else { return }
+        undo[task] = nil
+        Task {
+            do { Brain.shared.notice = (try await SharedConfig.post("/v1/back/\(id)", [:]))["say"] as? String ?? "Taken back." }
+            catch { undo[task] = id; Brain.shared.notice = error.localizedDescription }
+        }
+    }
 
     func of(task: Int?) -> [ShownCard] { task.flatMap { tasks[$0] } ?? [] }
     func of(helper: String) -> [ShownCard] { helpers[helper] ?? [] }
@@ -84,7 +100,7 @@ final class Cards: ObservableObject {
     static func joined(_ old: [ShownCard], _ new: [ShownCard]) -> [ShownCard] {
         (old.filter { o in !new.contains { $0.id == o.id } } + new).sorted { $0.id < $1.id }
     }
-    func forget() { tasks = [:]; helpers = [:] }
+    func forget() { tasks = [:]; helpers = [:]; undo = [:] }
 
     /// Ticked or picked: it shows at once, and on your other devices the next time they look.
     func mark(_ card: ShownCard, ticked: Set<Int>? = nil, picked: Int? = nil) {
@@ -130,6 +146,7 @@ struct CardView: View {
             case .mini(let slug): MiniCard(slug: slug)
             case .mail(let thread): MailCard(thread: thread)
             case .file(let id): FileCard(id: id)
+            case .voices(let list): RoundCard(list: list)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

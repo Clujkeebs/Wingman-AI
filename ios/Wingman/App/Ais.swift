@@ -59,7 +59,7 @@ final class OwnAis: ObservableObject {
     }
 }
 
-/// AIs and models: what does what, your own services, and the ones on this device.
+/// Your AIs: what does what, your own services, and the ones on this device.
 struct AisView: View {
     @ObservedObject private var ais = OwnAis.shared
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
@@ -81,14 +81,14 @@ struct AisView: View {
                     .swipeActions { Button("Remove", role: .destructive) { ais.remove(ai) } }
                 }
                 NavigationLink("Add an AI") { AddAi() }
-            } header: { Text("Your AIs") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does.") }
+            } header: { Text("Connected") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does. With two or more, say “ask all my AIs” and a question.") }
             Section {
                 NavigationLink("On this \(device) and my computer") { LocalModelsView() }
                 Toggle("Keep everything private", isOn: $here).onChange(of: here) { _, on in if on { SharedConfig.useChatGPT = false } }
             } header: { Text("At home") } footer: { Footnote("Models that run right here answer without the internet, also by themselves when your server can’t be reached. Private means that nothing you ask leaves the device; Wingman can then talk, but not work in your apps.") }
             if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("AIs and models").titled()
+        .navigationTitle("Your AIs").titled()
         .task { await ais.load() }
         .refreshable { await ais.load() }
     }

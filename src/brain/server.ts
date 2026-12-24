@@ -411,6 +411,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/notices\/(\d+)\/(opened|dismissed)$/); if (m && req.method === "POST") { w.noticeDid(Number(m[1]), m[2] as "opened"); return json(res, 200, { ok: true }); } }
       if (p === "/v1/notices/seen" && req.method === "POST") { const b = JSON.parse((await body(req)) || "{}"); w.notices.see(Array.isArray(b.ids) ? b.ids.filter(Number.isSafeInteger).slice(0, 400) : undefined); return json(res, 200, { ok: true }); }
       { const m = p.match(/^\/v1\/notices\/(\d+)\/do$/); if (m && req.method === "POST") return json(res, 200, { ok: w.acceptIdea(Number(m[1])) }); }
+      { const m = p.match(/^\/v1\/back\/(\d+)$/); if (m && req.method === "POST") { const r = await w.back.take(Number(m[1])); return json(res, r.ok ? 200 : 409, r.ok ? r : { ...r, error: r.say }); } }
       if (p === "/v1/reminders" && req.method === "GET") return json(res, 200, w.reminders());
       { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { w.cancelReminder(Number(m[1])); return json(res, 200, { ok: true }); } }
       if (p === "/v1/prefs") {
@@ -516,7 +517,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/changelog") return json(res, 200, w.changelog());
       { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { await w.core.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
-      if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id) })));
+      if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id), back: w.back.ofTask(r.id) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.
       if (p === "/v1/services") { const all = await w.services(); return json(res, 200, url.searchParams.get("v") === "2" ? all : all.map(s => s.id === "tact" ? { ...s, id: TACT_ROW } : s)); }
       const one = p.match(/^\/v1\/services\/([a-z0-9_-]+)$/); if (one) return json(res, 200, await w.accountState(one[1]!));

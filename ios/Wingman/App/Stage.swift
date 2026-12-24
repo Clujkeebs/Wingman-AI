@@ -14,6 +14,13 @@ final class Stage: ObservableObject {
     @Published var corner = Corner.day
     /// You are writing something in that corner.
     @Published var cornerTyping = false
+    /// How tall the day is with everything on it, and whether the room shows the screen Wingman works on instead.
+    @Published private(set) var dayTall: CGFloat = 0
+    @Published var acting = false
+    func day(_ tall: CGFloat) {
+        guard abs(tall - dayTall) > 0.5 else { return }
+        if dayTall == 0 { dayTall = tall } else { withAnimation(Spring.room) { dayTall = tall } }
+    }
     /// The list is folded to faces.
     @Published var folded = false
     /// The helper your spoken words are for. Nil is Wingman.
@@ -141,7 +148,7 @@ struct ShellView: View {
                 else if form.two { tall(page) }
                 else { PhoneShell(page: page) }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+            .frame(width: geo.size.width, height: geo.size.height).environment(\.topInset, geo.safeAreaInsets.top)
         }
         .background { GeometryReader { geo in Color.clear.onChange(of: geo.size, initial: true) { _, now in window = now } }.ignoresSafeArea() }
         .background { Palette.page.ignoresSafeArea() }
@@ -188,17 +195,39 @@ struct ShellView: View {
         // With the keyboard up there may be place for only one of the two: the one you type in. The room stays the same view, so
         // its field keeps the keyboard and you stay in control of its page.
         let room = stage.inRoom && !stage.typing, whole = page.short && room
+        // A corner has the window to itself, with what you say to Wingman in one strip below it.
         let deep = stage.at == .wingman && stage.corner != .day
-        let high = whole ? page.height : deep ? page.height * 0.6 : min(page.height * 0.42, 500)
+        let most = roomMost(page), high = whole ? page.height : fits(most)
         return HStack(spacing: 0) {
             SideList(style: .names, canFold: false).frame(width: side).background { Palette.side.ignoresSafeArea() }
             if stage.at == .settings { SettingsStack().frame(maxWidth: .infinity) } else {
                 VStack(spacing: 0) {
-                    if room || !page.short { RoomColumn(page: Page(width: rest, height: high), shape: .top).frame(height: high) }
-                    if !whole { MiddleColumn(page: Page(width: rest, height: page.short ? page.height : page.height - high)) }
+                    if deep || room || !page.short {
+                        RoomColumn(page: Page(width: rest, height: deep ? page.height - 130 : whole ? high : most), shape: .top).frame(minHeight: deep ? 0 : high, maxHeight: deep ? .infinity : high)
+                    }
+                    if deep { if !stage.cornerTyping { CornerFoot(page: Page(width: rest, height: page.height)) } }
+                    else if !whole { MiddleColumn(page: Page(width: rest, height: page.short ? page.height : page.height - high)) }
                 }
+                // The room stands under the clock, so the time and the battery never lie on its colours.
+                .background(alignment: .top) { Palette.side.frame(height: page.short ? 0 : 60).ignoresSafeArea(edges: .top) }
             }
         }
+    }
+
+    private func roomMost(_ page: Page) -> CGFloat {
+        switch stage.at {
+        case .new: return min(page.height * 0.56, 640)
+        case .agent(let slug):
+            if AgentChat.open(slug).inUse { return page.height * 0.62 }
+            let browses = feed.agents.first { $0.slug == slug }?.browserURL != nil
+            return browses ? min(page.height * 0.52, 610) : min(page.height * 0.42, 500)
+        default: return min(page.height * 0.42, 500)
+        }
+    }
+    /// A short day leaves its place to the talk.
+    private func fits(_ most: CGFloat) -> CGFloat {
+        guard stage.at == .wingman, stage.dayTall > 0, !stage.acting else { return most }
+        return min(most, stage.dayTall)
     }
 
     // MARK: Keeping up
@@ -275,9 +304,10 @@ struct RoomColumn: View {
 struct RoomBack: ViewModifier {
     let shape: RoomColumn.Side
     let look: (art: Art, kin: Kin)?
+    @Environment(\.topInset) private var top
     private var outline: UnevenRoundedRectangle {
         shape == .side ? UnevenRoundedRectangle(topLeadingRadius: Radius.room, bottomLeadingRadius: Radius.room, style: .continuous)
-            : UnevenRoundedRectangle(bottomLeadingRadius: Radius.room, bottomTrailingRadius: 0, style: .continuous)
+            : UnevenRoundedRectangle(topLeadingRadius: Radius.room, bottomLeadingRadius: Radius.room, style: .continuous)
     }
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -287,8 +317,9 @@ struct RoomBack: ViewModifier {
                     look?.kin.room ?? Palette.room
                     if let look { RoomArt(art: look.art, kin: look.kin) }
                 }
-                .clipShape(outline).ignoresSafeArea()
+                .clipShape(outline).ignoresSafeArea(edges: shape == .side ? .all : .horizontal)
             }
+            .environment(\.topInset, shape == .side ? top : 0)
     }
 }
 
@@ -589,12 +620,13 @@ struct PhoneNews: View {
     }
 }
 
-/// On a phone a corner fills the window. Talking still works there, and what comes of it stands above the button.
+/// On a phone and an upright iPad a corner fills the window. Talking still works there, and what comes of it stands above the button.
 struct CornerFoot: View {
     let page: Page
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
     @ObservedObject private var stage = Stage.shared
+    @ObservedObject private var feed = HomeFeed.shared
     private var line: String {
         if voice.mode == .command, stage.hearing == nil { return voice.transcript.isEmpty ? "I’m listening" : voice.transcript }
         guard let r = brain.requests.first else { return "" }
@@ -603,12 +635,14 @@ struct CornerFoot: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            if !line.isEmpty {
+            if let c = brain.pressing.first {
+                QuestionBlock(q: Question.confirm(c, brain, feed), limit: 160).padding(.horizontal, page.gutter).padding(.top, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
+            } else if !line.isEmpty {
                 HStack(spacing: 12) {
                     if brain.requests.first?.running == true, voice.mode != .command { Spinner() }
                     Text(line).font(.body.weight(.medium)).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, page.gutter + 4).padding(.top, 14)
+                .padding(.horizontal, page.gutter + 4).padding(.top, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             }
             WingmanDock(page: page)
         }

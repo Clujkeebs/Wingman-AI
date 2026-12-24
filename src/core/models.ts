@@ -36,7 +36,7 @@ export class UsageMeter {
   }
   /** Why a provider is off, in words the owner can act on. */
   why(provider: Provider): string {
-    if (process.env.WINGMAN_GUEST) return "no AI is connected yet. Add one in Wingman under Settings, AIs and models";
+    if (process.env.WINGMAN_GUEST) return "no AI is connected yet. Add one in Wingman under Settings, Your AIs";
     if (provider === "claude-plan") {
       if (!(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.WINGMAN_CLAUDE_LOGIN)) return "Claude isn't signed in on the brain (CLAUDE_CODE_OAUTH_TOKEN is not set)";
       if (this.limited("claude-plan")) { const v = Number((this.db.prepare("select v from kv where k=?").get("limited:claude-plan") as any)?.v); return `Claude hit its plan limit; it resets around ${new Date(v).toISOString().slice(11, 16)} UTC`; }

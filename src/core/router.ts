@@ -5,6 +5,8 @@
 // the request.
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
+  | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
+  | { lane: "back"; say: string }                              // what Wingman just did, turned around
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
@@ -60,6 +62,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   active?: boolean;
   /** A question to the owner is open: what it asks, and what it would do. */
   question?: string; questionDoes?: string[];
+  /** The last thing Wingman did can be taken back, and nothing was tapped since. */
+  back?: boolean;
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -168,6 +172,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )((?:no|ok)\\b.*|.{3,})$`, "i"));
     if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
   }
+  if (ctx.back && !ctx.teaching && /^(?:(?:no|never ?mind|wait|oops|actually)[, ]+)*(?:please )?(?:undo|undo (?:that|it|this|them|all of (?:that|it)|the last (?:one|thing))|(?:take|put) (?:that|it|them|this) back)(?: (?:again|please|then))*$/.test(u)) return { lane: "back", say: "" };
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
   if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
@@ -208,6 +213,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     // "the X app" says so itself. Anything else may be a place in the app in front, so the screen decides.
     if (m[2] && target.split(" ").length <= 3) return { lane: "direct", steps: [{ tool: "open_app", args: { app: titleCase(target) } }], say: `Opening ${titleCase(target)}.` };
   }
+  // "Ask all my AIs which laptop is best." With "that" or "it" in front, a model that knows the talk puts the question first.
+  if ((m = said.match(/^(?:please |can you |could you )?(?:ask|check with|hear from) (?:all|every|each|both)(?: one)?(?: of)?(?: (?:my|the|our))?(?: other)? (?:ais?|a\.i\.'?s?|models?)\b[,:]?\s+(?:about |whether |if )?(\S[\s\S]{7,})$/i)) && !/^(?:this|that|it|these|those|them|the same|what (?:they|you) think)\b/i.test(m[1]!)) return { lane: "round", question: m[1]!.trim(), goal: utterance.trim(), say: "" };
   const goalOf = utterance.trim(), mind = (kind: "timer" | "alarm" | "reminder", text: string): Lane => ({ lane: "remind", kind, text, goal: goalOf, say: "" });
   if ((m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an |me a )?(?:timer|countdown) (?:for |of )?(.+)$/)) || (m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an )?(.+?) timer((?: for| called) .+)?$/))) return mind("timer", (m[1]! + (m[2] ?? "")).trim());
   if ((m = u.match(/^(?:set (?:an |my )?)?alarm (?:for |at )?(.+)$/)) || (m = u.match(/^wake me (?:up )?(?:at )?(.+)$/))) return mind("alarm", m[1]!);

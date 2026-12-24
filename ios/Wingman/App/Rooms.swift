@@ -15,12 +15,13 @@ struct DayRoom: View {
     var body: some View {
         ZStack {
             Group {
-                if stage.corner == .day { DayPage(page: page) } else { CornerRoom(corner: stage.corner, page: page).transition(.opacity) }
+                if stage.corner == .day { DayPage(page: page, upright: shape == .top) } else { CornerRoom(corner: stage.corner, page: page).transition(.opacity) }
             }
             .modifier(RoomBack(shape: shape, look: nil))
             if let acting, let spot { ActingRoom(request: acting, aim: spot, resting: brain.aim == nil, page: page).modifier(RoomBack(shape: shape, look: (.wings, .wing))).transition(.spread) }
         }
         .animation(Spring.room, value: acting?.id)
+        .onChange(of: acting?.id, initial: true) { _, now in if stage.acting != (now != nil) { withAnimation(Spring.room) { stage.acting = now != nil } } }
         .onChange(of: brain.aim, initial: true) { _, now in if let now { spot = now } }
         .onChange(of: brain.requests.contains(where: \.running)) { _, on in if !on { withAnimation(Spring.room) { spot = nil } } }
         .onChange(of: brain.requests.first?.id) { _, _ in if !Fixture.on { spot = nil } }
@@ -56,6 +57,9 @@ struct ActingRoom: View {
 
 struct DayPage: View {
     let page: Page
+    /// Above the talk, not beside it: there the faces on the left already say who is at work.
+    var upright = false
+    @ObservedObject private var today = TodayFeed.shared
     @ObservedObject private var feed = HomeFeed.shared
     private var now: Date { Fixture.now ?? Date() }
     private var low: Bool { page.height < 460 }
@@ -64,17 +68,19 @@ struct DayPage: View {
     private var live: [AgentItem] { feed.agents.filter { $0.browserURL != nil && !$0.browserClosed && ($0.working || $0.waiting) } }
 
     var body: some View {
-        let across = low && page.width > 560 && (!live.isEmpty || !feed.work.isEmpty)
+        let watch = !live.isEmpty && (!upright || today.items.isEmpty)
+        let across = low && page.width > 560 && (watch || !feed.work.isEmpty)
         let layout = across ? AnyLayout(HStackLayout(alignment: .top, spacing: 24)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 26))
         ScrollView {
             VStack(alignment: .leading, spacing: low ? 12 : 22) {
                 Text(now.formatted(.dateTime.weekday(.wide))).headline1().accessibilityAddTraits(.isHeader)
                 layout {
                     VStack(alignment: .leading, spacing: low ? 14 : 24) { DayList(kin: .wing); DayCorners() }.frame(maxWidth: .infinity, alignment: .leading)
-                    if !live.isEmpty || !feed.work.isEmpty { VStack(alignment: .leading, spacing: 16) { windows; background }.frame(maxWidth: across ? 260 : .infinity, alignment: .leading) }
+                    if watch || !feed.work.isEmpty { VStack(alignment: .leading, spacing: 16) { if watch { windows }; background }.frame(maxWidth: across ? 260 : .infinity, alignment: .leading) }
                 }
             }
             .padding(.horizontal, 28).padding(.top, low ? 18 : 34).padding(.bottom, 28)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { Stage.shared.day($0) }
         }
         .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
     }
@@ -268,9 +274,9 @@ struct HelperRoom: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .top) {
-                    Text(a.name).headline1().lineLimit(2).padding(.top, Faces.of(a).art == .awning ? 28 : 0).accessibilityAddTraits(.isHeader)
+                    Text(a.name).headline1().lineLimit(2).padding(.top, Faces.of(a).art == .awning ? 38 : 0).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 12)
-                    AgentMenu(slug: slug, kin: kin).padding(.top, Faces.of(a).art == .awning ? 28 : 0)
+                    AgentMenu(slug: slug, kin: kin).padding(.top, Faces.of(a).art == .awning ? 38 : 0)
                 }
                 Text(a.job).font(.title3.weight(.medium)).lineLimit(page.height < 460 ? 3 : 9).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 14) {
@@ -303,6 +309,7 @@ struct BrowserRoom: View {
     init(agent: AgentItem, kin: Kin, page: Page) { self.agent = agent; self.kin = kin; self.page = page; chat = AgentChat.open(agent.slug); _feed = StateObject(wrappedValue: BrowserFeed(agent.slug)) }
     private var mine: Bool { chat.mine }
     private var low: Bool { page.height < 460 }
+    private var wide: CGFloat { max(1, page.width - 48) }
     private var host: String { agent.browserURL.flatMap { URL(string: $0)?.host() } ?? "" }
     private var state: String { mine ? "You’re in control" : agent.waiting ? "Stopped here, waiting for your yes" : agent.browserTitle.isEmpty ? host : agent.browserTitle }
 
@@ -321,11 +328,11 @@ struct BrowserRoom: View {
                 AgentMenu(slug: agent.slug, kin: kin)
             }
             if mine { keys } // above the page, where the keyboard never covers them
-            window
+            window.layoutPriority(1)
             if !feed.problem.isEmpty { Text(feed.problem).font(.callout) }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 24).padding(.top, low ? 14 : Faces.of(agent).art == .awning ? 58 : 30).padding(.bottom, 20)
+        .padding(.horizontal, 24).padding(.top, low ? 14 : Faces.of(agent).art == .awning ? 66 : 30).padding(.bottom, 20)
         .task { await feed.follow(every: agent.browserClosed ? 6 : 1.6) }
         .onDisappear { chat.mine = false }
     }
@@ -336,13 +343,17 @@ struct BrowserRoom: View {
                 Text(host).font(.footnote.weight(.medium)).foregroundStyle(Color(hex: 0x0F1538)).lineLimit(1)
             }
             .frame(maxWidth: .infinity, minHeight: 34).background(Color(hex: 0xEEF1F8))
-            if let picture = feed.picture {
+            if let picture = feed.picture, !mine {
+                // Watching: as wide as the room and from the top. What does not fit is cut off below, never shrunk.
+                Color.clear.frame(maxWidth: .infinity, maxHeight: wide * picture.size.height / max(1, picture.size.width))
+                    .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFill() }.clipped().accessibilityElement().accessibilityLabel("The page it is on")
+            } else if let picture = feed.picture {
                 Image(uiImage: picture).resizable().scaledToFit()
                     .overlay { GeometryReader { geo in Color.clear.contentShape(Rectangle()).onTapGesture { at in if mine { tap(at, geo.size) } } } }
-                    .accessibilityLabel("The page it is on")
+                    .accessibilityLabel("The page it is on").frame(maxWidth: .infinity).background(Color(hex: 0xEEF1F8))
             } else {
                 VStack(spacing: 12) { Spinner(color: Color(hex: 0x545C84), size: 26); if agent.browserClosed { Text("Opening its page").font(.callout).foregroundStyle(Color(hex: 0x545C84)) } }
-                    .frame(maxWidth: .infinity).aspectRatio(1.4, contentMode: .fit).background(Color.white)
+                    .frame(maxWidth: .infinity, maxHeight: wide / 1.4).background(Color.white)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -571,7 +582,7 @@ struct PickRoom: View {
                 Mark(art: s.art, kin: s.kin, square: s.code, size: size, state: starting == s.id ? .working : .still, behind: Kin.wing.room)
                 VStack(spacing: 1) {
                     Text(s.name).font(.title3.weight(.semibold))
-                    Text(s.line).font(.subheadline).foregroundStyle(Kin.wing.roomText2).multilineTextAlignment(.center)
+                    Text(s.line).font(.subheadline).foregroundStyle(Kin.wing.roomText2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity).contentShape(Rectangle())
@@ -603,7 +614,7 @@ struct NewTalk: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if voice.mode == .command, !stage.before.isEmpty { SpokenWords(text: voice.transcript) } else {
-                    if alone { PickRoom(page: Page(width: page.width - 2 * page.gutter, height: 700)).frame(height: 620).foregroundStyle(Kin.wing.roomText).background(Kin.wing.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous)) }
+                    if alone { PickRoom(page: Page(width: page.width - 2 * page.gutter, height: 700)).frame(height: 660).foregroundStyle(Kin.wing.roomText).background(Kin.wing.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous)) }
                     Text("What should it take care of?").headline1().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                     Text("Say it in your own words, with how often. It works on its own computer, keeps going when your iPad is off, and asks you before anything big.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 10) {

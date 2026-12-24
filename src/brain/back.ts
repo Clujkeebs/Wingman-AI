@@ -1,0 +1,50 @@
+// "Undo that." Wingman does small things without asking first, so each of them can be taken back: entries in the owner's
+// calendar and Reminders, in their small apps, and Wingman's own reminders and rules. What one answer did goes back together,
+// the newest part first, for a day, and once. What was sent to somebody can't be taken back, and is never listed here.
+import type { DB } from "../core/db.js";
+import type { Wingman } from "./wingman.js";
+
+export type Act =
+  /** One call to the app on their device that turns it around. */
+  | { on: "day"; what: string; args: Record<string, unknown> }
+  /** A reminder, timer or alarm: gone again, or set again. */
+  | { on: "job"; id: number; active: boolean }
+  /** An entry of a small app as it was. Null: there was none. */
+  | { on: "row"; app: string; id: number; was: string | null }
+  | { on: "when"; id: number };
+interface Row { id: number; ts: number; task: number | null; acts: string }
+interface Part { act: Act; say: string }
+const DAY = 24 * 3_600_000;
+
+export class Back {
+  constructor(private w: Wingman, private db: DB = w.db) { db.exec("create table if not exists back (id integer primary key, ts integer not null, task integer, acts text not null)"); }
+  /** Keeps how to turn one thing around. `say` is the sentence once that is done. */
+  note(act: Act, say: string, task: number | null = this.w.warmTask) {
+    const part: Part = { act, say: say.slice(0, 200) }, same = task == null ? undefined : this.db.prepare("select * from back where task=?").get(task) as Row | undefined;
+    if (same) this.db.prepare("update back set acts=?, ts=? where id=?").run(JSON.stringify([...JSON.parse(same.acts), part].slice(-60)), Date.now(), same.id);
+    else this.db.prepare("insert into back(ts,task,acts) values(?,?,?)").run(Date.now(), task, JSON.stringify([part]));
+    this.db.prepare("delete from back where ts<?").run(Date.now() - DAY); if (task != null) this.w.emit({ type: "back", task, id: this.ofTask(task) });
+  }
+  private row(where: string, ...a: (number | null)[]) { return this.db.prepare(`select * from back where ts>? and ${where} order by ts desc, id desc limit 1`).get(Date.now() - DAY, ...a) as Row | undefined; }
+  /** The newest thing that can go back, not older than this. */
+  last(ms = 3_600_000): { id: number; ts: number; task: number | null } | null { const r = this.row("ts>?", Date.now() - ms); return r ? { id: r.id, ts: r.ts, task: r.task } : null; }
+  ofTask(task: number): number | null { return this.row("task=?", task)?.id ?? null; }
+  /** Turns it around. What does not work stays, so it can be tried again. */
+  async take(id = this.last()?.id): Promise<{ ok: boolean; say: string }> {
+    const r = id == null ? undefined : this.row("id=?", id); if (!r) return { ok: false, say: "There is nothing I can take back." };
+    const left = JSON.parse(r.acts) as Part[], said: string[] = []; let why = "";
+    while (left.length) { const p = left.at(-1)!; try { await this.turn(p.act); } catch (e: any) { why = String(e?.message ?? e); break; } said.push(p.say); left.pop(); }
+    if (left.length) this.db.prepare("update back set acts=? where id=?").run(JSON.stringify(left), r.id); else this.db.prepare("delete from back where id=?").run(r.id);
+    this.w.audit.log("owner", "undo", said.join(" ").slice(0, 300) || why.slice(0, 200)); if (r.task != null) this.w.emit({ type: "back", task: r.task, id: left.length ? r.id : null });
+    const did = said.length === 1 ? said[0]! : said.length ? `All ${said.length} are taken back.` : "";
+    return left.length ? { ok: false, say: `${said.length ? `${said.length} of ${said.length + left.length} are taken back. ` : "I couldn't take that back. "}${why}` } : { ok: true, say: did };
+  }
+  private async turn(a: Act): Promise<void> {
+    const w = this.w;
+    if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
+    if (a.on === "when") return w.whens.remove(a.id);
+    if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was); w.emit({ type: "minis" }); return; }
+    if (!a.active) return w.cancelReminder(a.id);
+    if (!w.reinstate(a.id)) throw new Error("Its time has passed.");
+  }
+}

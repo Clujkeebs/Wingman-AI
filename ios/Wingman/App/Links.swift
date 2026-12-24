@@ -102,45 +102,57 @@ struct WelcomeView: View {
     @State private var note = ""
     @FocusState private var focused: Bool
 
+    @State private var byHand = false
+    private let kin = Kin.wing
+
     var body: some View {
         GeometryReader { geo in
-            let roomy = geo.size.width >= 700
+            let wide = geo.size.width >= 600, low = geo.size.height < 640
             ScrollView {
-                VStack(spacing: 0) {
-                    Companion(mood: checking ? .thinking : .idle, size: 104).padding(.vertical, roomy ? 64 : 40)
-                    VStack(alignment: .leading, spacing: 24) {
-                        Text("Connect Wingman").font(.largeTitle.weight(.semibold))
-                        Text("Open the Wingman page you were sent and tap Connect Wingman, or copy its link and paste it here.")
-                            .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-                        Button(action: paste) { Text("Paste my Wingman link").font(.headline).foregroundStyle(.white).padding(.horizontal, 8) }
-                            .buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).controlSize(.large)
-                        if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout).foregroundStyle(Palette.holdText) }
-                        DisclosureGroup("Enter it by hand") {
-                            VStack(alignment: .leading, spacing: 12) {
-                                TextField("Server address", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).padding(12).plate()
-                                SecureField("Owner key", text: $token).focused($focused).padding(12).plate()
-                                Button { connect(ConnectLink(url: url, token: token)) } label: { Text(checking ? "Checking" : "Connect") }
-                                    .buttonStyle(.bordered).tint(Palette.ink).controlSize(.large)
-                                    .disabled(checking || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
-                            .padding(.top, 12)
-                        }
+                VStack(alignment: .leading, spacing: low ? 24 : 32) {
+                    Mark(art: .wings, kin: .wing, size: low ? 72 : 104, state: checking ? .working : .still, behind: kin.room).padding(.bottom, low ? 0 : 12)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Connect Wingman").giant(wide ? 60 : 44).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                        Text("Open the Wingman page you were sent and tap Connect Wingman. Or copy its link and paste it here.").font(.title3.weight(.medium)).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(24).frame(maxWidth: roomy ? 620 : .infinity, minHeight: roomy ? 0 : max(0, geo.size.height - 184), alignment: .topLeading)
-                    // On a phone the page runs past the bottom edge, so no sky shows under it.
-                    .background { RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Palette.page).padding(.bottom, roomy ? 0 : -600) }
+                    if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
+                    key("Paste my Wingman link", action: paste)
+                    if byHand { fields } else {
+                        Button { withAnimation(Spring.room) { byHand = true } } label: { Text("Enter it by hand").font(.body.weight(.semibold)).foregroundStyle(kin.roomText2).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
+                    }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: 620, alignment: .leading).padding(.horizontal, wide ? 72 : 28).padding(.vertical, 48).frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
         }
-        .foregroundStyle(Palette.ink).background { Sky() }.tint(Palette.signal)
+        .foregroundStyle(kin.roomText).tint(kin.roomText)
+        .background { ZStack { kin.room; RoomArt(art: .wings, kin: kin) }.ignoresSafeArea() }
         .connectPrompt(links, connected: onDone)
     }
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("", text: $url, prompt: Text("Server address").foregroundStyle(kin.roomText2)).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).modifier(Plate(kin: kin)).accessibilityLabel("Server address")
+            SecureField("", text: $token, prompt: Text("Owner key").foregroundStyle(kin.roomText2)).focused($focused).submitLabel(.go).onSubmit(byKey).modifier(Plate(kin: kin)).accessibilityLabel("Owner key")
+            key(checking ? "Checking" : "Connect", action: byKey).disabled(checking || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .transition(.opacity)
+    }
+    private struct Plate: ViewModifier {
+        let kin: Kin
+        func body(content: Content) -> some View { content.font(.body.weight(.medium)).padding(.horizontal, 22).frame(minHeight: 56).background(kin.room3, in: Capsule()) }
+    }
+    private func key(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(kin.roomButtonText).padding(.horizontal, 32).frame(minHeight: 60).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(Pressed())
+    }
+    private func byKey() { connect(ConnectLink(url: url, token: token)) }
 
     private func paste() {
         let text = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if let link = URL(string: text).flatMap({ ConnectLink($0) }) { connect(link); return }
-        if !text.isEmpty, !text.contains(" "), !text.contains("://") { token = text; focused = false; note = "Key pasted. Check the address, then tap Connect."; return }
+        if !text.isEmpty, !text.contains(" "), !text.contains("://") { token = text; focused = false; note = "Key pasted. Check the address, then tap Connect."; byHand = true; return }
         note = "The clipboard doesn’t hold a Wingman link. Copy it from your Wingman page first."
     }
 

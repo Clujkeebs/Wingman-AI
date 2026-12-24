@@ -97,7 +97,7 @@ struct SettingsStack: View {
             Listing {
                 ForEach(SettingsEntry.all(guest: feed.guest)) { e in
                     let label = Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) }
-                    if e.id == "tact" { Button { stage.show(.tact) } label: { label }.foregroundStyle(Palette.ink) } else { NavigationLink(value: e.id) { label } }
+                    if e.id == "tact" { Button { stage.show(.tact) } label: { HStack { label; Spacer(minLength: 8); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }.contentShape(Rectangle()) }.foregroundStyle(Palette.ink) } else { NavigationLink(value: e.id) { label } }
                 }
             }
             .navigationTitle("Settings").titled()

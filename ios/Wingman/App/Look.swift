@@ -85,6 +85,10 @@ struct Page: Equatable {
     /// The room for the map of the screen.
     var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(400, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
 }
+extension EnvironmentValues {
+    /// The height of the status bar over a room that runs up to the top edge of the window.
+    @Entry var topInset: CGFloat = 0
+}
 enum Radius { static let small: CGFloat = 12, card: CGFloat = 24, field: CGFloat = 28, block: CGFloat = 28, room: CGFloat = 40 }
 
 /// One centred column with the same side margins for the header, the work and the input.

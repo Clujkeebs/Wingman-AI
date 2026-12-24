@@ -15,6 +15,8 @@
 	<string>Wingman reads your calendar and adds events when you ask it to.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Wingman reads your reminders, adds new ones and ticks them off when you ask it to.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Wingman looks where you are only to find the nearest place when you ask to be reminded there. Your server never gets it.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

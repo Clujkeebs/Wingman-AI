@@ -8,7 +8,7 @@ import UIKit
 enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
-    static let can = ["calendar", "reminders", "contacts", "copy"]
+    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo"]
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 
@@ -33,14 +33,16 @@ enum DeviceTools {
         case "change_event":
             try await allow(.event)
             guard let e = event(text("id")) else { throw Problem("That event is gone.") }
+            let was = whole(e)
             try fill(e, a, start: date(text("start")) ?? e.startDate)
             try store.save(e, span: .thisEvent, commit: true)
-            return row(e)
+            return row(e).merging(["was": was]) { $1 }
         case "remove_event":
             try await allow(.event)
             guard let e = event(text("id")) else { throw Problem("That event is gone.") }
+            let was = whole(e)
             try store.remove(e, span: .thisEvent, commit: true)
-            return "removed"
+            return was
         case "todos":
             try await allow(.reminder)
             return await open()
@@ -55,14 +57,29 @@ enum DeviceTools {
                 r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due)
                 r.addAlarm(EKAlarm(absoluteDate: due))
             }
+            var said = ["id": "", "title": r.title ?? "", "undo": "yes"]
+            if !text("place").isEmpty {
+                let place = try await Places.find(text("place"))
+                r.addAlarm(Places.alarm(place, leaving: a["leaving"] as? Bool ?? false))
+                said["place"] = place.name
+                said["address"] = place.address
+            }
             try store.save(r, commit: true)
-            return ["id": r.calendarItemIdentifier, "title": r.title ?? ""]
+            said["id"] = r.calendarItemIdentifier
+            return said
         case "finish_todo":
             try await allow(.reminder)
             guard let r = store.calendarItem(withIdentifier: text("id")) as? EKReminder else { throw Problem("That one is gone.") }
             r.isCompleted = true
             try store.save(r, commit: true)
-            return "done"
+            return ["id": r.calendarItemIdentifier, "title": r.title ?? ""]
+        case "reopen_todo", "remove_todo": // only to take back what Wingman did itself
+            try await allow(.reminder)
+            guard let r = store.calendarItem(withIdentifier: text("id")) as? EKReminder else { throw Problem("That one is gone.") }
+            if what == "remove_todo" { try store.remove(r, commit: true); return "removed" }
+            r.isCompleted = false
+            try store.save(r, commit: true)
+            return "open"
         case "contacts": return try await people(text("name"))
         case "copy":
             UIPasteboard.general.string = text("text")
@@ -117,7 +134,18 @@ enum DeviceTools {
         guard e.endDate >= start else { throw Problem("The end has to be after the start.") }
         if let place = a["place"] as? String { e.location = place }
         if let notes = a["notes"] as? String { e.notes = notes }
-        if let minutes = a["remind_minutes"] as? Double, minutes >= 0 { e.alarms = [EKAlarm(relativeOffset: -minutes * 60)] }
+        if let minutes = a["remind_minutes"] as? Double, minutes >= -1 { e.alarms = minutes < 0 ? nil : [EKAlarm(relativeOffset: -minutes * 60)] }
+    }
+    /// Everything that can be set, so that it can be set again.
+    private static func whole(_ e: EKEvent) -> [String: Any] {
+        var ahead: Double = -1
+        if let first = e.alarms?.first, first.absoluteDate == nil { ahead = -first.relativeOffset / 60 }
+        var all: [String: Any] = ["title": e.title ?? "", "all_day": e.isAllDay, "remind_minutes": ahead]
+        all["start"] = e.startDate.formatted(.iso8601)
+        all["end"] = e.endDate.formatted(.iso8601)
+        all["place"] = e.location ?? ""
+        all["notes"] = e.notes ?? ""
+        return all
     }
     /// Every date of a repeating event has the same identifier, so the date goes along.
     private static func key(_ e: EKEvent) -> String { (e.eventIdentifier ?? UUID().uuidString) + "|" + (e.startDate ?? .distantPast).formatted(.iso8601) }

@@ -43,6 +43,8 @@ struct ChartCard: View {
             if let under { RuleMark(x: .value("At", under)).foregroundStyle(Palette.ink2.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1)) }
         }
         .chartForegroundStyleScale(domain: series.indices.map(name), range: Array(Self.colours.prefix(series.count))).chartLegend(.hidden)
+        // Bars stand on zero. A line shows how it moved.
+        .chartYScale(domain: .automatic(includesZero: bars))
         .chartXAxis { AxisMarks(values: marked) { _ in AxisValueLabel().foregroundStyle(Palette.ink2) } }
         .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { _ in AxisGridLine().foregroundStyle(Palette.line); AxisValueLabel().foregroundStyle(Palette.ink2) } }
         .chartXSelection(value: $under)

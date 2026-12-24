@@ -255,8 +255,13 @@ struct TurnActions: View {
     let request: Brain.Request, steps: Int
     @Binding var whole: Bool
     @State private var copied = false
+    @ObservedObject private var cards = Cards.shared
     var body: some View {
         HStack(spacing: 0) {
+            if let task = request.task, cards.undo[task] != nil {
+                Button { Haptics.tick(); cards.takeBack(task: task) } label: { Label("Undo", systemImage: "arrow.uturn.backward").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).padding(.horizontal, 14).frame(minHeight: 36).background(Palette.line, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle()) }
+                    .padding(.leading, 13).padding(.trailing, 4)
+            }
             if request.failed || request.uncertain {
                 // Never repeats a job by itself: the first one may have run.
                 Button { Stage.shared.edit(request.text) } label: { Text("Ask again").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 44).contentShape(Rectangle()) }.padding(.trailing, 12)
@@ -602,7 +607,12 @@ struct Dock<Above: View>: View {
         Button(action: talk) {
             HStack(spacing: 14) {
                 Bars(level: level, live: listening, color: kin.t)
-                Text(listening ? "Send" : prompt).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                // Beside Stop on a phone there is only place for the word itself.
+                ViewThatFits(in: .horizontal) {
+                    Text(listening ? "Send" : prompt).lineLimit(1).fixedSize()
+                    Text(listening ? "Send" : "Talk").lineLimit(1)
+                }
+                .font(.title3.weight(.semibold))
             }
             .foregroundStyle(kin.t).padding(.horizontal, 24).frame(maxWidth: .infinity, minHeight: 62, alignment: .leading).background(kin.c, in: Capsule()).contentShape(Capsule())
         }

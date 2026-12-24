@@ -18,6 +18,8 @@ import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
 import { Jobs } from "../core/jobs.js";
 import { runGPT, tactContext } from "./gpt.js";
+import { askAll } from "./round.js";
+import { Back } from "./back.js";
 import { Tact, TACT_ENDPOINT, type TactRun } from "../core/tact.js";
 import { GitHubSignIn } from "../core/github.js";
 import { clear, expireCleared, purgeTests, review, undo, type Kind } from "../core/review.js";
@@ -117,6 +119,7 @@ export type Event =
   | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect" | "linked"; service: string }
   | { type: "tact" | "mail" | "minis" | "whens" }
+  | { type: "back"; task: number; id: number | null }
   | { type: "card"; id: number; task: number | null; agent: string | null; card: ShownCard; state: object }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
@@ -146,6 +149,8 @@ export class Wingman {
   readonly core = new Core(this);
   readonly mail: Mailroom;
   readonly whens: Whens;
+  /** What can be taken back. */
+  readonly back: Back;
   readonly shelf: Shelf;
   readonly minis: Minis;
   meter: UsageMeter;
@@ -166,6 +171,8 @@ export class Wingman {
   dataDir: string;
 
   private accountConnected = false;
+  /** ChatGPT is signed in here. */
+  get chatgptThere() { return this.accountConnected; }
   /** Set while an acceptance test talks to this brain. Its rows are labelled, hidden and removed. */
   private testRun = new AsyncLocalStorage<boolean>();
   get testing(): boolean {
@@ -253,7 +260,7 @@ export class Wingman {
   /** "Use GPT for questions", "run Scout on DeepSeek", "use your own model again". */
   useAi(name: string, what: string): string {
     const back = /^(?:|none|default|wingman|yours|your own|usual|normal)$/i.test(name.trim()), ai = back ? null : this.ais.find(name);
-    if (!back && !ai) return this.ais.all().length ? `I don't have an AI called ${name}. There are ${this.ais.all().map(a => a.name).join(", ")}.` : "No AI is added yet. Add one in Wingman under Settings, AIs and models. The key stays on your server.";
+    if (!back && !ai) return this.ais.all().length ? `I don't have an AI called ${name}. There are ${this.ais.all().map(a => a.name).join(", ")}.` : "No AI is added yet. Add one in Wingman under Settings, Your AIs. The key stays on your server.";
     const with_ = ai ? ai.name : "Wingman's usual model";
     if ((ROLES as readonly string[]).includes(what)) { this.ais.setRole(what as Role, ai?.id ?? null); this.emit({ type: "ais" }); return `${with_} now ${what === "answers" ? "answers your questions" : what === "screen" ? "works in your apps" : "runs your agents"}.`; }
     const a = this.agents.find(what); if (!a) return `No agent fits "${what}".`;
@@ -317,7 +324,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this);
-    this.whens = new Whens(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -589,13 +596,15 @@ export class Wingman {
     const h = this.hands, seen = h.last && Date.now() - h.last.at < 10 * 60_000 ? h.last.blind ? "unnamed.app" : h.last.app : h.fronts.at(-1);
     // A yes that was already being said when the question came up is about something else.
     const q = this.ownQuestion(), open = q && !(source === "voice" && Date.now() - q.shown < 900) ? q : undefined;
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    const last = this.back.last();
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, back: !!last && (last.task ?? 0) >= this.touchedBy, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
       recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** When something was last done on a device for the owner. */
   private touched = 0;
+  private touchedBy = 0;
   /** The open question a spoken yes or no can only be about: the one there is. */
   private ownQuestion() { return this.confirms.size === 1 ? [...this.confirms].map(([id, c]) => ({ id, text: c.text, does: c.does, shown: c.shown }))[0] : undefined; }
 
@@ -781,7 +790,7 @@ export class Wingman {
     }
     turn?.over();
     if (own.signal.reason === MOVED_ON) say = ""; // he already asked for something else; nothing to say about this one
-    if (onDevice || this.did.get(task)?.length) this.touched = Date.now();
+    if (onDevice || this.did.get(task)?.length) { this.touched = Date.now(); this.touchedBy = task; }
     const doneMs = performance.now() - t0; this.turnAt = Date.now();
     this.running.delete(task); this.refused.delete(task);
     if (lane.lane !== "control") this.fgs.delete(own);
@@ -964,7 +973,12 @@ export class Wingman {
         const id = this.enqueueAutopilot(lane.goal);
         return { ...none, ok: true, say: "Queued run #" + id + (this.paused ? ". Autopilot is paused. Resume it in Activity." : ". Check Activity for progress.") };
       }
-      case "remind": { const say = this.remind(lane.kind, lane.text, this.zoneSent.getStore()); return say ? { ...none, ok: true, say } : this.quick(lane.goal, task, onText); }
+      case "remind": { const say = this.remind(lane.kind, lane.text, task, this.zoneSent.getStore()); return say ? { ...none, ok: true, say } : this.quick(lane.goal, task, onText); }
+      case "back": { const r = await this.back.take(); return { ...none, ok: r.ok, say: r.say }; }
+      case "round": {
+        const r = await askAll(this, lane.question, { signal: this.focus.getStore()?.signal ?? AbortSignal.any([this.fg.signal, this.kill.signal]), step: s => this.liveStep(task, s) });
+        if (r.card) this.show(r.card, { task }); return { ...none, ok: r.ok, say: r.say };
+      }
       case "lock": return { ...none, ok: true, say: this.locking(lane.ask) };
       case "team": {
         const a = this.agents.get(lane.agent);
@@ -1666,7 +1680,7 @@ export class Wingman {
     const removed: Record<string, number> = {};
     this.db.exec("begin immediate");
     try {
-      for (const t of ["memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "whens"])
+      for (const t of ["back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "whens"])
         removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
       // Settings, sign-ins, pairing and what was set up once stay; what was learned or collected goes.
       removed.kv = Number(this.db.prepare(`delete from kv where not (${KEEP_KV.map(() => "k like ?").join(" or ")})`).run(...KEEP_KV).changes);
@@ -2254,7 +2268,7 @@ export class Wingman {
   answered(id: string, ok: boolean, value: unknown) { const a = this.asked.get(id); if (!a) return; this.asked.delete(id); if (ok) a.resolve(value); else a.reject(new Error(String(value))); }
   /** Asks the app on his iPad, else the one on another device. */
   async onDeviceApp(what: string, args: object, ms = 20_000): Promise<unknown> {
-    const need = /event/.test(what) ? "calendar" : /todo/.test(what) ? "reminders" : what, all = [...this.apps_.values()].filter(a => a.can.includes(need)), app = all.reverse().find(a => a.device === "ipad") ?? all[0];
+    const need = /event/.test(what) ? "calendar" : what === "add_todo" && (args as { place?: string }).place ? "places" : /^(?:remove|reopen)_todo$/.test(what) ? "undo" : /todo/.test(what) ? "reminders" : what, all = [...this.apps_.values()].filter(a => a.can.includes(need)), app = all.reverse().find(a => a.device === "ipad") ?? all[0];
     if (!app) throw new Error("The Wingman app isn't open on a device right now, or it has to be updated first.");
     const id = randomBytes(8).toString("hex");
     return new Promise((resolve, reject) => {
@@ -2452,6 +2466,8 @@ export class Wingman {
   }
   /** Taking the end of a session out of the list ends the session. */
   cancelReminder(id: number) { if (this.lock.get()?.job === id) return void this.endLock(false); this.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(id); this.emit({ type: "reminders" }); }
+  /** Sets one again that was cancelled. False when its time has passed. */
+  reinstate(id: number): boolean { const n = this.db.prepare("update jobs set active=1 where kind='remind' and id=? and next_at>?").run(id, Date.now()).changes; if (n) { this.armReminders(); this.emit({ type: "reminders" }); } return !!n; }
   private armed = new Map<number, NodeJS.Timeout>();
   /** The heartbeat is half a minute; a timer has to be on the second. */
   private armReminders(now = Date.now()) {
@@ -2567,12 +2583,12 @@ export class Wingman {
     } finally { this.looking = false; }
   }
   /** "Set a timer for ten minutes", "remind me to call mom at 5". Null when the time is not certain: then a model reads it. */
-  private remind(kind: "timer" | "alarm" | "reminder", text: string, sent?: string): string | null {
+  private remind(kind: "timer" | "alarm" | "reminder", text: string, task: number | null, sent?: string): string | null {
     const now = Date.now(), tz = this.ownerZone(sent);
     if (kind === "timer") {
       const m = text.match(/^(.*?)(?: (?:for|called|named) (?:the |my )?([a-z][\w' ]+))?$/i), ms = duration(m?.[1] ?? text) ?? duration(text);
       if (!ms || ms > 24 * 3_600_000) return null;
-      this.addReminder(m?.[2] ?? "", now + ms, "timer");
+      this.back.note({ on: "job", id: this.addReminder(m?.[2] ?? "", now + ms, "timer"), active: false }, "The timer is off.", task);
       return `Timer set for ${(m?.[1] ?? text).toLowerCase()}.`;
     }
     if (!tz) return null;
@@ -2582,7 +2598,7 @@ export class Wingman {
     if (kind === "reminder" && !what) return null;
     const clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(w.at), day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(w.at).toLowerCase();
     const schedule = w.every === "day" ? `daily ${clock}` : w.every === "weekday" ? `weekdays ${clock}` : w.every === "week" ? `weekly ${day} ${clock}` : null;
-    this.addReminder(kind === "alarm" ? "" : what[0]!.toUpperCase() + what.slice(1), schedule ? nextRun(schedule, now, tz) : w.at, kind, schedule);
+    this.back.note({ on: "job", id: this.addReminder(kind === "alarm" ? "" : what[0]!.toUpperCase() + what.slice(1), schedule ? nextRun(schedule, now, tz) : w.at, kind, schedule), active: false }, kind === "alarm" ? "The alarm is off." : "That reminder is gone.", task);
     const say = schedule ? `${w.every === "day" ? "every day" : w.every === "weekday" ? "every weekday" : "every week"}, next ${sayWhen(nextRun(schedule, now, tz), now, tz)}` : sayWhen(w.at, now, tz);
     return kind === "alarm" ? `Alarm set, ${say}.` : `I'll remind you ${say}: ${what}.`;
   }

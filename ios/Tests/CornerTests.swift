@@ -18,6 +18,17 @@ final class CornerTests: XCTestCase {
         XCTAssertEqual(series[0].points.map(\.y), [1, 2.5])
     }
 
+    func testEveryAIsAnswer() throws {
+        let card = try XCTUnwrap(ShownCard(["id": 8, "card": ["kind": "voices", "title": "", "items": [["name": "Claude", "model": "", "text": "Yes."], ["name": "Grok", "model": "m", "text": "", "why": "It took too long."]]]]))
+        guard case .voices(let list) = card.what else { return XCTFail("not voices") }
+        XCTAssertEqual(list.map(\.why), ["", "It took too long."])
+        XCTAssertEqual(RoundCard.split("Buy the 2.5 inch one now. It lasts longer.").first, "Buy the 2.5 inch one now.")
+        XCTAssertEqual(RoundCard.split("Buy the 2.5 inch one now. It lasts longer.").rest, "It lasts longer.")
+        XCTAssertEqual(RoundCard.split("Yes, get that one\nIt is cheaper").first, "Yes, get that one")
+        XCTAssertEqual(RoundCard.split("Yes").first, "Yes")
+        XCTAssertEqual(RoundCard.split("Yes").rest, "")
+    }
+
     @MainActor func testCardsArePutTogether() throws {
         func card(_ id: Int, _ title: String) throws -> ShownCard { try XCTUnwrap(ShownCard(["id": id, "card": ["kind": "checklist", "title": title, "items": ["a"]]])) }
         let now = Cards.joined([try card(1, "old"), try card(3, "three")], [try card(1, "new"), try card(2, "two")])

@@ -17,7 +17,9 @@ export const Card = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chart"), title: opt(80), type: z.enum(["line", "bar"]), unit: opt(12), series: z.array(z.object({ name: opt(40), points: z.array(z.tuple([z.string().max(24), z.number()])).min(2).max(200) }).strict()).min(1).max(4) }).strict(),
   z.object({ kind: z.literal("mini"), slug: short(40) }).strict(), z.object({ kind: z.literal("mail"), thread: short(80) }).strict(), z.object({ kind: z.literal("file"), id: z.number().int() }).strict(),
 ]);
-export type Card = z.infer<typeof Card>;
+/** What each AI said to the same question. Only the round itself makes one, so no model can put words in another's mouth. */
+export interface Voices { kind: "voices"; title: string; items: { name: string; model: string; text: string; why?: string }[] }
+export type Card = z.infer<typeof Card> | Voices;
 export interface Shown { id: number; card: Card; state: any }
 export interface Kept { id: number; name: string; type: string; size: number; from: string | null; ts: number }
 

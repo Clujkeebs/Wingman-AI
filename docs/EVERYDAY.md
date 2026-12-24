@@ -33,6 +33,13 @@ An answer can bring things to pick, a checklist, a table, numbers, a chart, a fi
 short description, the app draws it. Pictures are fetched by the brain, so a page never learns about your device. A helper's
 question comes with its answers as buttons, on the notification too. `src/brain/shelf.ts`, `ios/Wingman/App/Cards.swift`.
 
+## Ask all my AIs
+
+"Ask all my AIs which laptop I should get." Your Claude, your ChatGPT and every AI you added a key for get the same question at
+the same moment. None sees what another says, and none sees anything but the question. The answers stand under each other, and
+Wingman says what to go with and who disagrees. It needs two connected AIs. Those with a key of yours cost what that service
+charges. `src/brain/round.ts`, `ios/Wingman/App/Round.swift`.
+
 ## Giving and getting files
 
 Drag a file, picture, link or text from any app onto Wingman or onto a helper; open it with Wingman from the share sheet; paste
@@ -56,6 +63,18 @@ or remove. One that goes off twenty times in a day pauses itself. `src/brain/whe
 "Delete all of these" asks once, for the first one and "the others the same way", and then does the rest of that request. Only
 for small things of one kind: mails, events, notes, photos. What goes to people, projects, databases, accounts, anything
 "forever", and anything after suspicious text was read are still asked about one by one.
+
+## Undo that
+
+Wingman adds, changes and ticks off without asking. "Undo that", or Undo under the answer, turns it around: entries in your
+calendar and in Reminders, in your small apps, reminders, timers and rules. Everything one answer did goes back together. It works
+for a day. What went out to somebody can't come back. `src/brain/back.ts`.
+
+## When I get there
+
+"Remind me to buy milk when I get to the supermarket", "remind me to call her when I leave work". The place is looked up in Apple
+Maps on your device and the reminder goes into Apple's Reminders, so your iPhone rings for it too. Your server never learns where
+you are. For home and work it asks for the address once. `ios/Wingman/App/Places.swift`.
 
 ## What may ring
 

@@ -169,7 +169,7 @@ struct LetterBlock: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).disabled(open)
+            .buttonStyle(.plain).allowsHitTesting(!open)
             if letter.sending || post.leaves[letter.thread] != nil { leaving }
             else if open { if letter.draft.isEmpty { missing } else { reply } }
         }

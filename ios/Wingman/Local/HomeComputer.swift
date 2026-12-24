@@ -109,7 +109,7 @@ final class HomeComputer: ObservableObject {
             switch self {
             case .address: return "Write it like 192.168.1.20 or mac.local."
             case .open: return "An address outside your home needs https."
-            case .unset: return "Add your computer first, under AIs and models."
+            case .unset: return "Add your computer first, under Your AIs."
             case .silent: return "No answer from your computer. Is it on, on the same Wi-Fi, and open to your network?"
             case .blocked: return "This device can’t reach your network. Check the Wi-Fi, and allow Local Network for Wingman in the Settings app."
             case .said(let why): return "Your computer says: \(why)"

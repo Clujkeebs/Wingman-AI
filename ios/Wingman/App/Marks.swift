@@ -183,6 +183,7 @@ struct Mark: View {
 /// The same drawing, large and quiet, low in the corner of the room. Words never sit on it.
 struct RoomArt: View {
     let art: Art, kin: Kin
+    @Environment(\.topInset) private var top
     var body: some View {
         Canvas { g, box in
             let side = min(box.width, box.height) * 1.05
@@ -191,7 +192,7 @@ struct RoomArt: View {
             g.scaleBy(x: side / 100, y: side / 100)
             art.draw(&g, kin.room3, kin.room2, kin.room3)
         }
-        .overlay(alignment: .top) { if art == .awning { Awning(kin: kin) } }
+        .overlay(alignment: .top) { if art == .awning { Awning(kin: kin, band: top) } }
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -200,12 +201,15 @@ struct RoomArt: View {
 struct Awning: View {
     let kin: Kin
     var height: CGFloat = 46
+    /// One plain strip above the stripes, where the clock and the battery stand.
+    var band: CGFloat = 0
     var body: some View {
         Canvas { g, box in
+            if band > 0 { g.fill(Path(CGRect(x: 0, y: 0, width: box.width, height: band + 1)), with: .color(Color(hex: 0x0B6B47))); g.translateBy(x: 0, y: band) }
             let count = max(3, Int((box.width / 40).rounded()) | 1), w = box.width / CGFloat(count)
-            for i in 0..<count { g.fill(Art.scallop(CGFloat(i) * w, w + 0.5, box.height), with: .color(i % 2 == 0 ? Color(hex: 0x0B6B47) : Color(hex: 0xF0FFF8))) }
+            for i in 0..<count { g.fill(Art.scallop(CGFloat(i) * w, w + 0.5, height), with: .color(i % 2 == 0 ? Color(hex: 0x0B6B47) : Color(hex: 0xF0FFF8))) }
         }
-        .frame(height: height)
+        .frame(height: height + band)
     }
 }
 

@@ -225,7 +225,7 @@ struct ServicesView: View {
             Spacer(minLength: 8)
             switch s.state {
             case "connected": Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(Palette.good).accessibilityLabel("Working")
-            case "broken" where s.how != "none": key(s, "Sign in again")
+            case "broken" where s.how != "none": key(s, "Sign in")
             case "available": key(s, "Connect")
             default: EmptyView()
             }

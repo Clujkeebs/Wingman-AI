@@ -112,7 +112,7 @@ struct LockRoom: View {
 
     var body: some View {
         let side = across ? min(page.height - 72, page.width * 0.44) : min(page.width - 2 * page.gutter, page.height * 0.42)
-        let layout = across ? AnyLayout(HStackLayout(alignment: .center, spacing: 32)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
+        let layout = across ? AnyLayout(HStackLayout(alignment: .center, spacing: 32)) : AnyLayout(VStackLayout(alignment: .center, spacing: 28))
         VStack(alignment: .leading, spacing: 0) {
             Button { Stage.shared.go(.wingman) } label: {
                 Label(lock.on ? "Back to Wingman" : "Not now", systemImage: "chevron.left").font(.body.weight(.semibold)).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
@@ -120,7 +120,7 @@ struct LockRoom: View {
             .buttonStyle(.plain).foregroundStyle(kin.roomText2)
             layout {
                 if !across { disc(max(140, side)).frame(maxWidth: .infinity) }
-                Group { if listening { heard } else if lock.on { session } else { start } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: across ? .leading : .topLeading)
+                Group { if listening { heard } else if lock.on { session } else { start } }.frame(maxWidth: across ? .infinity : 560, maxHeight: .infinity, alignment: across ? .leading : .topLeading)
                 if across { disc(max(180, side)) }
             }
             .frame(maxHeight: .infinity)
@@ -178,7 +178,7 @@ struct LockRoom: View {
                 trouble
                 Text("You can also just say “lock in for 50 minutes on my essay, no Instagram”." + (lock.record.isEmpty ? "" : " " + lock.record + ".")).font(.callout).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: 520, alignment: .leading)
+            .frame(maxWidth: across ? 520 : .infinity, alignment: .leading)
         }
         .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).defaultScrollAnchor(across ? .center : .top).scrollDismissesKeyboard(.interactively)
     }

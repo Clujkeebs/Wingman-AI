@@ -292,6 +292,8 @@ struct MiniRow: View {
     @ObservedObject private var apps = MiniApps.shared
     var body: some View {
         let done = row.data[mini.done]?.isTrue == true
+        // A result that is still nothing, such as the profit of something not sold yet, is left out.
+        let empty = mini.field(mini.value)?.worked == true && row.data[mini.value] == .number(0)
         let under = mini.under.filter { $0 != mini.group }.map { mini.written($0, row.data[$0]) }.filter { !$0.isEmpty }.joined(separator: ", ")
         HStack(spacing: 14) {
             if !mini.done.isEmpty {
@@ -304,7 +306,7 @@ struct MiniRow: View {
                         if !under.isEmpty { Text(under).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading) }
                     }
                     Spacer(minLength: 8)
-                    if !mini.value.isEmpty { Text(mini.written(mini.value, row.data[mini.value])).font(.body.weight(.semibold).monospacedDigit()).foregroundStyle(done ? Palette.ink2 : Palette.ink) }
+                    if !mini.value.isEmpty, !empty { Text(mini.written(mini.value, row.data[mini.value])).font(.body.weight(.semibold).monospacedDigit()).foregroundStyle(done ? Palette.ink2 : Palette.ink) }
                 }
                 .frame(minHeight: 56).contentShape(Rectangle())
             }

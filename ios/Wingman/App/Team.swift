@@ -27,9 +27,9 @@ final class AgentChat: ObservableObject {
     @Published var sending = false
     /// What stands in its room instead of its work.
     enum Panel: Equatable { case none, edit, learned, teach(AgentMessage) }
-    @Published var panel = Panel.none
+    @Published var panel = Panel.none { didSet { if panel != oldValue { Stage.shared.objectWillChange.send() } } }
     /// You took over its browser: you tap and type in it yourself.
-    @Published var mine = false
+    @Published var mine = false { didSet { if mine != oldValue { Stage.shared.objectWillChange.send() } } }
     /// Its room is yours for now.
     var inUse: Bool { mine || panel != .none }
     /// Your words that did not reach it, on their way back into the field.

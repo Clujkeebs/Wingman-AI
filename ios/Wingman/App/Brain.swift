@@ -427,6 +427,7 @@ final class Brain: ObservableObject {
             HomeFeed.shared.wants = ""; HomeFeed.shared.soon()
             Task { await Services.shared.load() }
         case "card": Cards.shared.take(e)
+        case "back": if let task = e["task"] as? Int { Cards.shared.undo(task: task, e["id"] as? Int) }
         case "mail": HomeFeed.shared.soon(); Task { await Post.shared.load() }
         case "whens": Task { await WhenList.shared.load() }
         case "minis": HomeFeed.shared.soon(); Task { await MiniApps.shared.refresh() }
@@ -539,7 +540,7 @@ final class Brain: ObservableObject {
         for r in requests where !r.finished && r.here.isEmpty {
             guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
                   let ok = row["ok"] as? Int else { continue }
-            if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id) }
+            if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int) }
             complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Settings, Everything it did."], speak: false)
         }
     }
@@ -563,7 +564,7 @@ final class Brain: ObservableObject {
                   (row["ts"] as? Double ?? 0) > clearedAt else { continue }
             if let id = row["id"] as? Int, tasks.contains(id) { continue }
             known.insert(ref)
-            if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id) }
+            if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int) }
             older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: "Done",
                                  reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)))
         }
@@ -653,7 +654,7 @@ final class Brain: ObservableObject {
     private var hereTask: Task<Void, Never>?
     private func answerHere(_ id: String, _ text: String) {
         guard LocalAnswer.ready else {
-            complete(id, ["ok": false, "say": "No model is on this device yet. Get one in Settings, AIs and models, or turn off answering here."])
+            complete(id, ["ok": false, "say": "No model is on this device yet. Get one in Settings, Your AIs, or turn off answering here."])
             return
         }
         let before = requests.filter { $0.finished && !$0.failed && $0.id != id }.map { (asked: $0.text, answer: $0.reply) }

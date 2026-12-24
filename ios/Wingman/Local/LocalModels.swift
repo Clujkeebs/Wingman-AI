@@ -173,7 +173,7 @@ final class LocalModels: NSObject, ObservableObject {
         case nothing, busy, away, memory, link, parts, eyes, gated, gone, offline
         var errorDescription: String? {
             switch self {
-            case .nothing: return "Get a model first, under AIs and models."
+            case .nothing: return "Get a model first, under Your AIs."
             case .busy: return "The model is still answering. Wait for it, or stop it first."
             case .away: return "The model only works while Wingman is on the screen. Open Wingman and ask again."
             case .memory: return "This device ran low on memory, so the model stopped. Close other apps, or use a smaller model."
