@@ -1,9 +1,25 @@
 // Times people say out loud: "in 20 minutes", "at 7", "tomorrow at 9:30 am", "for an hour and a half", "tonight".
 // Only what is certain is taken; anything else goes to a model. Everything is in the owner's own time zone.
-const WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, "twenty five": 25, thirty: 30, forty: 40, "forty five": 45, fifty: 50, sixty: 60, ninety: 90, half: 0.5, couple: 2 };
-const NUM = "(?:\\d+(?:\\.\\d+)?|twenty five|forty five|a couple(?: of)?|half an?|" + Object.keys(WORDS).filter(w => !/ |half|couple/.test(w)).join("|") + ")";
+// Any number said out loud up to ninety-nine, with a half, a quarter or a decimal on it: "three and a half", "twenty two", "2 1/2", "three point five".
+const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const WORD = `(?:(?:${Object.keys(TENS).join("|")})(?: (?:${ONES.slice(1, 10).join("|")}))?|${[...ONES].reverse().join("|")})`;
+const BASE = `(?:\\d+(?:\\.\\d+)?|${WORD})`, FRAC = "(?: and (?:a )?(?:half|quarter|three quarters?)| 1/2| point (?:\\d+|(?:" + ONES.slice(0, 10).join("|") + ")(?: (?:" + ONES.slice(0, 10).join("|") + "))*))";
+const NUM = `(?:${BASE}${FRAC}?|a couple(?: of)?|(?:a )?half(?: an?)?|(?:a )?quarter(?: of an?)?|three quarters of an?|an?)`;
 const UNIT = "(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)";
-const num = (s: string) => /^\d/.test(s) ? Number(s) : /^half/.test(s) ? 0.5 : /couple/.test(s) ? 2 : WORDS[s] ?? NaN;
+const word = (s: string) => { const [t, o] = s.split(" "); return t! in TENS ? TENS[t!]! + (o ? ONES.indexOf(o) : 0) : ONES.indexOf(s); };
+const num = (s: string): number => {
+  let m = s.match(/^(.+?) and (?:a )?(half|quarter|three quarters?)$/) ?? s.match(/^(.+?) (1\/2)$/);
+  if (m) return num(m[1]!) + (/half|1\/2/.test(m[2]!) ? 0.5 : /three/.test(m[2]!) ? 0.75 : 0.25);
+  if ((m = s.match(/^(.+?) point (.+)$/))) return num(m[1]!) + Number("0." + m[2]!.split(" ").map(d => /^\d+$/.test(d) ? d : ONES.indexOf(d)).join(""));
+  if (/^\d/.test(s)) return Number(s);
+  if (/^(?:a )?half/.test(s)) return 0.5;
+  if (/^three quarters/.test(s)) return 0.75;
+  if (/^(?:a )?quarter/.test(s)) return 0.25;
+  if (/couple/.test(s)) return 2;
+  if (/^an?$/.test(s)) return 1;
+  const n = word(s); return n >= 0 ? n : NaN;
+};
 const unit = (u: string) => /^s/.test(u) ? 1000 : /^m/.test(u) ? 60_000 : /^h/.test(u) ? 3_600_000 : /^d/.test(u) ? 86_400_000 : 604_800_000;
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 

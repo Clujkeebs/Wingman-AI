@@ -148,6 +148,12 @@ test("spoken: his agents by name, complaints about Wingman, and nothing taken fr
 test("times as people say them", () => {
   const tz = "America/New_York", now = Date.parse("2026-12-24T16:30:00-05:00"), say = (s: string) => { const w = when(s, now, tz); return w && `${sayWhen(w.at, now, tz)}|${w.rest}`; };
   assert.deepEqual(["10 minutes", "an hour and a half", "1 hour 20 minutes", "90 seconds", "soup"].map(s => (duration(s) ?? 0) / 60_000), [10, 90, 80, 1.5, 0]);
+  // Halves, quarters and any number in words are said as often as round numbers, and must not need a model.
+  const spoken: Record<string, number> = { "three and a half minutes": 3.5, "3 and a half minutes": 3.5, "two and a half hours": 150, "one and a quarter hours": 75, "a half hour": 30, "half a minute": 0.5,
+    "a quarter of an hour": 15, "three quarters of an hour": 45, "twenty two minutes": 22, "thirteen minutes": 13, "seventeen seconds": 17 / 60, "four minutes and thirty seconds": 4.5, "2 1/2 minutes": 2.5,
+    "three point five minutes": 3.5, "a minute and a half": 1.5, "an hour and twenty five minutes": 85, "ninety nine minutes": 99, "a couple of minutes": 2 };
+  for (const [s, mins] of Object.entries(spoken)) assert.equal((duration(s) ?? 0) / 60_000, mins, s);
+  assert.equal(say("in two and a half hours to call mom"), "at 7 PM|to call mom"); assert.equal(say("in thirteen minutes to stretch"), "in 13 minutes|to stretch");
   assert.equal(say("to study at 7"), "at 7 PM|to study"); assert.equal(say("in 20 minutes to call mom"), "in 20 minutes|to call mom"); assert.equal(say("tomorrow at 9 to email the teacher"), "tomorrow at 9 AM|to email the teacher");
   assert.equal(say("at 6:30 am to run"), "tomorrow at 6:30 AM|to run"); assert.equal(say("to buy milk"), null); assert.equal(when("every weekday at 8:15 am to leave", now, tz)!.every, "weekday");
   assert.equal(new Date(when("on March 9 at 9", now, tz)?.at ?? 0).getUTCFullYear() >= 1970, true);
@@ -159,6 +165,7 @@ test("timers and reminders are Wingman's own: set without a model, on time, once
   await until(() => events.some(e => e.type === "notice" && e.kind === "remind"), 3000);
   const n = events.find(e => e.type === "notice")!; assert.equal(n.title, "Time's up"); assert.ok(n.job); assert.equal(w.reminders().length, 0); assert.equal(events.find(e => e.type === "speak")?.always, true, "a timer is said out loud, whoever spoke last");
   assert.match((await w.handle("remind me every day at 7 am to drink water", { tz: "America/New_York" })).say, /^I'll remind you every day, next (?:tomorrow )?at 7 AM: drink water\.$/); assert.equal(w.reminders()[0]!.schedule, "daily 07:00");
+  for (const s of ["set a timer for three and a half minutes", "start a two and a half minute timer", "timer for twenty two minutes"]) { const t = await w.handle(s, { tz: "America/New_York" }); assert.match(t.say, /^Timer set for /, s); assert.equal(t.model ?? "none", "none", s); }
 });
 
 test("notifications: never the same twice, small news together, silent at night, a reminder always", () => {
