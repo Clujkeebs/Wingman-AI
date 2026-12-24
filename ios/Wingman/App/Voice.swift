@@ -704,7 +704,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         else { rest() }
         let answers = held
         held = []
-        if !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach(say) }
+        if !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach { say($0) } }
     }
 
     /// An answer or a question is on its way: once it has been read out, listen a little while without "Hey Wingman".

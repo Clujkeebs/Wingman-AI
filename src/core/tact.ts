@@ -1,7 +1,7 @@
-// Tact built in: every task and every project day calls Tact start/finish, and runs, outcomes, errors and
-// corrections flow back. Tact runs inside the brain (runs and lessons in its own database), so it works
-// with nothing to set up. When the owner has also signed in to tactmcp.com, runs go there as well.
-// Opt-in logging; everything is redacted first.
+// Tact is what Wingman stands on: who the owner is, their rules and lessons, what they asked for and have not got, and the
+// jobs their other AIs left. This is the wire to it: the owner's account at tactmcp.com, over MCP. brain/core.ts decides
+// what goes through it. Runs and lessons are also kept in the brain's own database, so an outage never stops work that
+// is under way. Everything is redacted first.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { scan } from "./firewall.js";
@@ -10,6 +10,17 @@ import type { DB } from "./db.js";
 
 export const TACT_ENDPOINT = process.env.TACT_MCP_URL || "https://www.tactmcp.com/mcp";
 export interface TactRun { run?: string; brief?: string; rules?: string[]; plan?: string[]; skipped?: string }
+
+export interface TactMemory { id: string; kind: string; text: string; scope: string; source?: string; created_at?: string }
+export interface TactAsk { id: string; ask: string; project?: string; since?: string; asked?: number; needs?: string }
+export interface TactOwed { id: string; what: string; why?: string; how?: string }
+export interface TactJob { name: string; goal: string; project?: string; saved_at: string }
+export interface TactUsage { plan?: string; used: number; limit: number; remaining: number; resets_at?: string; unlimited?: boolean }
+/** Everything Tact holds that Wingman shows or works from. A part Tact did not answer keeps what it was. */
+export interface TactState { at: number; memories: TactMemory[]; open: TactAsk[]; waiting: TactAsk[]; owed: TactOwed[]; jobs: TactJob[]; usage?: TactUsage; /** Tact's own words when the month is used up. */ limited?: string }
+export const NO_STATE: TactState = { at: 0, memories: [], open: [], waiting: [], owed: [], jobs: [] };
+/** The parts of start's answer a job is run by. */
+export interface TactBrief { run?: string; limited?: string; usage?: TactUsage; goal?: string; asks?: string[]; rules: string[]; lessons: string[]; facts: string[]; skills: { title: string; steps: string[]; check?: string }[]; plan: string[]; guard: string[]; done: string[]; handoff?: { from: string; goal: string; where?: string; remaining: string[] } }
 
 const clean = (s: string) => redactPrivate(s,false).slice(0, 290);
 const safe = (j: string | null): any[] => { try { return JSON.parse(j ?? "[]") ?? []; } catch { return []; } };
@@ -27,6 +38,9 @@ export function profileText(p: { rules: Remembered[]; likes: Remembered[]; brand
     part("Still open for them (most asked first):", [...p.open].sort((a, b) => (b.asked ?? 1) - (a.asked ?? 1)).map(a => one(a.ask, 160) + (a.project ? ` (${a.project})` : "")).filter(fine).slice(0, 8).map(t => `- ${t}`)),
     part("Waiting for something from them:", p.waiting.map(a => `${one(a.needs || a.ask, 160)}${a.project ? ` (${a.project})` : ""}`).filter(fine).slice(0, 5).map(t => `- ${t}`))].filter(Boolean).join("\n").slice(0, 6000);
 }
+
+/** The same name every AI uses for it, so rules and unfinished work meet: a repository goes by its own name. */
+export const projectName = (s = "wingman") => s.split("/").at(-1)!.toLowerCase().replace(/[^a-z0-9-_.]/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 59) || "wingman";
 
 export class Tact {
   private client: Client | null = null;
@@ -137,11 +151,50 @@ export class Tact {
     return (r?.content ?? []).filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n").slice(0, 12_000) || "No answer.";
   }
 
+  // ---------- the parts brain/core.ts is built from ----------
+  private async call(name: string, args: Record<string, unknown> = {}, timeout = 20_000): Promise<any> {
+    const c = await this.connect(); if (!c) throw new Error(this.lastError || "Tact is not signed in");
+    const r = this.parse(await c.callTool({ name, arguments: args }, undefined, { timeout }));
+    if (r?.ok === false) throw new Error(String(r.error?.message ?? r.error ?? "Tact refused").slice(0, 300));
+    return r;
+  }
+  /** Reads all of it. `was` fills in for whatever did not answer; null when nothing did. */
+  async read(was: TactState = NO_STATE): Promise<{ state: TactState; whole: boolean } | null> {
+    const get = async <T>(f: () => Promise<T>): Promise<T | undefined> => { try { return await f(); } catch (e: any) { this.lastError = redactPrivate(String(e.message ?? e), false).slice(0, 200); return undefined; } };
+    const memories = async () => { const all: TactMemory[] = []; for (let offset = 0; offset < 1000;) { const r = await this.call("recall", { limit: 50, offset }); all.push(...(r.memories ?? [])); if (r.next_offset == null) break; offset = r.next_offset; } return all; };
+    // A name nobody uses: the answer lists the saved jobs without opening one.
+    const [mem, asks, owed, jobs] = await Promise.all([get(memories), get(() => this.call("open_asks")), get(() => this.call("waiting_on_user")), get(() => this.call("load_checkpoint", { name: "wingman-list" }))]);
+    if (!mem && !asks && !owed && !jobs) return null;
+    const ask = (x: any): TactAsk => ({ id: String(x.id), ask: String(x.ask ?? ""), project: x.project, since: x.since, asked: x.asked, needs: x.needs });
+    return { whole: !!mem, state: { ...was, at: Date.now(), memories: mem ?? was.memories, open: asks ? (asks.still_open ?? []).map(ask) : was.open, waiting: asks ? (asks.waiting_on_user ?? []).map(ask) : was.waiting,
+      owed: owed ? (owed.open ?? []).map((o: any) => ({ id: String(o.id), what: String(o.what ?? ""), why: o.why, how: o.how })) : was.owed, jobs: jobs ? (jobs.available ?? []) : was.jobs } };
+  }
+  /** Keeps one thing for every AI the owner uses. `said`: in the owner's own words; else an agent worked it out. */
+  async remember(text: string, o: { kind: string; scope?: string; said?: boolean }): Promise<{ id?: string; saved: boolean; note?: string; replaced: string[] }> {
+    const r = await this.call("remember", { text: clean(text), kind: o.kind, scope: o.scope ?? "global", ...(o.said ? { source: "user", confirmed: true } : { source: "agent" }) });
+    return { id: r.id, saved: !!r.saved, note: r.saved ? undefined : r.next, replaced: (r.superseded ?? []).map((x: any) => String(x.id)) };
+  }
+  forget(id: string) { return this.call("forget", { id }); }
+  settle(id: string, state: "done" | "dropped" | "open", proof: string) { return this.call("open_asks", { updates: [{ id, state, proof: clean(proof) }] }); }
+  owed(id: string, action: "done" | "snooze" | "stop", said: string) { return this.call("waiting_on_user", { action, id, said: clean(said) }); }
+  job(name: string) { return this.call("load_checkpoint", { name }); }
+  saveJob(o: { name: string; project?: string; goal: string; done?: string[]; next?: string[]; files?: string[]; notes?: string }) { return this.call("save_checkpoint", { ...o, goal: clean(o.goal), ...(o.done ? { done: o.done.map(clean) } : {}), ...(o.notes ? { notes: clean(o.notes) } : {}) }); }
+  setup(connectors: { name: string; description?: string }[]) { return this.call("setup", { client: "wingman", connectors }); }
+  /** Opens a job in Tact and brings back what it should be run by. */
+  async open(request: string, o: { project?: string; depth?: "quick" | "auto"; kind?: string } = {}): Promise<TactBrief> {
+    const r = await this.call("start", { request: redactPrivate(request, false).slice(0, 11_000), client: "wingman", project: projectName(o.project), depth: o.depth ?? "quick", ...(o.kind ? { kind: o.kind } : {}) }, 30_000);
+    const lines = (v: any, n: number): string[] => (Array.isArray(v) ? v : []).map(x => typeof x === "string" ? x : String(x?.do ?? x?.text ?? x?.ask ?? x?.what ?? "")).map(x => x.replace(/\s+/g, " ").trim().slice(0, 400)).filter(x => x && !scan(x).flagged).slice(0, n);
+    const k = r.know ?? {}, h = r.handoff, usage = r.usage as TactUsage | undefined;
+    return { run: r.run, usage, limited: r.status === "limited" ? String(r.upgrade?.message ?? "") : undefined, goal: r.contract?.real_goal, asks: lines(r.contract?.jobs, 20), rules: [...lines(k.rules, 14), ...lines(k.preferences, 10), ...lines(k.permissions, 6)], lessons: [...lines(k.traps, 5), ...lines(k.lessons, 8)], facts: [...lines(k.facts, 8), ...lines(k.brand, 6), ...lines(k.stack, 6)],
+      skills: (r.use?.skills ?? []).slice(0, 3).map((x: any) => ({ title: String(x.title ?? x.id).slice(0, 120), steps: lines(x.steps, 10), check: typeof x.check === "string" ? x.check.slice(0, 200) : undefined })), plan: lines(r.plan?.steps, 10), guard: lines(r.guard, 8), done: lines(r.done_when, 8),
+      handoff: h ? { from: String(h.from).slice(0, 40), goal: String(h.goal).slice(0, 300), where: h.where_it_stopped ? String(h.where_it_stopped).slice(0, 300) : undefined, remaining: lines(h.remaining, 5) } : undefined };
+  }
+
   private async hosted(request: string, project = "wingman", kind = "general", local: TactRun): Promise<TactRun> {
     const c = this.remote ? await this.connect() : null;
     if (!c) return local;
     try {
-      const r = this.parse(await c.callTool({ name: "start", arguments: { request: redactPrivate(request,false).slice(0, 1990), client: "wingman", project: project.toLowerCase().replace(/[^a-z0-9-_.]/g, "-").slice(0, 59) || "wingman", kind: kind === "grow" ? "improve" : kind, depth: "quick" } }));
+      const r = this.parse(await c.callTool({ name: "start", arguments: { request: redactPrivate(request,false).slice(0, 1990), client: "wingman", project: projectName(project), kind: kind === "grow" ? "improve" : kind, depth: "quick" } }));
       return { run: r.run ? `${local.run ?? ""}|${r.run}` : local.run, brief: [r.brief, local.brief].filter(Boolean).join("\n\n") || undefined, rules: [...(local.rules ?? []), ...(r.know?.rules ?? []), ...(r.know?.preferences ?? []), ...(r.know?.lessons ?? [])], plan: r.plan?.steps?.map((s: any) => s.do) };
     } catch (e: any) { return local; }
   }

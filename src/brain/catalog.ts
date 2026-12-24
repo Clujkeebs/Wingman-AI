@@ -63,6 +63,7 @@ export const CATALOG: Entry[] = [
   page("work", "fireflies", "Fireflies", "Meeting notes", "https://api.fireflies.ai/mcp"),
   page("work", "tally", "Tally", "Forms and answers", "https://api.tally.so/mcp"),
   page("work", "jotform", "Jotform", "Forms and answers", "https://mcp.jotform.com/"),
+  page("work", "typeform", "Typeform", "Forms and answers", "https://api.typeform.com/mcp"),
   page("work", "slite", "Slite", "Team docs", "https://api.slite.com/mcp"),
   page("work", "zapier", "Zapier", "The 8,000 apps you already automate", "https://mcp.zapier.com/api/v1/connect"),
   page("work", "make", "Make", "Your scenarios", "https://mcp.make.com/v2"),
@@ -71,6 +72,7 @@ export const CATALOG: Entry[] = [
   page("money", "paypal", "PayPal", "Payments and invoices", "https://mcp.paypal.com/mcp"),
   app("money", "gumroad", "Gumroad", "Products and sales"),
   page("money", "polar", "Polar", "Products and sales", "https://mcp.polar.sh/mcp/polar-mcp"),
+  page("money", "revenuecat", "RevenueCat", "App subscriptions", "https://mcp.revenuecat.ai/mcp"),
   app("money", "quickbooks", "QuickBooks", "Books and invoices"),
   app("money", "ynab", "YNAB", "Your budget"),
   app("money", "splitwise", "Splitwise", "Shared expenses"),
@@ -81,6 +83,7 @@ export const CATALOG: Entry[] = [
   page("build", "supabase", "Supabase", "Databases", "https://mcp.supabase.com/mcp"),
   page("build", "cloudflare", "Cloudflare", "Domains and workers", "https://mcp.cloudflare.com/mcp"),
   page("build", "netlify", "Netlify", "Sites and deploys", "https://netlify-mcp.netlify.app/mcp"),
+  page("build", "vercel", "Vercel", "Sites and deploys", "https://mcp.vercel.com"),
   page("build", "sentry", "Sentry", "Errors in your apps", "https://mcp.sentry.dev/mcp"),
   page("build", "resend", "Resend", "Sending email", "https://mcp.resend.com/mcp"),
   page("build", "posthog", "PostHog", "Product numbers", "https://mcp.posthog.com/mcp", "analytics"),
@@ -102,6 +105,8 @@ export const CATALOG: Entry[] = [
   page("make", "beehiiv", "beehiiv", "Your newsletter", "https://mcp.beehiiv.com/mcp"),
   page("make", "kit", "Kit", "Your newsletter", "https://app.kit.com/mcp", "convertkit"),
   page("make", "mailerlite", "MailerLite", "Your newsletter", "https://mcp.mailerlite.com/mcp"),
+  page("make", "loops", "Loops", "Emails to your users", "https://mcp.loops.so/mcp"),
+  page("make", "elevenlabs", "ElevenLabs", "Voices and sound", "https://api.elevenlabs.io/v1/mcp"),
   page("make", "higgsfield", "Higgsfield", "Pictures and video", "https://mcp.higgsfield.ai/mcp"),
 ];
 /** What apps older than build 39 may show: they drop a row called "tact" on arrival. */

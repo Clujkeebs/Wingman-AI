@@ -24,7 +24,7 @@ struct HUDView: View {
                 VStack(alignment: .leading, spacing: side * 0.03) {
                     Text(now == nil || mood != .working ? mood.word : brain.liveLine).font(.system(size: side * 0.045, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                     Text(voice.mode == .command ? (voice.transcript.isEmpty ? "What do you need?" : voice.transcript) : now?.text ?? (brain.lastSay.isEmpty ? "All clear." : Speech.plain(brain.lastSay)))
-                        .font(.system(size: side * 0.065, weight: .semibold)).lineLimit(5).minimumScaleFactor(0.5)
+                        .font(.system(size: side * 0.075, weight: .bold)).lineLimit(5).minimumScaleFactor(0.5)
                     ForEach(Array(OwnerStep.shown(now?.steps ?? []).suffix(3).enumerated()), id: \.offset) { _, step in
                         Label(step.text, systemImage: "checkmark").font(.system(size: side * 0.036)).lineLimit(1)
                     }
@@ -43,7 +43,7 @@ struct HUDView: View {
             HStack(spacing: side * 0.03) {
                 ForEach(feed.agents.prefix(3)) { a in
                     HStack(spacing: side * 0.02) {
-                        Circle().fill(a.waiting ? Palette.hold : a.working ? Palette.good : Color.white.opacity(0.4)).frame(width: side * 0.018, height: side * 0.018)
+                        AgentFace(agent: a, size: side * 0.065, behind: Color(hex: 0x162782))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(a.name).font(.system(size: side * 0.03, weight: .semibold))
                             Text(a.line).font(.system(size: side * 0.024)).foregroundStyle(.white.opacity(0.75))
@@ -54,7 +54,7 @@ struct HUDView: View {
                 }
             }
             .foregroundStyle(.white).padding(.horizontal, side * 0.04).padding(.vertical, side * 0.025)
-            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: side * 0.03, style: .continuous))
+            .background(Color(hex: 0x162782), in: RoundedRectangle(cornerRadius: side * 0.04, style: .continuous))
         }
     }
 }

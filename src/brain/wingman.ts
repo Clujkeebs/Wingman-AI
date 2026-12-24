@@ -108,6 +108,7 @@ export type Event =
   | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; job?: number; more?: number }
   | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect" | "linked"; service: string }
+  | { type: "tact" }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
 
 export interface HandleResult { task: number; lane: string; say: string; ok: boolean; ackMs: number; doneMs: number; tokens: number; duplicate?: boolean }
