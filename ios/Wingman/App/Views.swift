@@ -296,6 +296,7 @@ struct VoicePage: View {
     @ObservedObject private var words = Vocabulary.shared
     @AppStorage("speechVoice") private var source = "puck"
     @AppStorage("serverVoice") private var server = VoiceNames.usual
+    @AppStorage(Speech.paceKey) private var pace = 100
     @AppStorage("airpodsControl") private var airpods = false
     @AppStorage(DeviceTools.lookUpKey) private var lookUp = false
     @State private var asked = false
@@ -305,6 +306,7 @@ struct VoicePage: View {
             Section {
                 NavigationLink(value: "voices") { LabeledContent("Voice", value: source == "device" ? Speech.voice()?.name ?? "" : VoiceNames.title(server)) }
                 Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
+                if pace != 100 { Button("Talk at the usual speed again") { pace = 100 } }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
             }
             Section {

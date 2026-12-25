@@ -39,6 +39,9 @@ import { Browsers, type Seen, type Told } from "../hands/browser.js";
 import { PadPages } from "../hands/pad.js";
 import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg, fastChat as fastTurn, type Provider } from "../core/models.js";
 import { dialed, type Dial } from "../core/dials.js";
+import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js";
+import { Clocks } from "./clock.js";
+import { VOICES } from "./speech.js";
 import { Around } from "./around.js";
 import { theirFiles } from "./attach.js";
 import { Day } from "./day.js";
@@ -635,12 +638,12 @@ export class Wingman {
     // A yes that was already being said when the question came up is about something else.
     const q = this.ownQuestion(), open = q && !(source === "voice" && Date.now() - q.shown < 900) ? q : undefined;
     // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
-    const last = this.back.last(), newest = this.db.prepare("select id, ts from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number } | undefined;
+    const last = this.back.last(), newest = this.db.prepare("select id, ts, lane from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number; lane: string } | undefined;
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
-      dials: this.has("dial"), around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
+      dials: this.has("dial"), voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
   private there = new Set<number>();
@@ -858,11 +861,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1073,6 +1076,8 @@ export class Wingman {
         const a = await hire(this, lane.goal, { signal: this.focus.getStore()?.signal }); this.showAgent(a.slug, task); return { ...none, ok: true, say: hired(a) };
       }
       case "dial": try { return { ...none, ok: true, say: await this.dial(lane.dial) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
+      case "voice": try { return { ...none, ok: true, say: await this.voice(lane.ask) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
+      case "clock": { const say = await this.clocks.answer(lane.ask, this.zoneSent.getStore()).catch(e => { this.log(`clock: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "around": try { const say = await this.world.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { if (/^(?:weather \d|Maps finds no place|The weather service|fetch failed|The operation|I can't tell where)/.test(e.message)) return this.quick(lane.goal, task, onText); return { ...none, ok: false, say: e.message }; }
       case "reach": { const say = await reachOut(this, lane.ask, task).catch(e => { this.log(`reach: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "day": try { const say = await this.day.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
@@ -2494,6 +2499,17 @@ export class Wingman {
   }
   /** Volume, brightness, what is playing. The app does it; what is said is what the device reports back. */
   async dial(d: Dial): Promise<string> { const { what: turn, ...how } = d, now = await this.onDeviceApp("dial", { turn, ...how }, 5000, this.device.name); this.audit.log("wingman", "app.dial", turn); return dialed(d, now); }
+  /** How Wingman itself speaks. The app keeps it, so what is said is what it has afterwards. */
+  async voice(v: Voicing): Promise<string> {
+    if (v.hush) return "Okay.";
+    if (!this.has("voice")) return this.has("open") || this.has("dial") || this.has("contacts") ? "That works once Wingman on your iPad is updated. Until then it's in Settings, under Voice and names." : "Open Wingman on your iPad and say that again.";
+    const turn = async (set: Record<string, unknown> = {}): Promise<Voiced> => { const r: any = await this.onDeviceApp("dial", { turn: "voice", ...set }, 5000, this.device.name); return { voice: String(r?.voice ?? "").slice(0, 120), pace: Number(r?.pace) || 100, speak: String(r?.speak ?? "") }; };
+    const was = await turn(), set: Record<string, unknown> = {};
+    if (v.name || v.sort && v.sort !== "keep") { const id = nextVoice(v, was.voice, VOICES, kvGet(this.db, "voice:before") ?? ""); if (!id) return `I have no voice called ${v.name}.`; set.voice = id; if (was.voice && was.voice !== "device" && was.voice !== id) kvSet(this.db, "voice:before", was.voice); }
+    if (v.pace != null) set.pace = v.pace === "usual" ? 100 : Math.min(130, Math.max(75, was.pace + v.pace)); if (v.speak) set.speak = v.speak;
+    const now = Object.keys(set).length ? await turn(set) : was; this.audit.log("owner", "app.voice", Object.keys(set).join(", ") || "keep"); return voiced(v, now, was);
+  }
+  readonly clocks = new Clocks(this);
   /** Listening to the room happens on the device, which says itself when it can't. */
   async noting(op: "start" | "stop" | "pause" | "resume", title = ""): Promise<{ ok: boolean; say: string }> {
     // Only the device knows if it really listens: it may be paused, or gone since.

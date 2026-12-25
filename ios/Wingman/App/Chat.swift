@@ -84,6 +84,10 @@ enum Speech {
         static var current: When { When(rawValue: UserDefaults.standard.string(forKey: "speakWhen") ?? "") ?? .spoke }
     }
 
+    static let paceKey = "speechPace"
+    /// How fast it talks, in percent of its usual speed.
+    static var pace: Int { min(130, max(75, UserDefaults.standard.object(forKey: paceKey) as? Int ?? 100)) }
+
     /// What a person would read out: no markup, no addresses.
     static func plain(_ s: String) -> String {
         s.replacing(/\[([^\]]+)\]\([^)]+\)/) { String($0.1) }

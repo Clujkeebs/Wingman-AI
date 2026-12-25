@@ -8,7 +8,7 @@ import UIKit
 enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
-    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around"]
+    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice"]
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 

@@ -33,3 +33,13 @@ test("the app does it, and the answer is what the device says", async () => {
   back = "still"; assert.match((await w.handle("pause the music")).say, /didn't let me/); back = "The volume can't be changed here."; ok = false; const no = await w.handle("volume 50"); assert.equal(no.ok, false); assert.match(no.say, /can't be changed/);
   assert.equal(dialed({ what: "volume", mute: true }, 0), "Muted."); assert.equal(dialed({ what: "brightness", to: 1 }, 1), "Brightness is all the way up."); assert.equal(dialed({ what: "sound", play: false }, "done"), "Paused.");
 });
+
+test("its voice changes on the device, and the short words after it are about that", async () => {
+  const d = mkdtempSync(join(tmpdir(), "wvo-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), has: any = { voice: "am_puck", pace: 100, speak: "spoke" }, got: any[] = [];
+  w.canDo({}, "ipad", ["dial", "open"], (o: any) => { const { turn, ...set } = o.args; got.push(set); Object.assign(has, set); setTimeout(() => w.answered(o.id, true, { ...has }), 1); });
+  assert.match((await w.handle("change your voice")).say, /updated.*Voice and names/); assert.equal(got.length, 0); // an app from before
+  w.canDo({}, "ipad", ["dial", "open", "voice"], (o: any) => { const { turn, ...set } = o.args; got.push(set); Object.assign(has, set); setTimeout(() => w.answered(o.id, true, { ...has }), 1); });
+  assert.equal((await w.handle("change your voice")).say, 'This is Michael. Say "another one" to hear the next.'); assert.equal(has.voice, "am_michael"); assert.match((await w.handle("another one")).say, /^This is Heart/); assert.equal((await w.handle("go back")).say, "Back to Michael."); assert.equal((await w.handle("keep it")).say, "Good, this one stays.");
+  assert.equal((await w.handle("talk a bit slower")).say, "I talk slower now. Is this better?"); assert.equal(has.pace, 90); for (let i = 0; i < 3; i++) await w.handle("slower"); assert.equal(has.pace, 75); assert.equal((await w.handle("slower")).say, "That's as slow as I can talk."); await w.handle("speak normally"); assert.equal(has.pace, 100);
+  assert.equal((await w.handle("only write your answers")).say, "From now on I only write."); assert.equal(has.speak, "never"); assert.equal((await w.handle("be quiet")).say, "Okay."); assert.equal((await w.handle("How many days until christmas?")).say.includes("Christmas"), true);
+});

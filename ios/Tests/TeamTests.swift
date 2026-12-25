@@ -100,6 +100,8 @@ final class TeamTests: XCTestCase {
     func testAMixedVoiceIsWrittenAndReadBack() {
         var mix = VoiceMix(); mix.share = 45; mix.speed = 110
         XCTAssertEqual(mix.id, "mix:am_puck+af_heart:45:110"); XCTAssertEqual(VoiceMix(mix.id), mix); XCTAssertNil(VoiceMix("am_puck"))
+        XCTAssertEqual(VoiceMix.paced("am_puck", 100), "am_puck"); XCTAssertEqual(VoiceMix.paced("am_puck", 85), "mix:am_puck+am_puck:0:85")
+        XCTAssertEqual(VoiceMix.paced(mix.id, 90), "mix:am_puck+af_heart:45:99"); XCTAssertEqual(VoiceMix.paced("own:3:x", 90), "own:3:x")
         XCTAssertEqual(VoiceNames.title("am_puck"), "Puck"); XCTAssertEqual(VoiceNames.title(mix.id), "Your mix")
     }
 

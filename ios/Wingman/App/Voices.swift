@@ -7,6 +7,14 @@ struct VoiceMix: Equatable {
     var a = "am_puck", b = "af_heart", share = 30.0, speed = 100.0
     var id: String { "mix:\(a)+\(b):\(Int(share)):\(Int(speed))" }
     init() {}
+    /// The voice to ask the server for when it should talk faster or slower. A voice of your own service has its own speed.
+    static func paced(_ id: String, _ pace: Int) -> String {
+        guard pace != 100, !id.hasPrefix("own:") else { return id }
+        var mix = VoiceMix(id) ?? VoiceMix()
+        if !id.hasPrefix("mix:") { mix.a = id; mix.b = id; mix.share = 0 }
+        mix.speed = min(140, max(70, (mix.speed * Double(pace) / 100).rounded()))
+        return mix.id
+    }
     init?(_ id: String) {
         guard let m = id.wholeMatch(of: /mix:([a-z]{2}_[a-z]+)\+([a-z]{2}_[a-z]+):(\d{1,3}):(\d{2,3})/), let share = Double(m.3), let speed = Double(m.4) else { return nil }
         a = String(m.1); b = String(m.2); self.share = share; self.speed = speed

@@ -29,9 +29,25 @@ enum Dials {
             defer { lamp.unlockForConfiguration() }
             lamp.torchMode = a["on"] as? Bool == false ? .off : .on
             return lamp.torchMode == .on
+        case "voice": return voice(a)
         case "volume": return try await volume(to: to, by: by, mute: a["mute"] as? Bool)
         default: throw DeviceTools.Problem("This version of Wingman can’t do that yet.")
         }
+    }
+    /// How Wingman itself speaks: its voice, its speed, and when it does. What comes back is what it has now.
+    private static func voice(_ a: [String: Any]) -> [String: Any] {
+        let d = UserDefaults.standard
+        if let id = a["voice"] as? String, !id.isEmpty, id.count <= 120 {
+            d.set("puck", forKey: "speechVoice")
+            d.set(id, forKey: "serverVoice")
+        }
+        if let pace = (a["pace"] as? NSNumber)?.intValue { d.set(min(130, max(75, pace)), forKey: Speech.paceKey) }
+        if let when = (a["speak"] as? String).flatMap(Speech.When.init(rawValue:)) {
+            d.set(when.rawValue, forKey: "speakWhen")
+            if when == .never { Voice.shared.stopSpeaking() }
+        }
+        let now = ServerVoice.chosen ? d.string(forKey: "serverVoice") ?? VoiceNames.usual : "device"
+        return ["voice": now, "pace": Speech.pace, "speak": Speech.When.current.rawValue]
     }
     nonisolated static func aim(from now: Double, to: Double?, by: Double) -> Double { min(1, max(0, to ?? now + by)) }
 

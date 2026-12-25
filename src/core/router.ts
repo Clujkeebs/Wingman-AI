@@ -5,9 +5,12 @@
 // the request.
 import { agenda, type Agenda } from "./agenda.js";
 import { around, pick, type Around } from "./around.js";
+import { clock, type Clock } from "./clock.js";
 import { dial, type Dial } from "./dials.js";
+import { finds, plain } from "./finds.js";
 import { reach, type Reach } from "./reach.js";
-import { sums } from "./sums.js";
+import { figures, sums } from "./sums.js";
+import { voicing, type Voicing } from "./voicing.js";
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
@@ -18,6 +21,8 @@ export type Lane =
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
   | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
+  | { lane: "voice"; ask: Voicing; goal: string; say: string } // how Wingman itself speaks, no model
+  | { lane: "clock"; ask: Clock; goal: string; say: string } // the time elsewhere, days until, the sun, a rate or a price
   | { lane: "around"; ask: Around; goal: string; say: string } // the weather, what is near, the battery: facts, no model
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
   | { lane: "reach"; ask: Reach; goal: string; say: string } // a call or a text to somebody in their contacts, ready to go
@@ -69,6 +74,9 @@ const APP_ALIASES: Record<string, string> = { settings: "Settings", camera: "Cam
 const BIG = /\b(build|make me|create (a|an|my)|design|launch|grow|advertis|market(ing)?|landing page|website|research|write (a|an|my) (plan|post|blog|essay|report|proposal)|every (day|morning|night|week)|each (day|week)|until|campaign|outreach|sponsor|partnership|deploy|refactor|fix the bug|pull request|\bpr\b|ship)\b/;
 const DEVICE = /\b(on (my|the) (iphone|phone)|tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
 
+/** "Every Friday send me my sales": something to set up, not something to do on the screen now. */
+const REPEATS = /\b(?:every|each) (?:other )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|weekday|weekend|month|hour|\d+ (?:minutes|hours|days)|few (?:minutes|hours|days))s?\b|^(?:when(?:ever)?|as soon as|once) (?:my|the|an?|any|some(?:one|body)|it|he|she|they|scout|i) .+?,? (?:tell|text|send|remind|let|notify|ping|email|message|warn|ring) me\b/;
+
 /** One new agent, and what it is for. Several at once, or a change to one that is there, is for the model that knows them. */
 const HIRE = /^(?:(?:please|can you|could you|hey|okay|ok|now|i want you to|i need you to|i'd like you to|let's|go ahead and)[ ,]+)*(?:(?:make|create|set up|build|spin up|give me|new)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: (?!(?:the|my|our|this|that|your|his|her|their|its)\b)[\w-]+)? (?:agent|bot|helper|worker)|(?:start|launch|get me|hire|add|i want|i need|i'd like)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: (?!(?:the|my|our|this|that|your|his|her|their|its)\b)[\w-]+(?= \w+ (?:that|which|who)\b))? (?:agent|bot|helper|worker))\b[,:.!?]?\s*((?:(?:it|that|which|who|to(?! (?:the|my|our|a|an|this)\b)|for|called|named|and|whose|with|where|when|every|on)\b|["“])[\s\S]*|)$/i;
 
@@ -92,6 +100,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   sees?: boolean;
   /** The app can turn the volume and the brightness itself. */
   dials?: boolean;
+  /** The names of Wingman's voices, and whether it was changed a moment ago, so that "another one" is about it. */
+  voices?: readonly string[]; voicing?: boolean;
   /** It can tell the town, look on the map and read its battery. */
   around?: boolean;
   /** How many places were shown a moment ago, for "take me to the second one". */
@@ -242,11 +252,12 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "around" || l.lane === "day") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "around" || l.lane === "day") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
+  if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; const c = clock(u, figures); if (c) return { lane: "clock", ask: c, goal: utterance.trim(), say: "" }; }
   if (ctx.around && !ctx.teaching) { const ask = around(u) ?? (ctx.places ? pick(u, ctx.places) : null); if (ask) return { lane: "around", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.day && !ctx.teaching && !ctx.eyes) { const ask = agenda(u, unwake(utterance).trim()); if (ask && !(ask.what === "event" && ctx.agents?.some(a => ask.text.toLowerCase().startsWith(a.name.toLowerCase())))) return { lane: "day", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.reach && !ctx.teaching) { const ask = reach(unwake(utterance)); if (ask && !ctx.agents?.some(a => a.name.toLowerCase() === ask.who.toLowerCase())) return { lane: "reach", ask, goal: utterance.trim(), say: "" }; }
@@ -328,10 +339,10 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if ((m = u.match(/^(turn (on|off) )?(do not disturb|focus|dnd)( (on|off))?$/))) return { lane: "screen", goal: `Turn ${m[2] ?? m[5] ?? "on"} Do Not Disturb in Settings, under Focus`, say: "On it." };
   // "Take me to my badges" is a page. Directions are for the open road: asked for by that name, or with nothing open.
   if ((m = u.match(/^(directions|navigate|drive me|drive) to (.+)$/)) || (!ctx.app && (m = u.match(/^(take me) to (.+)$/)))) return { lane: "direct", steps: [{ tool: "open_url", args: { url: `maps://?daddr=${encodeURIComponent(m[2])}` } }], say: "Directions up." };
-  const web = !ctx.app || /mobilesafari|chrome|springboard/i.test(ctx.app);
+  const web = !ctx.app || /mobilesafari|chrome|springboard/i.test(ctx.app), found = ctx.teaching ? null : finds(u); if (found) return { lane: "direct", steps: [{ tool: "open_url", args: { url: found.url } }], say: found.say };
   // "Search for keycaps" while eBay is open means in eBay.
   if ((m = u.match(/^(search|google) (for )?(.+?)( on (youtube|ebay|amazon|reddit))?$/)) && !web && m[1] === "search" && !m[5]) return { lane: "screen", goal: utterance.trim(), say: "On it." };
-  if ((m = u.match(/^(search|google) (?:the web )?(for )?(.+?)( on (youtube|ebay|amazon|reddit))?$/)) || (/mobilesafari/i.test(ctx.app ?? "") && (m = u.match(/^(look up|look for|find) ()(.+?)()()$/)) && !POINTS.test(m[3]!)) || (m = u.match(/^(find|look up|look for)( me)? (?!(?:my|our|out|what|how|who|why|where|when|if|whether)\b)(.+?)( on (youtube|ebay|amazon|reddit))$/))) {
+  if (((m = u.match(/^(search|google) (?:the web )?(for )?(.+?)( on (youtube|ebay|amazon|reddit))?$/)) && !(m[1] === "search" && /^(?:in |through |on |all )?(?:my|our|this|that|these|those)\b/.test(m[3]!)) && plain(m[3]!)) || (/mobilesafari/i.test(ctx.app ?? "") && (m = u.match(/^(look up|look for|find) ()(.+?)()()$/)) && !POINTS.test(m[3]!))) {
     const q = encodeURIComponent(m[3]); const site = m[5];
     const url = site === "youtube" ? `https://m.youtube.com/results?search_query=${q}` : site === "ebay" ? `https://www.ebay.com/sch/i.html?_nkw=${q}` : site === "amazon" ? `https://www.amazon.com/s?k=${q}` : site === "reddit" ? `https://www.reddit.com/search/?q=${q}` : `https://www.google.com/search?q=${q}`;
     return { lane: "direct", steps: [{ tool: "open_url", args: { url } }], say: "Searching." };
@@ -367,6 +378,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if (/\b(?:agents?|bots?|coding session|claude code|codex|repo|repository|codebase|pull request)\b/.test(u) && /\b(?:make|create|start|set up|build|new|spin up|give me|launch|have|run|stop|pause|resume|delete|remove|change|how|what|which|show|list|status|tell|ask|open a|fix|work on|continue)\b/.test(u)) return quick;
   // The button under a design, and what is said about the ones on the page.
   if (/^change [“"][^”"]+[”"]:/i.test(goal) || (ctx.looks && /\b(?:first|second|third|fourth|last|middle) (?:one|version|design|page|flyer|poster|sign|slide|post|card|invitation|menu)\b|\b(?:version|design|number) (?:one|two|three|four|[1-4])\b/.test(u))) return quick;
+  if (REPEATS.test(u)) return quick;
   if (BIG.test(u) && !(ctx.active && ACT.test(bare))) return DEVICE.test(u) ? screen() : quick;
   if (WRITES.test(bare) && !POINTS.test(bare)) return DEVICE.test(u) ? screen() : quick;
   if (DEVICE.test(u) && !ASKS.test(bare)) return screen();

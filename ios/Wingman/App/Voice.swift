@@ -878,13 +878,15 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         guard line === now, !Task.isCancelled else { return }
         if let sound, let p = try? AVAudioPlayer(data: sound) {
             p.delegate = self
+            let stretch = ServerVoice.stretch
+            if stretch != 1 { p.enableRate = true; p.rate = stretch }
             player = p
             if p.play() {
                 fetchAhead()
                 // Sound can stop without a word from iOS. Never wait on it for ever.
                 watch?.cancel()
                 watch = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(p.duration + 2)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(p.duration / Double(stretch) + 2)) } catch { return }
                     guard let self, self.player === p else { return }
                     self.lineEnded()
                 }
@@ -908,7 +910,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     private func speak(_ text: String, voice: AVSpeechSynthesisVoice? = Speech.voice()) {
         let u = AVSpeechUtterance(string: text)
-        u.rate = 0.52
+        u.rate = 0.52 * Float(Speech.pace) / 100
         u.voice = voice
         lastUtterance = u
         started = false

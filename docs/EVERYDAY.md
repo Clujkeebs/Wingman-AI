@@ -112,10 +112,19 @@ What is asked every day and means one thing only is done in a moment, without an
   "Move my dentist appointment to 4", "What's on my list?", "Add milk to my list, and remind me at five", "Mark milk as done".
 - People: "Call Nate", "FaceTime mom", "Text Lena I'm on my way". It opens ready to go, and the last tap is yours.
 - Sums: "What's 15 percent of 240?", "Split 86 dollars by 4 with a 20 percent tip", "How many ounces in a pound?"
+- Dates, times and prices: "What time is it in Tokyo?", "How many days until Christmas?", "When does it get dark?", "50 euros in dollars",
+  "What's Bitcoin at?"
+- A search on the site you name: "Search YouTube for card grading", "Find a Charizard under 500 on eBay", "Search eBay sold listings for…"
 - The device: "How much battery do I have?", "How much storage is left?", "Turn on the flashlight", "Play Drake on Spotify".
 
 "Undo that" takes back what was written down. Your server hears the town you are in and a rounded position, never the spot. What needs
-thinking about goes to the AI as before. `src/core/around.ts`, `agenda.ts`, `reach.ts`, `sums.ts`.
+thinking about goes to the AI as before. `src/core/around.ts`, `agenda.ts`, `reach.ts`, `sums.ts`, `clock.ts`, `finds.ts`. Rates are those of the
+European Central Bank, coins those of Coinbase's public page; both hear which two, never how much or who asks.
+
+## Its voice
+
+"Change your voice", then "another one", "go back" or "keep it". "Sound deeper", "use a woman's voice", "talk with a British accent", "talk
+a bit slower", "only write your answers", "you can talk again". The answer is already said in the new way. `src/core/voicing.ts`.
 
 ## Louder, darker, pause
 
