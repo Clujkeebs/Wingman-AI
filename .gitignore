@@ -14,3 +14,6 @@ ios/Config/Local.xcconfig
 ios/Vendor/
 ios/Payload/
 tools/loopback-test/.build/
+helper/try/
+helper/out/
+helper/node_modules/

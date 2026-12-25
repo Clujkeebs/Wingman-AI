@@ -50,6 +50,7 @@ import { Outbox } from "./out.js";
 import type { Timed } from "../core/amend.js";
 import { sayHours } from "../core/steer.js";
 import type { DoorAsk } from "../core/doorway.js";
+import { Computers } from "./computers.js";
 import { Doors } from "./doors.js";
 import { tellRings } from "../core/rings.js";
 import { fellShort, tellDoing, tellOne, type Working } from "../core/doing.js";
@@ -167,6 +168,8 @@ export interface HandleOptions { ref?: string; source?: Source; onText?: (t: str
   others?: string[];
   /** Asked from a browser on their computer: what lies on the web opens there. */
   desk?: boolean;
+  /** Which of their pages it was, by its door. */
+  door?: number;
   /** What they show with it: JPEGs from the camera or their photos. */
   pictures?: Buffer[] }
 
@@ -203,6 +206,8 @@ export class Wingman {
   /** Their computers. In the process of somebody who was invited, the server that started it is asked instead. */
   readonly doors: Doors; doorway: { /** "": too many wrong ones, for now. */ open(code: string): Promise<string | null>; close(): Promise<number>; list(): Promise<string[]> };
   readonly shelf: Shelf;
+  /** Their own Mac or PC, when the program for it runs there. */
+  readonly computers = new Computers(this);
   readonly minis: Minis;
   meter: UsageMeter;
   chatgpt: ChatGPT;
@@ -378,7 +383,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
-    this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => this.doors.close(0), list: async () => this.doors.list().map(d => d.name) };
+    this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
     this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
@@ -697,7 +702,7 @@ export class Wingman {
     // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
     const last = this.back.last(), newest = this.db.prepare("select id, ts, lane from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number; lane: string } | undefined;
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, timed: just && !this.mail.holding() ? this.timed() : undefined, door: this.doors.asked, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, timed: just && !this.mail.holding() ? this.timed() : undefined, door: this.doors.asked, desk: { here: this.computers.here, shown: newest?.lane === "desk" ? this.computers.shown : [] }, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(newest?.id), minis: this.minis.list().map(m => ({ slug: m.slug, title: m.spec.title })), knownApp: n => !!h.knows(n),
       dials: this.has("dial"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
@@ -826,7 +831,7 @@ export class Wingman {
   private async handleOn(text: string, opts: HandleOptions = {}): Promise<HandleResult> {
     const source = opts.source ?? "chat";
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
-    return this.atHand.run(source === "voice" || source === "chat" || source === "shortcut", () => this.desk.run(!!opts.desk && !(opts.device ?? deviceFromText(text)), () => this.handleFrom(source, text, opts)));
+    return this.atHand.run(source === "voice" || source === "chat" || source === "shortcut", () => this.desk.run(!!opts.desk && !(opts.device ?? deviceFromText(text)), () => this.computers.page.run(opts.desk && !(opts.device ?? deviceFromText(text)) ? opts.door ?? null : null, () => this.handleFrom(source, text, opts))));
   }
   /** They said it in the app itself, not through a messenger or another program. */
   private atHand = new AsyncLocalStorage<boolean>();
@@ -925,11 +930,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish", "desk"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     const open = this.pagesHere.get(task); this.pagesHere.delete(task); this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens, ...(open ? { open } : {}) });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish", "desk"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1156,6 +1161,11 @@ export class Wingman {
         for (const id of r.off ?? []) { this.cancelReminder(id); this.back.note({ on: "job", id, active: true }, "It is set again.", task); } return { ...none, ok: true, say: r.say };
       }
       case "door": return { ...none, ...await this.door(lane.ask) };
+      case "desk": {
+        // Without the program, a browser on that computer still opens what lies on the web.
+        if (!this.computers.there && this.desk.getStore() && lane.ask.do === "open" && !lane.ask.file) { const to = onTheWeb({ tool: "open_app", args: { app: lane.ask.what } }) ?? onTheWeb({ tool: "open_url", args: { url: /^https:/i.test(lane.ask.what) ? lane.ask.what : `https://${lane.ask.what}` } }); if (to && !/ /.test(new URL(to).hostname) && /\./.test(new URL(to).hostname)) { this.pagesHere.set(task, to); return { ...none, ok: true, say: `Here is [${lane.ask.what}](${to}).` }; } }
+        return { ...none, ...await this.computers.do(lane.ask, task, this.focus.getStore()?.signal) };
+      }
       case "amend": { const say = await this.setAnew(lane.at, task).catch(e => { this.log(`amend: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "offers": {
         const some = few(offers(this)); this.show({ kind: "try", title: "", items: some.map(({ say, what }) => ({ say, what })) }, { task });
@@ -2872,8 +2882,10 @@ export class Wingman {
   cancelReminder(id: number) { if (this.lock.get()?.job === id) return void this.endLock(false); this.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(id); this.emit({ type: "reminders" }); }
   /** A computer comes in with the digits it shows. That opens everything of theirs, so it takes their own words in the app or on a computer
    *  that is in already: a message, another program and a model can't do it. */
+  /** Where the page for a computer is, as it is typed in. */
+  page(): string { return `${this.publicUrl.replace(/\/p\/\d+$/, "").replace(/^https?:\/\//, "")}/app`; }
   private async door(ask: DoorAsk): Promise<{ ok: boolean; say: string }> {
-    const yes = (say: string) => ({ ok: true, say }), no = (say: string) => ({ ok: false, say }), page = `${this.publicUrl.replace(/\/p\/\d+$/, "").replace(/^https?:\/\//, "")}/app`;
+    const yes = (say: string) => ({ ok: true, say }), no = (say: string) => ({ ok: false, say }), page = this.page();
     if (!this.atHand.getStore()) return no("Say that in the Wingman app itself, so that nobody else can let a computer in.");
     if (ask.do === "how") return yes(`Open ${page} on the computer. It shows six digits. Say them to me, like “connect my computer 123 456”, and it's in.`);
     if (ask.do === "list") { const l = await this.doorway.list(); return yes(l.length ? `${l.length === 1 ? "One is" : `${l.length} are`} signed in: ${l.length < 3 ? l.join(" and ") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`}.` : "No computer is signed in."); }

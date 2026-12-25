@@ -86,6 +86,13 @@ Text to speech on the brain
   npm and used unchanged on the server for the agents' own browser. It downloads Chromium's headless shell (Copyright The Chromium
   Authors, BSD 3-Clause and the licenses Chromium lists) into the container image; it is not part of this repository.
 
+The program on a Mac or PC (helper/)
+- coder/websocket (https://github.com/coder/websocket), Copyright Coder Technologies, ISC License.
+- kbinani/screenshot (https://github.com/kbinani/screenshot), MIT License, and lxn/win (https://github.com/lxn/win), Copyright The win
+  Authors, BSD 3-Clause. In the Windows build only.
+- golang.org/x/image, golang.org/x/sys and the Go standard library, Copyright The Go Authors, BSD 3-Clause.
+  All unchanged. Their full texts are in helper/LICENSES.txt and in the program itself (`wingman licenses`).
+
 Models on the device
 - llama.cpp and ggml (https://github.com/ggml-org/llama.cpp), MIT License. ios/Packages/Llama fetches the project's own
   prebuilt framework, release b10373, unchanged, and the app contains it. It includes tinyBLAS (Copyright 2024 Mozilla

@@ -223,6 +223,20 @@ model can't. "Sign my computers out" ends all of them at once, also what is open
 itself. Ten wrong numbers, and whoever said them waits ten minutes. Photos, your calendar and taps on the screen stay with the iPad.
 `web/`, `src/brain/doors.ts`.
 
+## The computer itself
+
+Settings, Computers on that page also has "Let Wingman use this Mac" (or PC): one line to paste into Terminal or PowerShell, and a small
+program lies in your own folder and starts when you sign in. From then on: "open Figma on my computer", "send me the invoice PDF from my
+Mac", "what did I download today on my computer", "put that on my computer", "what does the error on my computer screen say", "turn it down
+on my Mac", "lock my computer". Sitting at the page on that computer, leave "on my computer" out. Agents don't use it; you and Wingman do.
+
+It connects outward to your server and to nothing else, with a key that opens only this. It can't type, click or run commands. It sees your
+own folders without what is hidden, without what programs keep for themselves, and without anything that looks like a key, a password or a
+wallet; what is thrown away goes to the bin, after a yes. Programs and scripts are opened by you, never from here. The line works once and
+for ten minutes. A new version comes from this project's releases and is run only when its sum is right. "Sign my computers out" takes it off,
+and so does `~/.wingman/wingman off` (on Windows `& "$env:LOCALAPPDATA\Wingman\wingman.exe" off`). On a Mac the first look at the screen, and
+the first look into Documents or Downloads, asks for permission there. `helper/`, `src/brain/computers.ts`, `src/core/desk.ts`.
+
 ## Settings, said
 
 "Don't ring at night", "quiet hours from 10 to 7", "don't disturb me for an hour", "send me a brief every weekday at 6:30", "turn off the

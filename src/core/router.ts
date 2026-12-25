@@ -14,6 +14,7 @@ import { photos, type Photos } from "./photos.js";
 import { begun, hushed, plainly, unlike } from "./plainly.js";
 import { reach, type Reach } from "./reach.js";
 import { amend, type Timed } from "./amend.js";
+import { deskWords, type DeskAsk } from "./desk.js";
 import { doorWords, type DoorAsk } from "./doorway.js";
 import { duration, when } from "./when.js";
 import { AGAIN, chance, rings, type Rings } from "./rings.js";
@@ -41,6 +42,7 @@ export type Lane =
   | { lane: "reach"; ask: Reach; goal: string; say: string } // a call or a text to somebody in their contacts, ready to go
   | { lane: "rings"; ask: Rings; goal: string; say: string } // the timers, alarms and reminders that are set
   | { lane: "door"; ask: DoorAsk; goal: string; say: string } // a computer of theirs comes in, or goes
+  | { lane: "desk"; ask: DeskAsk; goal: string; say: string } // something on their own Mac or PC
   | { lane: "amend"; at: number; goal: string; say: string } // another time for what was set a moment ago
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum" | "again"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string; /** Whose status: one agent by name, or all of them. */ who?: string } // letgo and hold: the helper that uses the screen
@@ -116,6 +118,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   back?: "now" | "maybe";
   /** A computer shows six digits right now. */
   door?: boolean;
+  /** Their own computer: they sit at one that Wingman may use, and the files of the last answer. */
+  desk?: { here: boolean; shown: readonly string[] };
   /** The last answer set something with a time, so "make that noon" is about it. */
   timed?: Timed;
   /** Wingman is writing along in the room. */
@@ -303,7 +307,7 @@ function found(utterance: string, ctx: RouteCtx): Lane {
   return whole;
 }
 /** What may start by itself in a sentence that was looked at again. */
-const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|amend|lock|hire|memory|offers|reach|crew|room|gone|wish)$/;
+const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|amend|lock|hire|memory|offers|reach|crew|room|gone|wish|desk)$/;
 function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -315,15 +319,18 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
     if (more) return { lane: "control", op: "no", say: "", then: more[1]! };
   }
   if (!ctx.teaching) { const ask = doorWords(unwake(utterance), !!ctx.door); if (ask) return { lane: "door", ask, goal: utterance.trim(), say: "" }; }
+  // "On my computer" is about that one, whatever else the words could mean here. Sitting at it, they leave that out, and what Wingman itself has goes first.
+  if (!ctx.teaching) { const ask = deskWords(unwake(utterance)); if (ask) return { lane: "desk", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.timed && ctx.lock && !ctx.teaching && ctx.question === undefined) { const at = amend(unwake(utterance), ctx.timed, ctx.lock.now, ctx.lock.tz); if (at) return { lane: "amend", at, goal: utterance.trim(), say: "" }; }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone" || l.lane === "wish") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone" || l.lane === "wish" || l.lane === "desk") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct" || l.lane === "crew") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.crew && !ctx.teaching) { const ask = steer(unwake(utterance), ctx.crew); if (ask) return { lane: "crew", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.minis && !ctx.teaching) { const r = room(unwake(utterance), ctx.minis); if (r) return { lane: "room", room: r, goal: utterance.trim(), say: "" }; const g = clearing(unwake(utterance), ctx.minis); if (g) return { lane: "gone", minis: g, goal: utterance.trim(), say: "" }; }
+  if (ctx.desk && !ctx.teaching) { const ask = deskWords(unwake(utterance), ctx.desk); if (ask) return { lane: "desk", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const w = wish(unwake(utterance), ctx.lock?.now ?? Date.now(), ctx.lock?.tz ?? "America/New_York"); if (w && !(w.what === "unhush" && ctx.lock?.on) && !(w.what === "hush" && ctx.lock && lockWords(unwake(utterance).trim(), ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine))) return { lane: "wish", wish: w, goal: utterance.trim(), say: "" }; }

@@ -30,6 +30,7 @@ import { buildHandsMcp } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
 import { COOKIE, named, type Door } from "./doors.js";
+import { lines, script } from "./helper.js";
 import { MANIFEST, webFile } from "./web.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
@@ -105,6 +106,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
     if (from !== undefined ? !here() : site !== undefined ? site !== "same-origin" : req.method !== "GET" || !!req.headers.upgrade) return null;
     return w.doors.who(key);
   };
+  /** The program on their Mac or PC. Its key comes in a header of its own and opens only what is asked with this. */
+  const helper = (req: IncomingMessage): Door | null => { const key = (req.headers.authorization ?? "").match(/^Door ([\w-]{40,60})$/)?.[1]; return key ? w.doors.who(key, "helper") : null; };
+  /** Somebody who was invited has a process of their own. It hears from here, and only from here, which of their doors asks. */
+  const mark = (req: IncomingMessage, d: Door | null) => { delete req.headers["x-wingman-door"]; delete req.headers["x-wingman-beside"]; if (d) { req.headers["x-wingman-door"] = String(d.id); if (d.beside != null) req.headers["x-wingman-beside"] = String(d.beside); } };
+  const inner = process.env.WINGMAN_GUEST === "1", num = (v: unknown) => /^\d{1,12}$/.test(String(v ?? "")) ? Number(v) : null;
+  /** The door of the page that asks. */
+  const doorOf = (req: IncomingMessage): number | undefined => (inner ? num(req.headers["x-wingman-door"]) : door(req)?.id) ?? undefined;
   const cookie = (req: IncomingMessage, key: string, age = 90 * 86_400) => `${COOKIE}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${/^(?:localhost|127\.0\.0\.1)(?::|$)/.test(String(req.headers.host)) ? "" : "; Secure"}`;
   /** Someone the owner invited: their key opens their own Wingman and nothing here. */
   const guest = (req: IncomingMessage, url: URL) => { const d = door(req); return d?.person ? people?.byId(d.person) ?? null : people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null; };
@@ -124,9 +132,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   /** After a body that was cut off, the connection is of no more use. */
   const failed = (res: ServerResponse, e: any, say: string) => { if (res.headersSent) return void res.end(); const big = e?.message === "body too large"; if (big) res.setHeader("connection", "close"); json(res, big ? 413 : 500, { error: big ? "That is too much at once." : say }); };
   /** Their computers: which are in, let one in, sign one out. "me" is the one that asks. */
+  const live = new Set<number>(); // programs on computers that are there right now
   const doors = async (req: IncomingMessage, res: ServerResponse, p: string, person: number): Promise<unknown> => {
-    res.setHeader("cache-control", "no-store"); const me = door(req)?.id ?? null, view = () => json(res, 200, { list: w.doors.list(person).map(d => ({ id: d.id, name: d.name, made: d.made, last: d.last, ...(d.id === me ? { me: true } : {}) })), page: `${w.publicUrl}/app` });
+    res.setHeader("cache-control", "no-store"); const me = door(req)?.id ?? null, view = () => json(res, 200, { list: w.doors.list(person).map(d => ({ id: d.id, name: d.name, made: d.made, last: d.last, ...(d.id === me ? { me: true } : {}), ...(d.kind === "helper" ? { helper: true, on: live.has(d.id), ...(d.beside != null && d.beside === me ? { here: true } : {}) } : {}) })), page: `${w.publicUrl}/app` });
     if (p === "/v1/doors" && req.method === "GET") return view();
+    // The one line for the computer they sit at. Asked for on a page that is in already.
+    if (p === "/v1/doors/helper" && req.method === "POST") return json(res, 200, lines(w.publicUrl, w.doors.ticket(person, me)));
     if (p === "/v1/doors" && req.method === "POST") {
       const b = z.object({ code: z.string().max(20) }).strict().safeParse(JSON.parse(await body(req, 2000))), d = b.success ? w.doors.open(b.data.code, person) : null; if (!d && w.doors.resting(person)) return json(res, 429, { error: "Too many wrong numbers. Wait ten minutes." }); if (!d) return json(res, 410, { error: "No computer shows that number right now. It changes every five minutes." });
       w.audit.log("owner", "door.open", d.name); w.emit({ type: "doors" }); return view();
@@ -156,6 +167,21 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
       if ((p === "/" || p === "/app") && req.method === "GET") { return webFile("index.html", req, res)!; }
       { const m = p.match(/^\/desk\/([a-z0-9-]+\.(?:js|css|woff2))$/); if (m && req.method === "GET" && webFile(m[1]!, req, res)) return; }
+      { const m = p.match(/^\/helper\/([\w-]{20,60})(\.ps1)?$/); if (m && req.method === "GET") { const s = script(w.publicUrl, m[1]!, !!m[2]), there = w.doors.waits(m[1]!); res.writeHead(s ? 200 : 404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" }); return res.end(!s ? "" : there ? s : m[2] ? "Write-Host 'This line is over. Get a new one in Wingman, under Settings, Computers.'\n" : "echo 'This line is over. Get a new one in Wingman, under Settings, Computers.'\n"); } }
+      // The program there trades the word in that line for a key, and gives the key back when it is taken off.
+      if (p === "/door/helper") {
+        res.setHeader("cache-control", "no-store"); if (req.headers.origin !== undefined) return json(res, 403, { error: "That is for Wingman's own program." });
+        if (req.method === "DELETE") { const d = helper(req); if (d) { w.doors.close(d.person, d.id); w.audit.log("owner", "door.close", d.name); w.emit({ type: "doors" }); } return json(res, 200, { ok: true }); }
+        if (req.method !== "POST") return json(res, 404, { error: "not found" }); if (!tries(place(req), 20)) return json(res, 429, { error: "Too many tries. Wait ten minutes" });
+        const b = z.object({ ticket: z.string().max(80), name: z.string().max(120), os: z.string().max(20) }).safeParse(JSON.parse(await body(req, 2000))), d = b.success ? w.doors.redeem(b.data.ticket, `${b.data.name.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 60) || "Computer"}`) : null; if (!d) return json(res, 410, { error: "This line is over. Get a new one in Wingman, under Settings, Computers" });
+        w.audit.log("owner", "door.helper", d.door.name); w.emit({ type: "doors" }); return json(res, 200, { key: d.key });
+      }
+      // A file that was asked for goes from there to here, or from here to there, under a word that works once.
+      { const m = p.match(/^\/v1\/computer\/([\w-]{20,60})$/); if (m) {
+        const d = inner ? null : helper(req), id = inner && authed(req, url) ? num(req.headers["x-wingman-door"]) : d?.id ?? null; if (id === null) return json(res, 401, { error: "not yours" }); if (d?.person) { const g = people?.byId(d.person); if (!g) return json(res, 401, { error: "not yours" }); mark(req, d); return people!.pass(g, req, res); }
+        if (req.method === "POST") { try { const f = w.computers.receive(m[1]!, id, decodeURIComponent(String(req.headers["x-name"] ?? "file")), await rawBody(req, 40 * 1024 * 1024 + 1)); return json(res, 200, { ok: true, size: f.size }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
+        const f = req.method === "GET" ? w.computers.give(m[1]!, id) : null, o = f && w.shelf.open(f.id); if (!o) return json(res, 404, { error: "not found" }); res.writeHead(200, { "content-type": "application/octet-stream", "content-length": o.size, "cache-control": "no-store" }); return void o.stream().on("error", () => res.destroy()).pipe(res);
+      } }
       // A computer asks to come in. It shows six digits, and they say them where they are in already.
       if (p.startsWith("/door/") && req.method === "POST") {
         res.setHeader("cache-control", "no-store"); const from = place(req);
@@ -200,6 +226,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); return people.pass(q, req, res, own[2]! + url.search, undefined, true); }
         const g = authed(req, url) ? null : guest(req, url);
         if (g) {
+          mark(req, door(req));
           if (p === "/v1/doors" || p.startsWith("/v1/doors/")) return doors(req, res, p, g.id);
           if (p === "/v1/me" && req.method === "DELETE") { await people.remove(g.id); w.audit.log("owner", "person.left", g.name); return json(res, 200, { ok: true }); }
           if (p === "/v1/me") return json(res, 200, { name: g.name, guest: true });
@@ -551,7 +578,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           try {
             accept((await w.handle(text, {
               ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
-              source: b.source === "shortcut" ? "shortcut" : "chat", desk: b.desk === true,
+              source: b.source === "shortcut" ? "shortcut" : "chat", desk: b.desk === true, door: doorOf(req),
               device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
               test: b.test === true, tz, onAccept: accept,
             })).task);
@@ -668,6 +695,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
     const url = address(req); if (!url) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
     // A computer that is signed out loses its open connection too, not only the next request.
     const d = door(req); if (d) { const look = () => { if (!w.doors.has(d.id)) socket.destroy(); }, off = w.on(e => { if (e.type === "doors") look(); }), t = setInterval(look, 15_000); t.unref(); socket.on("close", () => { off(); clearInterval(t); }); }
+    if (url.pathname === "/v1/computer") {
+      const no = () => { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); }, h = inner ? null : helper(req), id = inner ? authed(req, url) ? num(req.headers["x-wingman-door"]) : null : h?.id ?? null; if (id === null || req.headers.origin !== undefined) return no();
+      if (h) { const look = () => { if (!w.doors.has(h.id)) socket.destroy(); }, off = w.on(e => { if (e.type === "doors") look(); }), t = setInterval(look, 15_000); t.unref(); live.add(h.id); socket.on("close", () => { off(); clearInterval(t); live.delete(h.id); w.emit({ type: "doors" }); }); }
+      if (h?.person) { const g = people?.byId(h.person); if (!g) return no(); mark(req, h); return void people!.tunnel(g, req, socket, head).catch(() => socket.destroy()); }
+      return void wss.handleUpgrade(req, socket, head, ws => { ws.on("error", () => {}); w.computers.attach(ws, id, inner ? num(req.headers["x-wingman-beside"]) : h!.beside); });
+    }
     const g = authed(req, url) ? null : guest(req, url);
     if (g && ["/v1/dot", "/v1/relay"].includes(url.pathname)) return void people!.tunnel(g, req, socket, head).catch(() => socket.destroy());
     if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }

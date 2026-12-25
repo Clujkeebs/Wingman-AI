@@ -11,6 +11,12 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
       - run: npx tsc --noEmit
+      # The program for a Mac or PC. One test runs the real one against the real server.
+      - uses: actions/setup-go@v5
+        with: { go-version-file: helper/go.mod, cache-dependency-path: helper/go.sum }
+      - run: go vet ./... && go test ./... && go build -o /dev/null .
+        working-directory: helper
+        env: { CGO_ENABLED: "0" }
       - run: npm test
       # The eval gate: a change lands only if the pass rate does not drop and latency/tokens don't regress.
       - run: npx tsx src/evals/run.ts --gate

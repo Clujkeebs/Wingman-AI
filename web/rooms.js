@@ -1,6 +1,6 @@
 // What opens beside the talk: an agent's browser, live, everything that is yours, and the settings. One page at a time, each with a way back.
 import { api, homeNow, loadAgent, loadHome, S } from "./api.js";
-import { total } from "./cards.js";
+import { copy, total } from "./cards.js";
 import { h, icon, link, moment, plain, rich, size, span } from "./dom.js";
 import { face, faceOf, roomArt } from "./faces.js";
 import { note } from "./talk.js";
@@ -110,9 +110,18 @@ export const ROOMS = {
     return page("Voice", act, SETTINGS, h("div", { class: "box" }, toggle("Answer out loud when I talk", V.aloud, setAloud, "What you type is answered in writing.")), h("h2", {}, "How it sounds here"), load("/v1/voices", v => { const all = [{ id: "", name: "The usual one", about: v.voices.find(x => x.id === v.usual)?.name ?? "" }, ...v.voices.filter(x => x.id !== v.usual), ...v.own.flatMap(o => o.voices.map(x => ({ id: `own:${o.ai}:${x.id}`, name: x.name, about: o.name })))]; const ul = h("ul", { class: "rows" }, all.map(x => h("li", {}, h("label", { class: "line pickone" }, h("input", { type: "radio", name: "voice", checked: V.voice === x.id, onchange: () => { setVoice(x.id); void speak("This is how I sound now.", { sample: x.id || v.usual }); } }), h("span", { class: "w" }, h("b", {}, x.name), h("small", {}, x.about)))))); return ul; }));
   },
   computers(_r, act) {
-    return page("Computers", act, SETTINGS, load("/v1/doors", (v, again) => [h("ul", { class: "rows" }, v.list.map(d => h("li", {}, h("div", { class: "line" }, icon("desk"), h("span", { class: "w" }, h("b", {}, d.name), h("small", {}, d.me ? "This one" : `Last here ${moment(d.last)}`)), h("button", { class: "pill quiet", type: "button", onclick: () => d.me ? act.leave() : tryIt(async () => { await api(`/v1/doors/${d.id}`, { method: "DELETE" }); again(); }) }, "Sign out"))))), dim(`To use another one, open ${v.page.replace(/^https?:\/\//, "")} there and say the six digits it shows to Wingman.`)]), ring());
+    return page("Computers", act, SETTINGS, load("/v1/doors", (v, again) => [h("ul", { class: "rows" }, v.list.map(d => h("li", {}, h("div", { class: "line" }, icon("desk"), h("span", { class: "w" }, h("b", {}, d.name), h("small", {}, d.helper ? `Wingman can use it${d.on ? "" : ", when it’s on"}` : d.me ? "This page" : `Last here ${moment(d.last)}`)), h("button", { class: "pill quiet", type: "button", onclick: () => d.me ? act.leave() : tryIt(async () => { await api(`/v1/doors/${d.id}`, { method: "DELETE" }); again(); }) }, "Sign out"))))), dim(`To use another one, open ${v.page.replace(/^https?:\/\//, "")} there and say the six digits it shows to Wingman.`), uses(v, again)]), ring());
   },
 };
+/** The program that lets Wingman use this very computer: one line to paste, and what it can and can't do. */
+function uses(v, again) {
+  const mac = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2, win = /Win/.test(navigator.platform); if (!mac && !win) return null; const word = mac ? "Mac" : "PC";
+  if (v.list.some(d => d.helper && d.here)) return h("div", { class: "uses" }, h("h3", {}, `Wingman uses this ${word}`), dim("Say “open Figma”, “find the invoice PDF”, “what’s on my screen?” or “lock my computer”. On the iPad, add “on my computer”."));
+  const box = h("div", { class: "uses" }), first = () => box.replaceChildren(h("h3", {}, `Let Wingman use this ${word}`), dim(`It opens apps and files, finds and sends you files, sees the screen when you ask, and sets the sound. It can’t type, click or run commands, and it stays away from passwords and keys.`), h("p", {}, h("button", { class: "pill main", type: "button", onclick: () => tryIt(async () => {
+    const l = await api("/v1/doors/helper", { method: "POST" }), line = mac ? l.mac : l.windows;
+    box.replaceChildren(h("h3", {}, mac ? "Open Terminal and paste this line" : "Open PowerShell and paste this line"), h("div", { class: "paste" }, h("code", {}, line), h("button", { class: "pill main", type: "button", onclick: e => copy(line, e.currentTarget) }, "Copy")), dim(mac ? "Terminal: press Command and Space, type Terminal, press Return. Paste with Command and V, press Return again. The line works once, for ten minutes." : "PowerShell: press the Windows key, type PowerShell, press Enter. Paste with Ctrl and V, press Enter again. The line works once, for ten minutes."));
+  }) }, "Set it up"))); first(); return box;
+}
 /** Notifications of this browser, asked for only here. */
 function ring() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return null; const box = h("div", { class: "box" });

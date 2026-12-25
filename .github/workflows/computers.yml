@@ -1,0 +1,57 @@
+name: computers
+# The program that lets Wingman use a Mac or PC (helper/). Tried on a real one of each, the whole way, before it is put where the line fetches it.
+on:
+  push:
+    paths: ["helper/**", "src/brain/helper.ts", ".github/workflows/computers.yml"]
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: computers-${{ github.ref }}, cancel-in-progress: true }
+jobs:
+  try:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env: { CGO_ENABLED: "0" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: helper/go.mod, cache-dependency-path: helper/go.sum }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Tests
+        working-directory: helper
+        run: go vet ./... && go test -count=1 ./...
+      - name: Its own apps, screen, clipboard and bin
+        working-directory: helper
+        env: { WINGMAN_REAL: "1", WINGMAN_REAL_SHOT: "${{ runner.temp }}/screen.jpg" }
+        run: go test -count=1 -v -run ForReal ./...
+      - name: The whole way
+        shell: bash
+        run: |
+          cd helper; flags="-s -w -X main.releases=http://127.0.0.1:8799/releases/"
+          if [ "$RUNNER_OS" = Windows ]; then f=wingman-windows-amd64.exe; flags="$flags -H=windowsgui"; elif [ "$(uname -m)" = arm64 ]; then f=wingman-darwin-arm64; else f=wingman-darwin-amd64; fi
+          for v in 1 2; do go build -trimpath -ldflags "$flags -X main.Version=$v" -o "try/$v/$f" .; done
+          npm install --no-save --no-package-lock --prefix . ws@8 >/dev/null && node try.mjs try
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "screen-${{ matrix.os }}", path: "${{ runner.temp }}/screen.jpg", if-no-files-found: ignore }
+  release:
+    needs: try
+    if: github.ref == 'refs/heads/claude/determined-maxwell-bofife'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }
+    env: { CGO_ENABLED: "0", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: helper/go.mod, cache-dependency-path: helper/go.sum }
+      - run: |
+          cd helper; v=$(git rev-list --count HEAD -- .); mkdir out
+          b() { GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-s -w -X main.Version=$v $4" -o "out/$3" .; }
+          b darwin arm64 wingman-darwin-arm64; b darwin amd64 wingman-darwin-amd64; b windows amd64 wingman-windows-amd64.exe -H=windowsgui
+          cd out; sha256sum wingman-* > sums.txt; echo "$v" > version.txt; cat sums.txt version.txt
+          gh release view computers-latest >/dev/null 2>&1 || gh release create computers-latest --target "$GITHUB_SHA" --latest=false --title "Wingman for Mac and PC" --notes "The small program that lets your own Wingman use your computer. You don't download it here: Wingman, Settings, Computers gives you one line to paste."
+          # The programs first, then the sums they are checked against.
+          gh release upload computers-latest wingman-* --clobber; gh release upload computers-latest sums.txt version.txt --clobber

@@ -71,6 +71,13 @@ export class Shelf {
   /** Something the owner sent in. */
   take(name: string, data: Buffer, /** Wingman made it for them, so it lies with their files. */ made = false): Kept { return this.add(name, data.length, null, made ? "agent" : "owner", to => writeFileSync(to, data, { mode: 0o600 })); }
   file(id: number): Kept | null { const r = this.db.prepare("select f.id, f.name, f.type, f.size, f.ts, a.name agent from files f left join agents a on a.id=f.agent where f.id=? and f.path<>''").get(id) as any; return r ? { id: r.id, name: r.name, type: r.type, size: r.size, ts: r.ts, from: r.agent ?? null } : null; }
+  /** What came last, whoever it is from. */
+  newest(): Kept | null { const r = this.db.prepare("select id from files where path<>'' order by id desc limit 1").get() as any; return r ? this.file(r.id) : null; }
+  /** By the name they say, with or without what stands behind the dot. The newest, when several have it. */
+  named(said: string): Kept | null {
+    const flat = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim(), w = flat(said.replace(/^(?:the|my) /i, "").replace(/ (?:file|pdf|picture|document|table)$/i, "")); if (!w) return null;
+    const all = this.db.prepare("select id, name from files where path<>'' order by id desc limit 300").all() as { id: number; name: string }[], hit = all.find(f => flat(f.name) === w) ?? all.find(f => w.length > 3 && w.split(" ").every(x => flat(f.name).split(" ").includes(x))); return hit ? this.file(hit.id) : null;
+  }
   list(): Kept[] { return (this.db.prepare("select f.id from files f where f.src='agent' and f.path<>'' order by f.id desc limit 100").all() as any[]).map(r => this.file(r.id)!).filter(Boolean); }
   open(id: number) { const r = this.db.prepare("select path, name, type, size from files where id=?").get(id) as any; return r && existsSync(r.path) ? { ...r, stream: () => createReadStream(r.path) } as { path: string; name: string; type: string; size: number; stream: () => ReturnType<typeof createReadStream> } : null; }
   /** Puts a shared file where an agent can work with it. */
