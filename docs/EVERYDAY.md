@@ -228,7 +228,9 @@ itself. Ten wrong numbers, and whoever said them waits ten minutes. Photos, your
 Settings, Computers on that page also has "Let Wingman use this Mac" (or PC): one line to paste into Terminal or PowerShell, and a small
 program lies in your own folder and starts when you sign in. From then on: "open Figma on my computer", "send me the invoice PDF from my
 Mac", "what did I download today on my computer", "put that on my computer", "what does the error on my computer screen say", "turn it down
-on my Mac", "lock my computer". Sitting at the page on that computer, leave "on my computer" out. Agents don't use it; you and Wingman do.
+on my Mac", "lock my computer". Sitting at the page on that computer, leave "on my computer" out. An agent can look at files there too
+("make an agent that watches the downloads folder on my computer"): find, read, take a copy and put one into Downloads, nothing else. When
+you didn't speak of your computer to it, it asks once.
 
 It connects outward to your server and to nothing else, with a key that opens only this. It can't type, click or run commands. It sees your
 own folders without what is hidden, without what programs keep for themselves, and without anything that looks like a key, a password or a
