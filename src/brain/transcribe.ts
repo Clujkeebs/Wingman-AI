@@ -33,10 +33,13 @@ async function decodeToPcm(audio: Buffer): Promise<Float32Array> {
   const { tmpdir } = await import("node:os");
   const dir = await mkdtemp(join(tmpdir(), "wm-stt-")), file = join(dir, "in");
   await writeFile(file, audio);
-  try {
-    return await new Promise((resolve, reject) => {
+  try { return await pcmOf(file, 0, 900); } finally { await rm(dir, { recursive: true, force: true }); }
+}
+/** A stretch of a file, in seconds. Empty when it ends before that. */
+function pcmOf(file: string, from: number, seconds: number): Promise<Float32Array> {
+    return new Promise((resolve, reject) => {
       // Only real audio files: a playlist could name other files on this machine or addresses to fetch.
-      const ff = spawn(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,wav,w64,mp3,aac,flac,caf,aiff,amr", "-t", "900", "-i", file, "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"]);
+      const ff = spawn(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,wav,w64,mp3,aac,flac,caf,aiff,amr", ...(from ? ["-ss", String(from)] : []), "-t", String(seconds), "-i", file, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"]);
       const out: Buffer[] = []; let err = "";
       ff.stdout.on("data", d => out.push(d)); ff.stderr.on("data", d => { err += d; });
       ff.on("error", e => reject(new SttError(`Couldn't decode the audio (ffmpeg missing: ${e.message})`, 500)));
@@ -47,7 +50,20 @@ async function decodeToPcm(audio: Buffer): Promise<Float32Array> {
         resolve(a);
       });
     });
-  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+/** A whole recording, five minutes at a time, by the model on this machine: never with a paid key. Three hours at most. */
+export async function* hearFile(path: string, from = 0): AsyncGenerator<{ until: number; lines: { t: number; text: string }[] }> {
+  const PIECE = 300, run = await localAsr();
+  for (let at = from; at < 3 * 3600; at += PIECE) {
+    const pcm = await pcmOf(path, at, PIECE).catch(e => { if (at > 0) return new Float32Array(0); throw e; }); if (pcm.length < 16000 * 0.5) return;
+    const r = await run(pcm, { chunk_length_s: 30, stride_length_s: 5, return_timestamps: true }), parts: any[] = r?.chunks?.length ? r.chunks : [{ timestamp: [0], text: r?.text ?? "" }];
+    // Whisper writes something for silence too: words in brackets, or the same one over and over.
+    const loud = (a: number, b: number) => { let sum = 0, n = 0; for (let i = Math.floor(a * 16000); i < Math.min(pcm.length, b * 16000); i += 8) { sum += pcm[i]! ** 2; n++; } return !n || Math.sqrt(sum / n) > 0.0015; };
+    const lines = parts.filter(c => loud(Number(c.timestamp?.[0] ?? 0), Number(c.timestamp?.[1] ?? PIECE))).map(c => ({ t: at + Number(c.timestamp?.[0] ?? 0), text: String(c.text ?? "").replace(/[[(][^\])]{0,40}[\])]/g, "").replace(/\b([\p{L}']+)(?:[\s,.]+\1\b){3,}/giu, "").replace(/\s+/g, " ").trim() })).filter(l => /\p{L}|\p{N}/u.test(l.text));
+    yield { until: at + pcm.length / 16000, lines };
+    if (pcm.length < 16000 * (PIECE - 1)) return;
+  }
 }
 
 async function transcribeLocal(audio: Buffer, mime: string): Promise<string> {

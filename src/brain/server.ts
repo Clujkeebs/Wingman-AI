@@ -318,6 +318,22 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (m[2] === "rows" && req.method === "POST") { const d = z.record(z.string().max(40), z.union([z.string().max(4000), z.number(), z.boolean(), z.null()])).parse(JSON.parse(await body(req))); if (m[3]) w.minis.set(a, Number(m[3]), d); else w.minis.add(a, d); return now(); }
         } catch (e: any) { return json(res, 400, { error: e instanceof z.ZodError ? "That entry can't be saved." : e.message }); }
       } }
+      // ---------- notes of a meeting, a class or a recording ----------
+      if (p === "/v1/notes" && req.method === "GET") return json(res, 200, w.notes.list().map(n => w.notes.view(n)));
+      { const m = p.match(/^\/v1\/notes\/([\w-]{8,40})(?:\/(again|keep|name))?$/); if (m) try {
+        if (req.method === "DELETE" && !m[2]) { w.notes.drop(m[1]!); return json(res, 200, { ok: true }); }
+        if (req.method === "GET" && !m[2]) { const n = w.notes.get(m[1]!); return n ? json(res, 200, w.notes.view(n, true)) : json(res, 404, { error: "Those notes are gone." }); }
+        if (req.method === "POST" && !m[2]) {
+          const b = z.object({ at: z.number().int().positive(), from: z.number().int().min(0).max(100_000), lines: z.array(z.object({ t: z.number().min(0).max(200_000), text: z.string().max(20_000) })).max(4000), secs: z.number().min(0).max(200_000), on: z.boolean(), title: z.string().max(200).optional() }).strict().parse(JSON.parse(await body(req, 4_000_000)));
+          return json(res, 200, w.notes.put(m[1]!, b));
+        }
+        if (req.method === "POST" && m[2] === "again") { void w.notes.again(m[1]!).catch(e => w.log(`notes: ${e.message}`)); return json(res, 200, { ok: true }); }
+        if (req.method === "POST" && m[2] === "keep") { await w.notes.keep(m[1]!); return json(res, 200, { ok: true }); }
+        if (req.method === "POST" && m[2] === "name") { w.notes.rename(m[1]!, z.object({ title: z.string().trim().min(1).max(80) }).parse(JSON.parse(await body(req))).title); return json(res, 200, w.notes.view(w.notes.get(m[1]!)!, true)); }
+      } catch (e: any) { return json(res, 400, { error: e instanceof z.ZodError || e instanceof SyntaxError ? "That can't be saved." : e.message }); } }
+      { const m = p.match(/^\/v1\/notes\/([\w-]{8,40})\/tasks\/(\d{1,2})\/(added|done|open|hand)$/); if (m && req.method === "POST") try {
+        const to = m[3] === "hand" ? w.notes.hand(m[1]!, Number(m[2])) : (w.notes.mark(m[1]!, Number(m[2]), m[3] as "added"), {}); return json(res, 200, { ...to, note: w.notes.view(w.notes.get(m[1]!)!, true) });
+      } catch (e: any) { return json(res, 409, { error: e.message }); } }
       // ---------- when this happens, do that ----------
       if (p === "/v1/whens" && req.method === "GET") return json(res, 200, w.whens.view());
       { const m = p.match(/^\/v1\/whens\/(\d+)$/); if (m) try {

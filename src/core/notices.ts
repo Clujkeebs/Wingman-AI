@@ -18,7 +18,9 @@ export interface Notice { id: number; ts: number; kind: NoticeKind; title: strin
   /** It has rung. Until then it is held back for a better moment. */
   sent?: number;
   /** A yes to what it offered was given. */
-  taken?: number }
+  taken?: number;
+  /** What it is about, when it is no agent: "notes:…" opens those notes. */
+  key?: string | null }
 export interface NewNotice { kind: NoticeKind; title: string; body?: string; agent?: string; run?: string; approval?: string;
   /** Names what it is about: the same key does not buzz again while it is unseen. */
   key?: string;
@@ -98,8 +100,8 @@ export class Notices {
     if (this.night(now) || this.held() || !due && now - this.lastBuzz < GAP) return;
     this.buzz((this.db.prepare("select * from notices where sent=0 and seen=0 and ts>? order by id").all(now - 86_400_000) as unknown as Notice[]));
   }
-  get(id: number): Notice | undefined { return this.db.prepare("select id,ts,kind,title,body,agent,run,approval,options,seen,sent,taken from notices where id=?").get(id) as unknown as Notice | undefined; }
-  list(n = 60): Notice[] { return this.db.prepare("select id,ts,kind,title,body,agent,run,approval,options,seen,sent,taken from notices order by id desc limit ?").all(n) as unknown as Notice[]; }
+  get(id: number): Notice | undefined { return this.db.prepare("select id,ts,kind,title,body,agent,run,approval,options,seen,sent,taken,key from notices where id=?").get(id) as unknown as Notice | undefined; }
+  list(n = 60): Notice[] { return this.db.prepare("select id,ts,kind,title,body,agent,run,approval,options,seen,sent,taken,key from notices order by id desc limit ?").all(n) as unknown as Notice[]; }
   unseen(): number { return Number((this.db.prepare("select count(*) n from notices where seen=0").get() as any).n); }
   see(ids?: number[]) { if (ids?.length) this.db.prepare(`update notices set seen=1 where id in (${ids.map(() => "?").join(",")})`).run(...ids); else this.db.prepare("update notices set seen=1 where seen=0").run(); }
   /** A yes to an offer counts once, however often and wherever it is given. */

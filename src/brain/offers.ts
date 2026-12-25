@@ -9,6 +9,7 @@ export function offers(w: Wingman): Offer[] {
   const add = (group: Offer["group"], say: string, what: string) => out.push({ group, say, what });
   if (screen) { add("Right now", "Open my texts with Matt and say I'm running late", "It taps and types on this screen while you watch"); add("Right now", "What's on my screen, and what should I do here?", "It looks and says what it thinks"); }
   add("Right now", "Set a timer for ten minutes", "It rings over every app");
+  if (w.canHear) add("Right now", "Take notes of this meeting", "It listens along. After it you get the short version and the to-dos");
   add("Right now", "Lock in for 25 minutes on my homework", "Small news waits, and it notices apps that eat your time");
   add("Your day", "Put lunch with Sam in my calendar on Saturday at noon", "In your own calendar. \"Undo that\" takes it out again");
   add("Your day", "Remind me to buy milk when I get to the supermarket", "It rings when you arrive there");

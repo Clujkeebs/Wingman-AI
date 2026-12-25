@@ -19,6 +19,7 @@ import { Autopilot, Project } from "../core/autopilot.js";
 import { Jobs } from "../core/jobs.js";
 import { runGPT, tactContext } from "./gpt.js";
 import { askAll } from "./round.js";
+import { Notes } from "./notes.js";
 import { few, offers } from "./offers.js";
 import { Back } from "./back.js";
 import { account, Mailbox, MAILBOX, type Account } from "./mailbox.js";
@@ -117,10 +118,11 @@ export type Event =
   | { type: "bubble"; device: string; show: boolean }
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   /** Something worth a buzz. `more`: how many others it stands for. `job`: the reminder it belongs to, which the app may have shown already. */
-  | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; /** Answers to a question, to pick from. */ options?: string[]; job?: number; more?: number }
+  | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; /** Answers to a question, to pick from. */ options?: string[]; job?: number; more?: number; /** The notes it is about. */ notes?: string }
   | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect" | "linked"; service: string }
   | { type: "tact" | "mail" | "minis" | "whens" }
+  | { type: "notes"; id: string }
   | { type: "back"; task: number; id: number | null }
   | { type: "card"; id: number; task: number | null; agent: string | null; card: ShownCard; state: object }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
@@ -151,6 +153,7 @@ export class Wingman {
   readonly core = new Core(this);
   readonly mail: Mailroom;
   readonly whens: Whens;
+  readonly notes: Notes;
   /** What can be taken back. */
   readonly back: Back;
   readonly shelf: Shelf;
@@ -326,7 +329,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
-    this.back = new Back(this); this.whens = new Whens(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -601,7 +604,7 @@ export class Wingman {
     // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
     const last = this.back.last(), newest = this.db.prepare("select id, ts from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number } | undefined;
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
       recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
@@ -988,6 +991,7 @@ export class Wingman {
         if (r.card) this.show(r.card, { task }); return { ...none, ok: r.ok, say: r.say };
       }
       case "lock": return { ...none, ok: true, say: this.locking(lane.ask) };
+      case "notes": return { ...none, ...await this.noting(lane.op, lane.title) };
       case "team": {
         const a = this.agents.get(lane.agent);
         if (!a) return this.quick(lane.goal, task, onText);
@@ -1228,7 +1232,7 @@ export class Wingman {
     }
     const pre = this.prefetched && this.prefetched.key === intentKey(goal) && Date.now() - this.prefetched.at < 20_000 ? this.prefetched : null;
     if (pre) await pre.mem.catch(() => {});
-    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: ["me"], about: this.aboutMe(), lane: "quick" });
+    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: ["me"], about: this.aboutMe(), lane: "quick" }); { const near = this.notes.recent(); if (near) ctx.prompt = `${near}\n\n${ctx.prompt}`; }
     const emit = (t: string) => { this.emit({ type: "delta", task, text: t }); onText?.(t); };
     let lastErr = "";
     const tried: string[] = [], own = this.ownAi("answers");
@@ -1688,7 +1692,7 @@ export class Wingman {
     const removed: Record<string, number> = {};
     this.db.exec("begin immediate");
     try {
-      for (const t of ["back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "whens"])
+      for (const t of ["back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "whens", "notes"])
         removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
       // Settings, sign-ins, pairing and what was set up once stay; what was learned or collected goes.
       removed.kv = Number(this.db.prepare(`delete from kv where not (${KEEP_KV.map(() => "k like ?").join(" or ")})`).run(...KEEP_KV).changes);
@@ -1919,7 +1923,7 @@ export class Wingman {
   /** Scheduler heartbeat: briefs, project days, standing jobs, experiment verdicts, queued Autopilot work. */
   async tick(now = Date.now()) {
     if (signedIn(this.db).length) this.oauthChanged(await refreshDue(this.db, this.oauthRedirect).catch(() => []));
-    void this.core.tick(); if (!this.core.missing && !this.paused && !this.testing) { void this.mail.tick(now); void this.whens.tick(now).catch(e => this.log("when: " + e.message)); }
+    void this.core.tick(); if (!this.core.missing && !this.paused && !this.testing) { void this.mail.tick(now); void this.whens.tick(now).catch(e => this.log("when: " + e.message)); this.notes.tick(now); }
     const on = !this.core.missing; // nothing starts by itself before there is an account; what he set still rings
     if (!this.testing) this.purgeTests(now - 3_600_000); // a test run that crashed before tidying up
     // briefs
@@ -2158,8 +2162,12 @@ export class Wingman {
   }
   removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
   /** Something the owner shared in from another app. What they wrote with it is the job; what they shared is what it is about. */
-  async shared(o: { to?: string; say: string; text?: string; link?: string; files: number[]; ref?: string }): Promise<{ agent: string; name: string }> {
+  async shared(o: { to?: string; say: string; text?: string; link?: string; files: number[]; ref?: string }): Promise<{ agent: string; name: string; notes?: string }> {
     if (this.core.missing) throw new Error(this.core.first);
+    // A recording becomes notes, unless they want something else done with it.
+    const kept = o.files.map(id => this.shelf.file(id)).filter((f): f is NonNullable<typeof f> => !!f);
+    if ((!o.to || o.to === "wingman") && kept.length && kept.every(f => /^(?:audio|video)\//.test(f.type)) && !o.link && !o.text?.trim() && (!o.say.trim() || /transcri|write (?:it|this|that|them|everything)?|\bnotes?\b|summar|minutes|what (?:is|was|are|were|did|do|does)\b|who\b|to-?dos?\b|listen|say(?:s|ing)?\b|said\b/i.test(o.say)))
+      return { agent: "", name: "Notes", notes: kept.map(f => this.notes.recording(f, o.say))[0]!.id };
     let a = o.to && o.to !== "wingman" ? this.agents.get(o.to) : null; if (o.to && o.to !== "wingman" && !a) throw new Error("That agent is gone.");
     // Wingman itself has no hands in the background, so what is shared with it goes to a helper of its own that keeps to this.
     a ??= this.agents.get("shared") ?? this.makeAgent({ name: "Shared", role: "Handles what the owner shares from other apps: reads it, does what they wrote with it, and answers in one or two sentences. With no words from them, say what it is and the one thing worth doing with it." });
@@ -2285,10 +2293,12 @@ export class Wingman {
   private asked = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   canDo(app: object, device: string, can: string[], send: (o: object) => void) { this.apps_.set(app, { device, can, send }); }
   cantDo(app: object) { this.apps_.delete(app); }
+  /** An app that can listen to the room is there. */
+  get canHear() { return [...this.apps_.values()].some(a => a.can.includes("notes")); }
   answered(id: string, ok: boolean, value: unknown) { const a = this.asked.get(id); if (!a) return; this.asked.delete(id); if (ok) a.resolve(value); else a.reject(new Error(String(value))); }
   /** Asks the app on his iPad, else the one on another device. */
-  async onDeviceApp(what: string, args: object, ms = 20_000): Promise<unknown> {
-    const need = /event/.test(what) ? "calendar" : what === "add_todo" && (args as { place?: string }).place ? "places" : /^(?:remove|reopen)_todo$/.test(what) ? "undo" : /todo/.test(what) ? "reminders" : what, all = [...this.apps_.values()].filter(a => a.can.includes(need)), app = all.reverse().find(a => a.device === "ipad") ?? all[0];
+  async onDeviceApp(what: string, args: object, ms = 20_000, on = "ipad"): Promise<unknown> {
+    const need = /event/.test(what) ? "calendar" : what === "add_todo" && (args as { place?: string }).place ? "places" : /^(?:remove|reopen)_todo$/.test(what) ? "undo" : /todo/.test(what) ? "reminders" : what, all = [...this.apps_.values()].filter(a => a.can.includes(need)), app = all.reverse().find(a => a.device === on) ?? all.find(a => a.device === "ipad") ?? all[0];
     if (!app) throw new Error("The Wingman app isn't open on a device right now, or it has to be updated first.");
     const id = randomBytes(8).toString("hex");
     return new Promise((resolve, reject) => {
@@ -2297,6 +2307,14 @@ export class Wingman {
       try { app.send({ type: "ask", id, do: what, args }); } catch { this.answered(id, false, "The iPad just went away."); }
     });
   }
+  /** Listening to the room happens on the device, which says itself when it can't. */
+  async noting(op: "start" | "stop" | "pause" | "resume", title = ""): Promise<{ ok: boolean; say: string }> {
+    if (op === "start" && this.notes.live()) return { ok: true, say: "I'm already writing along." };
+    try { await this.onDeviceApp("notes", { do: op, title }, 12_000, this.device.name); } catch (e: any) { return { ok: false, say: e.message }; }
+    return { ok: true, say: { start: "I'm listening and writing along. Say stop taking notes when it's over.", stop: "Done. The short version is ready in a moment.", pause: "Paused. Say go on with the notes to carry on.", resume: "Writing along again." }[op] };
+  }
+  /** A helper made for one thing, told what it is. `flagged`: something in it looked like orders from somebody else. */
+  agentWith(o: { name: string; role: string }, first: string, flagged = false): Agent { const a = this.makeAgent(o); if (flagged) this.agentTaint(a).on = true; this.tellAgent(a, first); return a; }
   /** What his calendar and Reminders showed, by id: the title and the time on a card are the real ones, not what a model calls it. */
   private dayRows = new Map<string, { title: string; start: string }>();
   sawDay(v: unknown) { for (const r of Array.isArray(v) ? v : [v]) if (r && typeof r === "object" && typeof (r as any).id === "string" && (r as any).id) { if (this.dayRows.size > 2000) this.dayRows.delete(this.dayRows.keys().next().value!); this.dayRows.set((r as any).id, { title: String((r as any).title ?? "").slice(0, 120), start: String((r as any).start ?? (r as any).due ?? "") }); } }
@@ -2638,7 +2656,7 @@ export class Wingman {
     // Every question can be answered, also one that arrives together with other news.
     const cards = this.pendingApprovals();
     for (const q of all) { const card = q.approval ? cards.find(c => c.id === q.approval) : null; if (card) this.emit({ type: "confirm", ...card, ...(more ? { quiet: true } : {}) }); }
-    if (!n.approval || more) this.emit({ type: "notice", id: n.id, upto: Math.max(...all.map(x => x.id)), ids: all.map(x => x.id), kind: n.kind, title: n.title, body: n.body, ...(n.agent ? { agent: n.agent } : {}), ...(n.kind === "idea" && !more ? { idea: true } : {}), ...(n.options && !more ? { options: safeJson(n.options) } : {}), ...(this.reminding ? { job: this.reminding } : {}), ...(more ? { more } : {}) });
+    if (!n.approval || more) this.emit({ type: "notice", id: n.id, upto: Math.max(...all.map(x => x.id)), ids: all.map(x => x.id), kind: n.kind, title: n.title, body: n.body, ...(n.agent ? { agent: n.agent } : {}), ...(n.key?.startsWith("notes:") && !more ? { notes: n.key.slice(6) } : {}), ...(n.kind === "idea" && !more ? { idea: true } : {}), ...(n.options && !more ? { options: safeJson(n.options) } : {}), ...(this.reminding ? { job: this.reminding } : {}), ...(more ? { more } : {}) });
     if (this.audience && !this.knowing && !n.approval && n.kind !== "brief") this.emit({ type: "confirm", id: `${more ? "m" : "n"}${n.id}`, text: [n.title, n.body].filter(Boolean).join(": "), because: [], expiresAt: Date.now() + 30 * 60_000 });
     const text = cards.find(c => c.id === n.approval)?.text ?? (n.body || n.title);
     // He is talking with it right now: the question is said, so a plain yes is about it. Otherwise it only rings.

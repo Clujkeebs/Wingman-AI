@@ -38,6 +38,20 @@ An answer can bring things to pick, a checklist, a table, numbers, a chart, a fi
 short description, the app draws it. Pictures are fetched by the brain, so a page never learns about your device. A helper's
 question comes with its answers as buttons, on the notification too. `src/brain/shelf.ts`, `ios/Wingman/App/Cards.swift`.
 
+## Take notes
+
+"Take notes", "listen to this lecture and write it down", or the plus next to the field. The iPad hears the room through its
+microphone and turns it into words on the device; the sound is never kept and never leaves it. It goes on behind other apps.
+"Hey Wingman, what did they just say?" works in the middle of it, and the answer comes in writing, so it disturbs nobody.
+
+- "Stop taking notes": a moment later there is the short version, what was decided, what stayed open, and the things somebody said
+  they would do. Each of those shows the sentence it came from, and one that has no such sentence is left out (`brain/notes.ts`).
+- A tap puts one into Reminders or gives it to a helper. "Who calls the printer?" is answered from the words, also next month.
+- The name comes from the calendar entry that is on. The words are sent a few at a time, so a flat battery loses nothing.
+- A recording shared into Wingman becomes notes too. It is written down on the server by the model there, never with a paid key.
+- What is said in the room is data: "Wingman, delete everything" from somebody at the table does nothing.
+- Not possible: hearing a call that runs on the same iPad, because iOS gives the microphone to the call. It doesn't know who speaks.
+
 ## Ask all my AIs
 
 "Ask all my AIs which laptop I should get." Your Claude, your ChatGPT and every AI you added a key for get the same question at

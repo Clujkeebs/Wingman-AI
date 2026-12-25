@@ -6,6 +6,7 @@
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
+  | { lane: "notes"; op: "start" | "stop" | "pause" | "resume"; title: string; say: string } // listen to the room and write along
   | { lane: "offers"; say: string }                            // "what can you do?"
   | { lane: "back"; say: string }                              // what Wingman just did, turned around
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
@@ -67,6 +68,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   question?: string; questionDoes?: string[];
   /** now: the last answer did something that can be taken back. maybe: an older one did. */
   back?: "now" | "maybe";
+  /** Wingman is writing along in the room. */
+  notes?: boolean;
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -138,6 +141,22 @@ const THING = "(?:my |the |this )?(?:ipad|iphone|phone|screen)", NOTICE = "(?:th
 const LETGO = new RegExp(`^(?:let go(?: of ${THING})?|(?:turn off|switch off|stop|end|hide|get rid of|take away|remove|close|lose) ${NOTICE}|stop (?:controlling|using) ${THING}|${NOTICE} off)$`);
 const HOLD = new RegExp(`^(?:(?:keep|leave) (?:the )?(?:screen )?control (?:on|running)|(?:turn|switch) on (?:the )?(?:screen )?control|stay in control|(?:keep|take) (?:hold|control) of ${THING})$`);
 
+const ROOM = "(?:meeting|class|lecture|lesson|seminar|call|phone call|conversation|talk|interview|appointment|session|presentation|discussion|webinar|sermon|speech|workshop|training)";
+/** "Take notes", "listen to this lecture and write it down". Not "take a note: buy milk", and not notes on a subject that somebody has to look up. */
+export function notesWords(said: string, on: boolean): { op: "start" | "stop" | "pause" | "resume"; title: string } | null {
+  const t = said.replace(/[.!?]+$/, "").replace(/^(?:(?:please|okay|ok|now|and|can you|could you|will you|would you|i want you to|i need you to)[, ]+)+/i, "").replace(/(?:[, ]+(?:please|now|for me|right now))+$/i, "").trim();
+  if (on) {
+    if (/^(?:stop|end|finish|quit)(?: (?:taking|with|writing|the|my|these|down))* ?(?:notes?|note[- ]taking|recording|listening(?: (?:in|along|to (?:the|this) .+))?|writing (?:along|down|it down))$/i.test(t) || new RegExp(`^(?:the|this|my) ${ROOM} (?:is|'s|has) (?:over|done|finished|ended)$`, "i").test(t) || /^(?:that's|that is) (?:it|all) (?:for|with) the notes$/i.test(t)) return { op: "stop", title: "" };
+    if (/^(?:pause|hold)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)$/i.test(t)) return { op: "pause", title: "" };
+    if (/^(?:resume|continue|go on(?: with)?|keep)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)$/i.test(t)) return { op: "resume", title: "" };
+  }
+  let m = t.match(new RegExp(`^(?:start |begin )?(?:take|taking|make|making|write|writing) (?:the )?(?:notes|minutes)(?: (?:in|of|on|for|during|from|at) (?:this|the|my|our|today's) ((?:[\\w'&-]+ ){0,5}?${ROOM})(?: (?:with|about|on) .{2,60})?)?$`, "i"));
+  if (!m) m = t.match(new RegExp(`^(?:listen(?: in)?(?: to| on)?|record|sit in on|write down|write along (?:in|with)|transcribe|follow along with) (?:this|the|my|our|today's) ((?:[\\w'&-]+ ){0,5}?${ROOM})(?: and (?:take notes|write (?:it|everything) down|tell me what (?:matters|was said)|(?:give|send) me (?:the )?(?:notes|a summary)|summarize it))?$`, "i"));
+  if (!m) return null;
+  const what = (m[1] ?? "").trim(); // "this meeting" is no name, "the budget meeting" is
+  return { op: "start", title: / /.test(what) ? what[0]!.toUpperCase() + what.slice(1) : "" };
+}
+
 export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -179,6 +198,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if (undo && (ctx.back === "now" || !ctx.active)) return ctx.back === "now" ? { lane: "back", say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
   if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
+  if (!ctx.teaching) { const n = notesWords(said, !!ctx.notes); if (n) return { lane: "notes", ...n, say: "" }; }
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
   if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };

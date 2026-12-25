@@ -23,6 +23,7 @@ const tools = {
   home: ["Go to the device's Home Screen.", z.object({})],
   recall: ["Find relevant owner or project memories.", z.object({ query: short })],
   recent_runs: ["Read recent run summaries to continue work, check progress or find a previous result.", z.object({})],
+  notes: ["Read what was written down while the iPad listened to a meeting, class or recording: the write-up and the words. about is its name or subject; empty for the newest.", z.object({ about: z.string().max(200) })],
   projects: ["List the owner's projects and the numbers they track.", z.object({})],
   save_draft: ["Save a complete reusable answer, document or code sample to the owner's private Drafts. Creates a new version.", z.object({ title: short, body: z.string().trim().min(1).max(40_000) })],
   read_draft: ["Read one existing private draft by number.", z.object({ id: z.int().positive() })],
@@ -53,7 +54,7 @@ export async function runGPT(w: Wingman, job: Job) {
   const vision = kvGet(w.db, "gpt:vision") === "1";
   const names = (Object.keys(tools) as Name[]).filter(n =>
     (n !== "recent_runs" || !background || !!job.previousGroup) &&
-    (n !== "view_screen" || vision) && (n !== "handoff" || !background) &&
+    (n !== "view_screen" || vision) && (n !== "notes" || !background) && (n !== "handoff" || !background) &&
     (!deviceTools.has(n) || !background || kvGet(w.db, "gpt:autopilot-device") === "1"));
   const specs = names.map(name => {
     const [description, shape] = tools[name];
@@ -73,7 +74,7 @@ export async function runGPT(w: Wingman, job: Job) {
   };
   const info = {
     time: new Date().toISOString(), device: device.name, paired: hands.paired, scope,
-    owner: w.aboutMe().slice(0, 3500), memories: memories.map(m => m.body.slice(0, 500)),
+    owner: w.aboutMe().slice(0, 3500), notes: background ? undefined : w.notes.recent(), memories: memories.map(m => m.body.slice(0, 500)),
     recent: history.map(r => [r.text, String(r.reply ?? "").slice(0, 1000)]), drafts,
     previousRuns: job.previousGroup ? previousRuns() : undefined,
     tact: tactContext(job.tact), rules: w.rules.list().map(r => r.text).slice(0, 20)
@@ -126,6 +127,12 @@ export async function runGPT(w: Wingman, job: Job) {
     if (name === "recall") {
       const matches = await w.memory.recall(args.query, scopes, 6, ["semantic","procedural"]);
       const wrapped = asData("Memory", redact(matches.map(m => m.body).join("\n").slice(0, 4000)));
+      tainted ||= wrapped.flagged;
+      return output(wrapped.text);
+    }
+    if (name === "notes") {
+      const n = w.notes.find(args.about); if (!n) return output("Nothing in the notes fits that.");
+      const wrapped = asData("words heard in the room", redact(w.notes.told(n, args.about, 40_000)));
       tainted ||= wrapped.flagged;
       return output(wrapped.text);
     }
