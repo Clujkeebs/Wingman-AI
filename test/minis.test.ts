@@ -42,3 +42,9 @@ test("what cannot work is refused in words a model can act on", () => {
   assert.throws(() => checkMini({ ...CARDS, show: { title: "nome" } }), /there is no field nome/); assert.throws(() => checkMini({ ...CARDS, show: { title: "name", done: "name" } }), /check field/);
   assert.throws(() => checkMini({ ...CARDS, fields: [...CARDS.fields, CARDS.fields[0]] }), /same key/); assert.throws(() => checkMini({ title: "x" }), /fields/);
 });
+
+test("every entry as a spreadsheet, sums worked out, and no entry becomes a formula", () => {
+  const m = rig(), a = m.save({ title: "Sales", one: "card", fields: [{ key: "name", label: "Name", type: "text", need: true }, { key: "paid", label: "Paid", type: "money" }, { key: "sold", label: "Sold for", type: "money" }, { key: "gain", label: "Gain", type: "money", sum: "sold - paid" }, { key: "gone", label: "Shipped", type: "check" }], show: { title: "name" } });
+  m.add(a, { name: 'Mew, "promo"', paid: 5, sold: 12.5, gone: true }); m.add(a, { name: "=HYPERLINK(1)", paid: 3 });
+  assert.equal(m.sheet(m.get("sales")!), "\ufeffName,Paid,Sold for,Gain,Shipped\r\n\"Mew, \"\"promo\"\"\",5,12.5,7.5,Yes\r\n'=HYPERLINK(1),3,,-3,No\r\n");
+});

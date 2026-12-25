@@ -1,6 +1,7 @@
 // Small apps you asked for in a sentence: what an entry is made of, how it is listed and what is added up came from Wingman; the
 // app draws it and keeps nothing. One on the first screen shows its numbers, and opened it can be filled in by hand or by voice.
 import SwiftUI
+import UniformTypeIdentifiers
 import WidgetKit
 
 struct Mini: Identifiable, Equatable {
@@ -289,11 +290,26 @@ struct MiniRoom: View {
             if m.count > 0 { Button("Find out what they’re worth", systemImage: "tag") { apps.prices(m) } }
             Button("Change how it works", systemImage: "wand.and.stars") { Stage.shared.edit("Change my app \(m.title): ") }
             if let file { ShareLink(item: file, preview: SharePreview(m.title)) { Label("Send this app to someone", systemImage: "square.and.arrow.up") } }
+            if m.count > 0 { ShareLink(item: MiniSheet(slug: m.slug, title: m.title), preview: SharePreview(m.title)) { Label("Send it as a spreadsheet", systemImage: "tablecells") } }
             if m.undo { Button("Undo the last change", systemImage: "arrow.uturn.backward") { apps.undo(m) } }
             Divider()
             Button("Remove", systemImage: "trash", role: .destructive) { removing = true }
         } label: { RoundKey(icon: "ellipsis") }
         .accessibilityLabel("More about \(m.title)")
+    }
+}
+
+/// Every entry as a spreadsheet, fetched the moment you send it, so it is never an old one.
+struct MiniSheet: Transferable {
+    let slug: String, title: String
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .commaSeparatedText) { sheet in
+            let data = try await SharedConfig.bytes("/v1/minis/\(sheet.slug)/sheet")
+            let name = sheet.title.filter { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }
+            let to = URL.temporaryDirectory.appending(path: (name.isEmpty ? "List" : name) + ".csv")
+            try data.write(to: to, options: .atomic)
+            return SentTransferredFile(to)
+        }
     }
 }
 

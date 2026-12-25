@@ -9,7 +9,8 @@ final class Eyes: ObservableObject {
     struct Listing: Equatable { let id: String; var slug = "", title = "" }
     /// One picture on its way into the list. `why`: it didn't get there.
     struct Shot: Identifiable, Equatable {
-        let id = UUID(), data: Data, small: UIImage?
+        let id = UUID()
+        let data: Data, small: UIImage?
         var why = ""
         static func == (a: Shot, b: Shot) -> Bool { a.id == b.id && a.why == b.why }
     }

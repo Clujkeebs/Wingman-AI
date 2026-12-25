@@ -162,5 +162,11 @@ export class Minis {
   pictures(): Set<string> { return new Set((this.db.prepare("select p.file from mini_pics p join mini_rows r on r.app=p.app and r.id=p.row").all() as any[]).map(r => r.file)); }
   /** The rows a few words mean, best first. */
   match(a: MiniApp, words: string): Row[] { const w = words.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []; if (!w.length) return this.rows(a); return this.rows(a).map(r => { const text = Object.values(r.data).join(" ").toLowerCase(); return { r, n: w.filter(x => text.includes(x)).length }; }).filter(x => x.n).sort((x, y) => y.n - x.n || y.r.id - x.r.id).map(x => x.r); }
+  /** Every entry as a spreadsheet (CSV), oldest first, as Numbers, Excel and shop uploads read it. */
+  sheet(a: MiniApp): string {
+    // A name that starts like a formula stays a name.
+    const cell = (v: Val | undefined): string => { const s = typeof v === "boolean" ? (v ? "Yes" : "No") : typeof v === "number" ? String(v) : String(v ?? "").replace(/^[=+\-@\t\r]/, "'$&"); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    return "\ufeff" + [a.spec.fields.map(f => cell(f.label)), ...this.rows(a).reverse().map(r => a.spec.fields.map(f => cell(f.type === "check" ? r.data[f.key] === true : r.data[f.key])))].map(l => l.join(",")).join("\r\n") + "\r\n";
+  }
   view(a: MiniApp, all = true) { const rows = this.rows(a), pics = all ? new Map((this.db.prepare("select row, file, box from mini_pics where app=?").all(a.id) as any[]).map(p => [p.row, { pic: String(p.file).slice(0, 8), box: p.box ? JSON.parse(p.box) : null }])) : null; return { slug: a.slug, ...a.spec, at: a.at, undo: a.undo, count: rows.length, totals: this.totals(a, rows), ...(pics ? { rows: rows.map(r => pics.has(r.id) ? { ...r, ...pics.get(r.id) } : r) } : {}) }; }
 }

@@ -328,6 +328,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (m[2] && req.method === "GET") { const jpg = w.eyes.picture(m[1]!, Number(m[2])); if (!jpg) return json(res, 404, { error: "no picture" }); res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", "content-length": jpg.length }); return void res.end(jpg); }
         if (!m[2] && req.method === "POST") try { return json(res, 200, { agent: w.eyes.prices(m[1]!).agent.slug }); } catch (e: any) { return json(res, 400, { error: e.message }); }
       } }
+      { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})\/sheet$/); if (m && req.method === "GET") { const a = w.minis.get(m[1]!); if (!a) return json(res, 404, { error: "That app is gone." }); res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "cache-control": "no-store" }); return void res.end(w.minis.sheet(a)); } }
       { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})\/seed$/); if (m && req.method === "GET") { const a = w.minis.get(m[1]!); return a ? json(res, 200, { wingman: 1, app: a.spec }) : json(res, 404, { error: "That app is gone." }); } }
       { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})(?:\/(rows|undo)(?:\/(\d+))?)?$/); if (m) {
         const a = w.minis.get(m[1]!); if (!a) return json(res, 404, { error: "That app is gone." }); const now = () => { w.emit({ type: "minis" }); return json(res, 200, w.minis.view(w.minis.get(a.slug)!)); };
