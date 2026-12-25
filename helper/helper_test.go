@@ -255,6 +255,7 @@ type desk struct {
 }
 
 func (d *desk) MayControl(bool) error { return nil }
+func (d *desk) Front() string         { return d.app }
 func (d *desk) Scene() (Scene, error) {
 	return Scene{App: d.app, Title: "secret title", Display: 1, W: 1000, H: 800, Things: []Thing{{Kind: "Button", Text: "Send", X: 10, Y: 10, W: 80, H: 30}}}, nil
 }
@@ -304,6 +305,13 @@ func TestHandsStopWhereTheyMust(t *testing.T) {
 	d.x += 200
 	if _, bad := ask(t, "type", args{"text": "no"}); !strings.Contains(bad, "yourself") {
 		t.Error(bad)
+	}
+	// Another app came to the front since it was looked at.
+	hand.at, d.app = time.Time{}, "Slack"
+	for _, what := range []string{"click", "type", "key", "scroll"} {
+		if _, bad := ask(t, what, args{"points": [][2]int{{5, 5}}, "text": "meant for Mail", "name": "down", "what": "down"}); !strings.Contains(bad, "came to the front") {
+			t.Errorf("%s: %q", what, bad)
+		}
 	}
 	for _, app := range []string{"Terminal", "iTerm2", "Windows PowerShell", "WindowsTerminal", "Command Prompt", "Keychain Access", "1Password", "Passwords", "Registry Editor", "Script Editor"} {
 		d.app = app

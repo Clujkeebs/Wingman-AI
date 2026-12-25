@@ -37,6 +37,7 @@ type Scene struct {
 type Screen interface {
 	MayControl(ask bool) error
 	Scene() (Scene, error)
+	Front() string // which program is in front, "" when that can't be told
 	Shot(display int) ([]byte, error)
 	Click(x, y int, button string, times int) error // on the whole desk of displays
 	Cursor() (int, int)
@@ -53,11 +54,13 @@ var hand struct {
 	sync.Mutex
 	display int
 	app     string
+	front   string
 	x, y    int // where the mouse was left
 	at      time.Time
 }
 
 var errTaken = errors.New("you are using the mouse yourself, so I stopped")
+var errFront = errors.New("another app came to the front, so I stopped")
 
 func screen() (Screen, error) {
 	s, ok := sys.(Screen)
@@ -75,12 +78,22 @@ func scene() (any, error) {
 	if err := s.MayControl(true); err != nil {
 		return nil, err
 	}
-	v, err := s.Scene()
-	if err != nil {
-		return nil, err
+	// What is described and what is in front have to be the same program: it is where the next key goes.
+	var v Scene
+	var err2 error
+	front := s.Front()
+	for range 3 {
+		if v, err2 = s.Scene(); err2 != nil {
+			return nil, err2
+		}
+		now := s.Front()
+		if now == front {
+			break
+		}
+		front = now
 	}
 	hand.Lock()
-	hand.display, hand.app = v.Display, v.App
+	hand.display, hand.app, hand.front = v.Display, v.App, front
 	hand.Unlock()
 	if closed.MatchString(v.App) { // named, but not described
 		v.Things = nil
@@ -111,6 +124,10 @@ func ready(s Screen) error {
 	}
 	if closed.MatchString(hand.app) {
 		return errors.New(hand.app + " is one of the apps I don't type or click in")
+	}
+	// They may have gone to another window since it was looked at. Nothing meant for one app goes to another.
+	if f := s.Front(); f != "" && hand.front != "" && f != hand.front {
+		return errFront
 	}
 	if x, y := s.Cursor(); time.Since(hand.at) < 20*time.Second && math.Hypot(float64(x-hand.x), float64(y-hand.y)) > 24 {
 		hand.at = time.Time{}

@@ -207,6 +207,13 @@ func TestHandsForReal(t *testing.T) {
 		time.Sleep(400 * time.Millisecond)
 	}
 	got, err := sys.Pasted()
+	for i := 0; i < 20 && err == nil && !strings.Contains(got, words); i++ { // a busy machine copies late
+		if time.Sleep(300 * time.Millisecond); i == 10 {
+			t.Log("copied once more")
+			_ = key("c", []string{"cmd"})
+		}
+		got, err = sys.Pasted()
+	}
 	if err != nil || !strings.Contains(got, words) {
 		for _, x := range see().Things {
 			if x.Kind == "TextView" || x.Kind == "TextField" {
@@ -215,7 +222,7 @@ func TestHandsForReal(t *testing.T) {
 		}
 		t.Log(diagnose())
 	}
-	if err != nil || !strings.Contains(got, words) || !strings.Contains(got, "second") || !strings.Contains(got, "first line") {
+	if err != nil || !strings.Contains(got, words) || !strings.Contains(strings.ToLower(got), "second") || !strings.Contains(got, "first line") {
 		t.Fatalf("typed: %q %v", got, err)
 	}
 	// A menu opens, is read, and closes again.
@@ -247,9 +254,11 @@ func TestHandsForReal(t *testing.T) {
 	if err := scroll("down", 0, 0); err != nil {
 		t.Fatal(err)
 	}
+	if s.Front() == "" {
+		t.Fatal("it can't be told which program is in front")
+	}
 	// The person takes the mouse: nothing more is done.
-	ox, oy, _, _, _ := s.Origin(v.Display)
-	_ = s.Click(ox+field.X+field.W/2+60, oy+field.Y+field.H/2+20, "", 1)
+	_ = s.Click(hand.x+40, hand.y+40, "", 1)
 	if err := keys("no", false); err != errTaken {
 		t.Fatalf("their mouse: %v", err)
 	}

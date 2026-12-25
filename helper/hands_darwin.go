@@ -319,6 +319,26 @@ func (m mac) front() (App, int32, error) {
 	return App{Name: a.Name, Front: true}, a.Pid, nil
 }
 
+// Front asks the system itself, which takes a moment only. Looking at a scene is much slower.
+func (mac) Front() string {
+	if macs() != nil {
+		return ""
+	}
+	all := mc.wide()
+	defer mc.release(all)
+	mc.timeout(all, 1)
+	app := attr(all, "AXFocusedApplication")
+	if app == 0 {
+		return ""
+	}
+	defer mc.release(app)
+	var pid int32
+	if mc.pidOf(app, &pid) != 0 {
+		return ""
+	}
+	return fmt.Sprint(pid)
+}
+
 var asked = map[int32]bool{}
 
 func (m mac) Scene() (Scene, error) {

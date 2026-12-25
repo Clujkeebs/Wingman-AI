@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"strings"
@@ -182,6 +183,18 @@ func exe(h uintptr) (string, uint32) {
 }
 
 func (windows) MayControl(bool) error { return nil }
+
+func (windows) Front() string {
+	h, _, _ := user32.NewProc("GetForegroundWindow").Call()
+	if h == 0 {
+		return ""
+	}
+	name, id := exe(h)
+	if strings.EqualFold(name, "ApplicationFrameHost") { // one program shows the windows of many
+		return fmt.Sprintf("%d %d", id, h)
+	}
+	return fmt.Sprint(id)
+}
 
 func (windows) Scene() (Scene, error) {
 	h, _, _ := user32.NewProc("GetForegroundWindow").Call()
