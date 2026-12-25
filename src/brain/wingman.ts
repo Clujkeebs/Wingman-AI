@@ -4,7 +4,7 @@
 // screens, the web or tools is fenced as data by the firewall before any model sees it.
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DB, openDb, kvGet, kvSet } from "../core/db.js";
 import { accessToken, finishSignIn, refreshDue, signedIn, signOut, startSignIn } from "../core/oauth.js";
@@ -12,7 +12,7 @@ import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
-import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
+import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, shellWords, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
 import { Recipes, intentKey, repeatable } from "../core/recipes.js";
 import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
@@ -597,10 +597,21 @@ export class Wingman {
     const does = mutates ? toolEffects(name, input) : [];
     // After a warning the owner answered with "go on", work that stays on the server goes on. Everything that leaves it asks, whatever rights the agent has.
     // They showed the picture and said what to do with it. What lands in their own files, calendar or lists can be taken back.
-    const doubt = taint.on && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || leaves(name, input) || !(this.trusts(scope) || (taint.seen && scope.startsWith("agent-"))));
-    const r = mutates || (taint.on && leaves(name, input)) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || leaves(name, input), tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: leaves(name, input), key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, toolCard(name, input)) : { allow: true };
+    const soft = this.onlySaw(scope, taint), net = soft && name === "Bash" && !leaves(name, input) && this.usesNet(scope, String(input?.command ?? "")), out = leaves(name, input) || net;
+    const doubt = taint.on && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || out || !(this.trusts(scope) || soft));
+    const r = mutates || (taint.on && out) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || out, tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: out, key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, net ? { ...toolCard(name, input), text: "Run a program that uses the internet" } : toolCard(name, input)) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
+  }
+
+  /** Its mark comes from pictures alone. In a repository pictures are other people's, so a coding session is asked about as before. */
+  private onlySaw(scope: string, taint: Taint): boolean { return !!taint.on && !!taint.seen && scope.startsWith("agent-") && this.agents.get(scope.slice(6))?.kind !== "code"; }
+  /** Does a command, or a program in the agent's folder that it runs, use the network? */
+  private usesNet(scope: string, command: string): boolean {
+    const net = (t: string) => /\b(?:requests|urllib\d?|urlopen|httpx|aiohttp|http\.client|socket|smtplib|ftplib|paramiko|axios|undici|XMLHttpRequest|WebSocket|net\.connect|https?\.(?:request|get))\b|\bfetch\s*\(|https?:\/\//i.test(t.replace(/https?:\/\/(?:www\.w3\.org|localhost|127\.0\.0\.1|fonts\.(?:googleapis|gstatic)\.com)\b/gi, "")); if (net(command)) return true;
+    const home = this.workdir(scope);
+    for (const w of (shellWords(command) ?? [command.split(/\s+/)]).flat().filter(w => /\.(?:py|[cm]?[jt]s|sh|rb|pl|php)$/i.test(w)).slice(0, 12)) for (const at of [resolve(home, w), ...command.matchAll(/\bcd\s+(\S+)/g)].map(x => typeof x === "string" ? x : resolve(home, x[1]!, w))) try { const s = statSync(at); if (s.isFile() && (s.size > 400_000 || net(readFileSync(at, "utf8")))) return true; } catch { /* not there: nothing runs */ }
+    return false;
   }
 
   proposeRule(text: string, match: Match, effect: Effect): number {
@@ -1093,7 +1104,7 @@ export class Wingman {
       case "day": try { const say = await this.day.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "remind": { const say = this.remind(lane.kind, lane.text, task, this.zoneSent.getStore()); return say ? { ...none, ok: true, say } : this.quick(lane.goal, task, onText); }
       case "rings": {
-        const r = tellRings(lane.ask, this.reminders().filter(x => x.kind !== "lock"), at => this.sayMoment(at), Date.now()); if (!r) return this.quick(lane.goal, task, onText);
+        const r = tellRings(lane.ask, this.reminders().filter(x => x.kind !== "lock"), at => this.sayMoment(at), Date.now(), at => new Date(at).toLocaleTimeString("en-US", { timeZone: this.ownerZone() ?? "America/New_York", hour: "numeric", minute: "2-digit" })); if (!r) return this.quick(lane.goal, task, onText);
         for (const id of r.off ?? []) { this.cancelReminder(id); this.back.note({ on: "job", id, active: true }, "It is set again.", task); } return { ...none, ok: true, say: r.say };
       }
       case "offers": {
@@ -2354,7 +2365,7 @@ export class Wingman {
     const does = f.effects ?? [], place = f.place || (f.app ? `app:${f.app}` : `tool:${f.action.match(/^[a-z0-9-]+?__/i)?.[0] ?? f.action}`), free = this.agents.free(a.id);
     if (!f.tainted && does.length && does.every(k => a.may.includes(k) || free.some(x => x.kind === k && x.place === place))) return { allow: true };
     // Something it read looks like orders from a stranger: one question about going on, not one for every step.
-    const doubt = !!f.tainted && !does.length && !f.leaves && !this.trusts(`agent-${a.slug}`); if (doubt) card = { text: "Go on with this job? Something it read tried to give it orders.", doing: "going on" };
+    const doubt = !!f.tainted && !does.length && !f.leaves && !this.trusts(`agent-${a.slug}`); if (doubt) card = { text: this.agentTaint(a).seen ? "Go on with this job? It looked at a picture from elsewhere, and I can't check pictures for hidden orders." : "Go on with this job? Something it read tried to give it orders.", doing: "going on" };
     const key = doubt ? "trust" : f.key ?? createHash("sha256").update(`${f.action} ${f.text ?? ""}`).digest("hex").slice(0, 32);
     if (this.agents.approved(a.id, key)) { this.audit.log("rules", `approved ${f.action}`, a.slug); return { allow: true }; }
     const said = this.db.prepare("select 1 from asks where agent=? and key=? and status='no' and ts>?").get(a.id, key, Date.now() - 86_400_000);
@@ -2431,7 +2442,7 @@ export class Wingman {
     const site = (u: string) => { try { return new URL(u); } catch { return null; } }, here = seen ? site(seen.url) : null;
     const ask = async (op: Doing["op"], text: string | undefined, how: { controls?: { kind: string; text: string }[]; field?: string; leaves?: boolean; declared?: Does["kind"]; place?: string; box?: string } = {}) => {
       // After "go on with this job", looking around goes on. What could carry something out still asks, each time.
-      const soft = taint.on && !!taint.shown && scope === "me" && !!here && namesSite(this.ownerWords(scope) ?? "", here.hostname), out = taint.on && !!how.leaves && !soft, odd = taint.on && (out || !(this.trusts(scope) || (taint.seen && scope.startsWith("agent-"))));
+      const soft = taint.on && !!taint.shown && scope === "me" && !!here && namesSite(this.ownerWords(scope) ?? "", here.hostname), out = taint.on && !!how.leaves && !soft, odd = taint.on && (out || !(this.trusts(scope) || this.onlySaw(scope, taint)));
       const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "", mark: here ? `${pageOf(here)}\n${seen?.filled ?? ""}` : "", box: how.box ?? web.field(scope), soft });
       if (!d.allow) throw new Error(d.reason ?? "The owner has to say yes to that first.");
     };
@@ -2448,7 +2459,7 @@ export class Wingman {
     if (a.do === "back") return web.back(scope);
     if (a.do === "open") {
       if (!a.url) throw new Error("Which address?"); const to = site(/^[a-z][\w+.-]*:/i.test(a.url) ? a.url : `https://${a.url}`), rest = to ? to.pathname + to.search + to.hash : "";
-      await ask("url", a.url, { leaves: !to || (to.hostname + rest).length > (taint.seen ? 200 : 100) || !taint.seen && !!to.search && to.host !== here?.host, place: "" }); return web.open(scope, a.url);
+      await ask("url", a.url, { leaves: !to || (to.hostname + rest).length > 100 || !this.onlySaw(scope, taint) && !!to.search && to.host !== here?.host, place: "" }); return web.open(scope, a.url);
     }
     if (a.do === "press") { const k = a.key ?? "Enter"; if (!/^(?:Enter|Escape|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Backspace)$/.test(k)) throw new Error("That key isn't available."); 
       if (/^Arrow/.test(k) && (await web.focus(scope)).told?.kind === "PopUpButton") throw new Error("Use type with the choice to pick from a list.");
@@ -2579,7 +2590,7 @@ export class Wingman {
     const last = this.agents.messages(a.id, 12).filter(m => m.who === "owner").at(-1);
     if ((this.deviceOk.get(a.id) ?? 0) > Date.now() - 15 * 60_000 || (last && Date.now() - last.ts < 15 * 60_000 && /\b(?:on|in|with|from|use|using) (?:my|the) (?:ipad|iphone|phone|screen|\w+ app)\b/i.test(last.text))) return { allow: true };
     // A page there got no answer a moment ago: the screen would not either, and a question about it helps nobody.
-    if (kvGet(this.db, `pad:waits:${a.id}`)) return { allow: false, reason: "Their iPad is away right now. Say what you have so far and end here: you are started again by yourself when it is back." };
+    if (kvGet(this.db, `pad:waits:${a.id}`) && !this.has("web", "ipad")) return { allow: false, reason: "Their iPad is away right now. Say what you have so far and end here: you are started again by yourself when it is back." };
     const what = goal.replace(/\s+/g, " ").trim(), ask = this.agents.ask(a.id, "device", `${a.name}: Use your iPad’s screen for a moment?\nWhat it wants to do there: ${what.slice(0, 400)}`, []);
     this.agents.set(a.id, { status: "waiting" });
     this.notices.add({ kind: "needs", title: `${a.name} wants to use your iPad`, body: what.slice(0, 200), agent: a.slug, approval: `a${ask.id}`, key: `ask:${ask.id}` });
@@ -2752,7 +2763,7 @@ export class Wingman {
   }
 
   // ---------- reminders, timers and alarms: Wingman's own, so they work without touching another app ----------
-  reminders() { return (this.db.prepare("select id, spec, schedule, next_at from jobs where kind='remind' and active=1 order by next_at").all() as any[]).map(j => { const s = JSON.parse(j.spec); return { id: j.id as number, at: j.next_at as number, text: String(s.text), kind: String(s.kind), schedule: j.schedule as string | null, zone: s.timezone as string }; }); }
+  reminders() { return (this.db.prepare("select id, spec, schedule, next_at from jobs where kind='remind' and active=1 order by next_at").all() as any[]).map(j => { const s = JSON.parse(j.spec); return { id: j.id as number, at: j.next_at as number, text: String(s.text), kind: String(s.kind), schedule: j.schedule as string | null, zone: s.timezone as string, long: (s.long ?? null) as number | null }; }); }
   /** A date from a device, the way he says it. */
   sayDate(iso: string) { const at = Date.parse(iso); return Number.isFinite(at) ? new Date(at).toLocaleString("en-US", { timeZone: this.ownerZone() ?? "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : iso.slice(0, 40); }
   /** Nine in the morning of that day, where the owner is. */
@@ -2760,7 +2771,7 @@ export class Wingman {
   sayMoment(at: number) { return sayWhen(at, Date.now(), this.ownerZone() ?? "America/New_York"); }
   nextAt(schedule: string) { return nextRun(schedule, Date.now(), this.ownerZone() ?? undefined); }
   addReminder(text: string, at: number, kind: "timer" | "alarm" | "reminder" | "lock" = "reminder", schedule: string | null = null): number {
-    const id = Number(this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('remind',?,?,?)").run(JSON.stringify({ text: text.slice(0, 300), kind, timezone: this.ownerZone() }), schedule, at).lastInsertRowid);
+    const id = Number(this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('remind',?,?,?)").run(JSON.stringify({ text: text.slice(0, 300), kind, timezone: this.ownerZone(), ...(kind === "timer" ? { long: Math.round((at - Date.now()) / 1000) * 1000 } : {}) }), schedule, at).lastInsertRowid);
     this.armReminders(); this.emit({ type: "reminders" });
     return id;
   }

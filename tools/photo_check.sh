@@ -23,10 +23,10 @@ write() { # the columns differ from one iOS to the next
 # A permission belongs to a signature, and the build has none.
 codesign --force --deep --sign - "$APP" 2>&1 | tail -3; codesign -dv "$APP" 2>&1 | grep -E "Identifier|Signature"
 up; xcrun simctl uninstall "$UDID" "$BID" 2>/dev/null; xcrun simctl install "$UDID" "$APP"
-xcrun simctl privacy "$UDID" grant photos "$BID"; rows; try "simctl" && { good; exit; }
+# `simctl privacy` writes an older kind of permission, which iOS 18 doesn't count for photos.
+xcrun simctl privacy "$UDID" grant photos "$BID"
 for version in 2 1; do
   xcrun simctl shutdown "$UDID"; sleep 2; write $version; up; rows
   try "written, version $version" && { good; exit; }
 done
-xcrun simctl privacy "$UDID" grant all "$BID"; rows; try "all" && { good; exit; }
 echo "The simulator allowed no photos in any way."; exit 1

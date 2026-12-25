@@ -289,8 +289,9 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const said = unwake(utterance).trim();
   if ((m = said.match(/^(?:please\s+)?remember(?:\s+(?:for (?:later|the future|next time)(?: on)?|from now on))?(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) {
     const what = m[1]!.replace(/^(?:this|it)\s*[:,]\s*/i, "");
+    if (/^how i (?:do )?(?:this|it|that)$/i.test(what)) return { lane: "teach", op: "start", name: "untitled", say: "Watching. Do it, then say done." };
     // "Remember to ship it at 9" is a reminder. "Remember this" and "remember what I just said" need somebody who knows the talk, and what was sold belongs with the numbers.
-    if (/^to /i.test(what)) return /\b(?:today|tomorrow|tonight|this (?:morning|afternoon|evening)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|at \d|at noon|in (?:an?|\d+) (?:minutes?|hours?|days?))\b/i.test(what) ? { lane: "remind", kind: "reminder", text: what, goal: utterance.trim(), say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
+    if (/^to /i.test(what) && !/^to (?:always|never|not|only)\b|\b(?:you|every time|whenever|from now on)\b/i.test(what)) return /\b(?:today|tomorrow|tonight|this (?:morning|afternoon|evening)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|at \d|at noon|in (?:an?|\d+) (?:minutes?|hours?|days?))\b/i.test(what) ? { lane: "remind", kind: "reminder", text: what, goal: utterance.trim(), say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
     if (/^(?:this|that|it|these|those|them|what|when|where|who|why|how)\b/i.test(what) && !/\b(?:is|are|was)\b .*\d/.test(what) || /\bi (?:just )?(?:sold|bought|paid|spent|earned|made|lent|owe)\b.*\d/i.test(what)) return { lane: "quick", goal: utterance.trim(), say: "" };
     return { lane: "memory", op: "remember", text: what, say: "Got it." };
   }
@@ -326,7 +327,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if ((m = raw.match(/^when i say ["“]?(.+?)["”]?,? (?:type|write|insert|expand(?: it)? to|paste) ["“]?([\s\S]+?)["”]?[.!]?$/i)))
     return { lane: "flow", op: "snippet", key: m[1].toLowerCase(), value: m[2], say: `Snippet saved: ${m[1]}.` };
   // They show it, Wingman learns. "Teach me how to grade cards" and "learn Spanish with me" are the other way round.
-  if ((m = u.match(/^(?:(?:let me |i(?:'ll| will| want to|'m going to|'m gonna| can) )?(?:teach you(?: something)?(?: how(?: to)?)?|show you how(?: to)?)|watch (?:me(?: do)?|(?:how|while) i(?: do)?)|learn (?:how (?:to|i(?: do)?)|this|from me)|remember how i(?: do)?|record (?:what|how) i do)(?:[: ]+(.*))?$/))) return { lane: "teach", op: "start", name: (m[1] ?? "").replace(/^(?:this|it|that)$/, "") || "untitled", say: "Watching. Do it, then say done." };
+  if ((m = u.match(/^(?:(?:let me |i(?:'ll| will| want to|'m going to|'m gonna| can) )?(?:teach you(?: something)?(?: how(?: to)?)?|show you how (?:to|i(?: do)?)(?= )|show you how(?= (?:it's|it is) done$))|watch (?:me(?: do)?(?= |$)|how i(?: do)?(?= ))|learn (?:how (?:to|i(?: do)?)|this|from me)|remember how i(?: do)?|record (?:what|how) i do)(?:[: ]+(.*))?$/))) return { lane: "teach", op: "start", name: (m[1] ?? "").replace(/^(?:this|it|that)$/, "") || "untitled", say: "Watching. Do it, then say done." };
   if (/^(done|that's it|stop watching|done teaching|got it\?)$/.test(u) && ctx.teaching) return { lane: "teach", op: "stop", name: "", say: "Learned it." };
   if (/^(go )?home( screen)?$/.test(u)) return { lane: "direct", steps: [{ tool: "home", args: {} }], say: "Home." };
   if ((m = u.match(/^(?:scroll|page) (down|up)(?: a (?:bit|little))?$/))) return { lane: "direct", steps: [{ tool: "swipe", args: { direction: m[1] === "down" ? "up" : "down" } }], say: "Scrolled." };

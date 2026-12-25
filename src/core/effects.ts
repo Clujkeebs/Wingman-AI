@@ -225,8 +225,8 @@ function effectsSeen(d: Doing): Effect[] {
   }
 }
 
-/** The single commands of a line, each cut into its words the way a shell does it. Null when a quote stays open. */
-function shellWords(line: string): string[][] | null {
+/** The single commands of a line, each cut into its words the way a shell does it, without its comments. Null when a quote stays open. */
+export function shellWords(line: string): string[][] | null {
   const all: string[][] = [[]]; let word = "", inside = false, quote = "";
   const push = () => { if (inside) all.at(-1)!.push(word); word = ""; inside = false; };
   for (let i = 0; i < line.length; i++) {
@@ -234,28 +234,45 @@ function shellWords(line: string): string[][] | null {
     if (quote) { if (ch === quote) quote = ""; else if (ch === "\\" && quote === '"' && i + 1 < line.length) word += line[++i]; else word += ch; }
     else if (ch === "'" || ch === '"') { quote = ch; inside = true; }
     else if (ch === "\\" && i + 1 < line.length) { if (line[++i] !== "\n") { word += line[i]; inside = true; } }
+    else if (ch === "#" && !inside) { while (i + 1 < line.length && line[i + 1] !== "\n") i++; }
+    else if (ch === "&" && (/[<>]/.test(line[i - 1] ?? "") || line[i + 1] === ">")) { word += ch; inside = true; } // "2>&1" belongs to the command, "a & b" are two
     else if (/[;|&()`\n]/.test(ch)) { push(); all.push([]); }
     else if (/\s/.test(ch)) push();
     else { word += ch; inside = true; }
   }
   push(); return quote ? null : all.filter(c => c.length);
 }
-/** Does a command send something to a server, and not only ask it for a page? Only what belongs to curl or wget itself counts: `cut -d,` further on is not it.
- *  With curl's -G the fields go into the address, so that is a look as well. */
-export function sendsOut(line: string, depth = 0): boolean {
-  if (!/\b(?:curl|wget)\b/.test(line)) return false;
-  const all = shellWords(line);
-  if (!all || depth > 3) return /-X\s*(?:POST|PUT|PATCH)|\s(?:-d|--data\S*|-F|--form\S*|--json|--post-\S+)[\s=]/i.test(line);
-  return all.some(words => {
+const HOME = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/?]|$)/i, ADDRESS = /^https?:\/\/|^(?:[\w-]+\.)+[a-z]{2,}(?:[:\/?]|$)|^(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/]|$)|\$/i;
+/** Options of curl whose value is the next word, when it isn't stuck to them. */
+const WITH_VALUE = /^-[a-zA-Z#]*[AbcCdDeEFhHKmoPQrtTuUwxXyYz]$/, ALONE = /^--(?:silent|show-error|location|get|compressed|fail|fail-with-body|insecure|include|head|verbose|globoff|http1\.1|http2|ipv4|ipv6|no-progress-meter|progress-bar|remote-name|parallel|raw)$/;
+/** What belongs to each curl or wget in a line: its words, and where it goes. */
+function calls(line: string, depth = 0): { own: string[]; to: string[] }[] {
+  return (shellWords(line) ?? []).flatMap(words => {
     const at = words.findIndex(w => /(?:^|\/)(?:curl|wget)$/.test(w)), own = at < 0 ? [] : words.slice(at + 1);
     // `bash -c "curl …"`: the command is inside of a word.
-    if (words.some((w, i) => /\s/.test(w) && /\b(?:curl|wget)\s/.test(w) && (at < 0 || i < at) && sendsOut(w, depth + 1))) return true;
-    if (at < 0) return false;
-    // To this computer itself is not out, when nothing else is called with it.
-    const to = own.filter(w => /^https?:\/\/|^(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/]|$)/i.test(w)); if (to.length && to.every(w => /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/?]|$)/i.test(w))) return false;
-    const has = (re: RegExp) => own.some(w => re.test(w)), method = own.map((w, i) => w.match(/^(?:-[a-zA-Z]*X|--(?:request|method)=?)(.*)$/) ? w.replace(/^(?:-[a-zA-Z]*X|--(?:request|method)=?)/, "") || own[i + 1] || "" : "").find(Boolean) ?? "";
-    if (/^(?:post|put|patch|delete)$/i.test(method) || has(/^(?:-T|--upload-file|-F|--form|--json|--post-(?:data|file)|--body-(?:data|file))/)) return true;
-    return has(/^(?:-[a-zA-Z#]*d|--data)/) && !has(/^(?:-[a-zA-Z]*G[a-zA-Z]*|--get)$/);
+    const inner = depth > 3 ? [] : words.flatMap(w => /\s/.test(w) && /\b(?:curl|wget)\s/.test(w) ? calls(w, depth + 1) : []);
+    return at < 0 ? inner : [{ own, to: own.filter((w, i) => ADDRESS.test(w) && !/^(?:-[a-zA-Z#]*[oDc]|--(?:output|dump-header|cookie-jar))$/.test(own[i - 1] ?? "")) }, ...inner];
+  });
+}
+/** The hosts a command talks to, each once. Not this computer itself. */
+export function hostsOf(line: string): string[] {
+  const host = (w: string) => { try { return new URL(/^https?:/i.test(w) ? w : `https://${w}`).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
+  return [...new Set(calls(line).flatMap(c => c.to).filter(w => !HOME.test(w) && !w.startsWith("$")).map(host).filter(h => /^[\w.-]+\.[a-z\d-]{2,}$|^[\d.]+$/i.test(h)))];
+}
+/** Does a command send something to a server, and not only ask it for a page? Only what belongs to curl or wget itself counts: `cut -d,` further on is not it.
+ *  With curl's -G the fields go into the address, so that is a look as well, as long as no file goes with it. Where a command is put together
+ *  while it runs, nobody can say what belongs to what, and every sign of sending counts. */
+export function sendsOut(line: string): boolean {
+  if (!/\b(?:curl|wget)\b/.test(line)) return false;
+  if ((!shellWords(line) || /\$\(|`|[<>]\(|\beval\b/.test(line)) && /-X\s*["']?(?:POST|PUT|PATCH)|--request[ =]["']?(?:POST|PUT|PATCH)|\s(?:-[a-zA-Z]*d|--data\S*|-F|--form\S*|--json|-T|--upload-file|--post-\S+)(?=[\s=@"']|$)/i.test(line)) return true;
+  return calls(line).some(({ own, to }) => {
+    if (to.length && to.every(w => HOME.test(w))) return false; // this computer itself
+    const has = (re: RegExp) => own.some(w => re.test(w)), method = own.map((w, i) => /^(?:-[a-zA-Z]*X|--(?:request|method)=?)/.test(w) ? w.replace(/^(?:-[a-zA-Z]*X|--(?:request|method)=?)/, "") || own[i + 1] || "" : "").filter(Boolean);
+    if (method.some(m => !/^(?:get|head|options)$/i.test(m)) || has(/^(?:-[a-zA-Z#]*[TFK]|--upload-file|--form|--json|--config|--post-(?:data|file)|--body-(?:data|file))/)) return true;
+    const data = own.flatMap((w, i) => { const m = w.match(/^(--data[a-z-]*)(?:=(.*))?$/s) ?? w.match(/^(-[a-zA-Z#]*?d)(.*)$/s); return m && (w.startsWith("--") || !/^-[a-zA-Z#]*[AbcCDeEhHKmoPQrtTuUwxXyYz].*d/.test(w)) ? [{ name: m[1]!, value: m[2] || own[i + 1] || "" }] : []; }); if (!data.length) return false;
+    // Only a -G that stands where an option stands. After -A it would be the name of a browser.
+    const asks = own.some((w, i) => /^(?:-[a-zA-Z]*G[a-zA-Z]*|--get)$/.test(w) && !/^-[a-zA-Z]*[AbcCdDeEFhHKmoPQrtTuUwxXyYz][a-zA-Z]*G/.test(w) && !WITH_VALUE.test(own[i - 1] ?? "") && !(/^--[a-z]/.test(own[i - 1] ?? "") && !own[i - 1]!.includes("=") && !ALONE.test(own[i - 1]!)));
+    return !asks || data.some(x => x.value.startsWith("@") || /urlencode/.test(x.name) && /^[^=]*@/.test(x.value));
   });
 }
 

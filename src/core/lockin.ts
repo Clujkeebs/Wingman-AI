@@ -68,7 +68,7 @@ function read(rest: string, now: number, tz: string, mine: string[]): Read {
   }
   if (until === null) for (let i = 0; i < words.length && ms === null; i++) {
     let j = i; if (/^for$/i.test(words[j]!)) j++; else if (i > 0) continue; // a length counts after "for" or right at the start; "on the 20 minute talk" is what he works on
-    while (/^(?:the|next|another|about|around|like|exactly|maybe|at|least)$/i.test(words[j] ?? "")) j++;
+    while (/^(?:the|next|another|about|around|like|exactly|maybe|least)$/i.test(words[j] ?? "") || (/^at$/i.test(words[j] ?? "") && /^least$/i.test(words[j + 1] ?? ""))) j++;
     const l = lengthAt(words.slice(j), j > i || i === 0); if (l) { ms = l.ms; cut(i, j - i + l.n); }
   }
   let s = ` ${words.join(" ")} `.replace(/ (?:until|till|til) (?:i'm|i am|i've|it's|i) (?:done|finished|finish|ready)(?: with)?(?= )/i, " on ").replace(/\s+/g, " ").trim();
@@ -105,7 +105,9 @@ export function lockWords(text: string, on: boolean, now: number, tz: string, re
     if (/^(?:let me|allow (?:it|this|that)|it's (?:okay |fine )?(?:for|part of) (?:work|this|it|my work)|i need (?:it|this|that)(?: for (?:work|this))?|this is (?:for )?work|leave it)$/.test(u)) return { op: "allow" };
     if ((m = u.match(/^(?:let me (?:use|open|go on|on)|allow|i need) (.+?)(?: for (?:work|this|it|my work|this session))?$/)) || (m = u.match(/^(.+?) is (?:fine|okay|ok|allowed|for work|part of (?:it|this|my work))$/))) { const app = eaterNamed(m[1]!, mine); if (app) return { op: "allow", app }; }
   }
-  const start = (said: string, usual: number | null = null): Ask | null => { const r = read(said, now, tz, mine); return r.ok ? { op: "start", goal: r.goal, ms: r.ms ?? (r.until ? null : usual), until: r.until, ...(r.avoid.length ? { avoid: r.avoid } : {}) } : null; };
+  /** Said about another time: that is a plan, and a session starts now. */
+  const LATER = /\b(?:tomorrow|tonight|later|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:this|next|on the) (?:weekend|week|month|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|every (?:day|morning|evening|night|week\w*|(?:mon|tues|wednes|thurs|fri|satur|sun)day))\b/i;
+  const start = (said: string, usual: number | null = null): Ask | null => { const r = read(said, now, tz, mine); return r.ok && !LATER.test(said) ? { op: "start", goal: r.goal, ms: r.ms ?? (r.until ? null : usual), until: r.until, ...(r.avoid.length ? { avoid: r.avoid } : {}) } : null; };
   /** Words that are also said in passing count only with a length or an end. */
   const timed = (a: Ask | null): Ask | null => a?.op === "start" && (a.ms !== null || a.until !== null) ? a : null;
   // "Stop distracting me for 20 minutes", "leave me alone until 5".

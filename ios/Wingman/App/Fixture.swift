@@ -410,15 +410,19 @@ enum PhotoCheck {
             if let id = item?["id"] as? String, let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
                 let big = await PhotoTaker.picture(asset, side: 1800, whole: true)
                 note("\((big?.size.width ?? 0) > 500 ? "ok" : "FAILED") handed over: \(Int(big?.size.width ?? 0)) wide")
+                let sizes = await Task.detached { [true, false].map { PhotoTaker.now(asset, side: $0 ? 1600 : 360, sharp: $0)?.width ?? 0 } }.value
+                note("\(sizes[0] > 800 ? "ok" : "FAILED") to read: \(sizes[0]) wide, to look: \(sizes[1])")
             } else { note("FAILED the last photo has no name") }
             let old = try await find(["kind": "photo", "to": "1990-01-01T00:00:00.000Z"])
             note("\(old["count"] as? Int == 0 ? "ok" : "FAILED") none from before 1990")
             let words = try await find(["about": "charizard"])
+            if !Gaze.trouble.isEmpty { note("trouble: \(Gaze.trouble)") }
             note("\((words["count"] as? Int ?? 0) >= 1 ? "ok" : "FAILED") written in it: \(words["count"] ?? 0) of \(words["looked"] ?? 0)")
             for what in ["flower", "waterfall", "mountain"] {
                 let seen = try await find(["about": what])
                 note("seen \(what): \(seen["count"] ?? 0) of \(seen["looked"] ?? 0)")
             }
+            if !Gaze.trouble.isEmpty { note("trouble: \(Gaze.trouble)") }
         } catch { note("FAILED \(error.localizedDescription)") }
         note("end")
     }

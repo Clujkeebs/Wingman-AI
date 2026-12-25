@@ -143,15 +143,21 @@ enum PhotoTaker {
         }
         return item.map(AVPlayer.init(playerItem:))
     }
-    /// The same, waiting for it. Only away from the main thread.
-    static func now(_ asset: PHAsset, side: CGFloat) -> CGImage? {
-        let options = PHImageRequestOptions()
-        options.isSynchronous = true
-        options.deliveryMode = .fastFormat
-        options.resizeMode = .fast
-        var out: CGImage?
-        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFit, options: options) { image, _ in out = image?.cgImage }
-        return out
+    /// The same, waiting for it. Only away from the main thread. iOS’s quick picture can be as small as a stamp: enough to see a dog, never to
+    /// read a name. `sharp` is for reading.
+    static func now(_ asset: PHAsset, side: CGFloat, sharp: Bool) -> CGImage? {
+        func get(_ mode: PHImageRequestOptionsDeliveryMode) -> CGImage? {
+            let options = PHImageRequestOptions()
+            options.isSynchronous = true
+            options.deliveryMode = mode
+            options.resizeMode = .fast
+            var out: CGImage?
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFit, options: options) { image, _ in out = image?.cgImage }
+            return out
+        }
+        if !sharp, let quick = get(.fastFormat), max(quick.width, quick.height) >= 200 { return quick }
+        // The whole one may lie in iCloud only. Then the small one is all there is.
+        return get(.highQualityFormat) ?? get(.fastFormat)
     }
 }
 
@@ -202,20 +208,28 @@ enum Gaze {
             return !names.isDisjoint(with: Seen.shared.things(asset.localIdentifier) ?? look(asset))
         }
     }
+    /// Why Apple’s own recognition didn’t work, for the build that tries it.
+    nonisolated(unsafe) private(set) static var trouble = ""
+    private static func see(_ ask: VNRequest, in picture: CGImage) -> Bool {
+        #if targetEnvironment(simulator)
+        ask.usesCPUOnly = true // there is no Neural Engine, and without this it gives up
+        #endif
+        do { try VNImageRequestHandler(cgImage: picture).perform([ask]); return true } catch { trouble = "\(type(of: ask)): \(error)"; return false }
+    }
     private static func look(_ asset: PHAsset) -> [String] {
-        guard let picture = PhotoTaker.now(asset, side: 360) else { return [] }
+        guard let picture = PhotoTaker.now(asset, side: 360, sharp: false) else { return [] }
         let ask = VNClassifyImageRequest()
-        guard (try? VNImageRequestHandler(cgImage: picture).perform([ask])) != nil else { return [] }
+        guard see(ask, in: picture) else { return [] }
         let things = (ask.results ?? []).filter { $0.hasMinimumRecall(0.01, forPrecision: 0.85) }.map(\.identifier)
         Seen.shared.put(asset.localIdentifier, things: things)
         return things
     }
     private static func read(_ asset: PHAsset) -> String {
-        guard let picture = PhotoTaker.now(asset, side: 1100) else { return "" }
+        guard let picture = PhotoTaker.now(asset, side: 1600, sharp: true) else { return "" }
         let ask = VNRecognizeTextRequest()
         ask.recognitionLevel = .accurate
         ask.usesLanguageCorrection = false
-        guard (try? VNImageRequestHandler(cgImage: picture).perform([ask])) != nil else { return "" }
+        guard see(ask, in: picture) else { return "" }
         let text = (ask.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ").lowercased()
         Seen.shared.put(asset.localIdentifier, text: String(text.prefix(1500)))
         return text
