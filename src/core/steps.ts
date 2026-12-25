@@ -50,7 +50,7 @@ export function toolWords(name: string, input: any = {}, target?: string): Words
     const c = String(input?.command ?? ""), h = /\b(?:curl|wget|requests|urllib|fetch|httpx)\b/.test(c) ? goesTo(c) : ""; if (h) return both(`Looking at ${h}`, `Looked at ${h}`);
     return /^\s*(?:cd \S+ && )?(?:python3?|node|npx|tsx|bc|awk|jq)\b/.test(c) ? both("Working it out", "Worked it out") : null;
   }
-  if (name === "mcp__wingman__browser") { const h = input?.do === "open" ? site(input?.url) : ""; return h ? both(`Opening ${h}`, `Opened ${h}`) : input?.do === "attach" ? both("Adding a picture", "Added a picture") : input?.do === "read" || input?.do === "scroll" ? both("Reading the page", "Read the page") : /^(?:click|type|press)$/.test(input?.do) ? both("Working on the page", "Worked on the page") : null; }
+  if (name === "mcp__wingman__browser") { const h = input?.do === "open" ? site(input?.url) : ""; return h ? both(`Opening ${h}`, `Opened ${h}`) : input?.do === "picture" ? both("Taking a picture of the page", "Took a picture of the page") : input?.do === "attach" ? both("Adding a picture", "Added a picture") : input?.do === "read" || input?.do === "scroll" ? both("Reading the page", "Read the page") : /^(?:click|type|press)$/.test(input?.do) ? both("Working on the page", "Worked on the page") : null; }
   if (name === "mcp__wingman__dial") return null;
   if (name === "mcp__wingman__publish_site") return both("Putting the page online", "Put the page online");
   if (name === "mcp__wingman__looks") return input?.do === "make" ? both("Planning the designs", "Planned the designs") : input?.do === "change" ? both("Changing the design", "Changed the design") : input?.do === "paper" ? both("Making the file", "Made the file") : null;

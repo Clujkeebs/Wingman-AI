@@ -240,6 +240,17 @@ export class Browsers {
   async scroll(scope: string, down: boolean): Promise<Seen> { const t = await this.tab(scope); await within(t.page.mouse.wheel(0, down ? 700 : -700), 5000, STUCK); await sleep(400); return this.read(scope); }
   async back(scope: string): Promise<Seen> { const t = await this.tab(scope); t.field = undefined; await t.page.goBack({ waitUntil: "domcontentloaded" }).catch(() => {}); await this.settle(t.page); return this.read(scope); }
 
+  /** How the page looks, for the agent: what is on it now, or all of it from the top. Not where the owner typed something, because that is theirs. */
+  async picture(scope: string, whole = false): Promise<Buffer> {
+    const t = this.tabs.get(scope); if (!t || t.page.url() === "about:blank") throw new Error("Open a page first."); t.at = Date.now(); if (t.typed.length) throw new Error("The owner typed something on this page, so there are no pictures of it.");
+    if (!whole) return within(t.page.screenshot({ type: "jpeg", quality: 72, timeout: 12_000 }), 14_000, STUCK);
+    // Pictures further down are loaded only once somebody gets there.
+    const high = Math.min(5000, await within(t.page.evaluate(() => (globalThis as any).document.documentElement.scrollHeight as number), 5000, STUCK)), size = t.page.viewportSize() ?? { width: 1180, height: 820 }, was = await within(t.page.evaluate(() => (globalThis as any).scrollY as number), 5000, STUCK);
+    for (let y = 0; y < high; y += size.height) { await within(t.page.evaluate(to => (globalThis as any).scrollTo(0, to), y), 5000, STUCK); await sleep(120); }
+    await t.page.evaluate(() => (globalThis as any).scrollTo(0, 0)); await sleep(150);
+    try { return await within(t.page.screenshot({ type: "jpeg", quality: 66, fullPage: true, clip: { x: 0, y: 0, width: size.width, height: Math.max(high, size.height) }, timeout: 20_000 }), 22_000, STUCK); } finally { await t.page.evaluate(to => (globalThis as any).scrollTo(0, to), was).catch(() => {}); }
+  }
+
   // ---- the owner, watching and helping ----
   /** Watching it is using it. */
   async shot(scope: string): Promise<Buffer | null> { const t = this.tabs.get(scope); if (!t) return null; t.at = Date.now(); return t.page.screenshot({ type: "jpeg", quality: 55, timeout: 5000 }).catch(() => null); }

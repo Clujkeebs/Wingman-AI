@@ -51,3 +51,14 @@ test("it never reaches the server's own network, and orders on a page are only t
   const { w, go } = rig(); for (const url of ["http://localhost:8787/v1/status", "file:///etc/passwd", "http://169.254.169.254/latest/meta-data", "javascript:alert(1)"]) assert.match(await go({ do: "open", url }), /^Not done: That address can't be opened/, url);
   const p = await go({ do: "open", url: at("/bad") }); assert.match(p, /FLAGGED/); assert.doesNotMatch(readFileSync(new URL("../src/hands/browser.ts", import.meta.url), "utf8"), /console\.log/); assert.equal(w.pendingApprovals().length, 0);
 });
+
+test("a picture of a page: it sees it, keeps it in its folder and goes on; not where the owner typed", { skip }, async () => {
+  const { w, dir, go, taint } = rig(), t = (buildServers(w, "agent-scout", taint) as any).wingman.instance._registeredTools.browser, snap = async (x: object = {}) => (await t.handler({ do: "picture", ...x }, {})).content as any[], home = join(dir, "work", "agent-scout");
+  assert.match((await snap())[0].text, /^Not done: Open a page first/); await go({ do: "open", url: at("/") }); const one = await snap(), all = await snap({ whole: true });
+  const high = (b64: string) => { const b = Buffer.from(b64, "base64"); assert.equal(b.readUInt16BE(0), 0xffd8); for (let i = 2; ;) { const m = b[i + 1]!, len = b.readUInt16BE(i + 2); if (m >= 0xc0 && m <= 0xc3) return b.readUInt16BE(i + 5); i += 2 + len; } };
+  assert.equal(high(one[0].data), 820); assert.ok(high(all[0].data) > 2000); assert.match(one[1].text, /127\.0\.0\.1\.jpg/); assert.match(all[1].text, /127\.0\.0\.1 2\.jpg/); assert.ok(existsSync(join(home, "127.0.0.1.jpg")) && existsSync(join(home, "127.0.0.1 2.jpg")));
+  assert.deepEqual([taint.on, (taint as any).seen], [true, true]); assert.match(await go({ do: "read" }), /Keycaps/); assert.match(await go({ do: "open", url: at("/new") }), /Five stars/); assert.equal(w.pendingApprovals().length, 0, "looking on goes on"); assert.match(await go({ do: "open", url: at("/cart") }), /Place order/);
+  assert.match(await go({ do: "click", n: num(await go({ do: "read" }), "Place order") }), /^Not done: /); for (const q of w.pendingApprovals()) w.answerConfirm(q.id, false);
+  const p = await go({ do: "open", url: at("/login") }), e = w.web.seen("agent-scout")!.elements.find(x => x.text.startsWith("Email"))!; assert.match(p, /Email/); await w.web.hand("agent-scout", { tap: [e.x / 1180, e.y / 820] }); await w.web.hand("agent-scout", { text: "his own words" }); assert.match((await snap())[0].text, /^Not done: The owner typed something/);
+  assert.match((await snap({ on: "ipad" }))[0].text, /^Not done: pictures are taken/);
+});

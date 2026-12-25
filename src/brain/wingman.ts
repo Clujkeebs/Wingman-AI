@@ -1181,8 +1181,9 @@ export class Wingman {
 
   /** From here on this session asks before it acts. Logs what kind of thing was found, never the text. */
   markTaint(taint: Taint, from: string, found: { reasons: string[]; counts?: object }) {
+    const picture = found.reasons.length === 1 && found.reasons[0] === "image" && (!taint.on || !!taint.seen); // one from elsewhere, see Taint
     if (!taint.on) this.audit.log("firewall", "taint", from, JSON.stringify({ reasons: found.reasons, counts: found.counts }).slice(0, 400));
-    taint.shown = from === "camera" && (!taint.on || !!taint.shown); taint.on = true;
+    taint.shown = from === "camera" && (!taint.on || !!taint.shown); taint.on = true; if (picture || taint.seen) taint.seen = picture;
   }
 
   private async runStep(s: Step, scope: string, taint: Taint = this.taint): Promise<{ stop?: string; instead?: string; waits?: boolean }> {
@@ -2436,7 +2437,7 @@ export class Wingman {
     if (a.do === "back") return web.back(scope);
     if (a.do === "open") {
       if (!a.url) throw new Error("Which address?"); const to = site(/^[a-z][\w+.-]*:/i.test(a.url) ? a.url : `https://${a.url}`), rest = to ? to.pathname + to.search + to.hash : "";
-      await ask("url", a.url, { leaves: !to || (to.hostname + rest).length > 100 || !!to.search && to.host !== here?.host, place: "" }); return web.open(scope, a.url);
+      await ask("url", a.url, { leaves: !to || (to.hostname + rest).length > (taint.seen ? 200 : 100) || !taint.seen && !!to.search && to.host !== here?.host, place: "" }); return web.open(scope, a.url);
     }
     if (a.do === "press") { const k = a.key ?? "Enter"; if (!/^(?:Enter|Escape|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Backspace)$/.test(k)) throw new Error("That key isn't available."); 
       if (/^Arrow/.test(k) && (await web.focus(scope)).told?.kind === "PopUpButton") throw new Error("Use type with the choice to pick from a list.");
