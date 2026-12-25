@@ -11,6 +11,7 @@ import { doingWords } from "./doing.js";
 import { finds, plain } from "./finds.js";
 import { live, type Live } from "./live.js";
 import { photos, type Photos } from "./photos.js";
+import { begun, plainly } from "./plainly.js";
 import { reach, type Reach } from "./reach.js";
 import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
@@ -62,6 +63,8 @@ export const unwake = (s: string) => s.replace(WAKE, "");
 /** Sounds people make before they start. They mean nothing, and they hide the first real word. */
 const FILLER = /^(?:(?:um+|uh+|er+|hmm+|oh|ah|so|well|okay|ok|alright|all right|hey|right|yeah|and|then|now|please|like|you know what|you know|let's see|i want you to|i need you to|i'd like you to|can you|could you|would you|will you|just|go ahead and)\b[\s,.]*)+(?=\S)/i;
 const unfill = (s: string) => s.replace(/(?<=\s),?\s*\b(?:um+|uh+|er+|hmm+)\b,?/gi, "").replace(FILLER, "").replace(/\s+/g, " ").trim() || s;
+/** What a request without its fillers may start by itself. */
+const PLAIN = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers)$/, WHOLE = /^(?:reach|hire|remind|rings|lock|memory|day|live|around|local|clock)$/;
 const norm = (s: string) => unwake(s).toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").replace(/[.!?]+$/, "").trim();
 
 const SITE: Record<string, string> = {
@@ -254,14 +257,17 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
   if (ctx.question !== undefined) {
-    if (YES.test(u.replace(/,/g, "")) || sameVerb(u, ctx.questionDoes ?? [])) return { lane: "control", op: "yes", say: "" };
-    if (NO.test(u.replace(/,/g, ""))) return { lane: "control", op: "no", say: "" };
+    const q = u.replace(/,/g, "").replace(/^(?:(?:um+|uh+|er+|hmm+|oh|well|so|like)\b ?)+(?=\S)/, ""); // "um, yeah"
+    if (YES.test(q) || sameVerb(q, ctx.questionDoes ?? [])) return { lane: "control", op: "yes", say: "" };
+    if (NO.test(q)) return { lane: "control", op: "no", say: "" };
     const more = unwake(utterance).trim().match(/^(?:no|nope|nah|wait|actually)\b[\s,.]+(.{3,})$/i);
     if (more) return { lane: "control", op: "no", say: "", then: more[1]! };
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
   if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day") return l; }
+  // And without everything else people say around a request. A message to somebody keeps its words: there only what comes before it goes.
+  if (ctx.question === undefined && !ctx.teaching && utterance.length < 400) { const own = unwake(utterance).trim(); for (const [s, ok] of [[begun(own), WHOLE], [plainly(own), PLAIN]] as const) if (s.toLowerCase() !== own.replace(/’/g, "'").toLowerCase() && s.split(" ").length > (ok === WHOLE ? 1 : 0)) { const l = route(s, ctx); if (ok.test(l.lane)) return l; } }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
