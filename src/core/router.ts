@@ -97,8 +97,9 @@ export function onThisScreen(said: string, /** Something was done on the screen 
   const u = unfill(norm(said)), all = norm(said);
   return /^(?:tap|click|press|touch|hit|swipe|scroll|zoom|pinch|drag|paste|submit|refresh|reload|back|go back|page (?:up|down))\b/.test(u)
     || (active && /^(?:select|pick|choose|open|like|unlike|follow|unfollow|share|reply|close|dismiss|play|pause|skip|mute|unmute|turn|send|save|read|delete|check|fill|answer) (?:(?:this|that|it|these|those)\b.*|(?:\w+ ){1,3}?(?:this|that|it|these|those|here)(?: (?:one|on|off|in|up|out|please|now|again|to|with)\b.*)?)$/.test(all))
+    || (active && /\b(?:the )?(?:first|second|third|last|top|bottom) (?:one|result|item|post|video|message|link|button|row)\b/.test(u)) // else it is one of a list in the talk
     || /^(?:like|unlike|follow|unfollow|share|save|skip|close) (?:this|that)\b/.test(all)
-    || /\b(?:on|in|at|from) (?:my|the|this) (?:screen|page|window|tab)\b|\b(?:this|that|the) (?:button|page|screen|window|tab|menu|field|box|popup)\b|\b(?:the )?(?:first|second|third|last|top|bottom) (?:one|result|item|post|video|message|link|button|row)\b|\bwhat(?:'s| is| am i)\b.*\b(?:here|looking at)\b|\bin front of (?:me|you)\b/.test(u);
+    || /\b(?:on|in|at|from) (?:my|the|this) (?:screen|page|window|tab)\b|\b(?:this|that|the) (?:button|page|screen|window|tab|menu|field|box|popup)\b|\bwhat(?:'s| is| am i)\b.*\b(?:here|looking at)\b|\bin front of (?:me|you)\b/.test(u);
 }
 /** The first app or site a sentence names: "in eBay go to my orders", "open Spotify and play jazz". */
 export const namesApp = (said: string, known?: (name: string) => boolean): boolean => {

@@ -70,8 +70,8 @@ test("a way that was found once is instant the next time, until they say it was 
 });
 
 test("which sentences are about the page in front of them", () => {
-  for (const s of ["tap the blue button", "click that", "scroll down a bit", "like this post", "what's on my screen", "open the first one", "what do you think of this page"]) assert.ok(onThisScreen(s), s);
-  for (const s of ["open my eBay store", "go to my orders", "send it", "text Lena I'm late", "make me a flyer", "play jazz on Spotify", "pick a restaurant for tonight"]) assert.ok(!onThisScreen(s), s);
+  for (const s of ["tap the blue button", "click that", "scroll down a bit", "like this post", "what's on my screen", "what do you think of this page"]) assert.ok(onThisScreen(s), s);
+  for (const s of ["open my eBay store", "go to my orders", "send it", "text Lena I'm late", "make me a flyer", "play jazz on Spotify", "pick a restaurant for tonight", "open the first one", "tell me more about the second one"]) assert.ok(!onThisScreen(s), s); assert.ok(onThisScreen("open the first one", true));
   assert.ok(onThisScreen("send it", true), "right after something was done there it is"); for (const s of ["send that to Lena", "turn it on", "reply to this", "delete that email"]) assert.ok(onThisScreen(s, true), s); for (const s of ["send an email to my landlord that the sink is leaking", "send Lena a message that I'm late", "open the thing that I bought yesterday"]) assert.ok(!onThisScreen(s, true), s); assert.ok(namesApp("in eBay go to my orders")); assert.ok(!namesApp("go to my orders")); assert.ok(!namesApp("go to my messages")); assert.ok(namesApp("open the messages app"));
 });
 
@@ -94,4 +94,9 @@ test("work in the background opens nothing in front of them, and a lost connecti
   const { w, s, asked } = rig(t); const g = await w.gateHand("open_url", { url: "https://evil.example/login" }, "my-shop", { on: false }); assert.equal(g.allow, false); assert.match(g.reason, /by itself/); assert.equal(asked.length, 0);
   assert.equal((await w.gateHand("open_url", { url: "https://www.ebay.com" }, "me", { on: false })).allow, true);
   assert.equal(w.relay.front, true); s.emit("close", 1006); assert.equal(w.relay.front, null);
+});
+
+test("after an answer from the web the first one is in the talk; after something on the screen it is there", async t => {
+  const { w, thought } = rig(t); w.quick = async (goal: string, task: number) => { thought.push(goal); w.liveStep(task, "Opened news.example", "done"); return { say: "Three stories.", ok: true, tokens: 0, model: "test" }; };
+  await w.handle("what are the top stories?"); assert.equal((await w.handle("open the first one there and tell me what it says")).lane, "quick"); await w.handle("open Spotify"); assert.equal(w.justThere, true); assert.equal((await w.handle("open the first one")).lane, "screen");
 });

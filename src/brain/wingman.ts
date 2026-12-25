@@ -562,6 +562,7 @@ export class Wingman {
     const controls = about !== undefined && found.length === 1 ? [{ ...found[0]!, text: about }] : found;
     // Work in the background never puts a page or an app in front of them. An agent asked first, see mayUseDevice.
     if (scope !== "me" && !scope.startsWith("agent-") && /^(?:open_app|open_url|run_shortcut)$/.test(name) && this.hands.byApp?.()) return { allow: false, reason: "Nothing opens on their device by itself while they use it. Put the link in your answer." };
+    if (scope === "me" && this.jobId != null) this.there.add(this.jobId);
     const r = await this.judge(op, name, target, { controls: controls as At["controls"], screen, field: this.hands.field }, scope, taint.on, { submit: !!args.submit, declared: args.does });
     this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `hands.${name}`, undefined, r.allow ? "allowed" : r.reason);
     return r;
@@ -633,6 +634,10 @@ export class Wingman {
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
       dials: this.has("dial"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
+  /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
+  private there = new Set<number>();
+  /** The last thing they asked for happened on their screen, a moment ago. "The first one" is there then, and not in the talk. */
+  private get justThere() { return Date.now() - this.touched < 5 * 60_000 && this.touchedBy >= Number((this.db.prepare("select max(id) id from tasks where coalesce(origin,'')<>'wingman' and lane<>'control'").get() as any)?.id ?? 0); }
   /** When something was last done on a device for the owner. */
   private touched = 0;
   private touchedBy = 0;
@@ -794,7 +799,7 @@ export class Wingman {
     else if (this.hiring) { if (Date.now() - this.hiring < 2 * 60_000 && /^(?:quick|screen|autopilot)$/.test(lane.lane) && isJob(text)) lane = { lane: "hire", goal: text.trim(), say: "" }; this.hiring = 0; } // whatever they said instead, the question is over
     if (CORRECTS.test(text)) this.wrongWay();
     if (/^(?:screen|replay|quick)$/.test(lane.lane) && !pictures && this.screenFree) { const w = this.way(text); if (w) lane = { lane: "direct", steps: [{ tool: "open_url", args: { url: w.url } }], say: w.say }; }
-    if ((lane.lane === "screen" || lane.lane === "replay" && !lane.recipe.startsWith("taught-")) && this.screenFree && !onThisScreen(text, Date.now() - this.touched < 5 * 60_000)) lane = { lane: "quick", goal: text.trim(), say: "" };
+    if ((lane.lane === "screen" || lane.lane === "replay" && !lane.recipe.startsWith("taught-")) && this.screenFree && !onThisScreen(text, this.justThere)) lane = { lane: "quick", goal: text.trim(), say: "" };
     // The legacy router treats "like", "follow" and "text" as device commands.
     // Let the tool-capable model answer ambiguous questions without requiring a runner.
     if (this.meter.subscription && lane.lane === "screen" && !lane.op && !/\b(tap|swipe|scroll|my screen|the screen|on (?:my|the) (?:ipad|iphone|phone)|open (?:my |the )?\w+ and|in the app)\b/i.test(text)) {
@@ -835,7 +840,7 @@ export class Wingman {
     if (!ok && lane.lane === "direct") this.wrongWay(); // the way it knew doesn't get there any more
     if (ok && lane.lane === "quick") this.keepWay(text, say, this.wentTo.get(task), this.did.get(task)?.length ?? 0); this.wentTo.delete(task);
     if (own.signal.reason === MOVED_ON) say = ""; // he already asked for something else; nothing to say about this one
-    if (onDevice || this.did.get(task)?.length) { this.touched = Date.now(); this.touchedBy = task; }
+    if (onDevice || this.there.delete(task)) { this.touched = Date.now(); this.touchedBy = task; }
     const doneMs = performance.now() - t0; this.turnAt = Date.now();
     this.running.delete(task); this.refused.delete(task);
     if (lane.lane !== "control") this.fgs.delete(own);

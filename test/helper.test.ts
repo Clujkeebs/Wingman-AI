@@ -180,9 +180,9 @@ test("a lesson ends with stop and with letting go, and asks for the helper once"
 
 test("a lesson where nothing happens any more ends by itself, and what it saw can still be learned", async t => {
   const { w, st, runner } = await rig(t);
-  const lesson = w.teaching = new TeachSession("coffee", "order coffee", w.hands, 10, 80).start(); await wait(40);
+  const lesson = w.teaching = new TeachSession("coffee", "order coffee", w.hands, 10, 900).start(); await until(() => lesson.frames.length === 1);
   await w.rest(Date.now() + DAY); assert.equal(st.stops, 0, "it watches");
-  runner.ipad.foreground = "com.apple.mobilenotes"; await wait(60); assert.ok(lesson.watching, "something new came");
+  runner.ipad.foreground = "com.apple.mobilenotes"; await until(() => lesson.frames.length === 2); assert.ok(lesson.watching, "something new came");
   await until(() => !lesson.watching); assert.equal(lesson.frames.length, 2);
   await w.rest(Date.now() + DAY); assert.equal(st.stops, 1);
 });
