@@ -43,6 +43,7 @@ import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js
 import { Clocks } from "./clock.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
+import { tellRings } from "../core/rings.js";
 import { fellShort, tellDoing, tellOne, type Working } from "../core/doing.js";
 import { LiveFacts } from "./live.js";
 import { VOICES } from "./speech.js";
@@ -965,7 +966,8 @@ export class Wingman {
   }
 
   /** Small talk, the time and the date need no model. Null when the owner's time zone is not known. */
-  private localAnswer(op: "hello" | "thanks" | "time" | "date", sent?: string): string | null {
+  private localAnswer(op: "hello" | "thanks" | "time" | "date" | "again", sent?: string): string | null {
+    if (op === "again") return String((this.db.prepare("select reply from tasks where reply is not null and reply<>'' and lane<>'control' and coalesce(origin,'')<>'wingman' and ts>? order by id desc limit 1").get(Date.now() - 60 * 60_000) as any)?.reply ?? "") || "I haven't said anything in the last hour.";
     if (op === "hello") return "Hi. What do you need?";
     if (op === "thanks") return "You're welcome.";
     const timeZone = this.ownerZone(sent);
@@ -1090,6 +1092,10 @@ export class Wingman {
       case "reach": { const say = await reachOut(this, lane.ask, task).catch(e => { this.log(`reach: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "day": try { const say = await this.day.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "remind": { const say = this.remind(lane.kind, lane.text, task, this.zoneSent.getStore()); return say ? { ...none, ok: true, say } : this.quick(lane.goal, task, onText); }
+      case "rings": {
+        const r = tellRings(lane.ask, this.reminders().filter(x => x.kind !== "lock"), at => this.sayMoment(at), Date.now()); if (!r) return this.quick(lane.goal, task, onText);
+        for (const id of r.off ?? []) { this.cancelReminder(id); this.back.note({ on: "job", id, active: true }, "It is set again.", task); } return { ...none, ok: true, say: r.say };
+      }
       case "offers": {
         const some = few(offers(this)); this.show({ kind: "try", title: "", items: some.map(({ say, what }) => ({ say, what })) }, { task });
         return { ...none, ok: true, say: "Just say what you want. What is quick I do right away, and for anything longer I make you an agent. Tap one to try it." };

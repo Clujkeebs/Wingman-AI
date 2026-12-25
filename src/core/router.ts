@@ -12,6 +12,7 @@ import { finds, plain } from "./finds.js";
 import { live, type Live } from "./live.js";
 import { photos, type Photos } from "./photos.js";
 import { reach, type Reach } from "./reach.js";
+import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
 import { voicing, type Voicing } from "./voicing.js";
 import { lockWords, type Ask } from "./lockin.js";
@@ -31,7 +32,8 @@ export type Lane =
   | { lane: "around"; ask: Around; goal: string; say: string } // the weather, what is near, the battery: facts, no model
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
   | { lane: "reach"; ask: Reach; goal: string; say: string } // a call or a text to somebody in their contacts, ready to go
-  | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum"; goal: string; say: string } // answered on the brain, no model
+  | { lane: "rings"; ask: Rings; goal: string; say: string } // the timers, alarms and reminders that are set
+  | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum" | "again"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string; /** Whose status: one agent by name, or all of them. */ who?: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
   | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
@@ -349,6 +351,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // "Ask all my AIs which laptop is best." With "that" or "it" in front, a model that knows the talk puts the question first.
   if ((m = said.match(/^(?:please |can you |could you )?(?:ask|check with|hear from) (?:all|every|each|both)(?: one)?(?: of)?(?: (?:my|the|our))?(?: other)? (?:ais?|a\.i\.'?s?|models)\b[,:]?\s+(?=(?:if|whether|about|what|which|who|when|where|why|how|is|are|do|does|did|can|could|should|would|will)\b)(?:about |whether |if )?(\S[\s\S]{7,})$/i)) && !/^(?:this|that|it|these|those|them|the same|what (?:they|you) think)\b/i.test(m[1]!)) return { lane: "round", question: m[1]!.trim(), goal: utterance.trim(), say: "" };
+  if (!ctx.teaching) { const ask = rings(u); if (ask) return { lane: "rings", ask, goal: utterance.trim(), say: "" }; }
   const goalOf = utterance.trim(), mind = (kind: "timer" | "alarm" | "reminder", text: string): Lane => ({ lane: "remind", kind, text, goal: goalOf, say: "" });
   if ((m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an |me a )?(?:timer|countdown) (?:for |of )?(.+)$/)) || (m = u.match(/^(?:set|start|put on|give me)? ?(?:a |an )?(.+?) timer((?: for| called) .+)?$/))) return mind("timer", (m[1]! + (m[2] ?? "")).trim());
   if ((m = u.match(/^(?:set (?:an |my )?)?alarm (?:for |at )?(.+)$/)) || (m = u.match(/^wake me (?:up )?(?:at )?(.+)$/))) return mind("alarm", m[1]!);
@@ -387,7 +390,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     : /^(what day is it|what's the date|what is the date|what's today's date|what is today's date|today's date)( today)?$/.test(small) ? "date" : null;
   if (HELP.test(small)) return { lane: "offers", say: "" };
   if (op) return { lane: "local", op, goal: utterance.trim(), say: "" };
-  if (!ctx.teaching) { const sum = sums(small); if (sum) return { lane: "local", op: "sum", goal: utterance.trim(), say: sum }; }
+  if (!ctx.teaching && AGAIN.test(small)) return { lane: "local", op: "again", goal: utterance.trim(), say: "" };
+  if (!ctx.teaching) { const sum = sums(small) ?? chance(small); if (sum) return { lane: "local", op: "sum", goal: utterance.trim(), say: sum }; }
 
   if ((m = said.match(/^(?:put (?:it|this) on autopilot|autopilot)\b[: ,]*([\s\S]*)$/i))) return { lane: "autopilot", goal: m[1].trim() || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
   // Big requests are not routed by keyword: the main Claude session decides whether to do it now or hand it off.
