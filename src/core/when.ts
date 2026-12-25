@@ -114,10 +114,10 @@ export function when(text: string, now: number, tz: string): { at: number; rest:
   if (e) rest = ` ${rest} `.replace(new RegExp(` every ${e[1]}(?= )`, "i"), " ").replace(new RegExp(` (?:at|around|by) ${CLOCK}(?= )`, "i"), " ");
   return { at: when, rest: rest.replace(/\s+/g, " ").trim(), ...(every ? { every } : {}) };
 }
-/** "at 7:00 PM", "tomorrow at 9 AM", "in 10 minutes", for saying it back. */
-export function sayWhen(at: number, now: number, tz: string): string {
+/** "at 7:00 PM", "tomorrow at 9 AM", "in 10 minutes", for saying it back. With `clock` the time itself, also when it is soon. */
+export function sayWhen(at: number, now: number, tz: string, clock = false): string {
   const mins = (at - now) / 60_000;
-  if (mins < 59.5) return `in ${Math.max(1, Math.round(mins))} minute${Math.round(mins) <= 1 ? "" : "s"}`;
+  if (!clock && mins < 59.5) return `in ${Math.max(1, Math.round(mins))} minute${Math.round(mins) <= 1 ? "" : "s"}`;
   const time = new Date(at).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).replace(":00", "");
   const a = local(at, tz), n = local(now, tz), days = Math.round((Date.UTC(a.y, a.mo - 1, a.d) - Date.UTC(n.y, n.mo - 1, n.d)) / 86_400_000);
   return days === 0 ? `at ${time}` : days === 1 ? `tomorrow at ${time}` : `${new Date(at).toLocaleDateString("en-US", { timeZone: tz, weekday: "long", ...(days > 6 ? { month: "long", day: "numeric" } : {}) })} at ${time}`;

@@ -1,5 +1,6 @@
 // Sample data for the pictures the build takes (Debug builds only, launched with -WingmanScreens <scene>).
 // Add -WingmanWindow 560x700 to see it in a small Stage Manager window.
+import Photos
 import SwiftUI
 
 enum Fixture {
@@ -371,6 +372,51 @@ private struct SamplePage: View {
             Text(second).font(.system(size: 20, weight: .medium)).frame(width: 330, height: 56).overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0xB9C0CD)))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Tried in the simulator with real photos, the way a request does it. A test can't: the simulator forgets the permission each time it
+/// installs the app for one. What works is written down after every step, for the build to read.
+@MainActor
+enum PhotoCheck {
+    private static var lines: [String] = []
+    private static func note(_ line: String) {
+        lines.append(line)
+        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appending(path: "photo-check.txt")
+        try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+    private static func find(_ a: [String: Any]) async throws -> [String: Any] {
+        try await Library.run(a.merging(["do": "find"]) { $1 }) as? [String: Any] ?? [:]
+    }
+    static func run() async {
+        note("permission \(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue)")
+        do {
+            for kind in ["photo", "screenshot", "video", "selfie", "favorite"] { // a rule iOS doesn’t know would end the app here
+                note("ok \(kind): \(Library.matching(["from": "2000-01-01T00:00:00.000Z", "to": "2099-01-01T00:00:00.000Z"], kind: kind).count)")
+            }
+            let picture = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { c in
+                UIColor.white.setFill()
+                c.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+                ("Charizard 4/102" as NSString).draw(at: CGPoint(x: 60, y: 240), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 84), .foregroundColor: UIColor.black])
+            }
+            try await PHPhotoLibrary.shared().performChanges { _ = PHAssetChangeRequest.creationRequestForAsset(from: picture) }
+            let last = try await find(["kind": "photo", "last": 1]), item = (last["items"] as? [[String: Any]])?.first
+            let fresh = abs((item?["at"] as? Double ?? 0) / 1000 - Date().timeIntervalSince1970) < 300
+            note("\(fresh ? "ok" : "FAILED") the last photo is the one just taken")
+            if let id = item?["id"] as? String, let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
+                let big = await PhotoTaker.picture(asset, side: 1800, whole: true)
+                note("\((big?.size.width ?? 0) > 500 ? "ok" : "FAILED") handed over: \(Int(big?.size.width ?? 0)) wide")
+            } else { note("FAILED the last photo has no name") }
+            let old = try await find(["kind": "photo", "to": "1990-01-01T00:00:00.000Z"])
+            note("\(old["count"] as? Int == 0 ? "ok" : "FAILED") none from before 1990")
+            let words = try await find(["about": "charizard"])
+            note("\((words["count"] as? Int ?? 0) >= 1 ? "ok" : "FAILED") written in it: \(words["count"] ?? 0) of \(words["looked"] ?? 0)")
+            for what in ["flower", "waterfall", "mountain"] {
+                let seen = try await find(["about": what])
+                note("seen \(what): \(seen["count"] ?? 0) of \(seen["looked"] ?? 0)")
+            }
+        } catch { note("FAILED \(error.localizedDescription)") }
+        note("end")
     }
 }
 #endif

@@ -2882,7 +2882,7 @@ export class Wingman {
     const clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(w.at), day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(w.at).toLowerCase();
     const schedule = w.every === "day" ? `daily ${clock}` : w.every === "weekday" ? `weekdays ${clock}` : w.every === "week" ? `weekly ${day} ${clock}` : null;
     this.back.note({ on: "job", id: this.addReminder(kind === "alarm" ? "" : what[0]!.toUpperCase() + what.slice(1), schedule ? nextRun(schedule, now, tz) : w.at, kind, schedule), active: false }, kind === "alarm" ? "The alarm is off." : `The reminder “${(what[0]!.toUpperCase() + what.slice(1)).slice(0, 60)}” is gone.`, task);
-    const say = schedule ? `${w.every === "day" ? "every day" : w.every === "weekday" ? "every weekday" : "every week"}, next ${sayWhen(nextRun(schedule, now, tz), now, tz)}` : sayWhen(w.at, now, tz);
+    const say = schedule ? `${w.every === "day" ? "every day" : w.every === "weekday" ? "every weekday" : "every week"}, next ${sayWhen(nextRun(schedule, now, tz), now, tz, true)}` : sayWhen(w.at, now, tz, !/\b(?:in|from now)\b/i.test(text)); // the time they said is the time said back
     return kind === "alarm" ? `Alarm set, ${say}.` : `I'll remind you ${say}: ${what}.`;
   }
 

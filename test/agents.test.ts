@@ -193,6 +193,16 @@ test("times as people say them", () => {
   assert.equal(new Date(when("on March 9 at 9", now, tz)?.at ?? 0).getUTCFullYear() >= 1970, true);
 });
 
+test("a time that is asked for is said back as that time, also when it is soon", async () => {
+  const at = Date.parse("2026-12-25T06:24:00-05:00"), seven = at + 36 * 60_000, tz = "America/New_York";
+  assert.equal(sayWhen(seven, at, tz), "in 36 minutes"); assert.equal(sayWhen(seven, at, tz, true), "at 7 AM");
+  const { w } = rig(), soon = Date.now() + 25 * 60_000, clock = new Date(soon).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+  const said = clock.replace(":00", ""), re = (s: string) => new RegExp(s.replace(/[.]/g, "\\."));
+  assert.match((await w.handle(`remind me every day at ${clock} to drink water`, { tz })).say, re(`every day, next (?:tomorrow )?at ${said}: drink water.`));
+  assert.match((await w.handle(`set an alarm for ${clock}`, { tz })).say, re(`Alarm set, (?:tomorrow )?at ${said}.`));
+  assert.match((await w.handle("remind me in 20 minutes to drink water", { tz })).say, /in 20 minutes: drink water\.$/);
+});
+
 test("timers and reminders are Wingman's own: set without a model, on time, once", async () => {
   const { w, events } = rig();
   const r = await w.handle("set a timer for 1 second", { tz: "America/New_York" }); assert.equal(r.say, "Timer set for 1 second."); assert.equal(r.model ?? "none", "none");

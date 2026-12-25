@@ -112,6 +112,9 @@ enum Wiring {
     static func boot() async {
         guard !booted else { return }
         booted = true
+        #if DEBUG
+        if Fixture.scene == "photocheck" { await PhotoCheck.run(); return }
+        #endif
         if Fixture.on { await Fixture.ready(); return }
         Diary.open()
         let brain = Brain.shared, voice = Voice.shared, bubble = Bubble.shared
