@@ -10,7 +10,13 @@ export interface Brief { kind: "morning" | "evening"; title: string; items: Brie
 /** The owner's calendar between two moments: the device first, else Google Calendar when it is linked. Null: nobody knows. */
 export async function events(w: Wingman, from: number, to: number, ms = 3000): Promise<DayEvent[] | null> {
   const span = { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
-  try { const v: any = await w.onDeviceApp("events", span, ms); if (Array.isArray(v)) return v.map((e: any) => ({ title: String(e.title ?? ""), start: String(e.start ?? ""), end: e.end, place: e.place })); } catch { /* not here */ }
+  let here: DayEvent[] | null = null;
+  try { const v: any = await w.onDeviceApp("events", span, ms); if (Array.isArray(v)) here = v.map((e: any) => ({ title: String(e.title ?? ""), start: String(e.start ?? ""), end: e.end, place: e.place })); } catch { /* not here */ }
+  // An empty calendar on the device says nothing when theirs is at Google.
+  if (here?.length) return here; return await atGoogle(w, from, to) ?? here;
+}
+export async function atGoogle(w: Wingman, from: number, to: number): Promise<DayEvent[] | null> {
+  const span = { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
   if (w.linkedApps().includes("calendar")) try {
     const r = await w.composio.run("GOOGLECALENDAR_EVENTS_LIST", { calendarId: "primary", timeMin: span.from, timeMax: span.to, singleEvents: true, orderBy: "startTime", maxResults: 40 }), items: any[] = r?.items ?? r?.events ?? r?.event_data?.event_data ?? [];
     return items.map(e => ({ title: String(e.summary ?? ""), start: String(e.start?.dateTime ?? e.start?.date ?? ""), end: e.end?.dateTime ?? e.end?.date, place: e.location })).filter(e => e.start);

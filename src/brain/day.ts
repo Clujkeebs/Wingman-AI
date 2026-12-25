@@ -3,7 +3,7 @@
 import { scan } from "../core/firewall.js";
 import { named, span, tellAgenda, tellNext, tellTodos, type Agenda, type Entry, type Todo } from "../core/agenda.js";
 import { when } from "../core/when.js";
-import { events } from "./brief.js";
+import { atGoogle } from "./brief.js";
 import type { Wingman } from "./wingman.js";
 
 const safe = (s: unknown) => { const t = String(s ?? ""), r = scan(t); return r.flagged ? "something with odd words in its name" : r.text; };
@@ -15,7 +15,7 @@ export class Day {
   get there(): boolean { return this.w.has("calendar") || this.w.has("reminders") || this.w.linkedApps().includes("calendar"); }
   private async entries(from: number, to: number): Promise<Entry[]> {
     let v: any, why = ""; try { v = await this.w.onDeviceApp("events", { from: new Date(from).toISOString(), to: new Date(to).toISOString() }, 9000, this.w.device.name); this.w.sawDay(v); } catch (e: any) { why = e.message; }
-    if (!Array.isArray(v)) { v = this.w.linkedApps().includes("calendar") ? await events(this.w, from, to, 1) : null; if (!v) throw new Error(why || "Your calendar doesn't answer right now."); }
+    if (!Array.isArray(v) || !v.length) { v = await atGoogle(this.w, from, to) ?? (Array.isArray(v) ? v : null); if (!v) throw new Error(why || "Your calendar doesn't answer right now."); }
     return v.map((e: any) => ({ id: e.id ? String(e.id) : undefined, title: safe(e.title), start: String(e.start ?? ""), end: e.end ? String(e.end) : undefined, place: e.place ? safe(e.place) : undefined, allDay: e.all_day === true })).filter((e: Entry) => Number.isFinite(Date.parse(e.start)));
   }
   /** Reminders, and what Wingman itself rings for within a day. */
