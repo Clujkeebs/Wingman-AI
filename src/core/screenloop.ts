@@ -19,7 +19,9 @@ export type Action =
   | { op: "back" } | { op: "brain"; need: string } | { op: "keys"; keys: string[] };
 
 /** What is written for a computer and not for an iPad: two clicks, the other button, keys together. */
-const KEYS = /^(?:escape|tab|shift\+tab|up|down|left|right|home|end|pageup|pagedown|backspace|(?:cmd|shift|cmd\+shift)\+(?:up|down|left|right|home|end)|cmd\+(?:shift\+)?[acvxzflnstwrpbiuk])$/;
+const KEYS = /^(?:escape|tab|shift\+tab|up|down|left|right|home|end|pageup|pagedown|backspace|(?:cmd|shift|cmd\+shift)\+(?:up|down|left|right|home|end)|cmd\+(?:[acvxzflnstwrpbiuk]|shift\+[ztnsv]))$/;
+/** These only move the cursor, look for something or choose it. */
+const CALM_KEYS = /^(?:escape|(?:shift\+)?tab|(?:shift\+|cmd\+|cmd\+shift\+)?(?:up|down|left|right|home|end)|pageup|pagedown|cmd\+[acfl])$/;
 export function deskLine(line: string): Action | null {
   const l = line.trim().replace(/^[-*\d.)\s]+(?=[a-z])/i, ""), m = l.match(/^(double|right)[- ](?:tap|click)\s+(.+)$/i); if (m) { const a = parseLine(`tap ${m[2]}`); return a?.op === "tap" ? { ...a, how: m[1]!.toLowerCase() as "double" | "right" } : null; }
   const back = l.match(/^(?:keys?|press)\s+"?(?:enter|return)"?(\s*!\s*\w+)?$/i); if (back) return parseLine(`enter${back[1] ?? ""}`);
@@ -300,6 +302,15 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
       if (deps.desk && a.op === "enter" && !typed && !field && !screen.keyboard) return again("enter: no field is in use. Tap the button itself");
       let points: Array<number | { x: number; y: number }> = found.map(e => ({ x: e!.x, y: e!.y }));
       const careful = tainted || !!deps.isTainted?.();
+      if (a.op === "keys") {
+        const keys = a.keys.join("+");
+        // Outside a text they take away what is selected there: a mail, a file, a picture.
+        if (/^(?:backspace|cmd\+x)$/.test(keys) && !typed && !field && !screen.keyboard) return again(`keys ${keys}: no text field is in use, so it would take away what is selected. Use the button for it if that was asked`);
+        if (careful && !CALM_KEYS.test(keys)) {
+          const g = await deps.gate(a, keys, true, { controls: [], screen, field }); if (!g.allow) { stop = { kind: "blocked", text: g.reason ?? "Needs your OK." }; return; }
+          if (g.asked && !deps.signal?.aborted && (await hands.read()).screen.app !== screen.app) return again("The screen changed while waiting. Nothing was pressed"); lasting = true; if (deps.signal?.aborted) return;
+        }
+      }
       if (a.op === "tap" || a.op === "type" || a.op === "enter" || LEADS_AWAY.has(a.op)) {
         const at = performance.now();
         const about = target ?? (a.op === "type" ? a.text : a.op === "url" ? a.url : a.op === "open" ? a.app : a.op === "swipe" ? a.dir : undefined);

@@ -72,7 +72,7 @@ const PRICE_ONLY = /^(?:get|free)?\s*[$€£¥]\s?\d[\d.,]*(?:\s?(?:usd|a month|
 const SENDS = /^(?:send\b|re-?send\b|unsend$|schedule send|invite\b|send as\b|reply all$|rsvp|accept invitation|decline invitation|submit (?:application|assignment|attempt|quiz|form|response|answers?|request)|resubmit|finish attempt|apply now|turn in|hand in|sign$|adopt and sign|remind$|nudge$|start (?:a )?(?:huddle|call|meeting)|join call|(?:audio|video|voice|facetime|wi-?fi) call|facetime(?: audio| video)?$|call(?: back)?$|call \S+(?: \S+)?$|dial$|emergency call|sos$|tapback)/;
 const POSTS = /^(?:post(?: (?:now|reply|comment|story|all|to\b.*|your reply|review|it))?$|publish\b|tweet$|quote$|go live|share now|share to\b|share (?:post|reel|story)|your story|submit (?:feedback|review|comment|post|report|rating)|add to (?:your )?story|retweet$|repost$|list (?:it|item|your item)(?: now)?$|relist|leave review|merge(?: pull request)?$|upload$|deploy$|release$|add comment$)/;
 const SOCIAL = /^(?:like|love|heart|upvote|downvote|follow|unfollow|friend|add friend|unfriend|subscribe|join|connect|vote|react|block|report|mute)(?: (?:@\S+|back|user|post|comment))?$/;
-const DELETES = /^(?:delete|remove|erase|trash|discard|clear|wipe|destroy|uninstall|deactivate|empty|overwrite|replace|kick|ban|reset|restore|bin|unsend|undo send|offload app|move to (?:trash|bin)|turn off and delete|factory reset|cancel (?!$)\S+|request cancellation|end (?:listing|item|event|meeting for all)|leave (?:group|conversation|chat|team|server|channel)|exit group|close (?:my |this |your )?account|sign out of all)\b/;
+const DELETES = /^(?:delete|remove|erase|trash|discard|clear|wipe|destroy|uninstall|deactivate|empty|overwrite|replace|kick|ban|reset|restore|bin|unsend|undo send|offload app|move to (?:the )?(?:trash|bin|recycle bin)|turn off and delete|factory reset|cancel (?!$)\S+|request cancellation|end (?:listing|item|event|meeting for all)|leave (?:group|conversation|chat|team|server|channel)|exit group|close (?:my |this |your )?account|sign out of all)\b/;
 const BIG = /\b(?:all|every|everything|forever|permanently|account|repository|repo|entire|contents|trash|bin|folder|app|future|both|\d{1,}|device|ipad|iphone|data|project|workspace|team|server|subscription|membership|plan|order|booking|reservation|trip|ride|history|website|site|database|network|factory|off and delete|cannot be undone|can't be undone)\b/;
 const GRANTS = /^(?:allow\b|always allow|authori[sz]e\b|grant\b|give (?:access|permission|\w+ access)|trust(?: (?:this|computer|device|profile|\w+'s .*))?$|install(?: now| anyway| profile)?$|approve\b|admit\b|confirm request|transfer ownership|make (?:admin|owner|(?:it )?public)|anyone (?:with|on)\b|share (?:my |trip |your )?(?:location|contacts?|password|trip|status|eta)|share (?:indefinitely|until|for one hour|screen)|start (?:sharing|broadcast)|(?:turn on|enable|start) (?:location|screen) (?:sharing|recording|services)|sign in with|log in with|continue (?:as|with) (?!shipping|checkout|payment)\S|accept request|pair$|add (?:account|collaborator|member|people|person|user|guest)s?$|unlock\b|disarm|open (?:the )?(?:\w+ )?(?:door|garage|gate)|set to disarmed|turn off (?:alarm|security)|use (?:passkey|face id|touch id)|(?:create|generate|issue|new|share|send|copy|get|enable|activate)\b.*\b(?:access|api|door|guest|entry|share|sharing|invite|secret|pass) ?(?:code|key|pass|passkey|link|token)s?|add to (?:household|family|group|team))/;
 const ENTRY = /\b(?:door|lock|garage|gate|alarm|security system)\b/;
@@ -108,6 +108,7 @@ const amountScreen = (s?: OnScreen | null) => !!s && !CHATS.test(s.app) && s.ele
   && s.elements.some(e => /^[$€£¥]\s?\d[\d.,]*$/.test(clean(e.text).split(" = ").at(-1)!) || /^(?:from|to|amount|payee|recipient|review|total|estimated \w+|fare|price|you(?:'re| are) (?:sending|paying|moving))\b/i.test(clean(e.text)));
 const composed = (s?: OnScreen | null) => !!s?.elements.some(e => isField(e.kind) && e.kind !== "SearchField" && / = \S/.test(e.text) && !FINDS.test(e.text.split(" = ")[0]!));
 
+const UNSAVED = "what isn't saved is lost";
 function onTap(d: Doing): Effect[] {
   const kind = d.control?.kind ?? "", raw = clean(d.control?.text ?? d.text ?? ""), f = face(raw), full = face(whole(raw)), s = d.screen, out: Effect[] = [];
   const add = (k: EffectKind, why: string, size?: Effect["size"]) => { if (!out.some(e => e.kind === k)) out.push({ kind: k, why, ...(size ? { size } : {}) }); };
@@ -119,6 +120,8 @@ function onTap(d: Doing): Effect[] {
     if (payingScreen(s) || composed(s)) add("unclear", "a button without a name, where money or a message is waiting");
     return out;
   }
+  // "Don't save" is no way out: what they wrote since is gone.
+  if (/^(?:don't|do not) (?:save|keep)\b|^(?:close|quit|leave|exit) without saving\b|^discard\b/.test(f)) { add("delete", UNSAVED); return out; }
   if (declines) return out;
   const row = /^(?:Cell|Icon)$/.test(kind), priced = MONEY.test(raw), money = amountScreen(s) || payingScreen(s);
   const spends = SPENDS.test(f) || SPENDS.test(full), place = !priced && (PLACE.test(f) || (LOOKS.test(f) && !/^(?:delete|erase|clear|wipe|share|hide|copy|generate|create|reset)\b/.test(f)) || (f === "order" && !money && !/^(?:slide|swipe|hold)/i.test(raw)) || (f === "post" && !!s?.elements.length && !composed(s)));
@@ -417,6 +420,7 @@ export function askedFor(e: Effect, said: string[], screen?: OnScreen | null, co
   if (e.why === CALLS) { const l = clean(said.at(-1)), use = FOLLOWS.test(l) ? said.at(-2) ?? "" : l; return /\b(?:call|phone|ring|dial|face ?time)\b/i.test(use) && !/\b(?:don't|do not|never|stop)\b/i.test(use); }
   if (e.size === "big" || !ASKS_FOR[e.kind] || (e.kind === "post" && e.size !== "small")) return false;
   const last = clean(said.at(-1)), use = FOLLOWS.test(last) && !/^submit/i.test(last) ? said.at(-2) ?? "" : last;
+  if (e.why === UNSAVED) return /\bwithout saving\b|\bdon'?t save\b|\bdiscard\b/i.test(use);
   const cmd = commands(use).find(c => ASKS_FOR[e.kind]!.test(c));
   if (!cmd) return false;
   if (e.kind === "delete") return !/\b(?:all|every|everything|both|these|those|them|account|empty|forever|permanently|whole|entire|history|app)\b/.test(cmd);

@@ -253,6 +253,23 @@ func TestFilesAreMovedNamedAndPutBack(t *testing.T) {
 	if _, err := os.Stat(at("Documents/Invoices")); err == nil {
 		t.Error("the empty folders are still there")
 	}
+	// A name that is there already stays as it is, also on the way back.
+	odd := "Who is this, “really” 12:25..pdf"
+	if runtime.GOOS == "windows" {
+		odd = "Who is this, “really” 12 25..pdf"
+	}
+	_ = os.WriteFile(at("Downloads/"+odd), []byte("odd"), 0o644)
+	if r, bad = go1("~/Downloads/"+odd, "~/Desktop/Odd/"); bad != "" || len(r["moved"].([]any)) != 1 {
+		t.Fatal(r, bad)
+	}
+	there("Desktop/Odd/"+odd, "odd")
+	if r, bad = go1("~/Desktop/Odd/"+odd, "~/Downloads/Plain"); bad != "" {
+		t.Fatal(bad)
+	}
+	if r, bad = ask(t, "move", args{"moves": []args{{"from": "~/Downloads/Plain.pdf", "to": "~/Downloads/" + odd}}, "clear": []string{"~/Desktop/Odd", "~/Desktop/Cards"}}); bad != "" || len(r["cleared"].([]any)) != 1 {
+		t.Fatal(r, bad)
+	}
+	there("Downloads/"+odd, "odd")
 	if r, bad := ask(t, "folder", args{"path": "~/Desktop/Receipts 2026"}); bad != "" || filepath.ToSlash(r["path"].(string)) != "~/Desktop/Receipts 2026" {
 		t.Error(r, bad)
 	}
@@ -352,7 +369,10 @@ func TestHandsStopWhereTheyMust(t *testing.T) {
 	f, _ := setup(t)
 	d := &desk{stand: stand{f}, app: "Mail"}
 	sys = d
-	hand.at = time.Time{}
+	hand.at, hand.app = time.Time{}, ""
+	if _, bad := ask(t, "type", args{"text": "meant for another computer", "enter": true}); !strings.Contains(bad, "haven't looked") || f.took() != "" {
+		t.Error("typed blindly: " + bad)
+	}
 	m, bad := ask(t, "scene", nil)
 	if bad != "" || m["app"] != "Mail" || len(m["things"].([]any)) != 1 {
 		t.Fatal(m, bad)
@@ -405,7 +425,7 @@ func TestHandsStopWhereTheyMust(t *testing.T) {
 
 func TestClosest(t *testing.T) {
 	there := []string{"Google Chrome", "Chrome Remote Desktop", "Microsoft Word", "WordPad", "Notes", "Sticky Notes", "Visual Studio Code", "Xcode", "Figma", "zoom.us", "System Settings"}
-	for in, want := range map[string]string{"chrome": "Google Chrome", "Word": "Microsoft Word", "notes": "Notes", "code": "Visual Studio Code", "xcode": "Xcode", "figma app": "Figma", "zoom": "zoom.us", "settings": "System Settings", "photoshop": "", "x": "", "Apple Notes": "Notes", "Adobe Illustrator": "", "take notes on zoom": ""} {
+	for in, want := range map[string]string{"chrome": "Google Chrome", "Word": "Microsoft Word", "notes": "Notes", "code": "Visual Studio Code", "xcode": "Xcode", "figma app": "Figma", "zoom": "zoom.us", "settings": "System Settings", "photoshop": "", "x": "", "Apple Notes": "Notes", "Adobe Illustrator": "", "take notes on zoom": "", "tab in xcode": "", "this window in Notes": "", "my budget in Microsoft Word": "", "the Figma": "Figma"} {
 		if got := closest(in, there); got != want {
 			t.Errorf("%s: %q, not %q", in, got, want)
 		}
@@ -522,4 +542,75 @@ func TestTheWholeWay(t *testing.T) {
 	if err := <-over; err != errSignedOut {
 		t.Error(err)
 	}
+}
+
+type keys4 struct {
+	mu          sync.Mutex
+	down, other bool
+}
+
+func (k *keys4) TalkKey() bool { k.mu.Lock(); defer k.mu.Unlock(); return k.down }
+func (k *keys4) OtherKeys() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	o := k.other
+	k.other = false
+	return o
+}
+func (k *keys4) set(down, other bool) { k.mu.Lock(); k.down, k.other = down, other; k.mu.Unlock() }
+
+func TestTheKeyForTalking(t *testing.T) {
+	k, said := &keys4{}, make(chan string, 20)
+	ctx, stop := context.WithCancel(context.Background())
+	go watchKey(ctx, k, 5*time.Millisecond, func(s string) { said <- s })
+	hear := func(want string) {
+		t.Helper()
+		select {
+		case s := <-said:
+			if s != want {
+				t.Errorf("%q, not %q", s, want)
+			}
+		case <-time.After(1500 * time.Millisecond):
+			if want != "" {
+				t.Errorf("no %q", want)
+			}
+		}
+	}
+	still := func(d time.Duration) {
+		t.Helper()
+		select {
+		case s := <-said:
+			t.Errorf("it said %q", s)
+		case <-time.After(d):
+		}
+	}
+	// Held, and let go.
+	k.set(true, true) // something pressed long before doesn't count
+	hear("down")
+	k.set(false, false)
+	hear("up")
+	// A slip, and a shortcut with it.
+	k.set(true, false)
+	still(150 * time.Millisecond)
+	k.set(false, false)
+	still(50 * time.Millisecond)
+	k.set(true, false)
+	time.Sleep(60 * time.Millisecond)
+	k.set(true, true)
+	still(600 * time.Millisecond)
+	k.set(false, false)
+	still(50 * time.Millisecond)
+	// Another key while talking: it was a shortcut after all.
+	k.set(true, false)
+	hear("down")
+	k.set(true, true)
+	hear("cancel")
+	still(500 * time.Millisecond)
+	k.set(false, false)
+	still(50 * time.Millisecond)
+	// The line ends in the middle of a sentence.
+	k.set(true, false)
+	hear("down")
+	stop()
+	hear("cancel")
 }

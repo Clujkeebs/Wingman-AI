@@ -90,6 +90,8 @@ export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
   // "A new folder called Receipts in my documents." Without a place it is the desktop, where they see it.
   if (on && (m = core.match(/^(?:make|create|add|start)(?: me)? (?:a |an )?(?:new )?folder (?:called|named|for) (.+?)(?: (?:in|on|inside) (?:my |the )?(downloads?|desktop|documents|pictures|movies|videos|music)(?: folder)?)?$/)) && !/\band\b.*\b(?:put|move|copy|send|save)\b/.test(m[1]!)) return { do: "make", name: say(m[1]!).replace(/^["“']|["”']$/g, ""), folder: FOLDERS[m[2] ?? "desktop"]! };
   if ((m = core.match(/^(?:what(?:'s| is| are| files are)|show me(?: what's)?|show|list|open)(?: (?:in|on))? (?:the files (?:in|on) )?(?:my |the )?(downloads?|desktop|documents|pictures|movies|videos)(?: folder)?$/)) && !(m[0].startsWith("open") || !on && /^(?:pictures|videos)$/.test(m[1]!))) return { do: "list", folder: FOLDERS[m[1]!]! };
+  // A tab, a window or a document is closed inside its app, which stays.
+  if (on && /^close (?:.* (?:in|on|of) \S|(?:the|this|that|my|all|every|other)?(?: \w+)? ?(?:tabs?|windows?|documents?|dialog|pop-?up|sidebar|call)\b)/.test(core)) return { do: "use", goal: say(core) };
   if ((m = core.match(/^(?:quit|close|exit|force quit)(?: out of)? (.+)$/)) && (on || core.startsWith("quit"))) return /^(?:it|this|that|everything|all.*)$/.test(m[1]!) ? null : { do: "quit", app: say(m[1]!).replace(/^(?:the|my) /i, "").replace(/ app$/i, "") };
   if ((m = core.match(/^(?:delete|trash|throw (?:away|out)|remove|bin) (.+)$/)) && on) { const f = sought(m[1]!); return f && (f.words || f.last) ? { do: "bin", file: f, what: say(m[1]!) } : null; }
   if (/^send (?!me\b|us\b|over\b|the\b|my\b|a\b|an\b|this\b|that\b|it\b|those\b|all\b)\S+ (?:the|my|a|an|this|that|those|all) /.test(core)) return null; // to somebody else
@@ -97,6 +99,8 @@ export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
   if ((m = core.match(/^(?:find|look for|search for|locate|where(?:'s| is| are)|where did i (?:put|save)|do i (?:still )?have)(?: me)? (.+)$/)) && (on || FILEY.test(m[1]!) && /^(?:find|where|locate|look for)/.test(core) && !/\b(?:online|on the (?:web|internet)|near|template|for sale)\b/.test(core))) { const f = sought(m[1]!); return f ? { do: "find", file: f, what: say(m[1]!) } : null; }
   if ((m = core.match(on ? /^(?:open|launch|start|bring up|pull up|show me|show|go to|switch to|run|play)(?: up)? (.+)$/ : /^(?:open|launch|switch to|bring up|pull up)(?: up)? (.+)$/))) {
     const what = say(m[1]!).replace(/^(?:the|my) (?=\S+ app$)/i, "").replace(/ app$/i, ""); if (/\band\b.+\b(?:type|write|click|send|make|create|search|find|tell)\b/.test(m[1]!) || /^(?:it|this|that|them|those|up)$/.test(m[1]!)) return null;
+    // "My budget in Excel" is a file. The app only says what it opens with.
+    const inApp = m[1]!.match(/^(.+) (?:in|with|using) ([\w .&+'-]{2,30})$/); if (inApp && ctx.known?.(inApp[2]!)) { const f = sought(inApp[1]!); if (f) return { do: "open", what: say(inApp[1]!), file: f }; }
     const f = FILEY.test(m[1]!) || /\.[a-z0-9]{2,5}$/.test(m[1]!) && !/\.(?:com|org|net|io|app|dev|ai|co|gov|edu|us|tv|me)$/.test(m[1]!) ? sought(m[1]!) : null;
     // Sitting there without saying so, only what is there by that name counts: "pull up my schedule" and "switch to Spanish" are something else.
     if (!on && !f && !ctx.known?.(what) && !/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?$/i.test(what)) return null; if (!on && f && /^(?:the |my |an? )?(?:e-?mails?|messages?|texts?|notes?)\b/.test(m[1]!)) return null; if (/\band\b/.test(m[1]!) && /\b(?:it|them|then)\b/.test(m[1]!)) return null;
@@ -116,4 +120,22 @@ export function sayTimely(a: Timely, word: string): string {
     case "open": return `open ${a.what} ${on}`; case "folder": return `open ${a.folder.replace(/^~\//, "")} ${on}`; case "quit": return `close ${a.app} ${on}`; case "lock": return `lock your ${word}`; case "sleep": return `put your ${word} to sleep`;
     case "volume": return a.mute !== undefined ? `${a.mute ? "mute" : "unmute"} your ${word}` : a.to !== undefined ? `set the volume ${on} to ${a.to} percent` : `turn the volume ${on} ${(a.by ?? 0) < 0 ? "down" : "up"}`;
     case "media": return a.what === "playpause" ? `play or pause the music ${on}` : `play the ${a.what} song ${on}`; }
+}
+
+const PCS = "(?:my|our) (?:\\w+ )?(?:computer|mac(?: ?book)?|imac|pc|laptop)", PLACES = "(?:(?:my|our|the) (?:downloads?(?: folder)?|desktop)|(?:(?:my|our|the) )?(?:downloads|documents|pictures|movies|videos|music) folder)";
+const SORTS = "sort|tidy|organi[sz]e|clean(?: up)?|move|rename|arrange|declutter|file away", LOOKS_AT = "watch|look|check|find|read|get|go through|search|keep an eye|monitor|scan|open|collect|use|see|list|track|put|save|send";
+/** What its owner lets an agent do on their computer, by one message of theirs. Only that computer or its own folders count, never a drive on the web or the
+ *  agent's own folder. A no wins over a yes in the same message, and "ask me first" is a no to doing it alone. Undefined: nothing was said about it. */
+export function letsAgent(said: string): { look?: boolean; move?: boolean } {
+  const out: { look?: boolean; move?: boolean } = {};
+  for (const raw of said.replace(/[’]/g, "'").split(/[.!?\n]+/)) {
+    const s = raw.replace(/\b(?:but |and )?(?:don't|do not|never|without) delet\w+(?: (?:any|a)\w*)?/gi, " "), own = new RegExp(`\\b(?:(?:on|in|from|to|onto|of) ${PCS}|${PLACES})\\b`, "i").test(s), whole = new RegExp(`\\b(?:keep|${SORTS}) ${PCS}\\b`, "i").test(s), sorts = new RegExp(`\\b(?:${SORTS})(?:ing|s)?\\b|\\b(?:moving|renaming|tidying|organi[sz]ing|arranging)\\b|\\b(?:tidy|clean|sorted|organi[sz]ed|in order)\\b`, "i").test(s);
+    if (/^\s*if you (?:can't|cannot|can not)\b/i.test(s)) continue;
+    if (/\b(?:stop|don't|do not|never|no longer|not|without|leave|except|unless|hands off|stay (?:off|away|out)|ask (?:me|first)|check with me)\b/i.test(s)) {
+      if (!own && !new RegExp(`\\b(?:files?|folders?|${PCS})\\b`, "i").test(s)) continue; const all = /\b(?:touch|leave|hands off|stay|use|using|access)\b/i.test(s); if (sorts || all) out.move = false; if (!sorts || all) out.look = out.move = false; continue;
+    }
+    if (/\b(?:google|drive|dropbox|notion|onedrive|icloud|sharepoint|slack|gmail|figma|github|your (?:own )?(?:folder|computer|files))\b/i.test(s)) continue;
+    if ((own || whole) && sorts) { out.move ??= true; out.look ??= true; } else if (own && new RegExp(`\\b(?:${LOOKS_AT})\\b`, "i").test(s)) out.look ??= true;
+  }
+  return out;
 }

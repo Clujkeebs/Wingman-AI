@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -97,10 +98,18 @@ func folderAt(p string) (string, []string, error) {
 	return at, made, nil
 }
 
-// named is a name as every system takes it. Never a hidden one.
+// named is a name as this system takes it. Never a hidden one. What a Mac allows stays as it is: a file goes back under the name it had.
 func named(n string) string {
-	n = strings.TrimSpace(strings.TrimRight(notInNames.ReplaceAllString(n, " "), " ."))
-	if r := []rune(n); len(r) > 180 || strings.HasPrefix(n, ".") {
+	if runtime.GOOS == "windows" {
+		n = strings.TrimRight(notInNames.ReplaceAllString(n, " "), " .")
+	}
+	n = strings.Map(func(r rune) rune {
+		if r < 32 || r == '/' {
+			return ' '
+		}
+		return r
+	}, n)
+	if strings.TrimSpace(n) == "" || len(n) > 250 || strings.HasPrefix(strings.TrimSpace(n), ".") {
 		return ""
 	}
 	return n
@@ -130,7 +139,8 @@ func one(m Move) (string, []string, error) {
 	if t, err := os.Stat(to); strings.HasSuffix(m.To, "/") || strings.HasSuffix(m.To, `\`) || err == nil && t.IsDir() && !os.SameFile(t, i) {
 		dir, name = to, filepath.Base(from)
 	}
-	if name = named(name); name == "" {
+	if name == filepath.Base(from) { // it keeps its name, whatever that is
+	} else if name = named(name); name == "" {
 		return "", nil, errArgs
 	}
 	// Its ending says what it is, so that stays.
@@ -186,14 +196,17 @@ func move(l []Move, clear []string) (any, error) {
 		}
 		moved = append(moved, Move{short(from), short(at)})
 	}
+	cleared := []string{}
 	// Folders that were made for it before go again, when nothing is in them any more.
 	for i := len(clear) - 1; i >= 0; i-- {
 		if p, err := mine(clear[i]); err == nil && !fixed(p) {
 			if d, err := os.ReadDir(p); err == nil && len(d) == 1 && d[0].Name() == ".DS_Store" {
 				_ = os.Remove(filepath.Join(p, ".DS_Store"))
 			}
-			_ = os.Remove(p) // never one with something in it
+			if os.Remove(p) == nil { // never one with something in it
+				cleared = append(cleared, clear[i])
+			}
 		}
 	}
-	return map[string]any{"moved": moved, "left": left, "made": made}, nil
+	return map[string]any{"moved": moved, "left": left, "made": made, "cleared": cleared}, nil
 }

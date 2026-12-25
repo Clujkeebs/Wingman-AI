@@ -72,7 +72,8 @@ const dayPart = (text: string): string => ` ${text} `
     return ` ${lead ?? ""}${h}${m ?? ""} ${night ? (x >= 6 && x < 12 ? "pm" : "am") : /morning/i.test(part) ? "am" : "pm"}`; })
   .replace(new RegExp(` (${DAYS.join("|")}|today|tomorrow) in the (morning|afternoon|evening)(?= )`, "gi"), " $1 $2").trim();
 /** A time in a sentence and the sentence without it, or null when no time is certain. */
-export function when(text: string, now: number, tz: string): { at: number; rest: string; every?: "day" | "weekday" | "week" } | null {
+/** `alarm`: one that rings every day at 6:30 wakes somebody. */
+export function when(text: string, now: number, tz: string, alarm = false): { at: number; rest: string; every?: "day" | "weekday" | "week" } | null {
   const t = ` ${dayPart(digits(text))} `, low = t.toLowerCase();
   // "Look at 3 listings", "in an hour and two people": a number that is not surely a time is for the model.
   if (new RegExp(` (?:in|after) ${NUM} ${UNIT} and ${NUM}(?= )(?! ${UNIT})(?!${AFTER.replace("(?= ", "(?: ")})`).test(low) && !/ and (?:a )?(?:half|quarter)(?= )/.test(low)) return null;
@@ -100,7 +101,7 @@ export function when(text: string, now: number, tz: string): { at: number; rest:
     else if (ap !== "am" && ap !== "pm" && h <= 12) { if (part && /afternoon|evening|night/.test(part)) h = h === 12 ? (part === "night" ? 24 : 12) : h + 12; else if (part !== "morning") guess = true; }
   } else h = part === "morning" ? 9 : part === "afternoon" ? 15 : part === "evening" ? 18 : part === "night" ? 20 : 9;
   // What comes again and again has its usual half of the day, whatever the clock says now: every day at 9 is the morning, at 5 the afternoon.
-  if (every && guess) { guess = false; if (h! < 7) h = h! + 12; }
+  if (every && guess) { guess = false; if (h! < (alarm || / (?:wake|run|gym|jog|breakfast|get up|work ?out|walk the dog)\b/.test(low) ? 4 : 7)) h = h! + 12; }
   let add = 0;
   const d = pick.day ?? "";
   if (/tomorrow/.test(d)) add = 1;

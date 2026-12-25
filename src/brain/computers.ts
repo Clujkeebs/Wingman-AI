@@ -23,7 +23,7 @@ const text = (s: unknown, most: number) => String(s ?? "").replace(/[\u0000-\u00
 const size = (n: number) => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} kB` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
 
 export class Computers {
-  private lines = new Map<number, Line>(); private hands = new Map<string, Hand>(); private shownAt = 0; private list: { title: string; file: There }[] = [];
+  private lines = new Map<number, Line>(); private hands = new Map<string, Hand>(); private shownAt = 0; private list: { title: string; file: There }[] = []; /** The computer they are on. */ private listDoor: number | null = null;
   /** The page that is asking, by its door. */
   readonly page = new AsyncLocalStorage<number | null>();
   constructor(private w: Wingman) {}
@@ -52,7 +52,17 @@ export class Computers {
   private want = new AsyncLocalStorage<Which>();
   /** The one they mean: the kind they say, the one they sit at, or the one that was used last. */
   private get line(): Line | undefined {
-    const kind = this.want.getStore(), fits = (l: Line) => !kind || (kind === "mac" ? l.os === "darwin" : l.os !== "darwin"), sits = this.beside(this.page.getStore() ?? null); if (sits && fits(sits)) return sits; return [...this.lines.values()].filter(fits).sort((a, b) => b.at - a.at)[0];
+    const kind = this.want.getStore(), fits = (l: Line) => !kind || (kind === "mac" ? l.os === "darwin" : l.os !== "darwin"), pin = this.pin.getStore(); if (pin) { const l = this.lines.get(pin.door); return l && fits(l) ? l : undefined; }
+    const sits = this.beside(this.page.getStore() ?? null); if (sits && fits(sits)) return sits; return [...this.lines.values()].filter(fits).sort((a, b) => b.at - a.at)[0];
+  }
+  /** One piece of work stays on one computer, also when another of theirs wakes up in the middle of it. */
+  private pin = new AsyncLocalStorage<{ door: number }>();
+  private pins = new Map<string, { door: number; at: number }>();
+  /** `key`: a request or an agent. What it asks for next goes to the same computer as before, for an hour. */
+  hold<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
+    if (this.pin.getStore()) return fn(); const now = Date.now(); for (const [k, v] of this.pins) if (now - v.at > 3_600_000) this.pins.delete(k);
+    const had = key === null ? undefined : this.pins.get(key), kind = this.want.getStore(), was = had && this.lines.get(had.door), other = !!was && !!kind && (kind === "mac") !== (was.os === "darwin"), door = had && !other ? had.door : this.line?.door; if (door === undefined) return fn();
+    if (key !== null) this.pins.set(key, { door, at: now }); return this.pin.run({ door }, fn);
   }
   /** For the hands (hands/computer.ts): the same line as everything else. */
   readonly pc = { ask: (what: string, args: object = {}, ms = 20_000) => this.ask(what, args, ms), there: () => this.there, session: () => this.line?.door ?? 0 };
@@ -60,7 +70,7 @@ export class Computers {
   /** Is this the name of an app there, or of a site? */
   knows = (name: string): boolean => { const w = name.toLowerCase().replace(/ app$/, "").trim(); return !!w && ((this.line?.apps ?? []).some(a => a === w || a.endsWith(` ${w}`) || a.startsWith(`${w} `)) || appLinks(name).some(u => u.startsWith("https://"))); };
   /** Runs what is for the kind of computer they named. */
-  meant<T>(said: string, fn: () => Promise<T>): Promise<T> { return this.want.run(which(said), fn); }
+  meant<T>(said: string, fn: () => Promise<T>, key: string | null = null): Promise<T> { return this.want.run(which(said), () => this.hold(key, fn)); }
   word(os = this.line?.os): string { return os === "darwin" ? "Mac" : os === "windows" ? "PC" : "computer"; }
   /** Asks it for one thing. */
   async ask(what: string, args: object = {}, ms = 20_000): Promise<any> {
@@ -70,7 +80,7 @@ export class Computers {
   private send(l: Line, what: string, args: object, ms: number): Promise<any> {
     const id = randomUUID(); return new Promise((yes, no) => { const timer = setTimeout(() => { l.open.delete(id); no(new Error(`Your ${this.word(l.os)} didn't answer in time.`)); }, ms); timer.unref(); l.open.set(id, { yes, no, timer }); l.ws.send(JSON.stringify({ id, do: what, args }), e => { if (e) { clearTimeout(timer); l.open.delete(id); no(new Error("The computer went away.")); } }); });
   }
-  away(): string { const last = this.known, kind = this.want.getStore(), other = kind && this.lines.size ? [...this.lines.values()][0]! : null; if (other) return `No ${kind === "mac" ? "Mac" : "PC"} of yours is there right now, only your ${this.word(other.os)}.`; return last ? `Your ${this.word(last.os)} isn't there right now: it's off, asleep or offline.` : this.how(); }
+  away(): string { if (this.pin.getStore() && this.lines.size) return "The computer I was working on isn't there any more, so I stopped."; const last = this.known, kind = this.want.getStore(), other = kind && this.lines.size ? [...this.lines.values()][0]! : null; if (other) return `No ${kind === "mac" ? "Mac" : "PC"} of yours is there right now, only your ${this.word(other.os)}.`; return last ? `Your ${this.word(last.os)} isn't there right now: it's off, asleep or offline.` : this.how(); }
   private get known(): { name: string; os: string } | null { try { return JSON.parse(kvGet(this.w.db, "computer:last") ?? "null"); } catch { return null; } }
   how(): string { return `I can't use your computer itself yet. Open ${this.w.page()} on it and go to Settings, then Computers: there is one line to paste, and that's it.`; }
   forget() { this.w.db.prepare("delete from kv where k='computer:last'").run(); }
@@ -91,19 +101,31 @@ export class Computers {
   give(token: string, door: number): Kept | null { const h = this.hands.get(token); if (!h?.file || h.door !== door) return null; this.hands.delete(token); return h.file; }
   /** A file of the computer comes here, among their files. */
   async fetch(path: string, listed = true): Promise<Kept> { const l = this.line; if (!l) throw new Error(this.away()); let got: Kept | null = null; const to = this.hand({ got: f => { got = f; }, listed, door: l.door }); await this.ask("send", { path, to }, 240_000); if (!got) throw new Error("The file didn't arrive."); return got; }
+  /** A list that was cut says so, or a job on it would be called finished. */
+  more(r: any): string { const n = Array.isArray(r?.files) ? r.files.length : 0, all = Number(r?.found) || n; return all > n || r?.all === false ? `\n(These are ${n}${all > n ? ` of ${all}` : ", and there are more"}. The job isn't done before you have seen the rest: ask for more with most, or move these first and list it again.)` : ""; }
   async folder(path: string, task: number | null): Promise<{ path: string; made: boolean }> {
     const l = this.line; if (!l) throw new Error(this.away()); const r = await this.ask("folder", { path }), at = String(r?.path ?? ""), made = (Array.isArray(r?.made) ? r.made : []).filter((x: unknown): x is string => typeof x === "string");
     if (made.length) this.w.back.note({ on: "files", door: l.door, moves: [], clear: made }, `The folder ${text(at.split(/[\\/]/).at(-1), 80)} is gone again.`, task); return { path: at, made: made.length > 0 };
   }
   /** Puts files somewhere else or gives them another name. Nothing is written over, and "undo that" brings all of it back. */
   async move(moves: { from: string; to: string }[], task: number | null): Promise<{ moved: { from: string; to: string }[]; left: { path: string; why: string }[] }> {
-    const l = this.line; if (!l) throw new Error(this.away()); const r = await this.ask("move", { moves: moves.slice(0, 500) }, 120_000), pairs = (v: unknown, a: string, b: string): any[] => (Array.isArray(v) ? v : []).filter(x => typeof x?.[a] === "string" && typeof x?.[b] === "string").slice(0, 500), moved = pairs(r?.moved, "from", "to"), left = pairs(r?.left, "path", "why");
+    const l = this.line; if (!l) throw new Error(this.away()); let r: any;
+    try { r = await this.ask("move", { moves: moves.slice(0, 500) }, 120_000); }
+    catch (e: any) {
+      // It may have moved some before it went away. Then the way back is what was meant to happen, and what never moved isn't there to go back.
+      if (!/went away|didn't answer/.test(e.message)) throw e; const base = (p: string) => p.split(/[\\/]/).at(-1)!;
+      this.w.back.note({ on: "files", door: l.door, moves: moves.slice(0, 500).map(m => ({ from: /[\\/]$/.test(m.to) ? m.to + base(m.from) : m.to, to: m.from })), clear: [] }, "What had been moved is back where it was.", task); throw new Error(`${e.message.replace(/\.$/, "")}. Some of it may be moved already; “undo that” puts it back.`);
+    }
+    const pairs = (v: unknown, a: string, b: string): any[] => (Array.isArray(v) ? v : []).filter(x => typeof x?.[a] === "string" && typeof x?.[b] === "string").slice(0, 500), moved = pairs(r?.moved, "from", "to"), left = pairs(r?.left, "path", "why");
     const made = (Array.isArray(r?.made) ? r.made : []).filter((x: unknown): x is string => typeof x === "string"); if (moved.length) this.w.back.note({ on: "files", door: l.door, moves: moved.map(m => ({ from: m.to, to: m.from })), clear: made }, `${moved.length === 1 ? `${text(moved[0].from.split(/[\\/]/).at(-1), 80)} is` : `The ${moved.length} files are`} back where ${moved.length === 1 ? "it was" : "they were"}.`, task);
     this.w.audit.log("wingman", "computer.move", `${moved.length} moved, ${left.length} left`, moved.slice(0, 3).map(m => m.from.split(/[\\/]/).at(-1)).join(", ").slice(0, 120)); return { moved, left };
   }
   /** The last step of it turned around, on the computer it was done on. */
-  async putBack(a: { door: number; moves: { from: string; to: string }[]; clear: string[] }): Promise<void> {
-    const l = this.lines.get(a.door); if (!l) throw new Error(`Your ${this.word(this.known?.os)} isn't there right now.`); const r = await this.send(l, "move", { moves: [...a.moves].reverse(), clear: a.clear }, 120_000), left = Array.isArray(r?.left) ? r.left.length : 0; if (left) throw new Error(`${left === 1 ? "One file" : `${left} files`} couldn't go back: moved or renamed since.`);
+  async putBack(a: { door: number; moves: { from: string; to: string }[]; clear: string[] }): Promise<string | void> {
+    const l = this.lines.get(a.door); if (!l) throw new Error(`Your ${this.word(this.known?.os)} isn't there right now.`); const r = await this.send(l, "move", { moves: [...a.moves].reverse(), clear: a.clear }, 120_000), left = (Array.isArray(r?.left) ? r.left : []).map((x: any) => text(String(x?.path ?? "").split(/[\\/]/).at(-1), 60)), back = Array.isArray(r?.moved) ? r.moved.length : 0;
+    // What is gone or was renamed since can't go back, now or later. It is named, and the rest is done.
+    if (left.length) return `${back ? `${back === 1 ? "One file is" : `${back} files are`} back where ${back === 1 ? "it was" : "they were"}. ` : ""}${left.slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""} ${left.length === 1 ? "isn't" : "aren't"} there any more.`;
+    if (!a.moves.length && a.clear.length && Array.isArray(r?.cleared) && !r.cleared.includes(a.clear.at(-1))) return `The folder ${text(a.clear.at(-1)!.split(/[\\/]/).at(-1), 80)} stays: there is something in it.`;
   }
   async put(f: Kept, open = false): Promise<string> { const l = this.line; if (!l) throw new Error(this.away()); const r = await this.ask("save", { to: this.hand({ file: f, door: l.door }), name: f.name, open }, 240_000); return String(r?.path ?? ""); }
 
@@ -117,7 +139,7 @@ export class Computers {
     return ago <= 0 ? `today at ${new Date(t).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" })}` : ago === 1 ? "yesterday" : ago < 7 ? `on ${date({ weekday: "long" })}` : `on ${date({ month: "long", day: "numeric", ...(ago > 300 ? { year: "numeric" } : {}) })}`;
   }
   private look(files: There[], task: number | null, button: string) {
-    const seen = new Set<string>(); this.list = files.slice(0, 8).map(f => { let title = text(f.name, 76); if (seen.has(title.toLowerCase())) title = `${title.slice(0, 50)} (${this.where(f).split(", ").at(-1)!.slice(0, 20)})`; seen.add(title.toLowerCase()); return { title, file: f }; }); this.shownAt = Date.now();
+    const seen = new Set<string>(); this.list = files.slice(0, 8).map(f => { let title = text(f.name, 76); if (seen.has(title.toLowerCase())) title = `${title.slice(0, 50)} (${this.where(f).split(", ").at(-1)!.slice(0, 20)})`; seen.add(title.toLowerCase()); return { title, file: f }; }); this.shownAt = Date.now(); this.listDoor = this.line?.door ?? null;
     if (this.list.length > 1) this.w.show({ kind: "choices", title: "", button, items: this.list.map(x => ({ title: x.title, note: text(`${this.where(x.file)}, ${this.when(x.file.changed)}`, 190), ...(x.file.folder ? {} : { value: size(x.file.size) }) })) }, { task });
   }
   // ---------- what rings, shown there too ----------
@@ -135,11 +157,11 @@ export class Computers {
   }
   /** It was off when something should have been opened: done when it comes back, within two hours. */
   private waiting: { ask: Timely; on?: Which; until: number }[] = [];
-  private async catchUp() { const l = this.waiting.filter(x => x.until > Date.now()); this.waiting = []; for (const x of l) await this.due(x, true); }
+  private async catchUp() { const l = this.waiting.filter(x => x.until > Date.now()); this.waiting = []; for (const x of l) await this.due(x, x.until); }
   /** The time has come. Nobody is asked and nothing rings when it worked. */
-  async due(x: { ask: Timely; on?: Which }, late = false): Promise<void> {
+  async due(x: { ask: Timely; on?: Which }, until = Date.now() + 2 * 3_600_000): Promise<void> {
     if (!timely(x.ask)) return; const r = await this.want.run(x.on, async () => this.line ? await this.do(x.ask, null) : null), does = sayTimely(x.ask, x.on === "mac" ? "Mac" : x.on === "pc" ? "PC" : this.word(this.line?.os ?? this.known?.os)); this.w.audit.log("wingman", "computer.due", does.slice(0, 80), r ? r.ok ? "ok" : r.say.slice(0, 100) : "away");
-    if (r?.ok) return; if (!r && /^(?:open|folder)$/.test(x.ask.do)) { if (!late) this.waiting = [...this.waiting, { ...x, until: Date.now() + 2 * 3_600_000 }].slice(-10); return; }
+    if (r?.ok) return; if (!r && /^(?:open|folder)$/.test(x.ask.do)) { this.waiting = [...this.waiting, { ask: x.ask, on: x.on, until }].slice(-10); return; }
     this.w.notices.add({ kind: "problem", title: `I couldn't ${does}`, body: r?.say ?? this.want.run(x.on, () => this.away()), key: `desk:${does}:${new Date().toDateString()}`, still: true });
   }
   /** What the last search could not look at, to be said when nothing was found. */
@@ -156,7 +178,8 @@ export class Computers {
     const bare = (n: string) => n.toLowerCase().replace(/\.[a-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim(), same = l.filter(f => bare(f.name) === s.words.toLowerCase());
     if (l.length === 1 || s.last) return l[0]!; if (same.length === 1) return same[0]!; this.look(l, task, button); return `Which one? ${l.length > 8 ? "These fit best." : `${this.list.length} fit.`}`;
   }
-  async do(a: DeskAsk, task: number | null, signal?: AbortSignal): Promise<Done> { try { return await this.run(a, task, signal); } catch (e: any) { return { ok: false, say: /[.!?]$/.test(e.message) ? e.message[0].toUpperCase() + e.message.slice(1) : `${e.message[0].toUpperCase()}${e.message.slice(1)}.` }; } }
+  async do(a: DeskAsk, task: number | null, signal?: AbortSignal): Promise<Done> {
+    const go = () => this.run(a, task, signal); try { return await ("shown" in a && a.shown !== undefined && this.listDoor !== null ? this.pin.run({ door: this.listDoor }, go) : this.hold(null, go)); } catch (e: any) { return { ok: false, say: /[.!?]$/.test(e.message) ? e.message[0].toUpperCase() + e.message.slice(1) : `${e.message[0].toUpperCase()}${e.message.slice(1)}.` }; } }
   private async run(a: DeskAsk, task: number | null, signal?: AbortSignal): Promise<Done> {
     const yes = (say: string) => ({ ok: true, say }), no = (say: string) => ({ ok: false, say }), log = (what: string, about = "") => this.w.audit.log("owner", `computer.${what}`, about.slice(0, 80));
     if (a.do === "how") return yes(this.there ? `I can use your ${this.word()} already. Say “open Figma on my ${this.word()}”, “send me the invoice PDF from my ${this.word()}” or “click Export in Figma on my ${this.word()}”.` : this.how());

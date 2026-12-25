@@ -73,6 +73,9 @@ func connect(ctx context.Context, c Config) error {
 	}()
 	restart := make(chan struct{}, 1)
 	busy := make(chan struct{}, 8)
+	var key sync.Mutex
+	quiet := func() {} // ends looking at the key for talking
+	defer func() { key.Lock(); quiet(); key.Unlock() }()
 	for {
 		_, b, err := ws.Read(ctx)
 		if err != nil {
@@ -107,6 +110,22 @@ func connect(ctx context.Context, c Config) error {
 				send(map[string]any{"id": a.ID, "ok": true})
 				restart <- struct{}{}
 				end()
+				return
+			}
+			if a.Do == "talkkey" {
+				var x struct{ On bool }
+				_ = json.Unmarshal(a.Args, &x)
+				k, ok := sys.(keyed)
+				key.Lock()
+				quiet()
+				quiet = func() {}
+				if ok && x.On {
+					w, stop := context.WithCancel(ctx)
+					quiet = stop
+					go watchKey(w, k, 25*time.Millisecond, func(s string) { send(map[string]any{"key": s}) })
+				}
+				key.Unlock()
+				send(map[string]any{"id": a.ID, "ok": ok, "error": "this computer has no key for that"})
 				return
 			}
 			v, err := do(ctx, c, a.Do, a.Args)

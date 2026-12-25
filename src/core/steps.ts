@@ -134,7 +134,7 @@ export function cardWords(op: string, target?: string, app?: string, submit = fa
   const t = plain(target), name = appName(app), where = app && name !== "the app" && t.toLowerCase() !== name.toLowerCase() ? ` in ${name}` : "", host = site(target);
   const text = {
     tap: !t || /^#\d+$|^[\d.]+,[\d.]+$/.test(t) ? `Tap something that has no name${where}` : `Tap ${t}${where}`,
-    type: t ? `Type “${t}”${submit ? " and press Return" : ""}${where}` : `Press Return${where}`, enter: `Press Return${where}`,
+    type: t ? `Type “${t}”${submit ? " and press Return" : ""}${where}` : `Press Return${where}`, enter: `Press Return${where}`, keys: `Press ${t}${where}`,
     open: `Open ${t}`, url: host ? `Open ${host}: ${t}` : `Open this link: ${t}`,
     swipe: `Scroll ${t}${where}`, home: "Go to the Home Screen", run_shortcut: `Run the shortcut ${t}`,
   }[{ type_text: "type", open_app: "open", open_url: "url" }[op] ?? op];

@@ -59,6 +59,9 @@ var mc struct {
 	location    func(ref) cgPoint
 	displays    func(uint32, *uint32, *uint32) int32
 	bounds      func(uint32) cgRect
+	keyDown     func(int32, uint16) bool
+	flagsNow    func(int32) uint64
+	counted     func(int32, uint32) uint32
 	yes         ref
 	names       ref
 	str_        map[string]ref
@@ -90,7 +93,7 @@ func macs() error {
 			purego.RegisterLibFunc(f, cfl, n)
 		}
 		for n, f := range map[string]any{"AXIsProcessTrusted": &mc.trusted, "AXIsProcessTrustedWithOptions": &mc.trustedAsk, "AXUIElementCreateSystemWide": &mc.wide, "AXUIElementCreateApplication": &mc.appOf, "AXUIElementGetPid": &mc.pidOf, "AXUIElementCopyAttributeValue": &mc.copyAttr, "AXUIElementCopyMultipleAttributeValues": &mc.copyMany, "AXUIElementSetAttributeValue": &mc.setAttr, "AXUIElementSetMessagingTimeout": &mc.timeout, "AXValueGetValue": &mc.valGet, "AXValueGetTypeID": &mc.tVal,
-			"CGEventCreateMouseEvent": &mc.mouse, "CGEventCreateKeyboardEvent": &mc.keyEvent, "CGEventKeyboardSetUnicodeString": &mc.setText, "CGEventSetFlags": &mc.setFlags, "CGEventSetIntegerValueField": &mc.setField, "CGEventCreateScrollWheelEvent2": &mc.wheel, "CGEventPost": &mc.post, "CGEventCreate": &mc.event, "CGEventGetLocation": &mc.location, "CGGetActiveDisplayList": &mc.displays, "CGDisplayBounds": &mc.bounds} {
+			"CGEventCreateMouseEvent": &mc.mouse, "CGEventCreateKeyboardEvent": &mc.keyEvent, "CGEventKeyboardSetUnicodeString": &mc.setText, "CGEventSetFlags": &mc.setFlags, "CGEventSetIntegerValueField": &mc.setField, "CGEventCreateScrollWheelEvent2": &mc.wheel, "CGEventPost": &mc.post, "CGEventCreate": &mc.event, "CGEventGetLocation": &mc.location, "CGGetActiveDisplayList": &mc.displays, "CGDisplayBounds": &mc.bounds, "CGEventSourceKeyState": &mc.keyDown, "CGEventSourceFlagsState": &mc.flagsNow, "CGEventSourceCounterForEventType": &mc.counted} {
 			purego.RegisterLibFunc(f, as, n)
 		}
 		t, err := purego.Dlsym(cfl, "kCFBooleanTrue")
@@ -514,4 +517,19 @@ func (mac) Scroll(x, y, right, down int) error {
 		time.Sleep(15 * time.Millisecond)
 	}
 	return nil
+}
+
+// The right Command key. macOS tells the state of a key without any permission, and of the others only how often one was pressed.
+func (mac) TalkKey() bool { return macs() == nil && mc.keyDown(0, 54) }
+
+var pressed uint32
+
+func (mac) OtherKeys() bool {
+	n := uint32(0)
+	for _, t := range []uint32{1, 3, 10, 25} { // the buttons of the mouse, and keys
+		n += mc.counted(0, t)
+	}
+	was := pressed
+	pressed = n
+	return n != was || mc.flagsNow(0)&(1<<17|1<<18|1<<19) != 0 // Shift, Control, Option
 }

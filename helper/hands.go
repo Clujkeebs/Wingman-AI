@@ -122,6 +122,9 @@ func ready(s Screen) error {
 	if err := s.MayControl(true); err != nil {
 		return err
 	}
+	if hand.app == "" { // this program has started anew, or it was another computer that was looked at
+		return errors.New("I haven't looked at this screen yet, so I did nothing")
+	}
 	if closed.MatchString(hand.app) {
 		return errors.New(hand.app + " is one of the apps I don't type or click in")
 	}

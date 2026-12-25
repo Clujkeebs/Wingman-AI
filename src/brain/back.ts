@@ -53,14 +53,15 @@ export class Back {
     try { return await this.turnAll(r); } finally { this.taking.delete(r.id); }
   }
   private async turnAll(r: Row): Promise<{ ok: boolean; say: string }> {
-    const left = JSON.parse(r.acts) as Part[], said: string[] = []; let why = "";
-    while (left.length) { const p = left.at(-1)!; try { await this.turn(p.act); } catch (e: any) { why = String(e?.message ?? e); break; } said.push(p.say); left.pop(); }
+    const left = JSON.parse(r.acts) as Part[], said: string[] = [], buts: string[] = []; let why = "";
+    while (left.length) { const p = left.at(-1)!; let but: string | void; try { but = await this.turn(p.act); } catch (e: any) { why = String(e?.message ?? e); break; } if (but) buts.push(but); said.push(but || p.say); left.pop(); }
     if (left.length) this.db.prepare("update back set acts=? where id=?").run(JSON.stringify(left), r.id); else this.db.prepare("delete from back where id=?").run(r.id);
     this.w.audit.log("owner", "undo", said.join(" ").slice(0, 300) || why.slice(0, 200)); if (r.task != null) this.w.emit({ type: "back", task: r.task, id: left.length ? r.id : null });
-    const did = said.length === 1 ? said[0]! : said.length ? `All ${said.length} are taken back.` : "";
+    const did = said.length === 1 ? said[0]! : said.length ? [`${buts.length ? "The rest is" : `All ${said.length} are`} taken back.`, ...buts].reverse().join(" ") : "";
     return left.length ? { ok: false, say: `${said.length ? `${said.length} of ${said.length + left.length} are taken back. ` : "I couldn't take that back. "}${why}` } : { ok: true, say: did };
   }
-  private async turn(a: Act): Promise<void> {
+  /** A sentence when it isn't all as it was. */
+  private async turn(a: Act): Promise<string | void> {
     const w = this.w;
     if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
     if (a.on === "files") return w.computers.putBack(a); if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "set") { for (const [k, v] of a.kv) if (v === null) w.db.prepare("delete from kv where k=?").run(k); else kvSet(w.db, k, v); for (const [id, on] of a.rules) w.rules.setActive(id, on); return; } if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }

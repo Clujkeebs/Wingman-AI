@@ -399,3 +399,21 @@ func (windows) Scroll(x, y, right, down int) error {
 	}
 	return nil
 }
+
+// The right Ctrl key. Of all others Windows is asked only while it is held, and only whether one of them was pressed.
+func (windows) TalkKey() bool {
+	s, _, _ := user32.NewProc("GetAsyncKeyState").Call(0xA3)
+	return s&0x8000 != 0
+}
+func (windows) OtherKeys() bool {
+	p, any := user32.NewProc("GetAsyncKeyState"), false
+	for k := uintptr(1); k < 0xFF; k++ {
+		if k == 0xA3 || k == 0x11 { // it is itself also "a Ctrl"
+			continue
+		}
+		if s, _, _ := p.Call(k); s&0x8001 != 0 {
+			any = true
+		}
+	}
+	return any
+}

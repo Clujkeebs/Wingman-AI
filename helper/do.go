@@ -41,7 +41,13 @@ type System interface {
 
 var always = []string{"open", "installed", "find", "list", "read", "send", "save", "move", "folder", "update"}
 
-func abilities() []string { return append(append([]string{}, always...), sys.Can()...) }
+func abilities() []string {
+	l := append(append([]string{}, always...), sys.Can()...)
+	if _, ok := sys.(keyed); ok {
+		l = append(l, "talkkey")
+	}
+	return l
+}
 
 var errArgs = errors.New("that can't be done like this")
 var scheme = regexp.MustCompile(`^(?i)(https?|mailto|tel|sms|facetime|facetime-audio|spotify|music|maps)$`)

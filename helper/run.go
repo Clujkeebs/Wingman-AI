@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -35,6 +36,9 @@ func tool(limit time.Duration, in string, name string, args ...string) (string, 
 	return strings.TrimRight(out.String(), "\r\n"), nil
 }
 
+// maker is who made it. "The tab in Safari" is no name of Safari, but "Google Sheets" is one of Sheets.
+var maker = regexp.MustCompile(`^(google|microsoft|ms|adobe|apple|the|my) `)
+
 // closest finds the name that was meant among those that are there: "chrome" is Google Chrome, and "word" is Microsoft Word.
 func closest(said string, there []string) string {
 	want := flat(strings.TrimSuffix(strings.ToLower(said), " app"))
@@ -55,7 +59,7 @@ func closest(said string, there []string) string {
 			s = 400
 		case len(want) > 3 && strings.HasPrefix(f, want):
 			s = 300
-		case len(f) > 3 && strings.HasSuffix(want, " "+f): // they say Google Sheets, and here it is Sheets
+		case maker.MatchString(want) && maker.ReplaceAllString(want, "") == f: // they say Google Sheets, and here it is Sheets
 			s = 250
 		}
 		if s > 0 {
