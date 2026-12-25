@@ -88,15 +88,29 @@ repository is public.
 
 ## Being built
 
-**Nothing of this is only on somebody's machine.** Unfinished work of helpers lies as patches in `handover/` when there is any (now: none);
-`handover/contract-*.md` say what the apps and the brain promise each other.
+**Start here.** December 25, evening: four pieces of work stopped in the middle because the usage ran out. They lie as patches in
+`handover/patches/`, made against commit `de9aaf5`, and what each was asked to do is in `handover/briefs/` (read `COMMON.md` first). Bring
+them in one after the other, in this order, each with its own check, commit and push:
+
+    git apply --3way --index handover/patches/site.patch     # solve conflicts, npm test, the gate, look at the pages, commit
+
+| Patch | State | What is left |
+|---|---|---|
+| `site.patch` | **Finished and tested** (683 tests): `/faq`, `/changelog`, `/look`, `/friends`, `/partners`, search and AI files, link previews | Merge. Its tests say which sentences stop being true when the others arrive. How to add to it: `docs/SITE.md` in the patch |
+| `flows.patch` | Engine, steps, starts and their tests are done; the pages (`web/flows.js`, `flow-edit.js`) look right | A browser test of the pages (`test/flows-page.test.ts` is begun), docs, a contract for the iPad |
+| `learn.patch` | Feedback, signs of unhappiness, sharing by consent, admin page, papers | The test with a guest in a process of their own fails (`test/admin.test.ts`); find out why. Then the pages |
+| `night.patch` | `src/core/night.ts`, `src/brain/night.ts`, 13 tests pass | Types and neighbouring tests, the Mac and PC program staying awake, the iPad's part (`handover/briefs/night.md`), the pages |
+
+Nobody but their makers has read these four. Read them for mistakes before they go live, above all addresses anybody can call, what runs
+commands, and what is stored about people. After each merge delete its patch.
+
+Then: Winglet (first row below), then the iPad build and its release, which carries all of `ios/`.
 
 | What | Where | What is left |
 |---|---|---|
-| **Winglet**, the small model on the device | `src/core/mini.ts` (what code answers alone, and every check on what the model writes), `src/core/abroad.ts` (times in German, Spanish, French), `src/core/mini.json`, bundled for the iPad by `node tools/mini/bundle.mjs`; screens in `ios/Wingman/Local`, `ios/Wingman/App/MiniAnswer.swift`, `Alone.swift`; contract `handover/contract-mini.md` | The model itself: train (`tools/mini/train/README.md`), let `.github/workflows/winglet.yml` publish it (raise `release/winglet`), put file, size and sum into `src/core/mini.json` and `LocalModels.mini`. Until then the model entry is a stand-in |
+| **Winglet**, the small model on the device | `src/core/mini.ts` (what code answers alone, and every check on what the model writes), `src/core/abroad.ts` (times in German, Spanish, French), `src/core/mini.json`, bundled for the iPad by `node tools/mini/bundle.mjs`; screens in `ios/Wingman/Local`, `ios/Wingman/App/MiniAnswer.swift`, `Alone.swift`; contract `handover/contract-mini.md` | The model itself: train (`tools/mini/train/README.md`), let `.github/workflows/winglet.yml` publish it (raise `release/winglet`), put file, size and sum into `src/core/mini.json` and `LocalModels.mini`. Until then the model entry is a stand-in. Untrained, the base got 28 of 48 orders right, 12 honestly passed on, 8 wrong (`tools/mini/FIRST.md`). Training needs a machine with nothing else running: about 3,500 sentences; prompt without examples; grammar in letters (`tools/mini/grammar.gbnf`). Not done yet: `says.py` has never run to the end, `train.py` has never been started, `winglet.imatrix.gguf` and `RELEASE.md` that the workflow names don't exist, and the workflow should pass `--wrong` to `bench.mjs` |
 | Connectors for 2,200 services | `tools/directory.mjs` makes `src/brain/directory.ts` from Composio's public list; `GET /v1/services/find`, `/v1/partner-links`, `joining` in `wingman.ts` | The owner applies for the Maxfusion partner link and pastes it |
 | iPad app: the above, and the second round (board, goal, tables, logins, card with a pay sheet, online pages, Install) | merged into `ios/`; type check on Linux is clean; the simulator build and the app's tests passed in run 51841518473 before the newest part | Push without `[skip actions]`, look at the pictures, put the run id into `release/ipad-run`. Card, Face ID and Winglet can only be tried on a real iPad |
-| Automations, feedback and admin page, website additions, night shift | four separate pieces of work, merged one after the other when each is checked | See the commits; what is not merged yet lies as a patch in `handover/` |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 
 ## Known gaps
@@ -106,4 +120,7 @@ repository is public.
 - The new page on computers hasn't been tried in Safari or Firefox.
 - Nobody has seen the newest iPad build on a real iPad except the owner.
 - The Mac program is tried on Intel Macs; the build for Apple chips is made but not tried on one.
+- `may: ["buy"]` for an agent lets it pay without asking (`agent_create`, `agent_change`, the agent route), while `docs/LEAD.md` says spending is never
+  allowed for good. Decide for the paper: always ask.
+- What counts as private for the free AI is a word list (`src/core/gauge.ts`) and can miss something.
 - There is no App Store version: that needs a paid developer account and the owner's yes.
