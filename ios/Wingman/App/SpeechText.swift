@@ -293,21 +293,28 @@ enum Interruption: Equatable {
 struct RoomWords {
     /// Words of the running recognition that already stand in a line.
     private var taken = 0
+    /// The last stretch that ended: where it began, and its words. What comes next may stand in its place.
+    private var before = 0, last: [Substring] = []
     private(set) var tail = ""
     private static let long = 45, open = 8
 
     /// `text` is everything this recognition has heard so far, `closed` that a stretch of speech ended. Gives the lines that are done.
     mutating func hear(_ text: String, closed: Bool) -> [String] {
         let all = text.split(whereSeparator: \.isWhitespace)
-        // A small revision drops a word or two. Far fewer words than before is a new start.
-        if all.count < taken { taken = all.count + 3 < taken ? 0 : all.count }
+        if all.count < before { taken = 0; before = 0; last = [] } // a new start
+        else if !last.isEmpty {
+            // The same words once more, or one of them changed: they stand in their line already. Other words are a new stretch.
+            let there = all.dropFirst(before).prefix(last.count), same = zip(there, last).filter { NameFixer.key(String($0)) == NameFixer.key(String($1)) }.count
+            if same * 10 < last.count * 7 { taken = before; last = [] } else { taken = min(taken, all.count) }
+        } else { taken = min(taken, all.count) }
         let rest = Array(all.dropFirst(taken))
         if closed {
+            if !rest.isEmpty { before = taken; last = rest }
             taken = all.count; tail = ""
             return rest.isEmpty ? [] : [rest.joined(separator: " ")]
         }
         guard rest.count > Self.long, let cut = Self.cut(rest) else { tail = rest.joined(separator: " "); return [] }
-        taken += cut
+        taken += cut; before = taken; last = []
         tail = rest.dropFirst(cut).joined(separator: " ")
         return [rest.prefix(cut).joined(separator: " ")]
     }
@@ -319,7 +326,7 @@ struct RoomWords {
     }
     /// The recognition is replaced by a new one: what was heard last counts as it stands.
     mutating func roll() -> String? {
-        defer { taken = 0; tail = "" }
+        defer { taken = 0; tail = ""; before = 0; last = [] }
         return tail.isEmpty ? nil : tail
     }
 }

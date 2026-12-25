@@ -136,6 +136,7 @@ struct LivePage: View {
     }
     private var foot: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if !live.silent.isEmpty, !live.paused { Text(live.silent).font(.callout.weight(.semibold)).foregroundStyle(Palette.holdText).fixedSize(horizontal: false, vertical: true) }
             if live.deaf { Text("Another app has the microphone. What was said until then is safe.").font(.callout).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
             else if !low { Text("Only the words are kept, never the sound. Tell the others that you’re taking notes.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 10) {
@@ -210,7 +211,7 @@ struct FinishedPage: View {
             Text(n.title).headline2().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             Text(n.when).font(.subheadline).foregroundStyle(Palette.ink2)
         }
-        if n.state != "ready" { state(n) }
+        if n.state != "ready" { state(n) } else if !n.why.isEmpty { Text(n.why).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
         if !n.gist.isEmpty { Text(n.gist).font(.title3.weight(.medium)).lineSpacing(3).fixedSize(horizontal: false, vertical: true) }
         if !n.tasks.isEmpty { jobs(n) }
         list("Decided", n.decided)
@@ -224,10 +225,10 @@ struct FinishedPage: View {
     private func state(_ n: Note) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                if n.state != "held" { Spinner() }
+                if n.state != "held", n.state != "on" { Spinner() }
                 Text(NoteWork.line(n)).font(.body.weight(.medium)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }
-            if n.state == "held", !n.lines.isEmpty { Button { notes.again(n.id) } label: { QuietLabel(text: "Try again", filled: true) }.buttonStyle(Pressed()) }
+            if n.state == "held" { Button { notes.again(n.id) } label: { QuietLabel(text: "Try again", filled: true) }.buttonStyle(Pressed()) }
         }
     }
     private func jobs(_ n: Note) -> some View {

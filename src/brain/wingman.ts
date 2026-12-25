@@ -1145,12 +1145,14 @@ export class Wingman {
   private endLesson() { this.teaching?.stop(); this.teaching = null; }
   private stopRequests() { this.fg.abort(); for (const c of this.fgs) c.abort(); }
   private interruptWarm() { this.warm?.interrupt(); for (const s of this.retiring) s.interrupt(); }
+  /** "Stop" also ends the listening, and "pause" in the middle of a meeting means that. */
+  private quietRoom(op: "stop" | "pause" | "resume"): boolean { if (!this.notes.live()) return false; void this.noting(op).then(r => { if (!r.ok) this.log(`notes ${op}: ${r.say}`); }); return true; }
   private control(op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold" | "yes" | "no"): string {
     switch (op) {
       case "yes": case "no": return ""; // answered before it became a task
       case "stop": this.dropHandoffs(); this.dropWaiting(); this.endLesson(); this.stopRequests(); this.interruptWarm(); return "Cancelled.";
       case "kill":
-        this.dropHandoffs(); this.dropWaiting(); this.endLesson();
+        this.quietRoom("stop"); this.dropHandoffs(); this.dropWaiting(); this.endLesson();
         this.stopRequests(); this.kill.abort(); this.kill = new AbortController(); this.shipping?.abort();
         this.interruptWarm();
         for (const id of [...this.confirms.keys()]) this.closeConfirm(id, "stopped");
@@ -1159,8 +1161,9 @@ export class Wingman {
         this.db.prepare("update queue set status=case when needs_device=1 then 'cancelled' else 'queued' end where status='running'").run();
         this.audit.log("owner", "kill-switch", "stopped everything");
         return "Stopped everything. Autopilot is paused until you say resume.";
-      case "pause": kvSet(this.db, "paused", "1"); return "Paused new runs. Active runs can finish.";
+      case "pause": if (this.quietRoom("pause")) return "Your notes are paused."; kvSet(this.db, "paused", "1"); return "Paused new runs. Active runs can finish.";
       case "resume":
+        if (this.quietRoom("resume") && !this.paused) return "Writing along again.";
         kvSet(this.db, "paused", "0");
         for (const d of this.devices.values()) if (d.relay.connected) void this.drainDeviceQueue(d.name).catch(e => this.log("drain: " + e.message));
         this.tick().catch(() => {});
@@ -2312,8 +2315,9 @@ export class Wingman {
   }
   /** Listening to the room happens on the device, which says itself when it can't. */
   async noting(op: "start" | "stop" | "pause" | "resume", title = ""): Promise<{ ok: boolean; say: string }> {
-    if (op === "start" && this.notes.live()) return { ok: true, say: "I'm already writing along." };
-    try { await this.onDeviceApp("notes", { do: op, title }, 12_000, this.device.name); } catch (e: any) { return { ok: false, say: e.message }; }
+    // Only the device knows if it really listens: it may be paused, or gone since.
+    let how: unknown; try { how = await this.onDeviceApp("notes", { do: op, title }, 12_000, this.device.name); } catch (e: any) { return { ok: false, say: e.message }; }
+    if (how === "already") return { ok: true, say: "I'm already writing along." }; if (op === "start" && how === "resumed") op = "resume";
     return { ok: true, say: { start: "I'm listening and writing along. Say stop taking notes when it's over.", stop: "Done. The short version is ready in a moment.", pause: "Paused. Say go on with the notes to carry on.", resume: "Writing along again." }[op] };
   }
   /** A helper made for one thing, told what it is. `flagged`: something in it looked like orders from somebody else. */

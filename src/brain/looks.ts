@@ -52,7 +52,10 @@ export class LooksRoom {
     const cut = await this.w.web.cutOff(html, SHAPES[shape], shape !== "page"); if (shape !== "page") return cut;
     return [...cut, ...(await this.w.web.cutOff(html, { width: 390, height: 844 }, false)).map(x => `${x} (on a phone)`)];
   };
-  constructor(private w: Wingman) { this.db.exec("create table if not exists looks (id text primary key, at integer not null, title text not null, site text not null, shape text not null, what text not null, items text not null, picked integer, online text)"); this.db.prepare("update looks set items=replace(items, '\"state\":\"making\"', '\"state\":\"failed\"')").run(); }
+  constructor(private w: Wingman) { this.db.exec("create table if not exists looks (id text primary key, at integer not null, title text not null, site text not null, shape text not null, what text not null, items text not null, picked integer, online text)");
+    // A restart in the middle: what was there before is there, the rest has to be asked for again.
+    for (const r of this.db.prepare("select id, items from looks where items like '%making%'").all() as any[]) this.db.prepare("update looks set items=? where id=?").run(JSON.stringify((JSON.parse(r.items) as Look[]).map((x, i) => x.state === "making" ? { ...x, state: this.html(r.id, i) ? "ready" : "failed" } : x)), r.id);
+  }
   private get db(): DB { return this.w.db; }
   private file(id: string, i: number, kind: "html" | "jpg") { return join(this.w.dataDir, "looks", id, `${i}.${kind}`); }
   get(id: string): Looks | null { const r = this.db.prepare("select * from looks where id=?").get(id) as any; return r ? { ...r, items: JSON.parse(r.items) } : null; }

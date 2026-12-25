@@ -24,6 +24,25 @@ final class NotesTests: XCTestCase {
         XCTAssertTrue(out.allSatisfy { $0.hasSuffix(".") })
     }
 
+    func testANewStretchInThePlaceOfTheLastOne() {
+        var r = RoomWords()
+        _ = r.hear("First we talk about the hall.", closed: true)
+        XCTAssertEqual(r.hear("First we talk about the hall. I think we should go.", closed: true), ["I think we should go."])
+        XCTAssertEqual(r.hear("First we talk about the hall. I think we can", closed: false), [])
+        XCTAssertEqual(r.tail, "I think we can", "it opens the same and is new, and nothing from before comes again")
+        var s = RoomWords()
+        _ = s.hear("That is a lot of money.", closed: true)
+        XCTAssertEqual(s.hear("That is a lot of", closed: false), [])
+        XCTAssertEqual(s.tail, "", "the same one, a word shorter")
+    }
+    func testShortWordsAreAboutTheNotes() {
+        for s in ["stop", "Stop everything."] { XCTAssertEqual(Notes.order(s), .all, s) }
+        for s in ["stop taking notes", "Stop the meeting notes", "The meeting’s over.", "class is over", "please stop recording"] { XCTAssertEqual(Notes.order(s), .stop, s) }
+        for s in ["pause", "hold on", "pause the notes"] { XCTAssertEqual(Notes.order(s), .pause, s) }
+        for s in ["continue", "resume", "go on with the notes"] { XCTAssertEqual(Notes.order(s), .resume, s) }
+        for s in ["never mind", "stop the music", "what did they just say", "my speech is done", "take notes"] { XCTAssertNil(Notes.order(s), s) }
+    }
+
     private func note(_ more: [String: Any] = [:]) -> Note? {
         Note(["id": "n1", "title": "Booth", "at": 1_798_000_000_000.0, "secs": 1500, "state": "ready", "sum": ["gist": "The booth is taken.", "decided": ["Blue banner"],
               "tasks": [["what": "Call the printer", "who": "Lena", "due": "2099-01-12", "quote": "I'll call him", "state": "open"], ["what": "Pay", "due": "2001-01-01", "state": "added"]]]].merging(more) { $1 })

@@ -88,6 +88,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// You stopped talking: waiting a moment for the recognizer's last word on it.
     private var finishing: Task<Void, Never>?
     private static let lastWord = Duration.milliseconds(300)
+    private static let roomPatience: TimeInterval = 9
     /// Recognition errors in a row while waiting for the wake phrase.
     private var misses = 0
     private var heardAt = Date()
@@ -101,6 +102,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// The microphone is meant to be on. False after it was stopped on purpose.
     private var wantsMic = false
     private var lastBuffer = Date()
+    /// When the microphone last gave anything but silence. A closed cover switches it off without a word.
+    private(set) var soundAt = Date()
     private var paused = false
     private var comeback: Task<Void, Never>?
     /// Why the silent sound would not start. Without it iOS closes the link to this device, so it is noted once.
@@ -192,6 +195,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         guard recognizer?.supportsOnDeviceRecognition == true, recognizer?.isAvailable == true else { return "This device can’t turn speech into words by itself right now, so I can’t take notes on it." }
         guard engine.isRunning || UIApplication.shared.applicationState == .active else { return "Open Wingman first: iOS lets an app start the microphone only from there." }
         noting = true
+        soundAt = Date()
         stopSpeaking()
         if engine.isRunning, mode != .off { if mode == .wake { beginTask() } } else { startListening(mixWithOthers: !useAirPods) }
         guard engine.isRunning else {
@@ -231,6 +235,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     private func heard(_ loud: Float) {
         lastBuffer = Date()
+        if loud > 0.0004 { soundAt = lastBuffer }
         ending.hear(loud)
         guard mode == .command, finishing == nil else { return }
         level = level * 0.5 + loud * 0.5
@@ -675,6 +680,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             if !after.isEmpty { onPartial?(after) }
         case .command:
             let t = spoken.text
+            // In a room others go on talking. What you ask ends at the first pause or after a few seconds; the rest is theirs.
+            if noting, finishing == nil, !t.isEmpty, ended || Date().timeIntervalSince(commandAt) > Voice.roomPatience {
+                show(t, others)
+                finishCommand()
+                break
+            }
             if finishing == nil, ending.heard(t) {
                 show(t, others)
                 if !t.isEmpty { onPartial?(t) }
@@ -774,7 +785,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// Reads this out after anything already being said.
     func say(_ text: String, kept: Bool = false) {
         guard !text.isEmpty else { return }
-        if noting, !headphones { return } // a class hears it too, and so would the notes
+        if noting, !inYourEar { return } // a class hears it too, and so would the notes
         if mode == .command { held.append(text); return }
         let new = SpeechText.chunks(text, limit: ServerVoice.longest).map { Line($0, kept: kept) }
         guard !new.isEmpty else { return }
@@ -786,6 +797,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var serverVoice: Bool { ServerVoice.chosen && !LocalAnswer.on && SharedConfig.configured && Date() >= serverRest }
 
     private func nextLine() {
+        if noting, !inYourEar { lines = [] } // the headphones came off
         guard !lines.isEmpty else { endSpeaking(); return }
         do { try openForSpeech() } catch {
             speechProblem = "Another app is using the sound, so the answer is only on screen."
@@ -891,6 +903,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         try s.setActive(true)
     }
 
+    /// Only you hear it. A speaker on the table is Bluetooth too, so while it writes along the name has to say what it is.
+    private var inYourEar: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { o in
+            o.portType == .headphones || ([.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains(o.portType) && o.portName.range(of: "pods|buds|beats|phones|headset|earbud|hearing", options: [.regularExpression, .caseInsensitive]) != nil)
+        }
+    }
     private var headphones: Bool {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
     }

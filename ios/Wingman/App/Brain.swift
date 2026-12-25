@@ -469,6 +469,7 @@ final class Brain: ObservableObject {
             if spoken { onSpeak?("What do you need?", true) } else { notice = "What do you need?" }
             return
         }
+        if !spoken, Notes.shared.takes(t) { return } // spoken ones were looked at before
         deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, others: others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t })
     }
 
@@ -697,7 +698,7 @@ final class Brain: ObservableObject {
     /// Stop everything: every task, waiting approvals and Autopilot.
     func kill() {
         Voice.shared.cancelCommand()
-        if Notes.shared.live != nil { Task { await Notes.shared.finish() } } // what was written so far stays
+        _ = Notes.shared.takes("stop") // what was written so far stays
         quieten(all: true)
         hereTask?.cancel()
         deliver("stop everything") // not through say(): stopping must never start the helper

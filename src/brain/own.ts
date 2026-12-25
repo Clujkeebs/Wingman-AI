@@ -13,7 +13,7 @@ export const CLAIMS = /\b(?:i(?:'ve| have)?(?: just| already| now)? (?:set|saved
 /** Only that something is set, which a model may just have read in the list of reminders or the calendar. */
 const STANDS = /\b(?:is|are|has been|have been) (?:now |already )?(?:set|scheduled|booked|saved|stored)\b/i;
 /** Does this call change something, or does it only look? */
-const changes = (name: string, a: any): boolean => !/^(?:recall|agent_list|agent_read|recent_tasks)$/.test(name) && !(name === "reminders" && !a?.cancel) && !(name === "my_day" && /^(?:events|todos|contacts)$/.test(a?.do)) && !(name === "lock_in" && a?.do === "left");
+const changes = (name: string, a: any): boolean => !/^(?:recall|agent_list|agent_read|recent_tasks)$/.test(name) && !(name === "reminders" && !a?.cancel) && !(name === "my_day" && /^(?:events|todos|contacts)$/.test(a?.do)) && !(name === "lock_in" && a?.do === "left") && !(name === "notes" && /^(?:find|list)$/.test(a?.do)) && !(name === "looks" && a?.do === "state");
 const NOT_REALLY = "Nothing was done: no tool ran successfully. Call the right tool now, with the right input, or say in one sentence that you could not do it.";
 
 export interface OwnAnswer { say: string; ok: boolean; tokens: number; model: string; /** A tool ran, so nobody else may start over. */ acted: boolean }

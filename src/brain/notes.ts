@@ -99,14 +99,17 @@ export class Notes {
         const f = this.w.shelf.open(r.file); if (!f) { this.set(r.id, { state: "held", why: "The recording is gone.", tries: 99 }); continue; }
         try {
           // After a restart it goes on where it was.
-          for await (const p of this.hear(f.path, this.get(r.id)!.secs)) {
+          let cut: "long" | "damaged" | undefined;
+          for await (const p of this.hear(f.path, this.get(r.id)!.secs)) { cut = p.cut ?? cut;
             const n = this.get(r.id); if (!n) break;
             this.set(r.id, { lines: [...n.lines, ...p.lines.filter(l => l.text.trim())], secs: Math.round(p.until) });
           }
           const n = this.get(r.id); if (!n) continue;
-          this.w.shelf.drop(r.file); if (!n.lines.length) { this.set(r.id, { state: "held", why: "I couldn't make out any words in it.", tries: 99, file: null }); continue; }
-          this.set(r.id, { state: "writing", file: null }); void this.write(r.id);
-        } catch (e: any) { this.w.log(`notes recording: ${e.message}`); this.set(r.id, { state: "held", why: "I couldn't open that recording.", tries: 99 }); }
+          if (!n.lines.length) { this.w.shelf.drop(r.file); this.set(r.id, { state: "held", why: "I couldn't make out any words in it.", tries: 99, file: null }); continue; }
+          // Only a recording that is written down to its end is no longer needed.
+          if (!cut) this.w.shelf.drop(r.file); const at = `${Math.max(1, Math.round(n.secs / 60))} minutes`;
+          this.set(r.id, { state: "writing", file: cut ? r.file : null, why: cut === "long" ? `The recording is longer than this. I wrote down the first ${at}.` : cut ? `The recording is damaged after ${at}. This is what came before.` : "" }); void this.write(r.id);
+        } catch (e: any) { this.w.log(`notes recording: ${e.message}`); const n = this.get(r.id); this.set(r.id, { state: "held", why: n?.lines.length ? "I stopped in the middle of the recording." : "I couldn't open that recording.", tries: 99 }); }
       }
     } finally { this.busy.delete("ear"); }
   }
@@ -123,18 +126,22 @@ export class Notes {
     }
   }
   /** Again, because the owner asked. */
-  async again(id: string) { if (!this.get(id)) throw new Error("Those notes are gone."); this.set(id, { state: "writing", why: "", tries: 0 }); await this.write(id); return this.get(id); }
+  async again(id: string) { if (!this.get(id)) throw new Error("Those notes are gone."); 
+    const n = this.get(id)!, r = this.db.prepare("select file from notes where id=?").get(id) as any;
+    // A recording that was not read to its end goes on from there.
+    if (n.state === "held" && r.file && this.w.shelf.open(r.file) && (!n.lines.length || /in the middle/.test(n.why))) { this.set(id, { state: "hearing", why: "", tries: 0 }); await this.listen(); return this.get(id); }
+    this.set(id, { state: "writing", tries: 0 }); await this.write(id); return this.get(id); }
   async write(id: string): Promise<void> {
     if (this.busy.has(id)) return; const n = this.get(id); if (!n) return; if (!n.lines.length) return this.drop(id);
-    this.busy.add(id);
+    this.busy.add(id); const cut = /^The recording is /.test(n.why) ? n.why : ""; // stays under the finished notes
     try {
-      if (n.state !== "writing") this.set(id, { state: "writing", why: "" });
-      if (words(n.lines) < 12) return void this.set(id, { state: "ready", sum: NONE, title: n.title || "A few words" }); // nothing to shorten
+      if (n.state !== "writing") this.set(id, { state: "writing", why: cut });
+      if (words(n.lines) < 12) return void this.set(id, { state: "ready", why: cut, sum: NONE, title: n.title || "A few words" }); // nothing to shorten
       if (this.w.core.missing) throw new Error(this.w.core.first);
       const s = await this.sum(n), now = this.get(id); if (!now) return;
       if (JSON.stringify(now.lines) !== JSON.stringify(n.lines)) { this.busy.delete(id); return void this.write(id); } // more came in meanwhile
       const named = (this.db.prepare("select named from notes where id=?").get(id) as any).named, title = named && now.title ? now.title : s.title || now.title || "Notes";
-      this.set(id, { state: "ready", why: "", title, sum: s.sum }); this.w.audit.log("wingman", "notes.ready", id.slice(0, 8), `${words(n.lines)} words, ${s.sum.tasks.length} tasks`);
+      this.set(id, { state: "ready", why: cut, title, sum: s.sum }); this.w.audit.log("wingman", "notes.ready", id.slice(0, 8), `${words(n.lines)} words, ${s.sum.tasks.length} tasks`);
       this.w.notices.add({ kind: "done", title: `Your notes are ready: ${title}`, body: s.sum.gist, key: `notes:${id}` });
     } catch (e: any) {
       const r = this.db.prepare("select tries from notes where id=?").get(id) as any; if (!r) return;

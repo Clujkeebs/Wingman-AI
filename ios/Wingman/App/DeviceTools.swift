@@ -18,7 +18,7 @@ enum DeviceTools {
         case "notes": // listening to the room, asked for by voice
             let notes = Notes.shared
             switch text("do") {
-            case "start": try await notes.start(text("title"))
+            case "start": return try await notes.start(text("title"))
             case "pause": guard notes.live != nil else { throw Problem("I’m not taking notes on this device.") }; notes.pause()
             case "resume": guard notes.live != nil else { throw Problem("I’m not taking notes on this device.") }; try await notes.resume()
             default: guard notes.live != nil else { throw Problem("I’m not taking notes on this device.") }; Task { await notes.finish() }

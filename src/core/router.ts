@@ -141,20 +141,24 @@ const THING = "(?:my |the |this )?(?:ipad|iphone|phone|screen)", NOTICE = "(?:th
 const LETGO = new RegExp(`^(?:let go(?: of ${THING})?|(?:turn off|switch off|stop|end|hide|get rid of|take away|remove|close|lose) ${NOTICE}|stop (?:controlling|using) ${THING}|${NOTICE} off)$`);
 const HOLD = new RegExp(`^(?:(?:keep|leave) (?:the )?(?:screen )?control (?:on|running)|(?:turn|switch) on (?:the )?(?:screen )?control|stay in control|(?:keep|take) (?:hold|control) of ${THING})$`);
 
-const ROOM = "(?:meeting|class|lecture|lesson|seminar|call|phone call|conversation|talk|interview|appointment|session|presentation|discussion|webinar|sermon|speech|workshop|training)";
+const ROOM = "(?:meeting|class|lecture|lesson|seminar|call|phone call|conversation|talk|interview|discussion|webinar|sermon|speech|appointment|presentation|session)";
 /** "Take notes", "listen to this lecture and write it down". Not "take a note: buy milk", and not notes on a subject that somebody has to look up. */
 export function notesWords(said: string, on: boolean): { op: "start" | "stop" | "pause" | "resume"; title: string } | null {
-  const t = said.replace(/[.!?]+$/, "").replace(/^(?:(?:please|okay|ok|now|and|can you|could you|will you|would you|i want you to|i need you to)[, ]+)+/i, "").replace(/(?:[, ]+(?:please|now|for me|right now))+$/i, "").trim();
+  const t = said.replace(/[.!?]+$/, "").replace(/’/g, "'").replace(/^(?:(?:please|okay|ok|now|and|can you|could you|will you|would you|i want you to|i need you to)[, ]+)+/i, "").replace(/(?:[, ]+(?:please|now|for me|right now))+$/i, "").trim(), is = (re: string) => new RegExp(`^${re}$`, "i").test(t);
   if (on) {
-    if (/^(?:stop|end|finish|quit)(?: (?:taking|with|writing|the|my|these|down))* ?(?:notes?|note[- ]taking|recording|listening(?: (?:in|along|to (?:the|this) .+))?|writing (?:along|down|it down))$/i.test(t) || new RegExp(`^(?:the|this|my) ${ROOM} (?:is|'s|has) (?:over|done|finished|ended)$`, "i").test(t) || /^(?:that's|that is) (?:it|all) (?:for|with) the notes$/i.test(t)) return { op: "stop", title: "" };
-    if (/^(?:pause|hold)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)$/i.test(t)) return { op: "pause", title: "" };
-    if (/^(?:resume|continue|go on(?: with)?|keep)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)$/i.test(t)) return { op: "resume", title: "" };
+    if (is(`(?:stop|end|finish|quit)(?: (?:taking|with|writing|the|my|these|this|down|meeting|class|lecture))* ?(?:notes?|note[- ]taking|recording|listening(?: (?:in|along|to (?:the|this) ${ROOM}))?|writing(?: (?:along|down|it down|everything down))?)(?:,? and .{3,80})?`) || is(`(?:(?:the|this) )?${ROOM}(?:'s| is| has)(?: now)? (?:over|done|finished|ended)`) || is("(?:that's|that is) (?:it|all)(?: (?:for|with) the notes)?") || is("we(?:'re| are) (?:done|finished)(?: here)?")) return { op: "stop", title: "" };
+    if (is("(?:pause|hold)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)")) return { op: "pause", title: "" };
+    if (is("(?:resume|continue|go on(?: with)?|keep)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)")) return { op: "resume", title: "" };
   }
-  let m = t.match(new RegExp(`^(?:start |begin )?(?:take|taking|make|making|write|writing) (?:the )?(?:notes|minutes)(?: (?:in|of|on|for|during|from|at) (?:this|the|my|our|today's) ((?:[\\w'&-]+ ){0,5}?${ROOM})(?: (?:with|about|on) .{2,60})?)?$`, "i"));
-  if (!m) m = t.match(new RegExp(`^(?:listen(?: in)?(?: to| on)?|record|sit in on|write down|write along (?:in|with)|transcribe|follow along with) (?:this|the|my|our|today's) ((?:[\\w'&-]+ ){0,5}?${ROOM})(?: and (?:take notes|write (?:it|everything) down|tell me what (?:matters|was said)|(?:give|send) me (?:the )?(?:notes|a summary)|summarize it))?$`, "i"));
+  const start = { op: "start" as const, title: "" };
+  if (is("(?:start |begin )?(?:take|taking) (?:some |the )?(?:meeting |class |lecture )?(?:notes|minutes)(?: for (?:this|the) (?:meeting|class|lecture|call))?") || is("(?:start|begin) (?:the |my )?(?:meeting |class |lecture )?(?:notes|note[- ]taking)") || is("(?:listen(?: in| along)?|sit in) and (?:take notes|write (?:it|everything|along)(?: down)?)")
+    || is("(?:write|note|take) down (?:everything|what)(?: that)? (?:they|we|he|she|is|people|everybody|everyone|gets)(?:'re|'s| are| is)?(?: being)?(?: (?:say|says|saying|said|talk about|talking about|discuss|discussing))")) return start;
+  // This meeting, the budget meeting, my chemistry class: one that is going on. Not the last one or the next one.
+  const which = `(?:this|the|my|our|today's) ((?:[\\w'&-]+ ){0,5}?${ROOM})`, m = t.match(new RegExp(`^(?:start |begin )?(?:(?:take|taking) (?:the )?(?:notes|minutes) (?:in|of|on|for|during|from|at)|(?:make|making|write|writing) (?:the )?(?:notes|minutes) (?:of|from|in|during)) ${which}(?: with [\\w' ]{2,40})?$`, "i"))
+    ?? t.match(new RegExp(`^(?:listen(?: in)?(?: to| on)?|record|sit in on|write down|write along (?:in|with)|transcribe|follow along with) ${which}(?: and (?:take notes|write (?:it|everything) down|tell me what (?:matters|was said)|(?:give|send) me (?:the )?(?:notes|a summary)|summari[sz]e it))?$`, "i"));
   if (!m) return null;
-  const what = (m[1] ?? "").trim(); // "this meeting" is no name, "the budget meeting" is
-  return { op: "start", title: / /.test(what) ? what[0]!.toUpperCase() + what.slice(1) : "" };
+  const what = m[1]!.trim(); if (/\b(?:last|next|previous|first|second|upcoming|yesterday's|yesterday|tomorrow's|tomorrow|workout|training|phone's|recorded|old|new)\b/i.test(what) || (/^(?:appointment|presentation|speech|session)$/i.test(what) && !/\b(?:this|the) \w+/i.test(t))) return null;
+  return { ...start, title: / /.test(what) ? what[0]!.toUpperCase() + what.slice(1) : "" }; // "this meeting" is no name, "the budget meeting" is
 }
 
 export function route(utterance: string, ctx: RouteCtx = {}): Lane {

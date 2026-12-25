@@ -241,7 +241,7 @@ struct ShellView: View {
 
     private var atRest: Bool {
         UIApplication.shared.applicationState == .active && control.busy.isEmpty && services.busy.isEmpty && !busy && voice.mode != .command && !voice.speaking
-            && brain.pressing.isEmpty && !services.mailForm && !stage.cornerTyping && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
+            && Notes.shared.live == nil && brain.pressing.isEmpty && !services.mailForm && !stage.cornerTyping && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
     }
     /// A sign-in you asked for by voice. iOS shows its page only with Wingman in front, so it waits for that.
     private func openLink() {
@@ -617,7 +617,7 @@ struct PhoneNews: View {
         if feed.mail > 0 || desk.count > 0 || !apps.list.isEmpty || !shelf.files.isEmpty || !notes.list.isEmpty || notes.live != nil {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    if let l = notes.live { chip(l.paused ? "Notes paused" : "Taking notes", Palette.accent, .white, .note(l.id)) }
+                    if let l = notes.live { chip(l.deaf ? "I can’t hear the room" : l.paused ? "Notes paused" : "Taking notes", Palette.accent, .white, .note(l.id)) }
                     if feed.mail > 0 { chip(feed.mail == 1 ? "1 reply waiting" : "\(feed.mail) replies waiting", Palette.ink, Palette.page, .mail) }
                     ForEach(apps.list) { m in chip(m.title + (m.totals.first.map { "  " + m.written($0) } ?? ""), m.kin.c, m.kin.t, .mini(m.slug)) }
                     if desk.count > 0 { chip("\(desk.count) still open", Palette.line, Palette.ink, .tact) }

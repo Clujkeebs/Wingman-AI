@@ -128,6 +128,7 @@ enum Wiring {
         }
         voice.onCommand = { t, others in
             let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            if Notes.shared.takes(phrase) { return } // about the notes it is taking, and nothing else
             if phrase == "stop everything" { brain.kill(); return }
             let fixed = Vocabulary.shared.fix(t, others: others)
             if Stage.shared.heard(fixed.text) { return } // it was said to a helper
@@ -189,7 +190,7 @@ enum Wiring {
         let state = shownState(confirm: !brain.pressing.isEmpty, listening: voice.mode == .command, running: running, brain: brain.state)
         Bubble.shared.update(state: state, text: state == "listening" ? Vocabulary.shared.fix(voice.transcript, others: []).text : "", ackMs: nil)
         LiveStatus.update(state: state, text: line(state), ackMs: nil)
-        Notify.shared.watch(running)
+        Notify.shared.watch(running || voice.noting) // notes that stop unnoticed are the worst kind
         if state != lastShown {
             lastShown = state
             SharedConfig.lastState = state
@@ -212,7 +213,7 @@ enum Wiring {
         case "working": return brain.liveLine
         case "needs-you": return brain.pressing.first?.text ?? brain.statusText
         case "done": return BubbleFace.first(brain.lastSay)
-        default: return Voice.shared.noting ? "Taking notes" : Voice.shared.canTalkFromBackground ? "Ready" : "Mic off"
+        default: return Voice.shared.noting ? (Notes.shared.live?.deaf == true ? "I can’t hear the room" : "Taking notes") : Voice.shared.canTalkFromBackground ? "Ready" : "Mic off"
         }
     }
 

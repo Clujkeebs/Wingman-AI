@@ -30,6 +30,10 @@ test("taking notes is asked for in many ways, and other notes are not meant", ()
   for (const s of ["stop taking notes", "Stop the notes", "stop recording", "the meeting is over", "stop listening"]) assert.equal((route(s, { notes: true }) as any).op, "stop", s);
   assert.equal((route("pause the notes", { notes: true }) as any).op, "pause"); assert.equal((route("resume notes", { notes: true }) as any).op, "resume");
   assert.notEqual(route("stop", { notes: true }).lane, "notes", "stop alone stops everything, as always");
+  for (const s of ["start notes", "take meeting notes", "write down everything they say", "write down what he's saying", "listen and take notes", "Start note-taking", "take notes for this meeting"]) assert.equal((route(s, {}) as any).op, "start", s);
+  for (const s of ["make notes for my presentation", "write notes for my class about photosynthesis", "listen to the last call", "write down my next appointment", "record my workout session", "record my presentation", "write down everything I need for the trip"]) assert.notEqual(route(s, {}).lane, "notes", s);
+  for (const s of ["stop the meeting notes", "stop taking notes and summarize it", "the meeting's over", "class is over", "The lecture has ended.", "that's it", "we're done here", "stop writing"]) assert.equal((route(s, { notes: true }) as any).op, "stop", s);
+  for (const s of ["my speech is done", "stop listening to this podcast", "that's it", "class is over"]) assert.notEqual((route(s, s === "that's it" || s === "class is over" ? {} : { notes: true }) as any).lane, "notes", s);
 });
 
 test("the words come in piece by piece, twice does no harm, and a gap is asked for again", async () => {
@@ -93,6 +97,14 @@ test("a recording that is shared becomes notes; with other wishes it goes to a h
   (w as any).tellAgent = () => {}; const g = w.shelf.take("Trip.mov", Buffer.from("film")), s = await w.shared({ say: "make a short clip of this for my shop", files: [g.id] }); assert.equal(s.notes, undefined); assert.ok(s.agent);
 });
 
+test("a recording that is cut or breaks off says so, keeps the file, and goes on from where it was", async () => {
+  const { w, say } = make(); say(good); let froms: number[] = [], mode = "damaged"; w.notes.hear = async function* (_p: string, from = 0) { froms.push(from); if (mode === "broken") throw new Error("x"); if (mode === "half" && !from) { yield { until: 300, lines: talk.slice(0, 2) }; throw new Error("x"); } yield { until: from + 300, lines: from ? talk.slice(2) : talk }; if (mode === "damaged") yield { until: 300, lines: [], cut: "damaged" as const }; };
+  const share = async (n: string) => { const f = w.shelf.take(n, Buffer.from("sound")); return { f, id: (await w.shared({ say: "", files: [f.id] })).notes! }; }, a = await share("One.m4a");
+  let n = await settled(w, a.id); assert.match(n.why, /damaged after 5 minutes/); assert.ok(w.shelf.file(a.f.id), "the file stays"); await w.notes.again(a.id); assert.match(w.notes.get(a.id)!.why, /damaged/); assert.equal(froms.length, 1, "written again, not heard again");
+  mode = "broken"; const b = await share("Two.m4a"); n = await settled(w, b.id, "held"); assert.match(n.why, /couldn't open/); assert.ok(w.shelf.file(b.f.id)); mode = "ok"; await w.notes.again(b.id); n = await settled(w, b.id); assert.equal(n.lines.length, 4); assert.equal(w.shelf.file(b.f.id), null);
+  mode = "half"; const c = await share("Three.m4a"); n = await settled(w, c.id, "held"); assert.match(n.why, /in the middle/); assert.equal(n.lines.length, 2); mode = "ok"; await w.notes.again(c.id); n = await settled(w, c.id); assert.equal(froms.at(-1), 300); assert.deepEqual(n.lines, talk);
+});
+
 test("found by name, by what was said, or the one that goes on right now", async () => {
   const { w, say } = make(); say(good); w.notes.put(id, { at: at - 86_400_000, from: 0, lines: talk, secs: 40, on: false }); await settled(w, id);
   const other = "9a9f6c1e-1111-4222-8333-444455556666"; w.notes.put(other, { at, title: "Chemistry class", from: 0, lines: [{ t: 1, text: "An acid gives away a proton." }], secs: 5, on: true });
@@ -105,6 +117,9 @@ test("asking for it reaches the app on the device that asked, and its reason com
   for (const d of ["ipad", "iphone"]) w.canDo({ d }, d, ["notes"], (o: any) => { sent.push([d, o]); setImmediate(() => o.args.do === "pause" ? w.answered(o.id, false, "Nothing is running.") : w.answered(o.id, true, {})); });
   r = await w.handle("take notes of the budget meeting"); assert.ok(r.ok); assert.match(r.say, /listening/); assert.equal(sent[0][0], "ipad"); assert.deepEqual(sent[0][1].args, { do: "start", title: "Budget meeting" });
   w.notes.put(id, { at: Date.now(), from: 0, lines: talk, secs: 40, on: true }); r = await w.handle("pause the notes"); assert.equal(r.ok, false); assert.equal(r.say, "Nothing is running."); r = await w.handle("the meeting is over"); assert.ok(r.ok); assert.equal(sent.at(-1)[1].args.do, "stop");
+  // The short words mean the notes too, and "take notes" always asks the device: it may have been paused, or gone since.
+  const last = async (s: string) => { const n = sent.length, r = await w.handle(s); await new Promise(r => setTimeout(r, 5)); return [r.say, ...sent.slice(n).map(x => x[1].args.do)]; };
+  assert.deepEqual(await last("pause"), ["Your notes are paused.", "pause"]); assert.equal(w.paused, false, "only the notes"); assert.deepEqual(await last("resume"), ["Writing along again.", "resume"]); assert.deepEqual((await last("take notes")).slice(1), ["start"]); assert.deepEqual((await last("stop")).slice(1), ["stop"]); assert.deepEqual((await last("stop everything")).slice(1), ["stop"]); await w.handle("resume");
 });
 
 test("a question right after it is known to be about it", async () => {

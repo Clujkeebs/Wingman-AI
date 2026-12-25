@@ -1,7 +1,7 @@
 // Several finished designs of one thing: made side by side, changed in place, put online only by the owner's word.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/core/db.ts";
@@ -50,6 +50,11 @@ test("changed in place, online under a name that is free, and what is online fol
   await w.looks.change(l.id, 1, "darker"); assert.match(readFileSync(join(dir, "sites", "blue-kiln-page", "index.html"), "utf8"), /Darker/); assert.equal((await w.looks.online(l.id, 1)).url, a.url, "the same page, not a second one");
   const other = await (await w.looks.make(brief)).done; assert.equal((await w.looks.online(other.id, 0)).url, "https://wing.example/s/blue-kiln-page-2/", "never over another page");
   const f = await w.looks.paper(l.id, 2); assert.equal(f.name, "Blue Kiln page (Market).pdf"); assert.ok(w.shelf.list().some(x => x.id === f.id)); w.looks.empty(); assert.ok(!existsSync(join(dir, "looks", l.id))); assert.equal(w.looks.latest(), null);
+});
+
+test("a restart in the middle leaves nothing spinning", async () => {
+  const { w, dir } = make(), l = await (await w.looks.make(brief)).done; w.db.prepare("update looks set items=? where id=?").run(JSON.stringify(l.items.map((x, i) => ({ ...x, state: "making", ...(i === 2 ? { name: "New" } : {}) }))), l.id); rmSync(join(dir, "looks", l.id, "2.html"));
+  assert.deepEqual(new LooksRoom(w).get(l.id)!.items.map(x => x.state), ["ready", "ready", "failed"]);
 });
 
 test("the app gets pictures and actions with the owner's token; the page itself only by an address nobody can guess", async () => {

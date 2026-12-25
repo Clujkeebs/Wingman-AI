@@ -52,11 +52,12 @@ function pcmOf(file: string, from: number, seconds: number): Promise<Float32Arra
     });
 }
 
-/** A whole recording, five minutes at a time, by the model on this machine: never with a paid key. Three hours at most. */
-export async function* hearFile(path: string, from = 0): AsyncGenerator<{ until: number; lines: { t: number; text: string }[] }> {
-  const PIECE = 300, run = await localAsr();
-  for (let at = from; at < 3 * 3600; at += PIECE) {
-    const pcm = await pcmOf(path, at, PIECE).catch(e => { if (at > 0) return new Float32Array(0); throw e; }); if (pcm.length < 16000 * 0.5) return;
+/** A whole recording, five minutes at a time, by the model on this machine: never with a paid key. Three hours at most. `cut`: it goes on, but not here. */
+export async function* hearFile(path: string, from = 0): AsyncGenerator<{ until: number; lines: { t: number; text: string }[]; cut?: "long" | "damaged" }> {
+  const PIECE = 300, MOST = 3 * 3600, run = await localAsr();
+  for (let at = from; ; at += PIECE) {
+    if (at >= MOST) { if ((await pcmOf(path, at, 2).catch(() => [])).length) yield { until: at, lines: [], cut: "long" }; return; }
+    const pcm = await pcmOf(path, at, PIECE).catch(e => { if (at > 0) return null; throw e; }); if (!pcm) return void (yield { until: at, lines: [], cut: "damaged" }); if (pcm.length < 16000 * 0.5) return;
     const r = await run(pcm, { chunk_length_s: 30, stride_length_s: 5, return_timestamps: true }), parts: any[] = r?.chunks?.length ? r.chunks : [{ timestamp: [0], text: r?.text ?? "" }];
     // Whisper writes something for silence too: words in brackets, or the same one over and over.
     const loud = (a: number, b: number) => { let sum = 0, n = 0; for (let i = Math.floor(a * 16000); i < Math.min(pcm.length, b * 16000); i += 8) { sum += pcm[i]! ** 2; n++; } return !n || Math.sqrt(sum / n) > 0.0015; };

@@ -71,6 +71,8 @@ final class Notes: ObservableObject {
     struct Live: Equatable {
         let id: String, at: Date
         var title: String, paused = false, deaf = false
+        /// The microphone gives nothing at all, or there was not a word for minutes.
+        var silent = ""
         /// Seconds listened before the last pause, and when it went on.
         var before: TimeInterval = 0
         var since: Date?
@@ -100,9 +102,15 @@ final class Notes: ObservableObject {
     // MARK: Listening
 
     /// Asked for by voice, from the plus, or from outside. Throws what stands in the way, in words.
-    func start(_ title: String = "") async throws {
-        guard live == nil else { Stage.shared.show(.note(live?.id ?? "")); return }
-        guard !starting else { return }
+    @discardableResult func start(_ title: String = "") async throws -> String {
+        if let now = live {
+            Stage.shared.show(.note(now.id))
+            guard now.paused || now.deaf else { return "already" }
+            if !now.paused { pause() }
+            try await resume()
+            return "resumed"
+        }
+        guard !starting else { return "already" }
         guard SharedConfig.configured else { throw Problem("Connect Wingman to your server first.") }
         guard !LocalAnswer.on else { throw Problem("Private is on, so the words couldn’t go to your server. Turn it off in Settings to take notes.") }
         starting = true
@@ -110,7 +118,7 @@ final class Notes: ObservableObject {
         let voice = Voice.shared
         voice.onRoom = { [weak self] text, closed in self?.hear(text, closed) }
         voice.onRoomRoll = { [weak self] in self?.roll() }
-        room = RoomWords(); began = nil; sent = 0; ear.lines = []; ear.tail = ""
+        room = RoomWords(); began = nil; sent = 0; ear.lines = []; ear.tail = ""; wordAt = Date(); ending = false
         let now = Live(id: UUID().uuidString.lowercased(), at: Date(), title: title, since: Date())
         live = now
         if let why = await voice.note(true) { live = nil; throw Problem(why) }
@@ -121,8 +129,45 @@ final class Notes: ObservableObject {
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                self?.look()
                 await self?.send(on: true)
             }
+        }
+        return "started"
+    }
+    /// Is it still worth listening? A closed cover switches the microphone off without telling anyone.
+    private func look() {
+        guard let now = live, !now.paused, !now.deaf else { return }
+        if LocalAnswer.on { pause(); Brain.shared.notice = "Private is on, so your notes are paused. Nothing more goes to your server."; return }
+        let still = Date().timeIntervalSince(Voice.shared.soundAt) > 25, mute = Date().timeIntervalSince(wordAt) > 240
+        let why = still ? "The microphone gives no sound. Is the cover closed?" : mute ? "I haven’t heard a word for a few minutes." : ""
+        guard why != now.silent else { return }
+        live?.silent = why
+        if !why.isEmpty, UIApplication.shared.applicationState != .active { Notify.shared.finished("Your notes are quiet", why) }
+    }
+    private var wordAt = Date()
+    private var ending = false
+
+    /// Words that are about these notes while they are being taken. They work on this device, also without the server.
+    enum Order { case stop, pause, resume, all }
+    static func order(_ text: String) -> Order? {
+        let t = text.lowercased().replacing("’", with: "'").trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).replacing(/^(?:please|okay|ok|now)[, ]+/, with: "")
+        if t.wholeMatch(of: /(?:stop|stop everything|abort)(?: now)?/) != nil { return .all }
+        if t.wholeMatch(of: /(?:pause|hold on|hold)(?: (?:the |my |taking )?(?:notes?|recording|listening))?/) != nil { return .pause }
+        if t.wholeMatch(of: /(?:resume|continue|go on|keep going|carry on)(?: (?:with )?(?:the |my |taking )?(?:notes?|recording|listening))?/) != nil { return .resume }
+        if t.wholeMatch(of: /(?:stop|end|finish)(?: (?:taking|with|writing|the|my|these|down|meeting|class|lecture))* ?(?:notes?|note[- ]taking|recording|listening|writing)/) != nil { return .stop }
+        if t.wholeMatch(of: /(?:(?:the|this) )?(?:meeting|class|lecture|lesson|call|talk|interview)(?:'s| is| has)(?: now)? (?:over|done|finished|ended)/) != nil { return .stop }
+        return nil
+    }
+    /// True when that was all you meant. "Stop" also ends everything else, so it goes on to the server.
+    func takes(_ text: String) -> Bool {
+        guard let now = live, !ending, let order = Self.order(text) else { return false }
+        if order == .pause && now.paused || order == .resume && !now.paused && !now.deaf { return false } // then it is about something else
+        switch order {
+        case .stop: Task { await finish() }; return true
+        case .all: Task { await finish() }; return false
+        case .pause: Haptics.tick(); pause(); return true
+        case .resume: Task { do { if live?.paused == false { pause() }; try await resume() } catch { Brain.shared.notice = error.localizedDescription } }; return true
         }
     }
     func pause() {
@@ -133,13 +178,16 @@ final class Notes: ObservableObject {
     }
     func resume() async throws {
         guard var now = live, now.paused else { return }
+        guard !LocalAnswer.on else { throw Problem("Private is on, so the words couldn’t go to your server. Turn it off in Settings to go on.") }
         if let why = await Voice.shared.note(true) { throw Problem(why) }
-        now.paused = false; now.since = Date(); now.deaf = false
+        now.paused = false; now.since = Date(); now.deaf = false; now.silent = ""; wordAt = Date()
         live = now
     }
     /// It is over. The words are here at once, the short version comes a moment later.
     func finish() async {
-        guard let done = live else { return }
+        guard let done = live, !ending else { return }
+        ending = true
+        defer { ending = false }
         loop?.cancel(); loop = nil; watch = nil; lost?.cancel()
         _ = await Voice.shared.note(false) // hands over the last words
         for _ in 0..<50 where sending { try? await Task.sleep(for: .milliseconds(100)) } // the last piece is still on its way
@@ -167,6 +215,8 @@ final class Notes: ObservableObject {
         // What is left was said just now, unless it is the same stretch still going on.
         began = room.tail.isEmpty ? nil : done.isEmpty && !was.isEmpty ? at : done.isEmpty ? Int(now.secs()) : max(at, Int(now.secs()) - 4)
         if ear.tail != room.tail { ear.tail = room.tail }
+        wordAt = Date()
+        if !now.silent.isEmpty { live?.silent = "" }
     }
     private func roll() {
         guard live != nil, var last = room.roll() else { return }
@@ -190,20 +240,23 @@ final class Notes: ObservableObject {
 
     // MARK: To the server
 
-    private func paper(_ l: Live) -> Paper { Paper(id: l.id, at: l.at.timeIntervalSince1970 * 1000, title: l.title, secs: Int(l.secs()), lines: ear.lines) }
+    /// With what is being said right now as its last line, so a crash costs none of it.
+    private func paper(_ l: Live) -> Paper {
+        let tail = ear.tail.isEmpty ? [] : [SaidLine(t: began ?? Int(l.secs()), text: ear.tail)]
+        return Paper(id: l.id, at: l.at.timeIntervalSince1970 * 1000, title: l.title, secs: Int(l.secs()), lines: ear.lines + tail)
+    }
     private var sending = false
     private func send(on: Bool) async {
         guard let l = live, !sending else { return }
         sending = true
         defer { sending = false }
-        let paper = paper(l)
+        let paper = paper(l), sure = ear.lines.count
         Self.save(paper)
-        // The tail goes along as the last line. The next message writes over it.
-        var rows = Array(paper.lines.dropFirst(sent))
-        if !ear.tail.isEmpty { rows.append(SaidLine(t: began ?? paper.secs, text: ear.tail)) }
-        guard let have = try? await Self.put(paper, from: sent, rows, on: on) else { return } // it lies here and goes with the next one
+        guard !LocalAnswer.on else { return }
+        // The line that is still being said goes along as the last one. The next message writes over it.
+        guard let have = try? await Self.put(paper, from: sent, Array(paper.lines.dropFirst(sent)), on: on) else { return } // it lies here and goes with the next one
         guard live?.id == l.id else { return }
-        sent = min(have, paper.lines.count)
+        sent = min(have, sure)
     }
     /// How many lines are there now.
     private static func put(_ p: Paper, from: Int, _ rows: [SaidLine], on: Bool) async throws -> Int {
@@ -213,6 +266,7 @@ final class Notes: ObservableObject {
     }
     /// All of it, and that it is over. The file goes once the server has said so.
     private func deliver(_ p: Paper) async {
+        guard !LocalAnswer.on else { problem = "Private is on, so your notes stay on this device until you turn it off."; return }
         busy.insert(p.id)
         defer { busy.remove(p.id) }
         do {
@@ -225,9 +279,9 @@ final class Notes: ObservableObject {
     }
     /// What is still lying here: the connection was gone, or Wingman was closed in the middle of it.
     func bring() async {
-        guard !Fixture.on, SharedConfig.configured else { return }
+        guard !Fixture.on, SharedConfig.configured, !LocalAnswer.on else { return }
         for p in Self.kept() where p.id != live?.id && !busy.contains(p.id) {
-            if p.lines.isEmpty { Self.forget(p.id) } else { await deliver(p) }
+            if p.lines.isEmpty { Self.forget(p.id); try? await SharedConfig.delete("/v1/notes/\(p.id)") } else { await deliver(p) }
         }
     }
 
@@ -264,7 +318,12 @@ final class Notes: ObservableObject {
     /// The server changed one.
     func changed(_ id: String) { Task { await load(); if whole[id] != nil || Stage.shared.corner == .note(id) { await open(id) } } }
     /// Someone else is signed in on this device now.
-    func empty() { list = []; whole = [:]; problem = "" }
+    func empty() {
+        loop?.cancel(); loop = nil; watch = nil; lost?.cancel()
+        if live != nil { live = nil; Task { _ = await Voice.shared.note(false) } }
+        ear.lines = []; ear.tail = ""; list = []; whole = [:]; problem = ""
+        try? FileManager.default.removeItem(at: Self.folder)
+    }
 
     private func ask(_ id: String, _ path: String, _ body: [String: Any] = [:]) async -> [String: Any]? {
         guard !Fixture.on else { return nil }
