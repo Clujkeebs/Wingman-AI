@@ -111,7 +111,7 @@ onSpeak(e => { if (e.always && (!document.hidden || Date.now() - keyed.at < 180_
 // The key for talking, held anywhere on this computer. The words go to Wingman, whatever is open here.
 const keyed = { n: 0, at: 0 };
 async function heard(quiet, n) {
-  let on = false; try { const words = await listen({ quiet, began: () => { on = true; keyed.at = Date.now(); if (n) send({ type: "talking", n, ok: true }); sign(true); } }); if (on) sign(false); if (words) { keyed.at = Date.now(); if (at.agent || at.fresh) go({}); await say(words, { voice: true }); } }
+  let on = false; try { const words = await listen({ quiet, began: () => { on = true; keyed.at = Date.now(); if (n) send({ type: "talking", n, ok: true }); sign(true); } }); if (on) sign(false); if (words) { keyed.at = Date.now(); if (at.agent || at.fresh) go({}); const t = await say(words, { voice: true }); setTimeout(() => { if (t.running && V.aloud && !V.speaking && !V.on && !S.confirms.length) void speak("On it."); }, 3000); } }
   catch (e) { if (n && !on) send({ type: "talking", n, ok: false }); else note(e.message); }
 }
 onHeld(e => { if (e.on) { keyed.n = e.n; void heard(false, e.n); } else if (keyed.n === e.n) stop(!e.drop); });
