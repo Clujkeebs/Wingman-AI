@@ -146,6 +146,7 @@ struct ShellView: View {
     @ObservedObject private var services = Services.shared
     @ObservedObject private var tact = TactDesk.shared
     @ObservedObject private var apps = MiniApps.shared
+    @ObservedObject private var pages = Pages.shared
     @Environment(\.scenePhase) private var phase
     /// The window without the keyboard: typing never changes the shape of the app.
     @State private var window = CGSize.zero
@@ -209,6 +210,7 @@ struct ShellView: View {
         } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
         .sheet(isPresented: coding) { CodeSheet() }
         .sheet(isPresented: $services.mailForm) { MailForm() }
+        .sheet(item: $pages.showing) { SignInPage(want: $0).presentationSizing(.page) }
         .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
     }
 

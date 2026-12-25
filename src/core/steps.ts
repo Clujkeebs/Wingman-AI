@@ -43,6 +43,9 @@ export function deviceWords(op: string, args: any = {}, target?: string): Words 
 export function toolWords(name: string, input: any = {}, target?: string): Words | null {
   if (name === "WebSearch") return both("Searching the web", "Searched the web");
   if (name === "WebFetch") { const h = site(input?.url); return h ? both(`Reading ${h}`, `Read ${h}`) : both("Reading a page", "Read a page"); }
+  // Only what leads somewhere is named: what is tapped or typed on a page stays there.
+  if (name === "mcp__wingman__browser") { const h = input?.do === "open" ? site(input?.url) : ""; return h ? both(`Opening ${h}`, `Opened ${h}`) : input?.do === "read" || input?.do === "scroll" ? both("Reading the page", "Read the page") : /^(?:click|type|press)$/.test(input?.do) ? both("Working on the page", "Worked on the page") : null; }
+  if (name === "mcp__wingman__dial") return null;
   if (name === "mcp__wingman__publish_site") return both("Putting the page online", "Put the page online");
   if (name === "mcp__wingman__looks") return input?.do === "make" ? both("Planning the designs", "Planned the designs") : input?.do === "change" ? both("Changing the design", "Changed the design") : input?.do === "paper" ? both("Making the file", "Made the file") : null;
   if (name === "mcp__wingman__notes" && /^(?:find|list)$/.test(input?.do)) return both("Looking in your notes", "Looked in your notes");

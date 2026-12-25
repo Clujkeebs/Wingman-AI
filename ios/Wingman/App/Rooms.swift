@@ -200,6 +200,7 @@ struct WorkRow: View {
 struct HelperRoom: View {
     let slug: String, page: Page
     @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var pages = Pages.shared
     @ObservedObject private var chat: AgentChat
     init(slug: String, page: Page) { self.slug = slug; self.page = page; chat = AgentChat.open(slug) }
     private var agent: AgentItem? { feed.agents.first { $0.slug == slug } ?? chat.agent }
@@ -209,7 +210,7 @@ struct HelperRoom: View {
             let kin = Faces.of(agent).kin
             Group {
                 switch chat.panel {
-                case .none: if agent.browserURL != nil { BrowserRoom(agent: agent, kin: kin, page: page) } else { Color.clear }
+                case .none: if agent.onPad, pages.open["agent-" + slug] != nil { PageRoom(agent: agent, kin: kin, page: page) } else if agent.browserURL != nil { BrowserRoom(agent: agent, kin: kin, page: page) } else { Color.clear }
                 case .edit: AgentEditor(chat: chat)
                 case .learned: NavigationStack { LessonsView(who: slug, name: agent.name).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { chat.panel = .none } } } }
                 case .teach(let m): TeachView(who: slug, name: agent.name, ask: chat.asked(before: m), answer: m.text, done: { chat.panel = .none })
@@ -243,10 +244,10 @@ struct BrowserRoom: View {
                     Text(state).font(.subheadline).foregroundStyle(kin.roomText2).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Button { Haptics.tick(); withAnimation(Spring.snappy) { chat.mine.toggle() }; if !mine { typed = "" } } label: {
+                if !agent.onPad { Button { Haptics.tick(); withAnimation(Spring.snappy) { chat.mine.toggle() }; if !mine { typed = "" } } label: {
                     Text(mine ? "Give it back" : "Take over").font(.body.weight(.semibold)).lineLimit(1).foregroundStyle(kin.roomButtonText).padding(.horizontal, 20).frame(minHeight: 48).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
                 }
-                .buttonStyle(Pressed())
+                .buttonStyle(Pressed()) } // a page on the iPad is used there
                 AgentMenu(slug: agent.slug, kin: kin)
             }
             if mine { keys } // above the page, where the keyboard never covers them
@@ -394,6 +395,7 @@ struct AgentTalk: View {
                     ForEach(chat.messages) { m in bubble(m); CardStack(cards: beside(m), helper: slug) }
                     CardStack(cards: cards.of(helper: slug).filter { c in chat.messages.last.map { c.at > $0.at } ?? true }, helper: slug)
                     if let agent, agent.working { working(agent) }
+                    SignInAsk(slug: slug)
                     if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
                     ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in QuestionBlock(q: q, large: i == 0, limit: page.decision) }
                 }

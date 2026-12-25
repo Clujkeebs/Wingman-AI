@@ -184,6 +184,7 @@ struct ServicesView: View {
                 ForEach(found) { row($0) }
             } else {
                 if !services.linked.isEmpty { Section("In use") { ForEach(services.linked) { row($0) } } }
+                SitesSection()
                 ForEach(ServiceGroup.order, id: \.self) { g in part(g) }
                 if !services.list.isEmpty { Section {} footer: { Footnote("You sign in on each service’s own page. Wingman never sees your password; only for other mail you make an app password, which you can take back at any time. Spending, sharing access and posting in public always need your yes.") } }
             }

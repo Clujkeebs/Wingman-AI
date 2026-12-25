@@ -18,6 +18,8 @@ struct AgentItem: Identifiable, Equatable {
     let browserURL: String?, browserTitle: String
     /// It was closed to save memory while the helper waits. Looking at it opens it again.
     let browserClosed: Bool
+    /// That page is one of the pages inside Wingman on your iPad, not a window on the server.
+    let onPad: Bool
     let unseen: Int
     /// The number of the run in hand: its live steps carry it.
     let run: Int?
@@ -39,6 +41,7 @@ struct AgentItem: Identifiable, Equatable {
         paused = status == "paused"; own = row["own"] as? Bool ?? false; ai = words(row["ai"])
         let web = row["browser"] as? [String: Any]
         browserURL = web?["url"] as? String; browserTitle = words(web?["title"]); browserClosed = web?["closed"] as? Bool ?? false
+        onPad = web?["pad"] as? Bool ?? false
         unseen = row["unseen"] as? Int ?? 0
         run = row["run"] as? Int
         let said = row["last"] as? [String: Any]

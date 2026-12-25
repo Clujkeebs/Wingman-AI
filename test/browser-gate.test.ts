@@ -72,7 +72,7 @@ test("a yes is for this amount on this site, and for nothing else", { skip }, as
 test("what the owner types stays theirs, also when the page shows it", { skip }, async () => {
   const { w, go } = rig(); let p = await go({ do: "open", url: at("/code") }); const tap = async (name: string) => { await go({ do: "read" }); const e = w.web.seen("agent-scout")!.elements.find(x => x.text.startsWith(name))!; await w.web.hand("agent-scout", { tap: [e.x / 1180, e.y / 820] }); };
   await tap("Code"); await w.web.hand("agent-scout", { text: "493021" }); await tap("Card number"); await w.web.hand("agent-scout", { text: "4242424242424242" }); await tap("Password"); await w.web.hand("agent-scout", { text: "hunter2secret" }); await tap("d1"); await w.web.hand("agent-scout", { text: "77" });
-  p = await go({ do: "read" }); p = await go({ do: "click", n: num(p, "Show password") }); assert.doesNotMatch(p, /493021|4242|hunter2|= 7/); assert.equal(p.match(/= \(filled\)/g)!.length, 5); assert.match(p, /City = Oslo/); assert.match(await go({ do: "type", n: num(p, "Password"), text: "x" }), /typed by the owner/);
+  p = await go({ do: "read" }); p = await go({ do: "click", n: num(p, "Show password") }); assert.doesNotMatch(p.replace(/127\.0\.0\.1:\d+/g, ""), /493021|4242|hunter2|= 7/); assert.equal(p.match(/= \(filled\)/g)!.length, 5); assert.match(p, /City = Oslo/); assert.match(await go({ do: "type", n: num(p, "Password"), text: "x" }), /typed by the owner/);
 });
 
 test("no page leads into this server's own network: not by a redirect, a frame or a socket", { skip }, async () => {

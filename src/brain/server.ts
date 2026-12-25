@@ -441,6 +441,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       // An agent's browser: what it shows, and the owner's own hand in it. What he types there is never logged.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/browser(\.jpg)?$/); if (m) {
         const a = w.agents.get(m[1]!), scope = a && `agent-${a.slug}`;
+        // Its page is on their iPad: from another device it can be watched, and used only there.
+        if (scope && w.pad.has(scope)) { if (req.method === "POST") return json(res, 409, { error: "This page is on your iPad. Use it there." }); if (!m[2]) return json(res, 200, w.pad.where(scope)); const jpg = await w.pad.shot(scope); if (!jpg) return json(res, 503, { error: "The page is busy." }); res.writeHead(200, { "content-type": "image/jpeg", "content-length": jpg.length, "cache-control": "no-store" }); return void res.end(jpg); }
         // It was closed to save memory: he gets it back where it was, still signed in.
         const open = !!scope && await w.web.wake(scope).catch(() => false); if (!scope || !open) return json(res, 404, { error: "Its browser is closed." });
         if (m[2]) { const jpg = await w.web.shot(scope); if (!jpg) return json(res, 503, { error: "The page is busy." }); res.writeHead(200, { "content-type": "image/jpeg", "content-length": jpg.length, "cache-control": "no-store" }); return void res.end(jpg); }
@@ -652,6 +654,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
     if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } if (Array.isArray(m.can)) w.canDo(ws, from, m.can.filter((x: unknown) => typeof x === "string").slice(0, 20), o => ws.send(JSON.stringify(o))); return; }
     if (m.type === "answer") return w.answered(String(m.id), m.ok === true, m.ok === true ? m.value : String(m.error ?? "it failed").slice(0, 300));
+    if (m.type === "sites") return w.keepSites(m.hosts);
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
     if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);

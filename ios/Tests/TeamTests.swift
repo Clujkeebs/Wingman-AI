@@ -12,13 +12,13 @@ final class TeamTests: XCTestCase {
     }
 
     func testAnAgentSaysInOneLineWhatItIsDoing() {
-        XCTAssertEqual(agent().line, "Watch prices", "a new one shows its job")
+        XCTAssertEqual(agent().line, "Nothing to do right now")
         XCTAssertEqual(agent(["status": "working", "step": "Reading 3 pages"]).line, "Reading 3 pages")
         XCTAssertEqual(agent(["status": "working", "step": "mcp__tact__start"]).line, "Working", "no tool names")
-        XCTAssertEqual(agent(["status": "waiting"]).line, "Needs your answer")
-        XCTAssertEqual(agent(["last": ["who": "agent", "text": "It is **$479** now."]]).line, "It is $479 now.")
-        XCTAssertEqual(agent(["last": ["who": "owner", "text": "Check again"]]).line, "You: Check again")
-        XCTAssertEqual(agent(["last": ["who": "note", "text": "[internal]"]]).line, "Watch prices", "Wingman’s own notes stay out")
+        XCTAssertEqual(agent(["status": "waiting"]).line, "Waits for your answer")
+        XCTAssertEqual(agent(["last": ["who": "agent", "text": "It is **$479** now."]]).line, "Done: It is $479 now.")
+        XCTAssertEqual(agent(["last": ["who": "owner", "text": "Check again"]]).line, "Nothing to do right now", "your own words are not what it did")
+        XCTAssertEqual(agent(["last": ["who": "note", "text": "[internal]"]]).line, "Nothing to do right now", "Wingman’s own notes stay out")
         XCTAssertNil(AgentItem(["name": "No slug"]))
     }
 

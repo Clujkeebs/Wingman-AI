@@ -9,7 +9,8 @@ import { SECRET_FIELD } from "../core/effects.js";
 import type { Element } from "../ictrl/pagesource.js";
 import { Gate, publicAddress } from "./gate.js";
 
-const SIZE = { width: 1180, height: 820 }, TABS = 3, IDLE = 10 * 60_000, STUCK = "This page has stopped answering. Open another one.", CHANGED = "The page changed. Read it again.";
+const SIZE = { width: 1180, height: 820 }, TABS = 3, IDLE = 10 * 60_000, STUCK = "This page has stopped answering. Open another one.";
+export const CHANGED = "The page changed. Read it again.";
 /** Only the public internet: never this server's own network. */
 export const reachable = async (host: string): Promise<boolean> => !!await publicAddress(host);
 export interface Seen { url: string; title: string; /** What can be used or read, numbered. */ elements: Element[]; text: string; /** The page goes on below. */ more: boolean }
@@ -54,9 +55,9 @@ const LIB = `
   const isSubmit = e => (e.tagName === "BUTTON" && (e.type || "submit") === "submit" || e.tagName === "INPUT" && /^(?:submit|image)$/.test(e.type)) && !!e.form;
   const secret = e => { if (e.tagName === "INPUT" && e.type === "password") his.add(e); return his.has(e) || /password|one-time-code|^cc-/i.test(e.getAttribute?.("autocomplete") || "") };
   const tell = e => { const n = names(e), k = kind(e) || "", g = n.some(letters) || !/^(?:Button|Link|Tab|Switch)$/.test(k) ? "" : guess(e); return { kind: k, names: g ? [g] : n, guessed: !!g, submits: isSubmit(e) && !finds(e.form), secret: secret(e) } };`;
-const run = (body: string) => `(() => { ${LIB} ${body} })()`;
+export const run = (body: string) => `(() => { ${LIB} ${body} })()`;
 /** What is there, in reading order. */
-const COLLECT = run(`
+export const COLLECT = run(`
   const out = [], kept = [];
   const seen = e => { const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return null; const s = getComputedStyle(e); if (s.visibility === "hidden" || s.display === "none" || +s.opacity < 0.05) return null; return b };
   const walk = n => { if (out.length >= 260) return;
@@ -69,7 +70,7 @@ const COLLECT = run(`
   walk(document.body || document.documentElement); window.__wm = kept;
   return { title: document.title, items: out.map(({ p, ...x }) => ({ ...x, b: [x.b.x, x.b.y, x.b.width, x.b.height].map(Math.round) })), more: document.documentElement.scrollHeight > scrollY + innerHeight + 40 };`);
 const DEEP = `let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;`;
-const FOCUS = run(`${DEEP}
+export const FOCUS = run(`${DEEP}
   if (!a || a === document.body || a === document.documentElement) return { on: "nothing" }; if (/^I?FRAME$/.test(a.tagName)) return { on: "frame" };
   const t = tell(a); if (!t.kind) return { on: "nothing" }; if (!/Field|TextView|PopUpButton/.test(t.kind)) return { on: "control", told: t };
   const f = a.form || a.closest("form"), b = f && [...f.elements, ...f.querySelectorAll("input[type=image]")].find(x => isSubmit(x) && !x.disabled);

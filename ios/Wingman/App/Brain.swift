@@ -282,7 +282,7 @@ final class Brain: ObservableObject {
                     if !self.connected {
                         Task { await self.recover(); await self.restore(); await HomeFeed.shared.load(); LooksDesk.shared.reload() }
                         // Notifications are this app's job while it is connected, if iOS lets it.
-                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed(), "can": DeviceTools.can]) }
+                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed(), "can": DeviceTools.can]); self.tellSites() }
                     }
                     self.connected = true; self.backoff = 0.5
                     if case .string(let s) = msg, let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(obj) }
@@ -456,6 +456,8 @@ final class Brain: ObservableObject {
         }
     }
 
+    /// Where you signed in on this device, so that Wingman and your agents know what they can look at. Only the names of the sites.
+    func tellSites() { send(["type": "sites", "hosts": Pages.shared.sites]) }
     private func send(_ obj: [String: Any]) {
         guard let ws, let d = try? JSONSerialization.data(withJSONObject: obj), let s = String(data: d, encoding: .utf8) else { return }
         ws.send(.string(s)) { _ in }

@@ -55,6 +55,10 @@ enum Fixture {
         The full measurements and the installation guide are at [example.com/dishwashers](https://example.com/dishwashers).
         """
 
+    private static let pageLook = "<meta name=viewport content='width=device-width'><style>body{font:18px -apple-system;margin:0;color:#111}main{max-width:420px;margin:48px auto;padding:0 24px}h1{font-size:30px}input,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding:14px;margin:12px 0;border-radius:12px;border:1px solid #bbb}button{background:#1553d6;color:#fff;border:0;font-weight:600}td{padding:12px 0;border-bottom:1px solid #ddd}td+td{text-align:right}table{width:100%}</style>"
+    static let shopLogin = "<title>Sign in</title>" + pageLook + "<main><h1>Hello</h1><p>Sign in to go on.</p><input placeholder='Email or username'><input type=password placeholder='Password'><button>Sign in</button></main>"
+    static let shopSales = "<title>Your sales</title>" + pageLook + "<main><h1>Sales this week</h1><table><tr><td>Luka Doncic Prizm PSA 9<td>$212<tr><td>Charizard Base Set<td>$180<tr><td>Wembanyama Silver<td>$96</table><button>See all orders</button></main>"
+
     /// Tells the screenshot job that this scene is in front and drawn.
     @MainActor static func ready() async {
         #if DEBUG
@@ -102,6 +106,11 @@ enum Fixture {
         case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
+        case "signpage":
+            Task { _ = await Pages.shared.put("me", shopLogin, at: "https://www.ebay.com/signin"); Pages.shared.showing = Pages.Want(page: "me", agent: "", host: "ebay.com", why: "to see what you sold this week") }
+        case "agentpage":
+            stage.at = .agent("scout")
+            Task { _ = await Pages.shared.put("agent-scout", shopSales, at: "https://www.ebay.com/sh/ovw") }
         case "mailform": Services.shared.mailForm = true
         case "mini": stage.corner = .mini("cards")
         case "files": stage.corner = .files
@@ -209,9 +218,11 @@ enum Fixture {
         let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
         func last(_ text: String, _ ago: Double) -> [String: Any] { ["who": "agent", "text": text, "ts": now - ago * minute] }
         let asks = ["asks", "agent"].contains(scene)
+        var web: [String: Any] = ["url": "https://northgate.example/ipad-air", "title": "iPad Air 11-inch, 128 GB"]
+        if scene == "agentpage" { web = ["url": "https://www.ebay.com/sh/ovw", "title": "Your sales", "pad": true] }
         let rows: [[String: Any]] = [
             ["slug": "scout", "name": "Scout", "status": asks ? "waiting" : "working", "kind": "agent", "run": 41, "since": now - 4 * minute, "step": "Comparing three stores", "unseen": 0, "at": now - 2 * minute, "next": now + 1340 * minute,
-             "browser": ["url": "https://northgate.example/ipad-air", "title": "iPad Air 11-inch, 128 GB"],
+             "browser": web,
              "role": "Watch the price of the 11-inch iPad Air at the big stores every morning and tell me when it drops below $500.", "last": last("On it.", 2)],
             ["slug": "inbox", "name": "Inbox", "status": "idle", "kind": "agent", "unseen": 1, "at": now - 34 * minute, "next": now + 60 * minute,
              "role": "Sort new mail every hour and draft answers.", "last": last("Two answers are drafted: the invoice question from Lena and the pickup time for Saturday.", 34)],
