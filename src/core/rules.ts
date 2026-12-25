@@ -67,6 +67,9 @@ export class Rules {
   list(): Card[] { return (this.db.prepare("select * from rules where active=1").all() as any[]).map(r => ({ ...r, match: JSON.parse(r.match) })); }
   /** What the owner wrote themself, for everybody who works for them to know. */
   own(): string[] { const first = new Set([...DEFAULT_CARDS.map(c => c.text), ...Object.keys(V1)]); return this.list().filter(c => !first.has(c.text)).map(c => c.text); }
+  /** Money, access, public posts and passwords: these cards stay on, whatever is said. */
+  fixed(id: number): boolean { const t = (this.db.prepare("select text from rules where id=?").get(id) as any)?.text; return DEFAULT_CARDS.some(c => c.text === t && c.match.effects?.some(e => /^(?:buy|unclear|secret|post|grant)$/.test(e))); }
+  text(id: number): string | null { return (this.db.prepare("select text from rules where id=? and active=1").get(id) as any)?.text ?? null; }
   /** The cards every owner starts with that ask about these kinds of action, on or off. */
   about(kinds: string[]): number[] { const mine = DEFAULT_CARDS.filter(c => c.effect === "confirm" && c.match.effects?.some(e => kinds.includes(e))).map(c => c.text); return (this.db.prepare("select id, text from rules").all() as any[]).filter(r => mine.includes(r.text)).map(r => Number(r.id)); }
   isActive(id: number): boolean { return !!(this.db.prepare("select active from rules where id=?").get(id) as any)?.active; }
@@ -103,4 +106,15 @@ export class Rules {
     if (f.source !== "owner" && f.source !== "agent" && RISK_WORDS.some(w => hay.includes(w) || seen.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");
     return { effect, because };
   }
+}
+
+/** The owner's words as a rule that code can check: what kind of action, about whom or what, in which app, from which amount on. */
+export function ruleFromWords(text: string): { match: Match; effect: Effect } {
+  const t = text.toLowerCase().replace(/[’]/g, "'"), effect: Effect = /never ask|don't ask|without asking|just do/.test(t) ? "allow" : /\bask\b/.test(t) ? "confirm" : /\bnever\b|don't ever|do not ever|\bblock\b/.test(t) ? "block" : "confirm";
+  const amount = t.match(/\$\s?(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?) (?:dollars|bucks)/), kinds = ([["send", /\b(?:send|text|e-?mail|mail|message|reply|respond|write|contact|dm)(?:s|ing)?\b/], ["post", /\b(?:post|publish|tweet|shar(?:e|ing))(?:s|ing)?\b/], ["delete", /\b(?:delet(?:e|ing)|remov(?:e|ing)|eras(?:e|ing))s?\b/], ["buy", /\b(?:buy|order|pay|purchas(?:e|ing)|spend)(?:s|ing)?\b/]] as [EffectKind, RegExp][]).filter(k => k[1].test(t)).map(k => k[0]);
+  const apps = [...t.matchAll(/\b(?:in|on|open(?:ing)?|us(?:e|ing)|touch(?:ing)?) (?:the )?([a-z][a-z0-9 ]{1,20}?)(?: app)?(?= (?:without|over|for|to|and|or|at|when|after|before)\b|[.,!]|$)/g)].map(m => m[1]!.trim()).filter(a => !/^(?:my|the|a|it|anything|something|weekends?|weekdays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|public|behalf|line)\b/.test(a)).slice(0, 2);
+  const stop = new Set("always never ask me before let you do the a an to in on my any anything rule new over more than and or for app without asking just dont don't ever i it is are be not of with from your please first something everything that this them they him her one all at if when send sending text texting texts email emailing emails e-mail mail mails mailing message messaging messages reply replying respond write writing contact post posting posts publish tweet share sharing delete deleting remove removing erase buy buying order ordering pay paying purchase purchasing spend spending money open opening use using touch touching dollars bucks out online".split(" "));
+  const words = t.replace(/\$\s?\d+(\.\d+)?|\d+ (?:dollars|bucks)/g, "").replace(/[^a-z' ]/g, " ").split(/\s+/).filter(x => x.length > 2 && !stop.has(x) && !apps.some(a => a.split(" ").includes(x))).slice(0, 4);
+  const match: Match = { every: true, ...(kinds.length ? { effects: kinds } : {}), ...(words.length ? { all: words } : {}), ...(apps.length ? { app: apps } : {}), ...(amount ? { amount_over: Number(amount[1] ?? amount[2]) } : {}) };
+  return { match: Object.keys(match).length > 1 ? match : { any_mutation: true }, effect };
 }

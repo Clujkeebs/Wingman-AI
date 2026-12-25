@@ -9,7 +9,7 @@ export type Wish =
   | { what: "hush"; until: number } | { what: "unhush" }
   | { what: "brief"; kind: "morning" | "evening" | "both"; on: boolean; /** "daily 07:00". Left out: as it was. */ at?: string } | { what: "brief"; kind: "now" }
   | { what: "ask"; kinds: Kind[]; on: boolean } | { what: "asking"; more: boolean } | { what: "ahead"; on: boolean }
-  | { what: "signout"; from: string } | { what: "forget" };
+  | { what: "signout"; from: string; /** They said sign out, and not disconnect, which may mean a speaker. */ out: boolean } | { what: "forget" };
 
 const H = "(\\d{1,2})(?::(\\d{2}))? ?(am|pm|a\\.m\\.?|p\\.m\\.?)?(?: o'?clock)?|(midnight|noon)", RING = "(?:ring(?:ing)?|notify(?:ing)? me|ping(?:ing)? me|bother(?:ing)? me|disturb(?:ing)? me|bug(?:ging)? me|buzz(?:ing)?|wak(?:e|ing) me(?: up)?|mak(?:e|ing) (?:any )?(?:noise|sounds?)|send(?:ing)? me (?:any )?notifications)";
 const NIGHT = "(?:at night|overnight|during the night|in the night|when i(?:'m| am) (?:asleep|sleeping)|while i(?:'m| am)? (?:sleep|sleeping|asleep))";
@@ -48,7 +48,7 @@ export function wish(said: string, now: number, tz: string): Wish | null {
   if (re("(?:look|think) ahead for me|be (?:more )?proactive|start (?:suggesting|offering) (?:things|stuff|ideas)|(?:turn|switch) on (?:suggestions|looking ahead)")) return { what: "ahead", on: true };
   if (re("(?:stop|quit) (?:suggesting|offering) (?:me )?(?:things|stuff|ideas|anything)|(?:don't|do not) (?:suggest|offer) (?:me )?(?:things|stuff|ideas|anything)|no more suggestions|(?:turn|switch) off (?:suggestions|looking ahead)|stop (?:being proactive|looking ahead)")) return { what: "ahead", on: false };
   // ---------- out ----------
-  if ((m = re("(?:sign|log) me out (?:of|from) (?:my )?(.{2,40}?)(?: account)?") ?? re("(?:sign|log) ?out (?:of|from) (?:my )?(.{2,40}?)(?: account)?") ?? re("(?:disconnect|unlink) (?:my )?(.{2,40}?)(?: account| from wingman)?"))) return { what: "signout", from: m[1]! };
+  if ((m = re("(?:sign|log) me out (?:of|from) (?:my )?(.{2,40}?)(?: account)?") ?? re("(?:sign|log) ?out (?:of|from) (?:my )?(.{2,40}?)(?: account)?") ?? re("(?:disconnect|unlink) (?:my )?(.{2,40}?)(?: account| from wingman)?"))) return { what: "signout", from: m[1]!, out: !/^(?:disconnect|unlink)/.test(u) };
   if (re("(?:forget|erase|delete|clear|wipe) (?:(?:everything|all)(?: (?:that )?(?:you|we|i)(?:'ve| have)? (?:ever )?(?:know|knew|remember|learned|saved|stored|told you|said)(?: about me)?| about me)|(?:your|the whole|all your) memor(?:y|ies)(?: (?:of|about) me)?)")) return { what: "forget" };
   return null;
 }

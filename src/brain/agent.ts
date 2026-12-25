@@ -3,6 +3,7 @@
 //   - Instant lane: one warm streaming-input session, pre-connected, so there is no cold start.
 //   - Autopilot: one session per project (resumed by id) so projects never pollute each other.
 // On rate limits or the daily cap, reasoning falls over to Codex CLI / API credits / OpenRouter.
+import { ruleFromWords } from "../core/rules.js";
 import { wish } from "../core/wishes.js";
 import { settle } from "./settle.js";
 import { Browsers } from "../hands/browser.js";
@@ -283,7 +284,8 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
         const id = w.jobs.addWatch({ watch: { kind: a.watch_kind, target: a.target }, when: { kind: a.when, value: a.value }, do: a.do, every: a.every }, scope === "me" ? undefined : scope);
         return txt(a.watch_kind === "webhook" ? `job ${id}; POST to ${w.publicUrl}/hooks/${id}?k=${w.hookKey(id)}` : `job ${id} watching`);
       }),
-      tool("rule_propose", "Draft a rule card from the owner's words. It takes effect only after the owner approves it in the bubble.", { text: z.string(), words: z.array(z.string()).optional(), apps: z.array(z.string()).optional(), effect: z.enum(["confirm", "block", "allow"]) }, async a => txt(`proposed rule #${w.proposeRule(a.text, { words: a.words, app: a.apps }, a.effect)} — waiting for the owner's tap`)),
+      tool("rule_propose", "Write down a rule the owner just gave you, in their own words: what never to do, or what to ask about first. That counts at once. One that lets something happen without a question asks them for a yes first.", { text: z.string().min(4).max(300) }, async a => tryIt(async () => { if (taint.on) throw new Error("not while something suspicious was read; ask them again"); const { match, effect } = ruleFromWords(a.text); return w.setRule(a.text, match, effect, w.warmTask); })),
+      tool("rule_remove", "Take a rule away when they ask for exactly that: its number from rule_list.", { id: z.number().int() }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read; ask them again"); return w.dropRule(a.id, w.warmTask); })),
       tool("recent_tasks", "What Wingman did recently: each task and background run with its result and the real error when it failed. Use for 'what failed', 'what did you do', 'why didn't X work'.", { failed_only: z.boolean().optional(), limit: z.number().optional() }, async a => {
         const n = Math.min(100, a.limit ?? 30);
         const t = w.db.prepare(`select id, ts, lane, text, ok, model, error, done_ms from tasks${a.failed_only ? " where ok=0" : ""} order by id desc limit ?`).all(n) as any[];

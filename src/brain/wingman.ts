@@ -11,8 +11,8 @@ import { accessToken, finishSignIn, refreshDue, signedIn, signOut, startSignIn }
 import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
-import { Rules, Facts, Match, Effect } from "../core/rules.js";
-import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, toolEffects, atWorkHere, usesNetwork, type Effect as Does, type Doing, type EffectKind } from "../core/effects.js";
+import { ruleFromWords, Rules, Facts, Match, Effect } from "../core/rules.js";
+import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, toolEffects, atWorkHere, usesNetwork, type Effect as Does, type Doing } from "../core/effects.js";
 import { Recipes, intentKey, repeatable } from "../core/recipes.js";
 import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
@@ -641,6 +641,10 @@ export class Wingman {
     if (effect === "allow" && await this.askConfirm(`From now on: “${text}”?`, ["It lets something happen without a question."], false, undefined, ["grant"]) !== "approved") return "Okay, I keep asking.";
     const id = this.rules.add(text, match, effect); this.back.note({ on: "set", kv: [], rules: [[id, false]] }, "That rule is gone.", task); this.audit.log("owner", "rule.add", text, effect); this.refreshWarm();
     return effect === "block" ? "Okay, I never do that. My agents know it too." : effect === "confirm" ? "Okay, I ask you first." : "Okay, that needs no question any more.";
+  }
+  dropRule(id: number, task: number | null): string {
+    const text = this.rules.text(id); if (!text) throw new Error("there is no such rule"); if (this.rules.fixed(id)) throw new Error("that one always stays: money, access, public posts and passwords need the owner every time");
+    this.rules.setActive(id, false); this.back.note({ on: "set", kv: [], rules: [[id, true]] }, `“${text}” holds again.`, task); this.audit.log("owner", "rule.remove", text); this.refreshWarm(); return `“${text}” no longer holds.`;
   }
   approveRule(id: number, ok: boolean) { this.rules.setActive(id, ok); this.audit.log("owner", ok ? "rule.approved" : "rule.rejected", String(id)); }
 
@@ -3134,17 +3138,7 @@ export function connectedLine(w: Wingman): string {
     "Never invent environment variable names or setup steps; only name the steps above."].filter(Boolean).join(" ");
 }
 
-/** Owner's words → a deterministic rule card (proposed, not active until tapped). */
-export function ruleFromWords(text: string): { match: Match; effect: Effect } {
-  const t = text.toLowerCase().replace(/[’]/g, "'"), effect: Effect = /never ask|don't ask|without asking|just do/.test(t) ? "allow" : /\bask\b/.test(t) ? "confirm" : /\bnever\b|don't ever|do not ever|\bblock\b/.test(t) ? "block" : "confirm";
-  const amount = t.match(/\$\s?(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?) (?:dollars|bucks)/), kinds = ([["send", /\b(?:send|text|e-?mail|mail|message|reply|respond|write|contact|dm)(?:s|ing)?\b/], ["post", /\b(?:post|publish|tweet|shar(?:e|ing))(?:s|ing)?\b/], ["delete", /\b(?:delet(?:e|ing)|remov(?:e|ing)|eras(?:e|ing))s?\b/], ["buy", /\b(?:buy|order|pay|purchas(?:e|ing)|spend)(?:s|ing)?\b/]] as [EffectKind, RegExp][]).filter(k => k[1].test(t)).map(k => k[0]);
-  const apps = [...t.matchAll(/\b(?:in|on|open(?:ing)?|us(?:e|ing)|touch(?:ing)?) (?:the )?([a-z][a-z0-9 ]{1,20}?)(?: app)?(?= (?:without|over|for|to|and|or|at|when|after|before)\b|[.,!]|$)/g)].map(m => m[1]!.trim()).filter(a => !/^(?:my|the|a|it|anything|something|weekends?|weekdays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|public|behalf|line)\b/.test(a)).slice(0, 2);
-  const stop = new Set("always never ask me before let you do the a an to in on my any anything rule new over more than and or for app without asking just dont don't ever i it is are be not of with from your please first something everything that this them they him her one all at if when send sending text texting texts email emailing emails e-mail mail mails mailing message messaging messages reply replying respond write writing contact post posting posts publish tweet share sharing delete deleting remove removing erase buy buying order ordering pay paying purchase purchasing spend spending money open opening use using touch touching dollars bucks out online".split(" "));
-  const words = t.replace(/\$\s?\d+(\.\d+)?|\d+ (?:dollars|bucks)/g, "").replace(/[^a-z' ]/g, " ").split(/\s+/).filter(x => x.length > 2 && !stop.has(x) && !apps.some(a => a.split(" ").includes(x))).slice(0, 4);
-  const match: Match = { every: true, ...(kinds.length ? { effects: kinds } : {}), ...(words.length ? { all: words } : {}), ...(apps.length ? { app: apps } : {}), ...(amount ? { amount_over: Number(amount[1] ?? amount[2]) } : {}) };
-  return { match: Object.keys(match).length > 1 ? match : { any_mutation: true }, effect };
-}
-
+export { ruleFromWords };
 /** A short name from what it is for: "watch the price of keycaps" is Keycaps price watch only to a model; here it is its first real words. */
 function validZone(tz: string) { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return tz.length <= 100; } catch { return false; } }
 function safeJson(s?: string) { try { return s ? JSON.parse(s) : null; } catch { return null; } }

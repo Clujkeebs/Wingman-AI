@@ -33,7 +33,7 @@ export function compactHistory(turns: Turn[]): { digest: string | null; recent: 
 export const TOOL_GROUPS: Record<string, { what: string; cues: RegExp; tools: string[] }> = {
   device: { what: "operate the iPad screen", cues: /\b(ipad|screen|tap|app|open|message|text|reply|send|post|scroll|settings|photo|notes?)\b/i, tools: ["mcp__hands__screen_read", "mcp__hands__tap", "mcp__hands__type", "mcp__hands__swipe", "mcp__hands__open_app", "mcp__hands__open_url", "mcp__hands__run_shortcut", "mcp__hands__screenshot", "mcp__hands__home", "mcp__wingman__screen_task"] },
   autopilot: { what: "projects, goals, metrics, reports, standing jobs", cues: /\b(project|goal|metric|grow|autopilot|followers|sales|revenue|users|report|scorecard|watch|whenever|every)\b/i, tools: ["mcp__wingman__project_list", "mcp__wingman__project_upsert", "mcp__wingman__metric_record", "mcp__wingman__report", "mcp__wingman__standing_job", "mcp__wingman__handoff_autopilot"] },
-  rules: { what: "rule cards and permissions", cues: /\b(rule|always ask|never|permission|allow|block|confirm)\b/i, tools: ["mcp__wingman__rule_propose", "mcp__wingman__rule_list"] },
+  rules: { what: "rule cards and permissions", cues: /\b(rule|always ask|never|permission|allow|block|confirm)\b/i, tools: ["mcp__wingman__rule_propose", "mcp__wingman__rule_remove", "mcp__wingman__rule_list"] },
   web: { what: "web search and pages", cues: /\b(look up|search|news|price|weather|who is|what is|website|research|find)\b/i, tools: ["WebSearch", "WebFetch"] },
   code: { what: "code, repos, PRs, deploys", cues: /\b(code|repo|github|pr|pull request|deploy|bug|build|railway|commit)\b/i, tools: ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "Task"] },
 };

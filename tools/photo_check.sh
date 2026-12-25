@@ -32,6 +32,8 @@ codesign --force --deep --sign - "$APP" 2>&1 | tail -3; codesign -dv "$APP" 2>&1
 up; xcrun simctl uninstall "$UDID" "$BID" 2>/dev/null; xcrun simctl install "$UDID" "$APP"
 # `simctl privacy` writes an older kind of permission, which iOS 18 doesn't count for photos.
 xcrun simctl privacy "$UDID" grant photos "$BID"
+echo "== what Apple's recognition sees in them, on this Mac"
+swift "$(dirname "$0")/see_check.swift" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Media/DCIM/100APPLE" 2>&1 | tail -20
 for version in 2 1; do
   xcrun simctl shutdown "$UDID"; sleep 2; write $version; up; rows
   try "written, version $version" && { good; exit; }
