@@ -1,4 +1,6 @@
 // Tiny schedule language: "daily 07:30", "weekdays 15:30", "weekly mon 09:00", "every 15m", "every 2h".
+/** The next moment of several: "daily 08:30, daily 17:00". */
+export function nextOf(spec: string, from = Date.now(), tz?: string): number { return Math.min(...spec.split(",").map(s => nextRun(s, from, tz))); }
 export function nextRun(spec: string, from = Date.now(), tz = process.env.WINGMAN_TZ ?? "America/New_York"): number {
   const s = spec.trim().toLowerCase();
   let m: RegExpMatchArray | null;

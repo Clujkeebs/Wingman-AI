@@ -75,6 +75,8 @@ export class Agents {
   giveBack(id: number, since: number) { this.db.prepare("update agent_msgs set taken=0 where agent=? and who<>'agent' and id>?").run(id, since); }
   lastId(id: number): number { return Number((this.db.prepare("select coalesce(max(id),0) n from agent_msgs where agent=? and taken=1").get(id) as any).n); }
   hasNew(id: number): boolean { return !!this.db.prepare("select 1 from agent_msgs where agent=? and taken=0 limit 1").get(id); }
+  /** Exactly this is waiting to be read already. */
+  waitsFor(id: number, text: string): boolean { return !!this.db.prepare("select 1 from agent_msgs where agent=? and taken=0 and text=? limit 1").get(id, redactPrivate(text, false).slice(0, 16_000)); }
   messages(id: number, n = 60): AgentMsg[] { return (this.db.prepare("select * from agent_msgs where agent=? order by id desc limit ?").all(id, n) as unknown as AgentMsg[]).reverse(); }
   unseen(id: number): number { return Number((this.db.prepare("select count(*) n from agent_msgs where agent=? and who='agent' and seen=0").get(id) as any).n); }
   see(id: number) { this.db.prepare("update agent_msgs set seen=1 where agent=?").run(id); }

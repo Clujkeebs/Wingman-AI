@@ -540,17 +540,31 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         return json(res, 200, w.web.where(scope));
       } }
+      // What it does by itself, what it remembers, and one more like it.
+      { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(routines)(?:\/([mtow]\d+)(\/run)?)?|(notes)(?:\/(-?\d+))?|(copy))$/); if (m) {
+        const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." }); const b = req.method === "POST" && !m[4] && !m[7] || req.method === "PATCH" ? JSON.parse((await body(req)) || "{}") : {};
+        try {
+          if (m[7]) return req.method === "POST" ? json(res, 200, w.agentView(w.copyAgent(a))) : json(res, 405, { error: "not that way" });
+          if (m[2]) {
+            if (!m[3]) return req.method === "GET" ? json(res, 200, w.routines.list(a)) : req.method === "POST" ? json(res, 200, { routine: await w.routines.fromWords(a, String(b.say ?? "").slice(0, 1000)) }) : json(res, 405, { error: "not that way" });
+            if (m[4]) { w.routines.run(a, m[3]); return json(res, 200, { ok: true }); } if (req.method === "DELETE") { w.routines.remove(a, m[3]); return json(res, 200, { ok: true }); }
+            const c = z.object({ on: z.boolean().optional(), title: z.string().max(60).optional(), task: z.string().max(2000).optional(), schedule: z.string().max(200).optional() }).strict().safeParse(b); if (!c.success) return json(res, 400, { error: "Check what you changed." }); return json(res, 200, { routine: w.routines.change(a, m[3], c.data) });
+          }
+          const text = String(b.text ?? ""), id = Number(m[6]); if (!m[6]) return req.method === "GET" ? json(res, 200, w.notesOf(a)) : json(res, 200, { note: w.noteFor(a, null, text) });
+          if (req.method === "DELETE") { w.dropNote(a, id); return json(res, 200, { ok: true }); } return json(res, 200, { note: w.noteFor(a, id, text) });
+        } catch (e: any) { return json(res, 400, { error: e.message }); }
+      } }
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen))?$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); if (!await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text })), cards: w.shelf.ofAgent(a.id) });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a) });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "POST") {
-          const b = z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
+        if (!m[2] && (req.method === "POST" || req.method === "PATCH")) {
+          const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Check what you changed." });
-          const { paused, schedule, ai, ...rest } = b.data;
-          try { if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
+          const { paused, schedule, ai, bird, apps, ...rest } = b.data;
+          try { if (bird) w.setBird(a, bird); if (apps) w.setApps(a, apps); if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
           if (rest.may) w.agents.setFree(a.id, []); w.agents.set(a.id, rest); if (paused !== undefined) w.pauseAgent(a, paused); w.emit({ type: "agents" });
           w.audit.log("owner", "agent.change", a.slug, Object.keys(b.data).join(", "));
           return json(res, 200, w.agentView(w.agents.byId(a.id)!));

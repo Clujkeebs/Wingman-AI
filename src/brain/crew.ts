@@ -37,6 +37,7 @@ export class Crew {
     if (!a.active) { if (!was.here || !w.agents.revive(id, was.slug)) throw new Error("That agent is gone."); w.db.prepare("delete from kv where k=?").run(`agent:gone:${id}`); a = w.agents.byId(id)!; w.shelve(a.slug, id, true); }
     else if (was.here) throw new Error(`${a.name} is there already.`);
     if (was.name !== undefined) w.agents.set(id, { name: was.name }); if (was.may) { w.agents.set(id, { may: was.may.may }); w.agents.setFree(id, was.may.free); } if (was.quiet !== undefined) w.notices.setRings(a.slug, !was.quiet);
+    if (was.here) w.routines.rest(id, false);
     if (was.hours) { w.agents.set(id, { task: was.hours.task }); w.scheduleAgent(a, was.hours.schedule, was.hours.task ?? undefined); }
     if (was.once) { w.dropOnce(id); for (const at of was.once) if (at > Date.now()) w.runAgentAt(w.agents.byId(id)!, at); }
     if (was.pause) { w.pauseAgent(w.agents.byId(id)!, was.pause.on, was.pause.until ? Number(was.pause.until) : undefined); if (was.pause.busy && !was.pause.on && !w.agentBusy(id) && !w.asksOwner(id)) w.tellAgent(w.agents.byId(id)!, "Carry on where you stopped. What you had asked is closed: ask it again if you still need it.", "note"); }
@@ -119,7 +120,7 @@ export class Crew {
       case "hours": {
         const said = all.map(a => {
           if (a.status === "paused") { const until = Number(kvGet(w.db, `agent:until:${a.id}`) ?? 0); return `${a.name} is paused${until > Date.now() ? ` until ${w.sayMoment(until)}` : ""}.${a.schedule ? ` Else it runs ${sayHours(a.schedule)}.` : ""}`; }
-          const next = w.agentView(w.agents.byId(a.id)!).next, once = w.onceOf(a.id)[0]; return a.schedule ? `${a.name} runs ${sayHours(a.schedule)}${next ? `, next ${this.when(next).replace(/^at /, "today at ")}` : ""}.` : once ? `${a.name} runs ${this.when(once)}, and then only when you ask for it.` : `${a.name} only runs when you ask for it. Say “run every morning at 8” and it does.`;
+          const next = w.agentView(w.agents.byId(a.id)!).next, once = w.onceOf(a.id)[0]; const more = w.routines.more(w.agents.byId(a.id)!); if (more.length) return `${a.name} runs ${and([...(a.schedule ? [sayHours(a.schedule)] : []), ...more.map(r => `${r.when[0]!.toLowerCase()}${r.when.slice(1)} (${r.title})`)])}${next ? `, next ${this.when(next).replace(/^at /, "today at ")}` : ""}.`; return a.schedule ? `${a.name} runs ${sayHours(a.schedule)}${next ? `, next ${this.when(next).replace(/^at /, "today at ")}` : ""}.` : once ? `${a.name} runs ${this.when(once)}, and then only when you ask for it.` : `${a.name} only runs when you ask for it. Say “run every morning at 8” and it does.`;
         }); return yes(said.join(" "));
       }
       case "found": {

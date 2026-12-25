@@ -67,7 +67,7 @@ import { screenLoop, LoopResult, Action, describe, FIELD, SCREEN_SYSTEM, type At
 import { buildContext, NO_FAKES, WRITTEN, Turn, estTokens } from "../core/context.js";
 import { redactPrivate, redact } from "../core/redact.js";
 import { asData, scan } from "../core/firewall.js";
-import { nextRun } from "../core/schedule.js";
+import { nextOf, nextRun } from "../core/schedule.js";
 import { cardWords, deviceWords, effectCard, outline, toolCard, appName, type Card, type OwnerStep } from "../core/steps.js";
 import { Hands, DeviceOffline, NoSuchApp, ONE_TAP, TAPS_OFF } from "../hands/hands.js";
 import { onTheWeb } from "../hands/links.js";
@@ -90,6 +90,9 @@ import { makeBrief } from "./brief.js";
 import { Mailroom } from "./mail.js";
 import { Whens } from "./whens.js";
 import { Groups } from "./groups.js";
+import { Routines } from "./routines.js";
+import { Known, fromOf } from "../core/known.js";
+import { birdFor, isBird, type Bird } from "../core/birds.js";
 import { Shelf, type Card as ShownCard } from "./shelf.js";
 import { Minis } from "../core/minis.js";
 import { transcribeProvider } from "./transcribe.js";
@@ -179,7 +182,7 @@ export interface HandleOptions { ref?: string; source?: Source; onText?: (t: str
 /** What stays with the owner and can be taken back. Handing on, taking away and learning for good are not in it. */
 const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice|paper|around)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete|go|call)/.test(String(input?.do ?? "")) && !input?.cancel;
 const OWNER_SOURCES: Source[] = ["voice", "chat", "telegram", "slack", "mcp", "shortcut"];
-const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
+const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say|agent_routine|agent_memory|my_notes|my_routines|group|group_say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
 
 export class Wingman {
   db: DB;
@@ -198,6 +201,10 @@ export class Wingman {
   readonly core = new Core(this);
   readonly mail: Mailroom;
   readonly whens: Whens;
+  /** What agents do by themselves, one line each. */
+  readonly routines = new Routines(this);
+  /** What each agent remembers for its own job. */
+  readonly known: Known;
   /** Several agents in one thread. */
   readonly groups: Groups;
   readonly notes: Notes;
@@ -389,7 +396,7 @@ export class Wingman {
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
     this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
-    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -622,6 +629,7 @@ export class Wingman {
     if (scope.startsWith("agent-") && /^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(name) && inOwnFolder(this, scope, input?.file_path ?? input?.notebook_path)) return { allow: true };
     // Its changes go live only through the checks outside its session (ship.ts).
     if (scope === "agent-wingman" && name === "Bash" && SHIPS.test(String(input?.command ?? ""))) return { allow: false, reason: "Do not push and do not use gh. Commit; Wingman checks the commits and puts them live itself." };
+    if (scope.startsWith("agent-")) { const no = this.keptFrom(scope, name, input); if (no) { this.audit.log(`autopilot:${scope}`, `tool.${name}`, undefined, `denied: ${no}`); return { allow: false, reason: no }; } }
     const does = mutates ? toolEffects(name, input) : [];
     // After a warning the owner answered with "go on", work that stays on the server goes on. Everything that leaves it asks, whatever rights the agent has.
     // They showed the picture and said what to do with it. What lands in their own files, calendar or lists can be taken back.
@@ -630,6 +638,25 @@ export class Wingman {
     const r = mutates || (taint.on && out) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || out, tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: out, key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, net ? { ...toolCard(name, input), text: "Run a program that may use the internet" } : toolCard(name, input)) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
+  }
+
+  /** Which linked app a tool belongs to, and whether it only reads there. */
+  private appOf(name: string, input: any): { id: string; reads: boolean }[] {
+    const m = name.match(/^mcp__([a-z0-9_-]+?)__(.+)$/i); if (!m || /^(?:wingman|hands|tact)$/.test(m[1]!)) return [];
+    if (m[1] !== COMPOSIO.id) return [{ id: m[1]!, reads: READONLY_TOOLS.test(name) || !toolEffects(name, input).length && /(?:^|_)(?:get|list|search|fetch|find|read|query|show|count)(?:_|$)/i.test(m[2]!) }];
+    const slugs = (Array.isArray(input?.tools) ? input.tools : []).map((t: any) => String(t?.tool_slug ?? "").toUpperCase()).filter(Boolean) as string[]; if (!slugs.length && /REMOTE|WORKBENCH|BASH/i.test(m[2]!)) return this.linkedApps().map(id => ({ id, reads: false })); // a program there can do anything with any of them
+    return slugs.flatMap(s => this.linkedApps().filter(id => s.startsWith(`${String(entry(id)?.app ?? id).toUpperCase().replace(/[^A-Z0-9]/g, "")}_`) || s.startsWith(`${String(entry(id)?.app ?? id).toUpperCase()}_`)).map(id => ({ id, reads: /_(?:GET|LIST|SEARCH|FETCH|FIND|READ|RETRIEVE|QUERY|COUNT|CHECK|DOWNLOAD|EXPORT)(?:_|$)/.test(s) && !/_(?:SEND|CREATE|DELETE|UPDATE|ADD|REMOVE|TRASH|MOVE|REPLY|POST)(?:_|$)/.test(s) })));
+  }
+  /** What the owner lets an agent do with each linked app. Without a word about it: everything, and it asks as always. */
+  appsFor(a: Agent): { id: string; name: string; use: "all" | "read" | "off" }[] {
+    const kept = safeJson(kvGet(this.db, `agent:apps:${a.id}`) ?? "") ?? {}, all = [...Object.keys(this.mcpAll()).filter(n => n !== COMPOSIO.id && n !== "tact"), ...this.linkedApps()];
+    return [...new Set(all)].map(id => ({ id, name: entry(id)?.name ?? id[0]!.toUpperCase() + id.slice(1), use: (["read", "off"].includes(kept[id]) ? kept[id] : "all") as "all" | "read" | "off" }));
+  }
+  setApps(a: Agent, apps: Record<string, "all" | "read" | "off">) { const kept = safeJson(kvGet(this.db, `agent:apps:${a.id}`) ?? "") ?? {}; for (const [id, use] of Object.entries(apps)) if (use === "all") delete kept[id]; else kept[id] = use; kvSet(this.db, `agent:apps:${a.id}`, JSON.stringify(kept)); this.audit.log("owner", "agent.apps", a.slug, Object.entries(apps).map(([k, v]) => `${k} ${v}`).join(", ")); this.emit({ type: "agents" }); }
+  private keptFrom(scope: string, name: string, input: any): string | null {
+    const a = this.agents.get(scope.slice(6)), kept = a && safeJson(kvGet(this.db, `agent:apps:${a.id}`) ?? ""); if (!kept || !Object.keys(kept).length) return null;
+    for (const x of this.appOf(name, input)) { const use = kept[x.id], app = entry(x.id)?.name ?? x.id; if (use === "off") return `The owner keeps ${app} from you. Do your job without it and don't look for a way around; if it can't be done without, say so in one sentence.`; if (use === "read" && !x.reads) return `You may only look in ${app}, not change or send anything there. Write down what should be done, so that they can do it.`; }
+    return null;
   }
 
   /** Its mark comes from pictures alone. In a repository pictures are other people's, so a coding session is asked about as before. */
@@ -1957,7 +1984,7 @@ export class Wingman {
     const removed: Record<string, number> = {};
     this.db.exec("begin immediate");
     try {
-      for (const t of ["groups", "group_members", "group_msgs", "group_turns", "back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "mini_pics", "whens", "notes", "looks"])
+      for (const t of ["groups", "group_members", "group_msgs", "group_turns", "back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "agent_notes", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "mini_pics", "whens", "notes", "looks"])
         removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
       // Settings, sign-ins, pairing and what was set up once stay; what was learned or collected goes.
       removed.kv = Number(this.db.prepare(`delete from kv where not (${KEEP_KV.map(() => "k like ?").join(" or ")})`).run(...KEEP_KV).changes);
@@ -2236,9 +2263,11 @@ export class Wingman {
     for (const j of on ? this.jobs.due(now) : []) {
       if (j.kind === "remind") continue;
       if (j.kind === "agent") {
-        if (j.spec.once) this.db.prepare("update jobs set active=0, last_at=? where id=?").run(now, j.id); else this.db.prepare("update jobs set last_at=?, next_at=? where id=?").run(now, nextRun(j.schedule!, now, j.spec.timezone), j.id);
+        if (j.spec.once) this.db.prepare("update jobs set active=0, last_at=? where id=?").run(now, j.id); else this.db.prepare("update jobs set last_at=?, next_at=? where id=?").run(now, nextOf(j.schedule!, now, j.spec.timezone), j.id);
         const a = this.agents.byId(j.spec.agent);
-        if (a?.active && a.status !== "paused" && !this.agents.hasNew(a.id)) this.tellAgent(a, `Scheduled run. ${j.spec.task}`, "note", "schedule");
+        const due = j.spec.routine ? `Scheduled run: ${j.spec.title}. ${j.spec.task}` : `Scheduled run. ${j.spec.task}`;
+        // Two that come due together are both done. The same one that is still waiting is not asked for twice.
+        if (a?.active && a.status !== "paused" && !(j.spec.routine ? this.agents.waitsFor(a.id, due) : this.agents.hasNew(a.id))) this.tellAgent(a, due, "note", "schedule");
         continue;
       }
       if (j.kind === "routine") this.jobs.fireRoutine(j, now);
@@ -2411,17 +2440,42 @@ export class Wingman {
     const repo = o.repo ? repoName(o.repo) : null;
     if (o.repo && !repo) throw new Error("Name the repository as owner/name.");
     const a = this.agents.create({ ...o, repo: repo ?? undefined, origin: this.testing ? "test" : o.origin }); this.crew.clear(a.slug);
+    kvSet(this.db, `agent:bird:${a.id}`, JSON.stringify(birdFor(a.name, a.role, a.kind === "code", this.agents.list().filter(x => x.id !== a.id).map(x => this.birdOf(x)))));
     if (o.schedule) this.scheduleAgent(a, o.schedule, o.task ?? o.role);
     this.audit.log("owner", "agent.create", a.slug, `${a.kind}${a.repo ? ` ${a.repo}` : ""}${o.schedule ? ` ${o.schedule}` : ""}`);
     if (first) this.tellAgent(a, first); else this.emit({ type: "agents" });
     this.refreshWarm(); // the main session knows who there is
     return this.agents.byId(a.id)!;
   }
+  /** The bird it is everywhere. Picked once, or by the owner. */
+  birdOf(a: Agent): Bird {
+    const b = safeJson(kvGet(this.db, `agent:bird:${a.id}`) ?? ""); if (isBird(b)) return b; const others = this.agents.list().filter(x => x.id !== a.id).map(x => safeJson(kvGet(this.db, `agent:bird:${x.id}`) ?? "")).filter(isBird), now = birdFor(a.name, a.role, a.kind === "code", others);
+    kvSet(this.db, `agent:bird:${a.id}`, JSON.stringify(now)); return now;
+  }
+  setBird(a: Agent, b: Partial<Bird>) { const now = { ...this.birdOf(a), ...b }; if (!isBird(now)) throw new Error("There is no such bird."); kvSet(this.db, `agent:bird:${a.id}`, JSON.stringify(now)); this.emit({ type: "agents" }); }
+  /** For its page: what it noticed and what they taught it, in one list. A rule of theirs has a number below zero. */
+  notesOf(a: Agent) { return [...this.lessons.list(a.id).filter(l => !l.ask).map(l => ({ id: -l.id, text: l.good, from: "You taught it", at: l.ts, until: null as number | null })), ...this.known.list(a.id).map(n => ({ id: n.id, text: n.text, from: fromOf(n.src), at: n.at, until: n.until }))].sort((x, y) => y.at - x.at); }
+  /** The owner writes or changes one. */
+  noteFor(a: Agent, id: number | null, text: string) {
+    let now: number; if (id === null) now = this.known.add(a.id, text, "owner").id; else if (id > 0) now = this.known.change(id, a.id, text).id; else { if (!text.trim()) throw new Error("Write what it should remember, or take the note away."); this.lessons.remove(-id, a.id); now = -this.lessons.add(a.id, text); }
+    this.emit({ type: "agents" }); return this.notesOf(a).find(n => n.id === now)!;
+  }
+  dropNote(a: Agent, id: number) { if (id > 0) this.known.drop(id, a.id); else this.lessons.remove(-id, a.id); this.emit({ type: "agents" }); }
+  /** One like it: the same job, look and notes, its routines switched off, and nothing of what was said. */
+  copyAgent(a: Agent): Agent {
+    let name = ""; for (let i = 2; !name || this.agents.list().some(x => x.name.toLowerCase() === name.toLowerCase()); i++) name = `${a.name.replace(/ \d+$/, "").slice(0, 36)} ${i}`;
+    const b = this.makeAgent({ name, role: a.role, kind: a.kind, repo: a.repo ?? undefined }); this.known.copy(a.id, b.id); this.lessons.copy(a.id, b.id); this.setBird(b, this.birdOf(a)); if (a.ai != null) this.agents.set(b.id, { ai: a.ai }); const apps = kvGet(this.db, `agent:apps:${a.id}`); if (apps) kvSet(this.db, `agent:apps:${b.id}`, apps);
+    this.routines.copy(a, b); return this.agents.byId(b.id)!;
+  }
+  /** Said right, or an error in plain words. */
+  goodSchedule(schedule: string): string {
+    const all = schedule.split(",").map(s => s.trim()).filter(Boolean); if (!all.length) throw new Error("Say when.");
+    for (const s of all) if (!/^(?:daily|weekdays|weekly (?:sun|mon|tue|wed|thu|fri|sat)) \d\d?:\d\d$|^every \d+ ?(?:m|min|h|hr|d)$/i.test(s)) throw new Error(`"${s}" is not a schedule. Use daily 08:30, weekdays 08:30, weekly mon 08:30 or every 4h.`); return all.join(", ");
+  }
   /** Null stops the schedule. */
   scheduleAgent(a: Agent, schedule: string | null, task?: string) {
-    const all = (schedule ?? "").split(",").map(s => s.trim()).filter(Boolean);
-    for (const s of all) if (!/^(?:daily|weekdays|weekly (?:sun|mon|tue|wed|thu|fri|sat)) \d\d?:\d\d$|^every \d+ ?(?:m|min|h|hr|d)$/i.test(s)) throw new Error(`"${s}" is not a schedule. Use daily 08:30, weekdays 08:30, weekly mon 08:30 or every 4h.`);
-    this.db.prepare("update jobs set active=0 where kind='agent' and json_extract(spec,'$.agent')=? and json_extract(spec,'$.once') is null").run(a.id);
+    const all = (schedule ?? "").split(",").map(s => s.trim()).filter(Boolean); if (all.length) this.goodSchedule(schedule!); this.db.prepare("delete from kv where k=?").run(`agent:off:${a.id}`);
+    this.db.prepare("update jobs set active=0 where kind='agent' and json_extract(spec,'$.agent')=? and json_extract(spec,'$.once') is null and json_extract(spec,'$.routine') is null").run(a.id);
     const tz = this.ownerZone() ?? undefined;
     for (const s of all) this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: task ?? a.task ?? a.role, timezone: tz }), s, nextRun(s, Date.now(), tz));
     this.agents.set(a.id, { schedule: all.join(", ") || null, ...(task ? { task } : {}) });
@@ -2441,16 +2495,16 @@ export class Wingman {
   /** For good, at once. */
   removeAgent(a: Agent) { this.endAgent(a); this.forgetAgent(a.id, a.slug); this.shelve(a.slug, a.id); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
   /** Nothing of it runs or waits any more. */
-  endAgent(a: Agent) { this.closeAsks(a, ""); const at = `agent-${a.slug}`; void this.web.close(at); void this.pad.close(at); this.pauseAgent(a, true); this.scheduleAgent(a, null); this.dropOnce(a.id); endAll(a); }
+  endAgent(a: Agent) { this.closeAsks(a, ""); const at = `agent-${a.slug}`; void this.web.close(at); void this.pad.close(at); this.pauseAgent(a, true); this.scheduleAgent(a, null); this.dropOnce(a.id); this.routines.rest(a.id, true); endAll(a); }
   /** Its folder moves out of the way of a new agent of that name, and back when it comes back. */
   shelve(slug: string, id: number, back = false) { const at = join(this.dataDir, "work", `agent-${slug}`), away = join(this.dataDir, "work", `gone-agent-${id}`); try { if (!back && existsSync(at)) { rmSync(away, { recursive: true, force: true }); renameSync(at, away); } else if (back && existsSync(away)) { rmSync(at, { recursive: true, force: true }); renameSync(away, at); } } catch (e: any) { this.log(`folder of ${slug}: ${e.message}`); } }
   /** Where it is signed in, what it learned and what it was warned about. */
-  forgetAgent(id: number, slug: string) { this.groups.store.forget(id); void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); this.db.prepare("delete from kv where k=?").run(`notify:ring:${slug}`); }
+  forgetAgent(id: number, slug: string) { this.groups.store.forget(id); this.known.forget(id); this.routines.forget(id); void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options", "agent:bird", "agent:apps"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); this.db.prepare("delete from kv where k=?").run(`notify:ring:${slug}`); }
   agentBusy(id: number): boolean { return !!this.db.prepare("select 1 from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").get(id); }
   /** Ends what it does or asks right now. It stays, with its hours. */
   stopAgent(a: Agent) { this.closeAsks(a, ""); kvSet(this.db, `agent:options:${a.id}`, "null"); for (const k of ["pad:waits", "github:waits"]) this.db.prepare("delete from kv where k=?").run(`${k}:${a.id}`); this.agents.readAll(a.id); for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id); this.agents.set(a.id, { status: "idle" }); this.audit.log("owner", "agent.stop", a.slug); this.emit({ type: "agents" }); }
   /** One run at that moment, besides its hours. */
-  runAgentAt(a: Agent, at: number) { this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: a.task ?? a.role, once: true }), "off", at); this.audit.log("owner", "agent.later", a.slug, new Date(at).toISOString()); this.emit({ type: "agents" }); }
+  runAgentAt(a: Agent, at: number, task?: string) { this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: task?.trim() || (a.task ?? a.role), once: true }), "off", at); this.audit.log("owner", "agent.later", a.slug, new Date(at).toISOString()); this.emit({ type: "agents" }); }
   /** Something the owner shared in from another app. What they wrote with it is the job; what they shared is what it is about. */
   async shared(o: { to?: string; say: string; text?: string; link?: string; files: number[]; ref?: string }): Promise<{ agent: string; name: string; notes?: string }> {
     if (this.core.missing) throw new Error(this.core.first);
@@ -2486,7 +2540,7 @@ export class Wingman {
     const soon = !q && a.status === "idle" && !this.paused && this.meter.choose("reason").length > 0 && !!this.db.prepare("select 1 from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=?").get(a.id);
     const step = q ? this.nowOn.get(q.id) ?? (this.db.prepare("select text from steps where qid=? order by id desc limit 1").get(q.id) as any)?.text ?? null : soon ? this.autopilotActive < Number(process.env.WINGMAN_PARALLEL ?? 4) ? "Getting started" : "Starting as soon as another one is done" : null;
     const next = (this.db.prepare("select min(next_at) t from jobs where kind='agent' and active=1 and json_extract(spec,'$.agent')=?").get(a.id) as any)?.t ?? null;
-    return { slug: a.slug, name: a.name, kind: a.kind, role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, hours: a.schedule ? sayHours(a.schedule) : null, next: this.paused || a.status === "paused" ? null : next, until: a.status === "paused" ? Number(kvGet(this.db, `agent:until:${a.id}`)) || null : null, failed: !q && last?.who === "agent" && last.text.startsWith("I stopped: "), browser: (this.pad.has(`agent-${a.slug}`) ? { ...this.pad.where(`agent-${a.slug}`)!, pad: true } : null) ?? this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: [...a.may, ...this.agents.free(a.id).map(x => `${x.kind} ${placeName(x.place)}`)], ai: this.ais.get(a.ai)?.name ?? null, lessons: this.lessons.list(a.id).length, status: soon ? "working" as const : a.status, run: q?.id ?? null, since: q?.ts ?? null, step, unseen: this.agents.unseen(a.id), asks: a.status === "waiting" ? safeJson(kvGet(this.db, `agent:options:${a.id}`)) : null,
+    return { slug: a.slug, name: a.name, kind: a.kind, bird: this.birdOf(a), role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, hours: a.schedule ? sayHours(a.schedule) : null, next: this.paused || a.status === "paused" ? null : next, until: a.status === "paused" ? Number(kvGet(this.db, `agent:until:${a.id}`)) || null : null, failed: !q && last?.who === "agent" && last.text.startsWith("I stopped: "), browser: (this.pad.has(`agent-${a.slug}`) ? { ...this.pad.where(`agent-${a.slug}`)!, pad: true } : null) ?? this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: [...a.may, ...this.agents.free(a.id).map(x => `${x.kind} ${placeName(x.place)}`)], ai: this.ais.get(a.ai)?.name ?? null, lessons: this.lessons.list(a.id).length, status: soon ? "working" as const : a.status, run: q?.id ?? null, since: q?.ts ?? null, step, unseen: this.agents.unseen(a.id), asks: a.status === "waiting" ? safeJson(kvGet(this.db, `agent:options:${a.id}`)) : null,
       last: last ? { ts: last.ts, who: last.who, text: forEyes(last.text).slice(0, 280) } : null, at: a.last_at ?? a.created, own: a.origin === "wingman" };
   }
   agentList() { return this.agents.list().filter(a => a.slug !== LOOKOUT && (this.testing || a.origin !== "test")).map(a => this.agentView(a)); }

@@ -19,6 +19,7 @@ export class Lessons {
   }
   list(agent: number): Lesson[] { return this.db.prepare("select * from lessons where agent=? order by id desc").all(agent) as unknown as Lesson[]; }
   remove(id: number, agent: number) { this.db.prepare("delete from lessons where id=? and agent=?").run(id, agent); }
+  copy(from: number, to: number) { this.db.prepare("insert into lessons(ts,agent,ask,good) select ts, ?, ask, good from lessons where agent=? order by id").run(to, from); }
   forget(agent: number) { this.db.prepare("delete from lessons where agent=?").run(agent); }
   rules(agent: number): string {
     const all = this.list(agent).filter(l => !l.ask).slice(0, 40);
