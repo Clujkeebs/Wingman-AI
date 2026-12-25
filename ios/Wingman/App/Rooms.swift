@@ -102,6 +102,7 @@ struct DayPage: View {
 /// What is next: your calendar, your to-dos, and what Wingman reminds you of. The next to-do is open.
 struct DayList: View {
     let kin: Kin
+    @ObservedObject private var notes = Notes.shared
     @ObservedObject private var today = TodayFeed.shared
     @ObservedObject private var feed = HomeFeed.shared
     private var now: Date { Fixture.now ?? Date() }
@@ -112,6 +113,7 @@ struct DayList: View {
     var body: some View {
         let first = today.items.first { !$0.event }
         VStack(alignment: .leading, spacing: 6) {
+            if let l = notes.live { LiveLine(live: l).padding(.horizontal, -12) }
             if feed.lock.on { session }
             ForEach(today.items) { i in DayRow(item: i, open: i.id == first?.id) }
             ForEach(soon) { r in reminder(r) }

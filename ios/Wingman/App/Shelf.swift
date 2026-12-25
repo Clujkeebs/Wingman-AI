@@ -180,6 +180,7 @@ final class Hand: ObservableObject {
                 let r = try await SharedConfig.post("/v1/share", body)
                 withAnimation(Spring.answer) { held[p] = nil }
                 await HomeFeed.shared.load()
+                if let id = r["notes"] as? String { await Notes.shared.load(); Stage.shared.show(.note(id)); return } // a recording
                 if let slug = r["agent"] as? String { Stage.shared.go(.agent(slug)); await AgentChat.open(slug).load() }
             } catch {
                 Brain.shared.notice = "That didn’t go through, so it is still here. " + error.localizedDescription
@@ -264,6 +265,7 @@ struct GiveKey: View {
         Menu {
             Button("Photo", systemImage: "photo") { photos = true }
             Button("File", systemImage: "folder") { files = true }
+            if place == .wingman { Button("Take notes", systemImage: "waveform") { NotesKey.start() } }
             Button("What I copied", systemImage: "doc.on.clipboard") { Hand.shared.take(UIPasteboard.general.itemProviders, for: place) }
         } label: { Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 62).contentShape(Rectangle()) }
         .accessibilityLabel("Add something")

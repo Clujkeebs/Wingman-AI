@@ -8,13 +8,22 @@ import UIKit
 enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
-    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo"]
+    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes"]
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 
     static func run(_ what: String, _ a: [String: Any]) async throws -> Any {
         func text(_ key: String) -> String { (a[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         switch what {
+        case "notes": // listening to the room, asked for by voice
+            let notes = Notes.shared
+            switch text("do") {
+            case "start": try await notes.start(text("title"))
+            case "pause": guard notes.live != nil else { throw Problem("I’m not taking notes on this device.") }; notes.pause()
+            case "resume": guard notes.live != nil else { throw Problem("I’m not taking notes on this device.") }; try await notes.resume()
+            default: guard notes.live != nil else { throw Problem("I’m not taking notes on this device.") }; Task { await notes.finish() }
+            }
+            return "ok"
         case "events":
             try await allow(.event)
             let from = date(text("from")) ?? Date(), to = date(text("to")) ?? from.addingTimeInterval(7 * 86_400)

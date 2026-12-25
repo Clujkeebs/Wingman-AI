@@ -102,6 +102,9 @@ enum Fixture {
         case "mini": stage.corner = .mini("cards")
         case "files": stage.corner = .files
         case "tact": stage.corner = .tact
+        case "noting": seedLive(); stage.corner = .note("live")
+        case "notes": stage.corner = .note("n1")
+        case "notelist": stage.corner = .notes
         case "review": stage.page = "review"; stage.at = .settings
         default: break
         }
@@ -248,12 +251,27 @@ enum Fixture {
         Shelf.shared.files = [["id": 1, "name": "Ten shops for the pottery.pdf", "type": "application/pdf", "size": 184_000, "from": "Scout", "ts": now], ["id": 2, "name": "Size guide.png", "type": "image/png", "size": 96_000, "from": "Shop page", "ts": now]].compactMap(ShelfFile.init)
         WhenList.shared.take([["id": 1, "title": "Landlord writes", "when": "A mail comes in: from my landlord", "then": "Tell me", "on": true, "fired": 2, "last": now - 30 * hour],
                               ["id": 2, "title": "Before a meeting", "when": "10 minutes before anything in your calendar", "then": "Tell me who they are and what we talked about last.", "on": true, "fired": 0]])
+        let hall: [String: Any] = ["id": "n1", "title": "Booth, banner and prices", "at": now - 5 * hour, "secs": 1560, "state": "ready", "words": 2140, "sum": [
+            "gist": "The corner booth is taken for $400, to be paid by January 9. The banner will be blue, and the prices for the show are set.",
+            "points": ["The hall wants $400 for two days, up from $350 last year.", "The printer needs the banner as a PDF, not a JPEG.", "Graded cards go for ten percent under the usual price, bulk cards three for $5."],
+            "decided": ["Take the corner booth.", "Blue, not green: the green looks black from far away."], "open": ["Can they park behind the hall?"],
+            "tasks": [["what": "Pay for the booth", "who": "", "due": "2026-12-24", "quote": "I’ll pay it tonight from the shop card", "state": "added"], ["what": "Send the banner to the printer as a PDF", "who": "Lena", "due": "2027-01-12", "quote": "he needs the file by the twelfth, and it has to be a PDF", "state": "open"], ["what": "Ask the hall about parking", "who": "", "due": "", "quote": "somebody has to ask the hall", "state": "open"]]],
+            "lines": [["t": 4, "text": "Okay, so the thing with the hall. They want four hundred for the booth, two days."], ["t": 19, "text": "That’s a lot. Last year it was three fifty."]]]
+        let bio: [String: Any] = ["id": "n2", "title": "Biology class", "at": now - 26 * hour, "secs": 2760, "state": "ready", "sum": ["gist": "How a cell makes energy: sugar is taken apart in three steps, and most of it happens in the mitochondria."]]
+        Notes.shared.take([hall, bio]); Notes.shared.show(hall)
         let desk = TactDesk.shared
         desk.linked = true; desk.count = 4
         desk.take(["linked": true, "waiting": [["id": "a1", "ask": "Pick the price for the yearly plan", "project": "harbour"]],
                    "open": [["id": "a2", "ask": "Add sign-in with Google to the shop", "project": "harbour"], ["id": "a3", "ask": "Write three posts about the new mugs", "project": "harbour"]],
                    "jobs": [["name": "shop-speed", "goal": "Make the product page load in under a second", "project": "harbour", "saved_at": "2026-12-23T18:20:00Z"]],
                    "memories": [["id": 1, "kind": "fact", "text": "Runs a small pottery studio called Harbour Studio."], ["id": 2, "kind": "preference", "text": "Wants short answers with the number first."], ["id": 3, "kind": "fact", "text": "Sells old trading cards on the side."]]])
+    }
+
+    /// A talk that is being written down right now.
+    @MainActor private static func seedLive() {
+        let at = (now ?? Date()).addingTimeInterval(-754)
+        let said = ["Okay, so the thing with the hall. They want four hundred for the booth, two days.", "That’s a lot. Last year it was three fifty.", "Yeah, but it’s the corner one, so everybody walks past it.", "Then we take it. I’ll pay it tonight from the shop card."]
+        Notes.shared.pretend(.init(id: "live", at: at, title: "Card show planning", since: at), said.enumerated().map { SaidLine(t: 690 + $0.offset * 14, text: $0.element) }, tail: "Good. And the banner, the printer said blue or")
     }
 
     /// Two services of your own.

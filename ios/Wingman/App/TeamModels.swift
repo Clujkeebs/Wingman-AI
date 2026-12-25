@@ -63,6 +63,8 @@ struct AgentMessage: Identifiable, Equatable {
 
 struct NoticeItem: Identifiable, Equatable {
     let id: Int, kind: String, title: String, body: String, agent: String, approval: String, seen: Bool, at: Date
+    /// The notes it is about.
+    let notes: String
     /// It has rung. One that is held back for a better moment has not.
     let sent: Bool
     /// Wingman offers to do something: yes starts it.
@@ -74,6 +76,8 @@ struct NoticeItem: Identifiable, Equatable {
         self.id = id; self.title = title
         kind = words(row["kind"]); body = words(row["body"]); agent = words(row["agent"]); approval = words(row["approval"])
         idea = row["idea"] as? Bool ?? (kind == "idea")
+        let key = words(row["key"])
+        notes = key.hasPrefix("notes:") ? String(key.dropFirst(6)) : words(row["notes"])
         seen = (row["seen"] as? Int ?? 0) != 0; sent = (row["sent"] as? Int ?? 1) != 0
         at = when(row["ts"]) ?? Date()
         let raw = (row["options"] as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? row["options"]

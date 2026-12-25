@@ -53,7 +53,7 @@ final class HomeFeed: ObservableObject {
     func empty() {
         agents = []; notices = []; reminders = []; work = []; busy = []
         lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
-        MiniApps.shared.list = []; Cards.shared.forget()
+        MiniApps.shared.list = []; Cards.shared.forget(); Notes.shared.empty()
         Stage.shared.drafts = [:]; Stage.shared.photo = nil
     }
 

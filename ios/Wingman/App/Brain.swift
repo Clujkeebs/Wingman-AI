@@ -429,6 +429,7 @@ final class Brain: ObservableObject {
         case "card": Cards.shared.take(e)
         case "back": if let task = e["task"] as? Int { Cards.shared.undo(task: task, e["id"] as? Int) }
         case "mail": HomeFeed.shared.soon(); Task { await Post.shared.load() }
+        case "notes": if let id = e["id"] as? String { Notes.shared.changed(id) }
         case "whens": Task { await WhenList.shared.load() }
         case "minis": HomeFeed.shared.soon(); Task { await MiniApps.shared.refresh() }
         case "tact": HomeFeed.shared.soon(); if Stage.shared.corner == .tact { Task { await TactDesk.shared.load() } }
@@ -695,6 +696,7 @@ final class Brain: ObservableObject {
     /// Stop everything: every task, waiting approvals and Autopilot.
     func kill() {
         Voice.shared.cancelCommand()
+        if Notes.shared.live != nil { Task { await Notes.shared.finish() } } // what was written so far stays
         quieten(all: true)
         hereTask?.cancel()
         deliver("stop everything") // not through say(): stopping must never start the helper

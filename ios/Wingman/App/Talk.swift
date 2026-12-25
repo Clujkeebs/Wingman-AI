@@ -293,7 +293,7 @@ struct NewsBlock: View {
     var body: some View {
         let kin = agent.map { Faces.of($0).kin } ?? .wing
         let trouble = notice.kind == "problem"
-        Button { if let agent { Stage.shared.go(.agent(agent.slug)) } } label: {
+        Button { if let agent { Stage.shared.go(.agent(agent.slug)) } else if !notice.notes.isEmpty { Stage.shared.show(.note(notice.notes)) } } label: {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -310,7 +310,7 @@ struct NewsBlock: View {
             .padding(18).frame(maxWidth: .infinity, alignment: .leading)
             .background(trouble ? Palette.bad.opacity(0.12) : kin.tint, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(agent == nil).foregroundStyle(Palette.ink)
+        .buttonStyle(.plain).disabled(agent == nil && notice.notes.isEmpty).foregroundStyle(Palette.ink)
         .contextMenu { Button("Clear", systemImage: "xmark") { feed.dismiss([notice]) } }
     }
 }

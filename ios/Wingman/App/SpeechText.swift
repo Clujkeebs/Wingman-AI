@@ -287,3 +287,39 @@ enum Interruption: Equatable {
         return row[y.count] <= 1
     }
 }
+
+/// What is said in a room, cut into lines while it is still being said: one for each stretch between two pauses, and in a long
+/// speech one every few sentences. The recognizer still changes the last words, so those wait in the tail.
+struct RoomWords {
+    /// Words of the running recognition that already stand in a line.
+    private var taken = 0
+    private(set) var tail = ""
+    private static let long = 45, open = 8
+
+    /// `text` is everything this recognition has heard so far, `closed` that a stretch of speech ended. Gives the lines that are done.
+    mutating func hear(_ text: String, closed: Bool) -> [String] {
+        let all = text.split(whereSeparator: \.isWhitespace)
+        // A small revision drops a word or two. Far fewer words than before is a new start.
+        if all.count < taken { taken = all.count + 3 < taken ? 0 : all.count }
+        let rest = Array(all.dropFirst(taken))
+        if closed {
+            taken = all.count; tail = ""
+            return rest.isEmpty ? [] : [rest.joined(separator: " ")]
+        }
+        guard rest.count > Self.long, let cut = Self.cut(rest) else { tail = rest.joined(separator: " "); return [] }
+        taken += cut
+        tail = rest.dropFirst(cut).joined(separator: " ")
+        return [rest.prefix(cut).joined(separator: " ")]
+    }
+    /// After the last whole sentence. Without one, only when it gets very long.
+    private static func cut(_ words: [Substring]) -> Int? {
+        let sure = words.dropLast(open)
+        if let end = sure.lastIndex(where: { w in w.last.map { ".!?".contains($0) } ?? false }), end >= 6 { return end + 1 }
+        return words.count > long * 2 ? sure.count : nil
+    }
+    /// The recognition is replaced by a new one: what was heard last counts as it stands.
+    mutating func roll() -> String? {
+        defer { taken = 0; tail = "" }
+        return tail.isEmpty ? nil : tail
+    }
+}

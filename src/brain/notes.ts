@@ -67,7 +67,7 @@ export class Notes {
     if (o.from > n.lines.length) return { have: n.lines.length, state: n.state };
     const room = MOST - n.lines.slice(0, o.from).reduce((a, l) => a + l.text.length, 0); let left = room;
     const fresh = o.lines.map(l => ({ t: Math.max(0, Math.round(l.t)), text: l.text.replace(/\s+/g, " ").trim().slice(0, 4000) })).filter(l => l.text && (left -= l.text.length) > 0), all = [...n.lines.slice(0, o.from), ...fresh], same = JSON.stringify(all) === JSON.stringify(n.lines);
-    if (o.on && n.state !== "on" && all.length < n.lines.length) return { have: n.lines.length, state: n.state }; // an old message that was late
+    if (o.on && n.state !== "on" && all.length <= n.lines.length) return { have: n.lines.length, state: n.state }; // an old message that was late
     const over = !o.on;
     if (over && !all.length) { this.drop(id); return { have: 0, state: "empty" }; }
     this.db.prepare(`update notes set lines=?, secs=max(secs,?), heard=?${over ? "" : ", state='on'"} where id=?`).run(JSON.stringify(all), Math.round(o.secs), Date.now(), id);

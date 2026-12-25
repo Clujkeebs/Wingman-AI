@@ -260,8 +260,9 @@ struct ShellView: View {
         await Pairing.shared.check()
         await assistant.refresh()
         Task { await loadLinks() }
-        Task { await Shelf.shared.load() }
+        Task { await Shelf.shared.load(); await Notes.shared.load() }
         while !Task.isCancelled {
+            await Notes.shared.bring() // words of a talk that could not be sent yet
             await updates.check()
             updates.offer { atRest }
             await feed.load()
@@ -611,13 +612,16 @@ struct PhoneNews: View {
     @ObservedObject private var apps = MiniApps.shared
     @ObservedObject private var desk = TactDesk.shared
     @ObservedObject private var shelf = Shelf.shared
+    @ObservedObject private var notes = Notes.shared
     var body: some View {
-        if feed.mail > 0 || desk.count > 0 || !apps.list.isEmpty || !shelf.files.isEmpty {
+        if feed.mail > 0 || desk.count > 0 || !apps.list.isEmpty || !shelf.files.isEmpty || !notes.list.isEmpty || notes.live != nil {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
+                    if let l = notes.live { chip(l.paused ? "Notes paused" : "Taking notes", Palette.accent, .white, .note(l.id)) }
                     if feed.mail > 0 { chip(feed.mail == 1 ? "1 reply waiting" : "\(feed.mail) replies waiting", Palette.ink, Palette.page, .mail) }
                     ForEach(apps.list) { m in chip(m.title + (m.totals.first.map { "  " + m.written($0) } ?? ""), m.kin.c, m.kin.t, .mini(m.slug)) }
                     if desk.count > 0 { chip("\(desk.count) still open", Palette.line, Palette.ink, .tact) }
+                    if let n = notes.list.first { chip(notes.list.count == 1 ? n.title : "\(notes.list.count) notes", Palette.line, Palette.ink, notes.list.count == 1 ? .note(n.id) : .notes) }
                     if !shelf.files.isEmpty { chip(shelf.files.count == 1 ? "1 file" : "\(shelf.files.count) files", Palette.line, Palette.ink, .files) }
                 }
                 .padding(.horizontal, 20)

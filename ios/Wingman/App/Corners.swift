@@ -2,7 +2,7 @@
 // beside it, and the arrow leads back to the day.
 import SwiftUI
 
-enum Corner: Hashable { case day, mail, mini(String), files, tact }
+enum Corner: Hashable { case day, mail, mini(String), files, tact, notes, note(String) }
 
 /// A round key in a room.
 struct RoundKey: View {
@@ -18,6 +18,7 @@ struct RoundKey: View {
 /// One corner: the way back, its name, what it can do, and what is in it.
 struct CornerPage<Actions: View, Content: View>: View {
     let title: String, page: Page
+    var back = Corner.day
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let content: () -> Content
     private var low: Bool { page.height < 460 }
@@ -25,7 +26,7 @@ struct CornerPage<Actions: View, Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: low ? 16 : 24) {
                 HStack(spacing: 14) {
-                    Button { Stage.shared.show(.day) } label: { RoundKey(icon: "chevron.left") }.buttonStyle(Pressed()).accessibilityLabel("Back to your day")
+                    Button { Stage.shared.show(back) } label: { RoundKey(icon: "chevron.left") }.buttonStyle(Pressed()).accessibilityLabel(back == .day ? "Back to your day" : "Back")
                     if !title.isEmpty { Text(title).headline2().lineLimit(1).accessibilityAddTraits(.isHeader) }
                     Spacer(minLength: 0)
                     actions()
@@ -46,6 +47,8 @@ struct CornerRoom: View {
         case .mini(let slug): MiniRoom(slug: slug, page: page).id(slug)
         case .files: FilesRoom(page: page)
         case .tact: TactRoom(page: page)
+        case .notes: NotesRoom(page: page)
+        case .note(let id): NotePage(id: id, page: page).id(id)
         case .day: EmptyView()
         }
     }
@@ -59,14 +62,16 @@ struct DayCorners: View {
     @ObservedObject private var apps = MiniApps.shared
     @ObservedObject private var desk = TactDesk.shared
     @ObservedObject private var shelf = Shelf.shared
+    @ObservedObject private var notes = Notes.shared
 
     var body: some View {
-        let any = feed.mail > 0 || desk.count > 0 || !shelf.files.isEmpty
+        let any = feed.mail > 0 || desk.count > 0 || !shelf.files.isEmpty || !notes.list.isEmpty
         VStack(alignment: .leading, spacing: 18) {
             if any {
                 VStack(spacing: 0) {
                     if feed.mail > 0 { line("envelope.fill", feed.mail == 1 ? "1 reply is waiting" : "\(feed.mail) replies are waiting", .mail) }
                     if desk.count > 0 { line("arrow.triangle.branch", desk.count == 1 ? "1 thing is still open" : "\(desk.count) things are still open", .tact) }
+                    if let n = notes.list.first { line("waveform", notes.list.count == 1 ? n.title : "\(notes.list.count) notes", notes.list.count == 1 ? .note(n.id) : .notes) }
                     if !shelf.files.isEmpty { line("tray.full.fill", shelf.files.count == 1 ? shelf.files[0].name : "\(shelf.files.count) files for you", .files) }
                 }
             }

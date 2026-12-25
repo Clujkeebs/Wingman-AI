@@ -1,5 +1,6 @@
 // Backups for the dot: Siri / Shortcuts phrases, the Action button and Spotlight.
 import AppIntents
+import UIKit
 
 struct AskWingmanIntent: AppIntent {
     static var title: LocalizedStringResource = "Ask Wingman"
@@ -85,6 +86,18 @@ enum QuickAsk {
     }
 }
 
+/// Starts writing along in the room. For the Action button, Shortcuts and Siri: iOS wants Wingman in front for the microphone.
+struct TakeNotesIntent: AppIntent {
+    static var title: LocalizedStringResource = "Take Notes"
+    static var description = IntentDescription("Wingman listens to a meeting or a class and writes along.")
+    static var openAppWhenRun: Bool = true
+    @MainActor func perform() async throws -> some IntentResult {
+        for _ in 0..<40 where !(Wiring.booted && UIApplication.shared.applicationState == .active) { try? await Task.sleep(for: .milliseconds(200)) }
+        do { try await Notes.shared.start() } catch { Brain.shared.notice = error.localizedDescription }
+        return .result()
+    }
+}
+
 struct WingmanStatusIntent: AppIntent {
     static var title: LocalizedStringResource = "Wingman Status"
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -98,6 +111,7 @@ struct WingmanShortcuts: AppShortcutsProvider {
         AppShortcut(intent: AskWingmanIntent(), phrases: ["Ask \(.applicationName)", "Tell \(.applicationName)", "\(.applicationName)"], shortTitle: "Ask Wingman", systemImageName: "circle.fill")
         AppShortcut(intent: StopWingmanIntent(), phrases: ["Stop \(.applicationName)", "\(.applicationName) stop"], shortTitle: "Stop Wingman", systemImageName: "stop.circle")
         AppShortcut(intent: WingmanStatusIntent(), phrases: ["\(.applicationName) status"], shortTitle: "Status", systemImageName: "list.bullet")
+        AppShortcut(intent: TakeNotesIntent(), phrases: ["Take notes with \(.applicationName)", "\(.applicationName), take notes"], shortTitle: "Take Notes", systemImageName: "waveform")
         AppShortcut(intent: TalkToWingmanIntent(), phrases: ["Talk to \(.applicationName)"], shortTitle: "Talk", systemImageName: "mic")
     }
 }

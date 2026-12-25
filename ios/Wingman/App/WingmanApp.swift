@@ -101,6 +101,7 @@ enum Wiring {
             case ("corner", "mail"): stage.show(.mail)
             case ("corner", "tact"): stage.show(.tact)
             case ("corner", "files"): stage.show(.files)
+            case ("corner", "notes"): stage.show(.notes)
             default: break
             }
         }
@@ -141,7 +142,7 @@ enum Wiring {
         // The bubble and the Lock Screen follow what Wingman is really doing. These fire just before the value
         // changes, so look one turn later.
         voice.$mode.map { _ in () }
-            .merge(with: voice.$speaking.map { _ in () }, voice.$canTalkFromBackground.map { _ in () })
+            .merge(with: voice.$speaking.map { _ in () }, voice.$canTalkFromBackground.map { _ in () }, voice.$noting.map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { Task { @MainActor in refresh() } }
             .store(in: &watches)
@@ -211,7 +212,7 @@ enum Wiring {
         case "working": return brain.liveLine
         case "needs-you": return brain.pressing.first?.text ?? brain.statusText
         case "done": return BubbleFace.first(brain.lastSay)
-        default: return Voice.shared.canTalkFromBackground ? "Ready" : "Mic off"
+        default: return Voice.shared.noting ? "Taking notes" : Voice.shared.canTalkFromBackground ? "Ready" : "Mic off"
         }
     }
 
