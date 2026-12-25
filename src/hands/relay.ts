@@ -151,12 +151,15 @@ export class RelayTransport implements Transport {
     if (up && was !== true) { this.usedAt = Date.now(); this.session = ++sessions; this.onUp?.(); }
   }
 
+  /** Set by Wingman: they let it tap in other apps. Without that nothing here ever starts the helper. */
+  may: () => boolean = () => true;
   /** Asks the app to start the helper and waits until it answers. Everyone who needs it meanwhile waits for the same start. */
   wake(why = ""): Promise<Woken> {
     const ws = this.ws;
     // On its way out it still counts as running. Looking after that is how the app notices that it is gone.
     if (this.leaving) return this.leaving.done.then(() => this.send("GET", "/whoami", undefined, 2000)).then(() => {}, () => {}).then(() => this.wake(why));
     if (this.runner === true) return Promise.resolve("up");
+    if (!this.may()) { this.woke = { how: "off", at: Date.now() }; return Promise.resolve("off"); }
     if (!ws || ws.readyState !== ws.OPEN || !this.starts) return Promise.resolve("failed");
     if (this.waking) return this.waking.done;
     let tell!: (w: Woken) => void;
@@ -208,6 +211,7 @@ export class RelayTransport implements Transport {
       let up = await this.send("GET", "/whoami", undefined, 2000).then(r => r.status === 200, () => false);
       stopped();
       if (!up && !quiet) { this.onWaking?.(); up = await this.wake() === "up"; stopped(); }
+      if (!up && !this.may()) throw fail("they keep the screen", "TAPS_OFF");
       if (!up || this.ws !== ws || ws.readyState !== ws.OPEN) throw fail("runner stopped", "RUNNER_DOWN");
     }
     try {

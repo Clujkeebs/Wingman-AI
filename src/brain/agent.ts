@@ -92,7 +92,8 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
   const onTaskDevice = <T>(fn: () => Promise<T>) => run ? w.under(run.signal, fn) : w.onDevice(scope === "me" ? w.warmDevice : undefined, fn);
   const handsServer = createSdkMcpServer({
     name: "hands", version: "0.1.0", alwaysLoad: true, // his iPad and his memory are never something to search for first
-    tools: HAND_TOOLS.map(t => tool(t.name, t.description, t.shape, async (args: any) => onTaskDevice(() => runTool(w.hands, t, args, async (spec, a) => w.gateHand(spec.name, a, scope, taint))) as any)),
+    // Without a yes to tapping in their apps only what opens something is left: what isn't on the list is never tried.
+    tools: HAND_TOOLS.filter(t => w.taps || /^(?:open_app|open_url|run_shortcut)$/.test(t.name)).map(t => tool(t.name, t.description, t.shape, async (args: any) => onTaskDevice(() => runTool(w.hands, t, args, async (spec, a) => w.gateHand(spec.name, a, scope, taint))) as any)),
   });
   const txt = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const mine = scope === "me", agent = scope.startsWith("agent-") ? w.agents.get(scope.slice(6)) : null;
@@ -194,6 +195,8 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     const s = await w.browse(scope, a as any, taint).catch(e => { if (!e.silent) throw e; if (agent) w.padWaits(agent); throw new Error(`${e.message} That step may have been done all the same: read the page before you do it again.${agent ? " If it stays away, end here: you are started again when it is back." : ""}`); }); if (agent && a.on === "ipad") w.padDone(agent); if (!s) return "closed"; const shut = a.on !== "ipad" && w.has("web", "ipad") && WALL.test(`${s.title}\n${s.text.slice(0, 1500)}`);
     return `${s.url}\n${asData(`page "${s.title.slice(0, 80)}"`, s.text || "(nothing to read yet)").text}${s.more ? "\n(the page goes on below: scroll)" : ""}${shut ? "\n(This site turns servers away. Open it with on: \"ipad\".)" : ""}`; };
   const RETIRED = /^(?:handoff_autopilot|project_list|project_upsert|project_run|metric_record|report|standing_job)$/; // what agents replaced, for the owner's own session
+  /** Not on the list while they keep the screen to themselves: what isn't there is never tried or offered. */
+  const hidden = (name: string) => name === "screen_task" && !w.taps;
   const wingmanServer = createSdkMcpServer({
     name: "wingman", version: "0.1.0", alwaysLoad: true,
     tools: ([...teamTools,
@@ -325,7 +328,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
         return txt(["Tasks:", ...t.map(x => `#${x.id} ${new Date(x.ts).toISOString().slice(0, 16)} [${x.lane} via ${x.model ?? "?"}] ${x.ok ? "ok" : "FAILED"} "${String(x.text).slice(0, 100)}"${x.ok ? "" : ` -> ${x.error ?? "no error saved"}`}`), "Background runs:", ...q.map(x => `#${x.id} ${x.lane} ${x.status}: ${String(x.r ?? "").replace(/\s+/g, " ")}`)].join("\n"));
       }),
       tool("rule_list", "List active rule cards.", {}, async () => txt(w.rules.list().map(r => `#${r.id} ${r.effect}: ${r.text}`).join("\n"))),
-    ] as any[]).filter(t => !((mine || agent) && RETIRED.test(t.name))),
+    ] as any[]).filter(t => !hidden(t.name) && !((mine || agent) && RETIRED.test(t.name))),
   });
   return { hands: handsServer, wingman: wingmanServer };
 }

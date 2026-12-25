@@ -69,7 +69,7 @@ import { redactPrivate, redact } from "../core/redact.js";
 import { asData, scan } from "../core/firewall.js";
 import { nextRun } from "../core/schedule.js";
 import { cardWords, deviceWords, effectCard, outline, toolCard, appName, type Card, type OwnerStep } from "../core/steps.js";
-import { Hands, DeviceOffline, NoSuchApp, ONE_TAP } from "../hands/hands.js";
+import { Hands, DeviceOffline, NoSuchApp, ONE_TAP, TAPS_OFF } from "../hands/hands.js";
 import { onTheWeb } from "../hands/links.js";
 import { isBundle } from "../hands/apps.js";
 import { hire, hired } from "./hire.js";
@@ -882,7 +882,7 @@ export class Wingman {
     else if (this.hiring) { if (Date.now() - this.hiring < 2 * 60_000 && /^(?:quick|screen|autopilot)$/.test(lane.lane) && isJob(text)) lane = { lane: "hire", goal: text.trim(), say: "" }; this.hiring = 0; } // whatever they said instead, the question is over
     if (CORRECTS.test(text)) this.wrongWay();
     if (/^(?:screen|replay|quick)$/.test(lane.lane) && !pictures && this.screenFree) { const w = this.way(text); if (w) lane = { lane: "direct", steps: [{ tool: "open_url", args: { url: w.url } }], say: w.say }; }
-    if ((lane.lane === "screen" || lane.lane === "replay" && !lane.recipe.startsWith("taught-")) && this.screenFree && !onThisScreen(text, this.justThere)) lane = { lane: "quick", goal: text.trim(), say: "" };
+    if ((lane.lane === "screen" || lane.lane === "replay" && !lane.recipe.startsWith("taught-")) && (!this.canTap || this.screenFree && !onThisScreen(text, this.justThere))) lane = { lane: "quick", goal: text.trim(), say: "" };
     // The legacy router treats "like", "follow" and "text" as device commands.
     // Let the tool-capable model answer ambiguous questions without requiring a runner.
     if (this.meter.subscription && lane.lane === "screen" && !lane.op && !/\b(tap|swipe|scroll|my screen|the screen|on (?:my|the) (?:ipad|iphone|phone)|open (?:my |the )?\w+ and|in the app)\b/i.test(text)) {
@@ -989,6 +989,15 @@ export class Wingman {
   /** Their app shows a written text as a card with a button to copy it. When none is open, what it could do last counts. */
   get drawsText() { const all = [...this.apps_.values()]; return all.length ? all.some(a => a.can.includes("texts")) : kvGet(this.db, "app:texts") === "1"; }
   opens(name = this.device.name) { return this.has("open", name); }
+  /** They let Wingman tap inside their other apps. Off until they say so: it needs a helper from Apple's developer tools, and while that runs
+   *  Apple shows "Automation Running" and dims the screen. Everything else works without it. */
+  get taps(): boolean { return kvGet(this.db, "screen:taps") === "1" || process.env.WINGMAN_TAPS === "1"; }
+  setTaps(on: boolean) {
+    if (on !== (kvGet(this.db, "screen:taps") === "1")) { kvSet(this.db, "screen:taps", on ? "1" : "0"); this.audit.log("owner", "control.taps", on ? "on" : "off"); this.refreshWarm(); this.emit({ type: "devices" }); }
+    if (!on) for (const d of this.devices.values()) if (d.name !== "computer") this.keepControl(false, d.name);
+  }
+  /** Can it tap there right now, or start what it needs for that? */
+  private get canTap(): boolean { return this.taps || !!this.defaultTransport || this.device.name === "computer" || this.device.relay.runner === true; }
   /** Nothing uses the screen now, and most things don't need it to. */
   private get screenFree() { return this.device.relay.runner !== true && this.opens(); }
   /** When they said that they want an agent, without what for. */
@@ -1023,6 +1032,7 @@ export class Wingman {
     const name = this.device.name === "iphone" ? "iPhone" : "iPad";
     if (this.device.relay.runner === true) return `[You can see and use their ${name}'s screen right now.]`;
     if (!this.opens()) return "";
+    if (!this.canTap) return `[You don't see or tap their ${name}'s screen, and don't offer to: they don't want Apple's notice there. You have everything else, so do it another way, and well: open_app and open_url at once, straight to the right page of an app or site by its link; their calendar, lists and contacts with my_day; their Shortcuts with run_shortcut, which reach into any app; their linked accounts; and browser on their ${name}, where sites know them. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open or done in a few words. Only when nothing of that can do it, say in one sentence the one thing they tap themselves.]`;
     return `[You are not using their ${name}'s screen now. open_app and open_url work at once without it, so go straight to the right page of an app or site by its link. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open now in a few words, and nothing about tools or what you can't see. ${this.hands.paired ? "Only for what can't be done with a link, an account or your own tools, tap in the app with screen_task, without asking first." : "Tapping inside their apps isn't set up yet: only when nothing else can do it, say so and that it is in Settings under Screen control."}]`;
   }
   /** How the app answered when it was just asked to start the helper. */
@@ -1033,9 +1043,10 @@ export class Wingman {
   private away(e: DeviceOffline, acted: boolean, queued: boolean): string {
     const name = this.device.name === "iphone" ? "iPhone" : "iPad";
     if (acted) return `The ${name} stopped answering partway. I can't tell if the last step ran, so I won't repeat it. Check the screen.`;
+    if (e.code === "TAPS_OFF") queued = false;
     const down = e.code === "RUNNER_DOWN", behind = down && this.woken === "behind", off = down && this.woken === "off"; if (off) queued = false; // see queueDevice
     if (behind && queued && !this.paused) return "I need your screen for that. Tap the note at the top and I do it.";
-    const why = off ? "Screen control is off. You can turn it on in Settings." : behind ? "I need your screen for that. Open Wingman once and say it again." : down ? `I couldn't get hold of your ${name}'s screen. In Wingman open Settings, then Screen control, and tap Start.` : `Your ${name} isn't connected to me right now. Open Wingman on it.`;
+    const why = e.code === "TAPS_OFF" ? "I don't tap inside your other apps, so Apple's notice stays away. If you want me to, say “turn on screen control”." : off ? "Screen control is off. You can turn it on in Settings." : behind ? "I need your screen for that. Open Wingman once and say it again." : down ? `I couldn't get hold of your ${name}'s screen. In Wingman open Settings, then Screen control, and tap Start.` : `Your ${name} isn't connected to me right now. Open Wingman on it.`;
     return !queued ? why : this.paused ? `${why} It waits, because everything is paused.` : `${why} I'll do it then.`;
   }
 
@@ -1096,6 +1107,7 @@ export class Wingman {
       case "direct": {
         if (this.desk.getStore()) { const to = lane.steps.map(onTheWeb); if (to.length === 1 && to[0]) { this.pagesHere.set(task, to[0]); const what = lane.say.match(/^Opening (?!it\b)(.+)\.$/)?.[1] ?? (/^Opening/.test(lane.say) ? new URL(to[0]).hostname.replace(/^www\./, "") : ""), first = lane.say.match(/^(Here is .+?)\.(?: |$)/)?.[1]; return { ...none, ok: true, say: what ? `Here is [${what}](${to[0]}).` : `[${first ?? "Here is what I found"}](${to[0]}).` }; } }
         const name = this.device.name === "iphone" ? "iPhone" : "iPad";
+        if (!this.canTap && !lane.steps.every(s => OPENS.test(s.tool))) return { ...none, ok: false, say: this.away(new DeviceOffline("TAPS_OFF"), false, false) };
         if (!this.hands.paired && !(this.hands.byApp?.() && lane.steps.every(s => OPENS.test(s.tool)))) return { ...none, ok: false, say: `I can't tap on your ${name} yet. It takes a few minutes to set up, in Settings under Screen control.` };
         this.hands.newJob();
         for (const [index, step] of lane.steps.entries()) {
@@ -1109,7 +1121,7 @@ export class Wingman {
             this.liveStep(task, words.done, "done");
           } catch (e) {
             // No app by that name: then it is something in the app he is in, or the model knows it by another name.
-            if (e instanceof NoSuchApp && lane.steps.length === 1) return this.onScreen(this.saidFor(task) ?? lane.say, task, onText);
+            if ((e instanceof NoSuchApp || e instanceof DeviceOffline && e.code === "TAPS_OFF" && OPENS.test(step.tool)) && lane.steps.length === 1) return this.onScreen(this.saidFor(task) ?? lane.say, task, onText);
             if (!(e instanceof DeviceOffline)) throw e;
             // Only a step that never reached the device may be tried again later.
             const acted = e.sent || this.hands.acts !== before, queue = !acted && (!NOW_ONLY.has(step.tool) || this.woken === "behind");
@@ -1245,6 +1257,7 @@ export class Wingman {
   private saidFor(task: number): string | undefined { return String((this.db.prepare("select text from tasks where id=?").get(task) as any)?.text ?? "") || undefined; }
   /** One request on the screen. What no screen can do goes on to the large model, so a wrong guess costs a moment and never the request. */
   private async onScreen(goal: string, task: number, onText?: (t: string) => void, already: string[] = []): Promise<{ say: string; ok: boolean; tokens: number; model: string }> {
+    if (!this.canTap) return this.quick(goal, task, onText); // it has other ways
     if (!this.hands.paired) return { ok: false, tokens: 0, model: "none", say: `I can't tap on your ${this.device.name === "iphone" ? "iPhone" : "iPad"} yet. It takes a few minutes to set up, in Settings under Screen control.` };
     const driver = this.meter.subscription ? "codex" : this.driver(), signal = this.focus.getStore()?.signal ?? this.fg.signal;
     if (!driver) {
@@ -1356,7 +1369,7 @@ export class Wingman {
   /** "Stop" also ends the listening, and "pause" in the middle of a meeting means that. */
   private async quietRoom(op: "stop" | "pause" | "resume"): Promise<boolean> { return !!this.notes.live() && (await this.noting(op)).ok; }
   /** `auto`: they named Autopilot, so it is not about the notes. */
-  private async control(op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold" | "yes" | "no", auto = false): Promise<string> {
+  private async control(op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold" | "taps" | "untap" | "yes" | "no", auto = false): Promise<string> {
     switch (op) {
       case "yes": case "no": return ""; // answered before it became a task
       case "stop": this.looks.stop(); if (![...this.running.values()].some(r => r.lane !== "control")) this.eyes.unwatch(); this.dropHandoffs(); this.dropWaiting(); this.endLesson(); this.stopRequests(); this.interruptWarm(); return "Cancelled.";
@@ -1380,7 +1393,9 @@ export class Wingman {
         return "Resuming.";
       case "status": return this.statusLine();
       case "letgo": return this.keepControl(false);
-      case "hold": return this.keepControl(true);
+      case "untap": { const up = this.device.relay.runner === true; this.setTaps(false); return `${up ? "Okay, I let go of it." : "Okay."} I don't tap in your other apps any more, so Apple's notice stays away. Everything else works as before.`; }
+      case "taps": this.setTaps(true); return "Okay, I can tap inside your apps when nothing else gets it done. While I do, Apple shows “Automation Running”. Say “turn off screen control” to end that.";
+      case "hold": this.setTaps(true); return this.keepControl(true);
     }
   }
 
@@ -1521,6 +1536,7 @@ export class Wingman {
     const sig = anySignal([signal, this.kill.signal]);
     const job = scope === "me" ? this.jobId : null, no = job == null ? undefined : this.refused.get(job);
     if (no) return { ok: false, final: true, summary: no, steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false };
+    if (!this.canTap) return { ok: false, summary: TAPS_OFF, steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false };
     if (this.meter.subscription) {
       const start = performance.now(), device = this.device;
       const empty = { steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false };
@@ -1629,6 +1645,7 @@ export class Wingman {
       this.onDevice(name, () => this.drainDeviceQueue(name)).catch(e => this.log("drain: " + e.message));
     };
     relay.onClosed = c => this.log(`${name} relay socket ${c.id} closed after ${Math.round(c.ageMs / 1000)}s, code ${c.code}, ${c.current ? "current" : "already replaced"}`);
+    if (name !== "computer") relay.may = () => this.taps;
     const d = { name, relay, hands };
     this.devices.set(name, d);
     return d;
@@ -1717,7 +1734,7 @@ export class Wingman {
             if (!typing) { const now = (await hands.read()).screen; landed = now.keyboard || now.elements.length < 3 || now.elements.some(e => e.text.includes(text.slice(0, 20))); }
           }
         }
-        catch (e: any) { error = !(e instanceof DeviceOffline) ? e.message : e.sent ? "the device stopped answering, so it may already be typed; check the screen" : e.code === "RUNNER_DOWN" ? "screen control is not running" : "device away"; }
+        catch (e: any) { error = !(e instanceof DeviceOffline) ? e.message : e.sent ? "the device stopped answering, so it may already be typed; check the screen" : e.code === "TAPS_OFF" ? "typing into other apps is off" : e.code === "RUNNER_DOWN" ? "screen control is not running" : "device away"; }
       }
       const ms = performance.now() - t0;
       this.db.prepare("insert into flow_history(ts,raw,text,app,device,inserted,ms) values(?,?,?,?,?,?,?)").run(Date.now(), redactPrivate(raw, false).slice(0, 4000), text.slice(0, 4000), app ?? null, this.device.name, inserted ? 1 : 0, ms);
@@ -1734,7 +1751,7 @@ export class Wingman {
   // ---------- device queue ----------
   queueDevice(task: { title?: string; steps?: Step[]; goal?: string; scope?: string; device?: string; tainted?: boolean; /** It is about the app they were in: they go back to it first, or it is opened again. */ there?: boolean; back?: string }) {
     task.device ??= this.device.name;
-    if (this.woken === "off") return; // he ended the helper himself, or said no to it: the job is over, not put off
+    if (this.woken === "off" || !this.canTap) return; // he ended the helper himself, or said no to it: the job is over, not put off
     // They were in another app when they asked, and starting the screen control brings Wingman to the front. Only what is about the very page
     // they had open has to wait until they are back there. Anything that says where to go is done from here.
     // The app they were in a moment ago is opened again for that; only when nobody knows which it was do they go back themselves.
@@ -2994,8 +3011,8 @@ export class Wingman {
     this.endLock(false, undefined, undefined, false);
     const job = this.addReminder(what, until, "lock"); this.lock.start(what, until, job, avoid);
     this.eater = this.lastEater = null; this.watched = false; this.watchLock(); this.lockChanged();
-    if (avoid.length && this.hands.paired) void this.device.relay.wake().catch(() => {}); // seeing which app is in front needs the helper
-    return `Locked in for ${spell(ms)}${what ? `: ${yours(goal)}` : ""}. ${avoid.length ? `I'll keep you off ${avoid.length > 1 ? `${avoid.slice(0, -1).join(", ")} and ${avoid.at(-1)}` : avoid[0]}.` : "I'll hold the small stuff."}`;
+    if (avoid.length && this.canTap && this.hands.paired) void this.device.relay.wake().catch(() => {}); // seeing which app is in front needs the helper
+    return `Locked in for ${spell(ms)}${what ? `: ${yours(goal)}` : ""}. ${avoid.length && !this.canTap ? `I can't see which app you open, so staying off ${avoid.length > 1 ? `${avoid.slice(0, -1).join(", ")} and ${avoid.at(-1)}` : avoid[0]} is up to you. I'll hold the small stuff.` : avoid.length ? `I'll keep you off ${avoid.length > 1 ? `${avoid.slice(0, -1).join(", ")} and ${avoid.at(-1)}` : avoid[0]}.` : "I'll hold the small stuff."}`;
   }
   /** `rang`: its time is over, so he hears it even when Wingman is closed. `free`: he is available again, so what waited comes now. */
   endLock(rang: boolean, job?: number, at = Date.now(), free = true): string {
@@ -3237,8 +3254,8 @@ export function buildSystem(w: Wingman) {
     "Do the work without asking. What is open (a style, a wording, which way to do it) you decide, and say in a few words what you assumed. For a missing fact use what memory says or look it up.", NO_FAKES,
     "Buying, posting, deleting and giving access: go right up to it and use the button or tool itself. The system asks the owner at that moment when it has to, so never ask for permission in your reply.",
     "When they ask about an app, a list or an account they have, that is what they mean: never build something new instead.",
-    "Fastest way first: a linked service or your own tools; then browser, which reads and uses any website as them, out of sight, and is how you answer what only their account knows; then, when they want to see it themselves, the right page of their app or site, opened with open_url (you know most addresses, like https://www.ebay.com/sh/ovw for an eBay seller's own store page, or https://www.ebay.com/mye/myebay/purchase for what they bought); then screen_task, which taps and types in their apps. While that runs Apple shows an \"Automation Running\" label on their screen that they don't like, so use it for what truly needs tapping, and then without asking.",
-    "About that label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on." + (w.helperOld ? " Their second app, the one for screen control, is an old one: it can't end the label when Wingman is closed. The new one can, and Settings, Screen control has a button that installs it over the old one." : ""),
+    "Fastest way first: a linked service or your own tools; then browser, which reads and uses any website as them, out of sight, and is how you answer what only their account knows; then, when they want to see it themselves, the right page of their app or site, opened with open_url (you know most addresses, like https://www.ebay.com/sh/ovw for an eBay seller's own store page, or https://www.ebay.com/mye/myebay/purchase for what they bought)" + (w.taps ? "; then screen_task, which taps and types in their apps. While that runs Apple shows an \"Automation Running\" label on their screen that they don't like, so use it for what truly needs tapping, and then without asking." : ". You don't tap inside their other apps: that is off, because Apple shows a notice while it is done."),
+    "About the \"Automation Running\" label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. " + (w.taps ? " It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on." : "Screen control is off, so it doesn't show, and nothing starts it. They can turn it on with \"turn on screen control\"; everything but tapping inside other apps works without.") + (w.helperOld ? " Their second app, the one for screen control, is an old one: it can't end the label when Wingman is closed. The new one can, and Settings, Screen control has a button that installs it over the old one." : ""),
     "Show, don't recite: when the answer is three or more things to choose from, a list to tick, numbers to compare or a course over time, call show with a card and say only the one sentence that matters. The card is drawn under your answer, so never repeat what is on it.",
     WRITTEN,
     "When they want to keep track of something (inventory, orders, money, habits, clients, anything with entries), make them a small app with make_app. It is there in seconds, with their numbers on the first screen. When the things lie in front of them, offer nothing and call camera list: they hold them up and it fills itself. After that, what they say about it (\"sold the Charizard for 80\") goes in with app_data.",

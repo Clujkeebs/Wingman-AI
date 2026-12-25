@@ -9,14 +9,16 @@ import { scan } from "../core/firewall.js";
 import { builtIn, appKey, isBundle, matchApp } from "./apps.js";
 import { appLinks, mayOpen } from "./links.js";
 
+/** For the model that tried: they keep the screen to themselves, and there are other ways. */
+export const TAPS_OFF = "Not done: tapping inside their other apps is off, because they don't want Apple's notice on their screen. Use a link that opens the right page, their calendar and lists, their connected accounts, one of their Shortcuts, or the browser tool on their iPad. If nothing of that can do it, say in one sentence what they have to tap themselves.";
 /** The device did not answer. `sent`: an action left the brain and may have run, so it must never be repeated blindly. */
 export class DeviceOffline extends Error {
   constructor(readonly code: string, readonly sent = false) {
-    super(code === "RUNNER_DOWN" ? "I couldn't get hold of the screen. In Wingman open Settings, then Screen control, and tap Start." : `iPad not reachable: ${code}`);
+    super(code === "RUNNER_DOWN" ? "I couldn't get hold of the screen. In Wingman open Settings, then Screen control, and tap Start." : code === "TAPS_OFF" ? TAPS_OFF : `iPad not reachable: ${code}`);
   }
 }
 /** Failures that happen before anything reaches the device. */
-const NOT_SENT = /^(IPAD_AWAY|RUNNER_DOWN|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH)$/;
+const NOT_SENT = /^(IPAD_AWAY|RUNNER_DOWN|TAPS_OFF|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH)$/;
 /** Reading twice does no harm. */
 const READS = new Set(["page_source", "screenshot", "resolve_app", "device_info", "config"]);
 /** These act on whatever is in front, so after a wait it must still be the screen they were meant for. */

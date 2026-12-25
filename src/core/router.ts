@@ -45,7 +45,7 @@ export type Lane =
   | { lane: "desk"; ask: DeskAsk; goal: string; say: string } // something on their own Mac or PC
   | { lane: "amend"; at: number; goal: string; say: string } // another time for what was set a moment ago
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum" | "again"; goal: string; say: string } // answered on the brain, no model
-  | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string; /** Whose status: one agent by name, or all of them. */ who?: string } // letgo and hold: the helper that uses the screen
+  | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold" | "taps" | "untap"; say: string; /** Whose status: one agent by name, or all of them. */ who?: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
   | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
   | { lane: "screen"; goal: string; say: string; op?: "thread"; name?: string; /** Nothing in the words says it is about the iPad. */ guess?: boolean } // the small model drives the screen; "thread" opens one person's texts with no model
@@ -233,8 +233,12 @@ const MAKES = /^(?:please |can you |could you )*(?:write|draft|compose|create|bu
 
 /** Apple's notice stays for as long as the helper runs, so what he says about it is about the helper. */
 const THING = "(?:my |the |this )?(?:ipad|iphone|phone|screen)", NOTICE = "(?:the |that |this )?(?:stupid |annoying )?(?:automation(?: is)?(?: running)?|watermark|screen control|control)(?: (?:thing|label|notice|watermark|sign|banner|message|text))?";
-const LETGO = new RegExp(`^(?:let go(?: of ${THING})?|(?:turn off|switch off|stop|end|hide|get rid of|take away|remove|close|lose) ${NOTICE}|stop (?:controlling|using) ${THING}|${NOTICE} off)$`);
-const HOLD = new RegExp(`^(?:(?:keep|leave) (?:the )?(?:screen )?control (?:on|running)|(?:turn|switch) on (?:the )?(?:screen )?control|stay in control|(?:keep|take) (?:hold|control) of ${THING})$`);
+const LETGO = new RegExp(`^(?:let go(?: of ${THING})?|stop (?:controlling|using) ${THING})$`);
+/** For good: then nothing starts it any more. */
+const UNTAP = new RegExp(`^(?:(?:turn off|switch off|stop|end|hide|get rid of|take away|remove|close|lose) ${NOTICE}|${NOTICE} off|(?:never|don't|do not) (?:ever )?(?:use|control|tap (?:on|in)) ${THING}(?: again| any ?more)?)$`);
+const HOLD = new RegExp(`^(?:(?:keep|leave) (?:the )?(?:screen )?control (?:on|running)|stay in control|(?:keep|take) (?:hold|control) of ${THING})$`);
+/** From then on it may tap in other apps, whenever nothing else gets there. */
+const TAPS = /^(?:(?:turn|switch) (?:on (?:the )?(?:screen )?control|(?:the )?(?:screen )?control (?:back )?on)|(?:you (?:can|may) |i (?:allow|let) you (?:to )?)(?:tap|use my screen|control my (?:screen|ipad|iphone|phone))(?: (?:in|inside) my (?:other )?apps)?(?: (?:again|from now on|now))?)$/;
 
 const ROOM = "(?:meeting|class|lecture|lesson|seminar|call|phone call|conversation|talk|interview|discussion|webinar|sermon|speech|appointment|presentation|session)";
 /** "Take notes", "listen to this lecture and write it down". Not "take a note: buy milk", and not notes on a subject that somebody has to look up. */
@@ -351,6 +355,8 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   if (/^(resume|continue|go on|keep going)( autopilot)?$/.test(u)) return { lane: "control", op: "resume", say: "Resuming." };
   if (LETGO.test(u)) return { lane: "control", op: "letgo", say: "" };
   if (HOLD.test(u)) return { lane: "control", op: "hold", say: "" };
+  if (UNTAP.test(u)) return { lane: "control", op: "untap", say: "" };
+  if (TAPS.test(u)) return { lane: "control", op: "taps", say: "" };
   { const d = ctx.teaching ? null : doingWords(u, (ctx.agents ?? []).map(a => a.name), !ctx.crew?.loose || /\b(?:doing|up to|working)\b/.test(u) ? ctx.crew?.agents.find(a => a.slug === ctx.crew?.near)?.name : undefined); if (d) return { lane: "control", op: "status", say: "", who: d.who ?? "all" }; }
   if (/^(status|what are you doing|what's (running|going on)|how's it going)$/.test(u)) return { lane: "control", op: "status", say: "" };
 
