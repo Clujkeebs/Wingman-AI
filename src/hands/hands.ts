@@ -7,11 +7,12 @@ import { redact } from "../core/redact.js";
 import { quietly } from "./relay.js";
 import { scan } from "../core/firewall.js";
 import { builtIn, appKey, isBundle, matchApp } from "./apps.js";
+import { appLinks, mayOpen } from "./links.js";
 
 /** The device did not answer. `sent`: an action left the brain and may have run, so it must never be repeated blindly. */
 export class DeviceOffline extends Error {
   constructor(readonly code: string, readonly sent = false) {
-    super(code === "RUNNER_DOWN" ? "The iPad helper stopped. Open Wingman and tap Start." : `iPad not reachable: ${code}`);
+    super(code === "RUNNER_DOWN" ? "I couldn't get hold of the screen. In Wingman open Settings, then Screen control, and tap Start." : `iPad not reachable: ${code}`);
   }
 }
 /** Failures that happen before anything reaches the device. */
@@ -24,6 +25,8 @@ const HOME = "com.apple.springboard", DAY = 86_400_000;
 /** iPadOS 27 names the app in front only by its process. Then it goes by what it calls itself, and can't be opened by an id. */
 const unnamed = (name: string) => `unnamed.${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "app"}`;
 const openable = (app: string) => app.includes(".") && !app.startsWith("unnamed.") && app !== HOME;
+/** What a link is about, in words: a site by its name, a call or a text as that. */
+const hostOf = (url: string) => { const m = url.match(/^https?:\/\/(?:www\.|m\.)?([^/?#:]+)/i); return m ? m[1]! : /^sms:/i.test(url) ? "the text" : /^(?:tel|facetime)/i.test(url) ? "the call" : /^maps:/i.test(url) ? "the way there" : /^mailto:/i.test(url) ? "the mail" : "it"; };
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 /** The screen as it looks, in points: a place in the picture is a place on the screen. */
@@ -53,6 +56,8 @@ export class NoSuchApp extends RunnerError {}
 export interface Notes { get(key: string): string | undefined | null; set(key: string, value: string | null): void }
 const inMemory = (): Notes => { const m = new Map<string, string>(); return { get: k => m.get(k), set: (k, v) => { if (v === null) m.delete(k); else m.set(k, v); } }; };
 
+/** What opening something comes to when they are in another app: iPadOS lets nobody but them change apps then. */
+export const ONE_TAP = "waits for one tap: they are in another app, so there is a notification that opens it";
 export interface HandsStats { calls: number; ms: number; lastLatencyMs: number }
 
 export class Hands {
@@ -72,6 +77,9 @@ export class Hands {
   onAim?: (a: Aim) => void;
   /** Called once just before another app, a link or the Home Screen comes to the front. */
   onLeaving?: () => void;
+  /** The Wingman app opens an address by itself, without anything taking over the screen. Undefined while the screen is in use anyway, or when
+   *  the app is not there or too old. "none": nothing on the device answers to any of them. */
+  byApp?: () => ((urls: string[], name: string) => Promise<"opened" | "waits" | "none">) | undefined;
   /** Asks the app to hide (false) its floating window for the rest of the job. */
   onBubble?: (show: boolean) => void;
   /** Waits while a question to the owner is open, and says whether it had to. Every action waits for it; looking does not. */
@@ -370,6 +378,14 @@ export class Hands {
     return front && front !== bundle && !this.lean ? `opened ${bundle}, but ${front} is in front` : `opened ${bundle}`;
   }
 
+  /** Opens it with the app alone. Null: the screen has to do it. */
+  private async light(urls: string[], name: string): Promise<string | null> {
+    const open = this.byApp?.(), fine = urls.filter(mayOpen); if (!open || !fine.length) return null;
+    const how = await open(fine, name).catch(() => "none" as const); if (how === "none") return null;
+    if (how === "opened") { this.before = null; this.last = null; this.tappedIn = ""; } // what was read before is not what is there now
+    return how === "opened" ? `opened ${name}` : ONE_TAP;
+  }
+
   private async go(url: string) {
     this.before = this.last; this.tappedIn = "";
     await this.rpc("open_url", { url, settle: false });
@@ -385,12 +401,13 @@ export class Hands {
     return was;
   }
 
-  async openApp(name: string): Promise<string> { this.onLeaving?.(); return this.launch(name); }
-  async openUrl(url: string) { this.onLeaving?.(); return this.go(url); }
+  async openApp(name: string): Promise<string> { this.onLeaving?.(); return await this.light(appLinks(name), name) ?? this.launch(name); }
+  async openUrl(url: string) { this.onLeaving?.(); return await this.light([url], hostOf(url)) ?? this.go(url); }
 
   /** Opens a site's own app, or the site when the device does not have the app. */
   async openSite(name: string, url: string): Promise<string> {
     this.onLeaving?.();
+    const light = await this.light([...appLinks(name).filter(l => !/^https?:/.test(l)), url], name); if (light) return light;
     const key = `site:${appKey(name)}`;
     if (Date.now() - Number(this.notes.get(key) ?? 0) > DAY) {
       try { return await this.launch(name); }
@@ -406,7 +423,8 @@ export class Hands {
     const u = new URL("shortcuts://run-shortcut");
     u.searchParams.set("name", name);
     if (input) { u.searchParams.set("input", "text"); u.searchParams.set("text", input); }
-    return this.openUrl(u.toString());
+    this.onLeaving?.();
+    return await this.light([u.toString()], name) ?? this.go(u.toString());
   }
 
   async info() { return quietly(() => this.rpc<any>("device_info")); }

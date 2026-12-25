@@ -156,7 +156,7 @@ test("spoken: his agents by name, complaints about Wingman, and nothing taken fr
   const l = (s: string, c: any = ctx) => { const r = route(s, c) as any; return [r.lane, r.agent ?? r.op ?? r.kind ?? null]; };
   assert.deepEqual(l("tell Scout to look on Reddit too"), ["team", "scout"]); assert.deepEqual(l("Scout, stop looking at blue ones"), ["team", "scout"]);
   assert.equal((route("tell Scout to look on Reddit too", ctx) as any).text, "Look on Reddit too");
-  assert.deepEqual(l("make me an agent that watches my eBay sales"), ["quick", null]); assert.deepEqual(l("start a coding session on my store repo"), ["quick", null]);
+  assert.deepEqual(l("make me an agent that watches my eBay sales"), ["hire", null]); assert.deepEqual(l("start a coding session on my store repo"), ["quick", null]);
   for (const s of ["Wingman isn't listening to me very well", "you're really slow at opening things", "your app keeps crashing", "hey Wingman the voice sounds bad", "fix yourself, the bubble is broken"]) assert.deepEqual(l(s), ["self", "improve"], s);
   assert.deepEqual(l("undo that change"), ["self", "undo"]);
   for (const s of ["You're in the wrong app, open eBay", "You tapped the wrong one, go back", "The app is working well now", "This app isn't working well, delete it", "Wingman should I buy this one", "Wingman didn't I have a meeting today", "You're not done, keep working on it"]) assert.notEqual(route(s).lane, "self", s);

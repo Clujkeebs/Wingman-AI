@@ -100,7 +100,7 @@ test("hands: only a step that never left the brain counts as not sent", async ()
   assert.equal((await err(h.home())).sent, false);
   r.attach(s as any); s.say({ type: "runner", up: false });
   const down = await err(h.home());
-  assert.equal(down.sent, false); assert.match(down.message, /helper stopped. Open Wingman and tap Start/);
+  assert.equal(down.sent, false); assert.match(down.message, /Screen control, and tap Start/);
   s.say({ type: "runner", up: true });
   const cut = err(h.home()); await until(() => s.sent.some(m => m.path === "/rpc")); s.drop(1006);
   assert.equal((await cut).sent, true);
@@ -132,7 +132,7 @@ test("a runner that is down queues the step, shows in the device list, and runs 
   assert.equal(w.listDevices()[0].runner, false);
   const r = await w.handle("open notes");
   assert.equal(r.ok, false);
-  assert.equal(r.say, "The iPad helper stopped. Open Wingman and tap Start. I queued it in Activity.");
+  assert.equal(r.say, "I couldn't get hold of your iPad's screen. In Wingman open Settings, then Screen control, and tap Start. I'll do it then.");
   assert.equal(w.queueList()[0].status, "queued");
   up(true);
   await until(() => w.queueList()[0].status === "done");
@@ -193,7 +193,7 @@ test("scroll and back use the hands directly and never wait in a queue", async t
   assert.equal(tapped, 1);
   up(false);
   const away = await w.handle("scroll down");
-  assert.equal(away.say, "The iPad helper stopped. Open Wingman and tap Start.");
+  assert.equal(away.say, "I couldn't get hold of your iPad's screen. In Wingman open Settings, then Screen control, and tap Start.");
   assert.equal(w.queueList().length, 0);
 });
 
@@ -250,14 +250,14 @@ test("the helper ends when nothing needs it, and the next request starts it agai
 
   // Behind another app: it waits for one tap, then for him to go back, then does it there.
   await w.rest(Date.now() + 200_000); await wait(10); mode = "behind";
-  const q = await w.handle("open Notes"); assert.match(q.say, /Tap the notification/);
+  const q = await w.handle("open Notes"); assert.match(q.say, /Tap the note at the top/);
   assert.equal((w.db.prepare("select count(*) n from queue where status='queued'").get() as any).n, 1);
   mode = "front"; up(true); for (let i = 0; i < 100 && (w.db.prepare("select status s from queue").get() as any).s !== "done"; i++) await wait(10);
   assert.equal((w.db.prepare("select status s from queue").get() as any).s, "done");
 
   // Off means off.
   w.keepControl(false); await wait(20); mode = "off";
-  const off = await w.handle("open Mail"); assert.match(off.say, /helper stopped/);
+  const off = await w.handle("open Mail"); assert.match(off.say, /Screen control/);
 });
 
 test("he can keep control on, by voice or with the switch, and take it away again", async t => {

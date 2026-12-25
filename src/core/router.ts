@@ -25,6 +25,7 @@ export type Lane =
   | { lane: "rule"; text: string; say: string }
   | { lane: "remind"; kind: "timer" | "alarm" | "reminder"; text: string; goal: string; say: string } // Wingman's own, no model and no other app
   | { lane: "team"; agent: string; text: string; goal: string; say: string }   // said to one of his agents by name
+  | { lane: "hire"; goal: string; say: string }                                 // wants an agent; empty: did not say for what
   | { lane: "self"; op: "improve" | "undo"; text: string; say: string }         // about Wingman itself
   | { lane: "teach"; op: "start" | "stop"; name: string; say: string }
   | { lane: "flow"; op: "type"; text: string; submit: boolean; say: string }               // Flow: clean dictation, type it where the cursor is
@@ -59,6 +60,9 @@ const APP_ALIASES: Record<string, string> = { settings: "Settings", camera: "Cam
 const BIG = /\b(build|make me|create (a|an|my)|design|launch|grow|advertis|market(ing)?|landing page|website|research|write (a|an|my) (plan|post|blog|essay|report|proposal)|every (day|morning|night|week)|each (day|week)|until|campaign|outreach|sponsor|partnership|deploy|refactor|fix the bug|pull request|\bpr\b|ship)\b/;
 const DEVICE = /\b(on (my|the) (iphone|phone)|tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
 
+/** One new agent, and what it is for. Several at once, or a change to one that is there, is for the model that knows them. */
+const HIRE = /^(?:(?:please|can you|could you|hey|okay|ok|now|i want you to|i need you to|i'd like you to|let's|go ahead and)[ ,]+)*(?:make|create|set up|build|start|spin up|give me|launch|get me|hire|add|i want|i need|i'd like|new)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: [\w-]+)? (?:agent|bot|helper|worker)\b[,:.!?]?\s*((?:(?:it|that|which|who|to|for|called|named|and|whose|with|where|when|every|on)\b|["“])[\s\S]*|)$/i;
+
 /** What is going on around a sentence. */
 export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent: string }[]; teaching?: boolean;
   /** The app in front, when it was seen lately. */
@@ -83,6 +87,22 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   agents?: { slug: string; name: string }[];
   /** Is this the name of an app that is known to be here? */
   knownApp?: (name: string) => boolean }
+
+/** It is about the very page they are looking at, or asks to touch it. Everything else can be done from anywhere. */
+export function onThisScreen(said: string, /** Something was done on the screen a moment ago, so "send it" is about that. */ active = false): boolean {
+  const u = unfill(norm(said)), all = norm(said);
+  return /^(?:tap|click|press|touch|hit|swipe|scroll|zoom|pinch|drag|paste|submit|refresh|reload|back|go back|page (?:up|down))\b/.test(u)
+    || (active && /^(?:select|pick|choose|open|like|unlike|follow|unfollow|share|reply|close|dismiss|play|pause|skip|mute|unmute|turn|send|save|read|delete|check|fill|answer)\b.* ?\b(?:this|that|it|these|those|here)\b/.test(all))
+    || /^(?:like|unlike|follow|unfollow|share|save|skip|close) (?:this|that)\b/.test(all)
+    || /\b(?:on|in|at|from) (?:my|the|this) (?:screen|page|window|tab)\b|\b(?:this|that|the) (?:button|page|screen|window|tab|menu|field|box|popup)\b|\b(?:the )?(?:first|second|third|last|top|bottom) (?:one|result|item|post|video|message|link|button|row)\b|\bwhat(?:'s| is| am i)\b.*\b(?:here|looking at)\b|\bin front of (?:me|you)\b/.test(u);
+}
+/** The first app or site a sentence names: "in eBay go to my orders", "open Spotify and play jazz". */
+export const namesApp = (said: string, known?: (name: string) => boolean): boolean => {
+  // "Messages" and "settings" are also pages of most apps, so those only count as "the Messages app".
+  const w = norm(said).replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/), app = (n: string, next?: string) => ((!PLACES.test(n) && n !== "find my") || next === "app") && !!certainApp(n, known);
+  if (/\b(?:texts?|messages?|imessages?) (?:with|from|to) \S/.test(norm(said))) return true; // somebody's texts are in Messages, wherever they are now
+  return w.some((_, i) => app(w[i]!, w[i + 1]) || (!!w[i + 1] && app(`${w[i]} ${w[i + 1]}`, w[i + 2])));
+};
 
 const tight = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** The app or site this name certainly means. Speech spells names in its own ways: "e bay", "you tube". */
@@ -228,6 +248,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )((?:no|ok)\\b.*|.{3,})$`, "i"));
     if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
   }
+  // "Make me an agent that watches flats in Boston": one sentence, and it works.
+  if (!ctx.teaching && (m = said.match(HIRE))) { const rest = m[1]!.trim().replace(/[.!?]+$/, ""); if (!rest) return { lane: "hire", goal: "", say: "" }; if (rest.split(/\s+/).length > 1) return { lane: "hire", goal: said, say: "" }; }
   const undo = !!ctx.back && !ctx.teaching && /^(?:(?:no|never ?mind|wait|oops|actually)[, ]+)*(?:please )?(?:undo|undo (?:that|it|this|them|all of (?:that|it)|the last (?:one|thing))|(?:take|put) (?:that|it|them|this) back)(?: (?:again|please|then))*$/.test(u);
   if (undo && (ctx.back === "now" || !ctx.active)) return ctx.back === "now" ? { lane: "back", say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };

@@ -73,7 +73,7 @@ export async function runGPT(w: Wingman, job: Job) {
     return rows.map(r => [r.id, r.status, "title" in r ? r.title : undefined, String(r.result || "").slice(0, 700)]);
   };
   const info = {
-    time: new Date().toISOString(), device: device.name, paired: hands.paired, scope,
+    time: new Date().toISOString(), device: device.name, paired: hands.paired, scope, screen: background ? undefined : w.screenLine(),
     owner: w.aboutMe().slice(0, 3500), notes: background ? undefined : w.notes.recent(), memories: memories.map(m => m.body.slice(0, 500)),
     recent: history.map(r => [r.text, String(r.reply ?? "").slice(0, 1000)]), drafts,
     previousRuns: job.previousGroup ? previousRuns() : undefined,
@@ -158,7 +158,7 @@ export async function runGPT(w: Wingman, job: Job) {
       const id = w.enqueueAutopilot(args.goal, undefined, job.task, device.name);
       return output("Queued in Activity as #" + id + (w.paused ? ". Autopilot is paused." : ""));
     }
-    if (!hands.paired) return fail("Pair this device in Settings, Using my screen, before using screen control.");
+    if (!hands.paired) return fail("Tapping on this device isn't set up yet. It is in Settings, under Screen control.");
     if (!acquired) {
       if (busy.has(device)) return fail("Another task is using this device. Check Activity.");
       busy.add(device); acquired = true;
@@ -207,7 +207,10 @@ export async function runGPT(w: Wingman, job: Job) {
     if (words) job.step(words.doing, "doing");
     if (name === "tap") await hands.tap([number], { fresh: true });
     else if (name === "type_text") await hands.type(args.text, false);
-    else if (name === "open_app") await hands.openApp(args.app);
+    else if (name === "open_app") {
+      const light = hands.byApp?.() !== undefined, how = await hands.openApp(args.app);
+      if (light && /^(?:opened|waits)/.test(how) && hands.byApp?.() !== undefined) { skippedAction = ""; pendingCheck = false; snapshot = undefined; observed = true; if (words) job.step(words.done, "done"); return output(`${how}. Its screen was not looked at.`); }
+    }
     else if (name === "swipe") await hands.swipe(args.direction);
     else if (name === "home") await hands.home();
     else return fail("Unsupported action.");
@@ -229,7 +232,7 @@ export async function runGPT(w: Wingman, job: Job) {
     if (pendingCheck && !blocker) blocker = "The last device action was not verified. Check the screen before retrying.";
     if (skippedAction && !blocker) blocker = "A requested device action did not run. Check the screen.";
     if (job.requireDevice && !observed && !blocker) blocker = background && !names.includes("read_screen")
-      ? "Background device access is off. Turn it on in Settings, Brain." : "The device could not be verified. In Wingman open Settings, then Using my screen.";
+      ? "Background device access is off. Turn it on in Settings, Brain." : "The device could not be verified. In Wingman open Settings, then Screen control.";
     const input = answer.input || estTokens(prompt), out = answer.output || estTokens(answer.text);
     w.meter.record("codex", answer.model, input, out);
     return { ok: !blocker, text: blocker || answer.text, model: answer.model, input, output: out, evidence };

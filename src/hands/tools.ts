@@ -52,13 +52,13 @@ export const HAND_TOOLS: ToolSpec[] = [
   },
   {
     name: "open_app", device: true, mutates: false,
-    description: "Open an app by name or bundle id. Prefer this over tapping icons.",
+    description: "Open an app by its name. Works at once and does not touch the screen.",
     shape: { app: z.string() },
     run: async (h, a) => ({ text: await h.openApp(a.app) }),
   },
   {
     name: "open_url", device: true, mutates: false,
-    description: "Open a URL or URL scheme on the iPad (https, maps:, sms:, shortcuts:, app deep links). Fastest way into an app.",
+    description: "Open a page, or a place in an app, by its link (https, maps:, sms:, tel:, mailto:, shortcuts:, app deep links). A site opens in its own app when they have it. Works at once and does not touch the screen, so it is the best way to anything that has an address.",
     shape: { url: z.string() },
     run: async (h, a) => ({ text: await h.openUrl(a.url) }),
   },

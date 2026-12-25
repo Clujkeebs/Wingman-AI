@@ -23,7 +23,9 @@ export interface Voices { kind: "voices"; title: string; items: { name: string; 
 export interface Tries { kind: "try"; title: string; items: { say: string; what: string }[] }
 /** Several finished designs of one thing. They are filled in while they are being made, so the card only names them. */
 export interface LooksCard { kind: "looks"; id: string }
-export type Card = z.infer<typeof Card> | Voices | Tries | LooksCard;
+/** Who took it on. The app draws what that agent is doing right now, so this only names it. */
+export interface AgentCard { kind: "agent"; slug: string }
+export type Card = z.infer<typeof Card> | Voices | Tries | LooksCard | AgentCard;
 export interface Shown { id: number; card: Card; state: any }
 export interface Kept { id: number; name: string; type: string; size: number; from: string | null; ts: number }
 

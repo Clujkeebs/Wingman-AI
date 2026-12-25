@@ -75,7 +75,7 @@ const restless = (seen: { turns: number }) => model(async (_m, n) => { seen.turn
 test("stop: what waits for the helper goes too, and never happens later", async t => {
   const { w, st, up, rows, elsewhere, tapped, opened } = await rig(t);
   await elsewhere();
-  assert.match((await w.handle("open Notes")).say, /Tap the notification/);
+  assert.match((await w.handle("open Notes")).say, /Tap the note at the top/);
   assert.equal((await w.handle("cancel")).say, "Cancelled.");
   assert.equal(rows()[0].status, "cancelled");
   tapped(); await wait(80); assert.deepEqual(opened(), []);
@@ -86,7 +86,7 @@ test("stop: what waits for the helper goes too, and never happens later", async 
 test("stop: a job that waited for the helper ends when it already runs", async t => {
   const { w, runner, rows, elsewhere, tapped } = await rig(t), seen = { turns: 0 };
   await elsewhere(); w.fastChat = restless(seen);
-  assert.match((await w.handle("find the kettle on this page")).say, /Tap the notification/);
+  assert.match((await w.handle("find the kettle on this page")).say, /Tap the note at the top/);
   tapped(); await wait(30); runner.ipad.foreground = SAFARI; await until(() => seen.turns >= 2);
   await w.handle("cancel"); await wait(40);
   const at = [seen.turns, runner.calls.length]; await wait(250);
@@ -108,7 +108,7 @@ test("a job he ended himself is not kept for later", async t => {
   const { w, st, up, rows, opened, runner } = await rig(t);
   up(false); st.mode = "off";
   const r = await w.handle("open Mail");
-  assert.equal(r.say, "The iPad helper stopped. Open Wingman and tap Start."); assert.equal(rows().length, 0);
+  assert.equal(r.say, "Screen control is off. You can turn it on in Settings."); assert.equal(r.ok, false); assert.equal(rows().length, 0);
   st.mode = "front"; runner.log.length = 0;
   assert.equal((await w.handle("open Notes")).ok, true); await wait(80);
   assert.deepEqual(opened(), ["com.apple.mobilenotes"]);
@@ -134,22 +134,24 @@ test("moving on ends a job that waited, and it does not hold the helper afterwar
   await w.rest(Date.now() + DAY); assert.equal(st.stops, 1);
 });
 
-test("a page of the app he was in waits for him to be back, an app or a person does not", async t => {
-  const { w, st, rows, elsewhere } = await rig(t);
+test("for a page of the app he was in a moment ago that app is opened again, and what names its place needs none", async t => {
+  const { w, st, rows, elsewhere, tapped, opened, runner } = await rig(t);
   await elsewhere(EBAY); st.brings = OWN; w.fastChat = model(() => 'done "Done."');
   for (const [said, there] of [["open my orders", true], ["go to my orders", true], ["go to my messages", true], ["find my orders", true],
     ["go home", false], ["open the Notes app and start a list", false], ["go to my texts with Matt", false], ["open my messages with Matt", false], ["open my messages with Matt and say that I am late", false]] as const) {
     w.db.prepare("delete from queue").run(); w.hands.last = { ...w.hands.last, app: EBAY, at: Date.now() };
-    const r = await w.handle(said); assert.match(r.say, /Tap the notification/, said);
-    assert.equal(!!rows()[0].task.there, there, said);
+    const r = await w.handle(said); assert.match(r.say, /Tap the note at the top/, said);
+    assert.equal(rows()[0].task.back === EBAY, there, said); assert.ok(!rows()[0].task.there, said); assert.equal(r.ok, true, "nothing went wrong, it waits for one tap");
   }
+  w.db.prepare("delete from queue").run(); w.hands.last = { ...w.hands.last, app: EBAY, at: Date.now() }; await w.handle("scroll down"); tapped(); await until(() => rows()[0].status === "done");
+  assert.deepEqual(opened(), [EBAY], "back in the app they came from, by itself"); assert.ok(runner.calls.includes("page"));
 });
 
 test("asking again for something that still waits starts its time again", async t => {
   const { w, runner, rows, elsewhere, tapped } = await rig(t);
   await elsewhere(); await w.handle("open Notes");
   w.db.prepare("update queue set ts=ts-600000, task=json_set(task,'$.there',json('true'))").run();
-  assert.match((await w.handle("open Notes")).say, /Tap the notification/);
+  assert.match((await w.handle("open Notes")).say, /Tap the note at the top/);
   tapped(); await until(() => rows()[0].status === "done");
   assert.equal(rows().length, 1); assert.equal(runner.ipad.foreground, "com.apple.mobilenotes");
 });
@@ -264,8 +266,8 @@ test("scrolling, going back and dictated text are done after he is back in his a
   for (const [said, method] of [["scroll down", "page"], ["go back", "tap"], ["type I will be ten minutes late", "type"]] as const) {
     const { w, runner, st, rows, elsewhere, tapped } = await rig(t);
     runner.ipad.apps.find(a => a.bundle === EBAY)!.screen = () => [{ kind: "Button", label: "Back", x: 10, y: 60, w: 60, h: 44 }];
-    await elsewhere(EBAY); w.hands.last = { ...w.hands.last, at: Date.now() - 100_000 };
-    assert.match((await w.handle(said)).say, /^Tap the notification/, said); assert.equal(st.starts.length, 1, `${said}: it rings once`);
+    await elsewhere(EBAY); w.hands.last = { ...w.hands.last, at: Date.now() - 400_000 };
+    assert.match((await w.handle(said)).say, /Tap the note at the top/, said); assert.equal(st.starts.length, 1, `${said}: it rings once`);
     tapped(); await wait(60); assert.ok(!runner.calls.includes(method), `${said}: not in Wingman`);
     runner.ipad.foreground = EBAY; await until(() => rows()[0].status === "done");
     assert.equal(runner.calls.filter(c => c === method).length, 1, said);

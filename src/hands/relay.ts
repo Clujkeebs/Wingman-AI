@@ -66,12 +66,16 @@ export class RelayTransport implements Transport {
   starts = false;
   /** The helper was put away because nothing needed it. That is how it should be, not a failure. */
   resting = false;
+  /** Wingman itself is what they look at. Null: this build does not say. */
+  front: boolean | null = null;
   /** The last request that really used the device, by the clock. */
   usedAt = 0;
   /** How the last try to start the helper went. */
   woke: { how: Woken; at: number } | null = null;
   private waking: { done: Promise<Woken>; tell: (w: Woken) => void } | null = null;
   onClosed?: (c: RelayClosed) => void;
+  /** Called when a request has to wait for the screen control to start. */
+  onWaking?: () => void;
   /** What ends the request that is asking right now. Starting the helper takes a while, and his stop in between must win. */
   stop?: () => AbortSignal | undefined;
   constructor(private direct: HttpTransport | null = process.env.WINGMAN_RUNNER ? new HttpTransport(process.env.WINGMAN_RUNNER) : null, private times: RelayTimes = { pingMs: 15_000, graceMs: 4_000 }) {}
@@ -80,7 +84,7 @@ export class RelayTransport implements Transport {
 
   attach(ws: WebSocket): number {
     const id = ++sockets, since = Date.now(), old = this.ws;
-    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false; this.starts = false; this.session = ++sessions;
+    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false; this.starts = false; this.front = null; this.session = ++sessions;
     // The old socket may be half dead: a polite close would wait for an answer that never comes.
     if (old) { this.dropPending(old); old.terminate(); }
     clearTimeout(this.grace);
@@ -104,7 +108,8 @@ export class RelayTransport implements Transport {
       if (!m || typeof m !== "object") return;
       if (typeof m.bundle === "string" && BUNDLE.test(m.bundle) && (m.type === "runner" || m.type === "hello")) this.bundle = m.bundle;
       if (m.type === "display") return this.sawDisplay(m);
-      if (m.type === "hello") { this.starts = m.starts === true; return; }
+      if (m.type === "front") { this.front = m.on === true; return; }
+      if (m.type === "hello") { this.starts = m.starts === true; if (typeof m.front === "boolean") this.front = m.front; return; }
       if (m.type === "starting") { if (m.ok !== true) this.waking?.tell(m.why === "behind" || m.why === "off" ? m.why : "failed"); return; }
       if (m.type === "diary") { const items = diaryItems(m.items); if (items.length) this.onDiary?.(items); return ws.send(JSON.stringify({ type: "diary-ok" })); }
       if (m.type === "runner" && typeof m.up === "boolean") { this.legacy = false; return this.setRunner(m.up); }
@@ -202,7 +207,7 @@ export class RelayTransport implements Transport {
     if (this.runner === false && method === "POST") {
       let up = await this.send("GET", "/whoami", undefined, 2000).then(r => r.status === 200, () => false);
       stopped();
-      if (!up && !quiet) { up = await this.wake() === "up"; stopped(); }
+      if (!up && !quiet) { this.onWaking?.(); up = await this.wake() === "up"; stopped(); }
       if (!up || this.ws !== ws || ws.readyState !== ws.OPEN) throw fail("runner stopped", "RUNNER_DOWN");
     }
     try {

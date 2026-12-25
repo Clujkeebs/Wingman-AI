@@ -175,7 +175,7 @@ test("brain server: auth, iPad relay tunnel, SSE say, remote MCP connector, hook
   relay.stop();
   for (let i = 0; i < 50 && w.relay.connected; i++) await wait(20);
   const away = await w.handle("open notes");
-  assert.equal(away.ok, false); assert.match(away.say, /queued/);
+  assert.equal(away.ok, false); assert.match(away.say, /queued|I.ll do it then/);
   assert.equal(w.queueList()[0].parentTask, away.task);
   const relay2 = runRelayClient(`ws://127.0.0.1:${port}`, "test-owner-token", host, () => {});
   for (let i = 0; i < 100 && (w.db.prepare("select count(*) n from queue where needs_device=1 and status='done'").get() as any).n < 1; i++) await wait(20);
