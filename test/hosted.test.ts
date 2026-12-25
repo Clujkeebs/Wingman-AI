@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { openDb } from "../src/core/db.ts";
+import { Hosted } from "../src/core/hosted.ts";
 import { Browsers } from "../src/hands/browser.ts";
 import { buildServers } from "../src/brain/agent.ts";
 import { startServer } from "../src/brain/server.ts";
@@ -47,6 +49,16 @@ test("who sees what: their own orders, a guest book for all, a letter box for th
   assert.match(await rosa("publish_site", { name: "shop", html: "<p>mine now</p>" }), /it is Scout's/); assert.match(await rosa("site_data", { do: "rows", site: "shop", table: "orders" }), /it is Scout's/); scout.taint.on = false;
   assert.match(await scout("site_data", { do: "reset", site: "shop", name: "Bo" }), /owner is being asked/); const c = w.pendingApprovals().at(-1)!; assert.equal(c.text, "Scout: Give Bo a new password on shop?"); w.answerConfirm(c.id, true); const pass = (await scout("site_data", { do: "reset", site: "shop", name: "Bo" })).match(/password is (\S+)\. /)![1]!; const back = await q("POST", "people/in", { name: "Bo", password: pass }); assert.equal(back.fresh, true); assert.equal((await q("GET", "people/me", undefined, bo)).me, null);
   assert.equal(a.slug, "scout");
+});
+
+test("a number is given once, nobody signs in to an account that just went, and a change is room, too", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-hosted-")), file = join(dir, "h.db"), old = new DatabaseSync(file); old.exec("create table people (id integer primary key, site text not null, name text not null, shown text not null, salt text not null, hash text not null, at integer not null, seen integer, fresh integer not null default 0, unique(site, name)); create table rows (id integer primary key, site text not null, tbl text not null, person integer, at integer not null, changed integer, v text not null); create index rows_by on rows(site, tbl, id); insert into people values(7,'s','kim','Kim','a','b',1,null,0); insert into rows values(3,'s','t',7,1,null,'{\"a\":1}')"); old.close();
+  const h = new Hosted(file); assert.deepEqual(h.count("s"), { people: 1, rows: 1 }, "what was there stays"); h.open("s", { table: "t", read: "everyone", add: "people" }); assert.equal(h.forget("s", "kim"), true); const a = await h.join("s", "Ann", "seven-purple-cows"); assert.equal(h.who("s", a.key)!.id, 8, "not the number of the one who left");
+  for (let i = 0; i < 6; i++) { const m = await h.join("s", `m${i}`, "seven-purple-cows"); const [, , back] = await Promise.allSettled([h.end("s", m.key, "seven-purple-cows"), h.change("s", m.key, "seven-purple-cows", "nine-yellow-cows"), h.enter("s", `m${i}`, "seven-purple-cows")]); if (back.status === "fulfilled" && !h.people("s").some(p => p.name === `m${i}`)) assert.equal(h.who("s", back.value.key), null); } assert.equal((h.db.prepare("select count(*) n from sessions where person not in (select id from people)").get() as any).n, 0, "no key without its account");
+  const id = h.add("s", "t", a.key, { a: 1 }).id; (h.db as any).prepare("update sizes set bytes=? where site='s'").run((60 << 20) - 500); assert.throws(() => h.set("s", "t", a.key, id, { b: "x".repeat(5000) }), /full/); assert.throws(() => h.add("s", "t", a.key, { b: "x".repeat(5000) }), /full/); h.set("s", "t", a.key, id, { a: 2 }); h.db.exec("delete from rows"); h.db.close();
+  const again = new Hosted(file); assert.equal((again.db.prepare("select count(*) n from sizes").get() as any).n, 0, "counted anew at every start"); for (let i = 0; i < 40; i++) again.add("s", "t", a.key, { i, big: "x".repeat(15_000), odd: i % 2 }); assert.equal(Number((again.db.prepare("select bytes from sizes where site='s'").get() as any).bytes) > 40 * 15_000, true);
+  again.db.exec("begin"); for (let i = 0; i < 6000; i++) again.add("s", "t", a.key, { i, last: i === 0 }); again.db.exec("commit"); const one = again.read("s", "t", undefined, { where: ["last", "true"] }); assert.equal(one.rows.length, 0); assert.ok(one.next, "it stops after a while and says where to go on"); const two = again.read("s", "t", undefined, { where: ["last", "true"], before: one.next }); assert.equal(two.rows[0]!.i, 0);
+  let n = 0, rounds = 0, before: number | undefined; do { const r = again.read("s", "t", a.key, { n: 500, before, where: ["odd", "1"] }); n += r.rows.length; before = r.next; rounds++; } while (before && rounds < 20); assert.equal(n, 20); again.db.close();
 });
 
 test("limits, bad calls, and offline means gone; the owner's list says how many", async () => {

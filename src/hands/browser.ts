@@ -30,6 +30,15 @@ interface Spot { frame: Frame; i: number; kind: string; names: string[] }
 interface Tab { ctx: BrowserContext; page: Page; at: number; seen: Seen | null; spots: Spot[]; field?: string; /** What the owner typed here, never shown to a model. */ typed: string[]; /** Passwords and codes that code typed here, from the logins they keep. */ kept: string[]; stuck?: boolean }
 /** Where an agent's window was last, so that the owner can open it again. */
 export interface Last { get(scope: string): { url: string; title: string } | null; set(scope: string, v: { url: string; title: string } | null): void }
+/** Every way a page or its address can spell a secret: letter by letter as it is, percent-encoded (twice, too), as a plus, or as HTML writes it. */
+const spelled = (k: string): RegExp => { const quote = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&"), named: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;", " ": "&nbsp;" };
+  return new RegExp([...k].map(c => { const pct = [...Buffer.from(c)].map(b => `%(?:25)*${[...b.toString(16).padStart(2, "0")].map(h => /\d/.test(h) ? h : `[${h}${h.toUpperCase()}]`).join("")}`).join(""); return /[A-Za-z0-9]/.test(c) ? `(?:${c}|${pct})` : `(?:${[quote(c), pct, `&#0*${c.codePointAt(0)};`, `&#[xX]0*${c.codePointAt(0)!.toString(16)};`, ...(named[c] ? [named[c]] : []), ...(c === " " ? ["\\+", "\\u00a0"] : [])].join("|")})`; }).join(""), "g"); };
+/** Without the logins and codes that code typed in there. */
+const hiding = (kept: string[]) => { const all = kept.filter(k => k.length > 3).map(spelled); return (s: string) => all.reduce((x, re) => x.replace(re, "(hidden)"), s); };
+/** An address that carries one of them is shown without everything behind its path. */
+const place = (kept: string[], url: string) => { const h = hiding(kept)(url); return h === url ? url : h.replace(/[?#].*$/s, ""); };
+/** So many frames of a page can hold something that a login or a card goes into, and so many are looked at before there is a picture of it. */
+const FRAMES = 24;
 const inMemory = (): Last => { const m = new Map<string, { url: string; title: string }>(); return { get: s => m.get(s) ?? null, set: (s, v) => { if (v) m.set(s, v); else m.delete(s); } }; };
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -154,7 +163,7 @@ export class Browsers {
   private async allowed(url: string): Promise<boolean> { try { const u = new URL(url); return /^https?:$/.test(u.protocol) && !!await this.reach(u.hostname.replace(/^\[|\]$/g, "")); } catch { return false; } }
   has(scope: string): boolean { return this.tabs.has(scope); }
   /** Where it is now, for the app. */
-  where(scope: string): { url: string; title: string } | null { const t = this.tabs.get(scope); return t ? { url: t.page.url(), title: t.seen?.title ?? "" } : null; }
+  where(scope: string): { url: string; title: string } | null { const t = this.tabs.get(scope); return t ? { url: place(t.kept, t.page.url()), title: t.seen?.title ?? "" } : null; }
   /** Opens the owner a window that was closed meanwhile, at the page where it was. False when there is none. */
   async wake(scope: string): Promise<boolean> {
     if (this.tabs.has(scope) && !this.waking.has(scope)) return true; const l = this.last.get(scope); if (!l) return false;
@@ -187,8 +196,8 @@ export class Browsers {
     finally { p.off("request", asks); p.off("requestfailed", over); p.off("requestfinished", over); p.off("framenavigated", moved); }
   }
   private async after(scope: string, t: Tab, slow: boolean): Promise<Seen> {
-    this.onChange(scope); if (!slow) { await this.settle(t.page); const no = await this.read(scope).then(s => { t.seen = s; return null; }, e => e as Error); if (!no) return t.seen!; return t.seen = { url: t.page.url(), title: t.seen?.title ?? "", elements: [], text: done(no.message), more: false }; }
-    return t.seen = { url: t.page.url(), title: t.seen?.title ?? "", elements: [], text: LATE, more: false };
+    this.onChange(scope); if (!slow) { await this.settle(t.page); const no = await this.read(scope).then(s => { t.seen = s; return null; }, e => e as Error); if (!no) return t.seen!; return t.seen = { url: place(t.kept, t.page.url()), title: t.seen?.title ?? "", elements: [], text: done(no.message), more: false }; }
+    return t.seen = { url: place(t.kept, t.page.url()), title: t.seen?.title ?? "", elements: [], text: LATE, more: false };
   }
 
   async open(scope: string, url: string): Promise<Seen> {
@@ -199,7 +208,7 @@ export class Browsers {
     await this.settle(t.page); this.onChange(scope); return this.read(scope);
   }
   async read(scope: string): Promise<Seen> {
-    const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open one first."); const hide = (s: string) => t.kept.reduce((x, k) => k.length > 3 ? x.split(k).join("(hidden)") : x, s);
+    const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open one first."); const hide = hiding(t.kept);
     t.at = Date.now(); const elements: Element[] = [], lines: string[] = [], main = t.page.mainFrame(); t.spots = []; let more = false, size = 0;
     const look = (f: Frame) => within(f.evaluate(COLLECT) as Promise<any>, 5000, STUCK).catch(e => e.message === STUCK ? "stuck" : null), frames = t.page.frames().slice(0, 8);
     const got = await Promise.all(frames.map(async f => await look(f) ?? (f === main ? (await sleep(300), await look(f)) : null))), top = got[frames.indexOf(main)];
@@ -216,7 +225,7 @@ export class Browsers {
         lines.push(x.k === "StaticText" ? text : `[${n}] ${x.k} ${x.guessed ? `(an icon, probably ${words})` : text || "(no name)"}${x.off ? " (off)" : ""}`);
       }
     }
-    const url = hide(t.page.url()), title = hide(String(top?.title ?? "")).slice(0, 160); if (/^https?:/.test(url)) this.last.set(scope, { url, title });
+    const url = place(t.kept, t.page.url()), title = hide(String(top?.title ?? "")).slice(0, 160); if (/^https?:/.test(url)) this.last.set(scope, { url, title });
     return t.seen = { url, title, elements, text: lines.join("\n"), more, filled: filled(got.flatMap(g => g && g !== "stuck" ? g.items : [])) };
   }
   /** Is this value something he typed himself? Pages often put a new field in place of the one he used. */
@@ -269,7 +278,7 @@ export class Browsers {
   /** How the page looks, for the agent: what is on it now, or all of it from the top. Not where the owner typed something, because that is theirs. */
   async picture(scope: string, whole = false): Promise<Buffer> {
     const t = this.tabs.get(scope); if (!t || t.page.url() === "about:blank") throw new Error("Open a page first."); t.at = Date.now(); if (t.typed.length) throw new Error("The owner typed something on this page, so there are no pictures of it.");
-    if (t.kept.length) for (const f of t.page.frames().slice(0, 8)) { const on = await within(f.evaluate(`[...document.querySelectorAll("input,textarea")].map(e => [e.type === "password" && !!e.value, e.value]).concat([[false, document.body ? document.body.innerText : ""]])`) as Promise<[boolean, string][]>, 5000, STUCK).catch(() => [] as [boolean, string][]); if (on.some(([p, v]) => p || t.kept.some(k => k.length > 3 && String(v).includes(k)))) throw new Error("There is a password on this page, so there are no pictures of it."); }
+    if (t.kept.length) for (const f of t.page.frames().slice(0, FRAMES)) { const on = await within(f.evaluate(`[...document.querySelectorAll("input,textarea")].map(e => [e.type === "password" && !!e.value, e.value]).concat([[false, document.body ? document.body.innerText : ""]])`) as Promise<[boolean, string][]>, 5000, STUCK).catch(() => [] as [boolean, string][]); if (on.some(([p, v]) => p || hiding(t.kept)(String(v)) !== String(v))) throw new Error("There is a password on this page, so there are no pictures of it."); }
     if (!whole) return within(t.page.screenshot({ type: "jpeg", quality: 72, timeout: 12_000 }), 14_000, STUCK);
     // Pictures further down are loaded only once somebody gets there.
     const high = Math.min(5000, await within(t.page.evaluate(() => (globalThis as any).document.documentElement.scrollHeight as number), 5000, STUCK)), size = t.page.viewportSize() ?? { width: 1180, height: 820 }, was = await within(t.page.evaluate(() => (globalThis as any).scrollY as number), 5000, STUCK);
@@ -284,7 +293,7 @@ export class Browsers {
   /** What he does in it himself: a place from 0 to 1, words, or a key. Nothing of it is logged or shown to a model. */
   async hand(scope: string, o: { tap?: [number, number]; text?: string; key?: string; scroll?: number }): Promise<void> {
     const t = this.tabs.get(scope); if (!t) throw new Error("That window is closed."); t.at = Date.now();
-    const his = (on: boolean) => Promise.all(t.page.frames().slice(0, 12).map(f => within(f.evaluate(HIS(on)), 3000, STUCK).catch(() => {})));
+    const his = (on: boolean) => Promise.all(t.page.frames().slice(0, FRAMES).map(f => within(f.evaluate(HIS(on)), 3000, STUCK).catch(() => {})));
     if (o.tap) await within(t.page.mouse.click(o.tap[0] * SIZE.width, o.tap[1] * SIZE.height), 8000, STUCK);
     if (o.text) { t.typed.push(o.text); if (t.typed.length > 60) t.typed.shift(); await his(true); try { await within(t.page.keyboard.type(o.text), 20_000, STUCK); } finally { await his(false); } }
     if (o.key) await within(t.page.keyboard.press(o.key), 8000, STUCK); if (o.scroll) await within(t.page.mouse.wheel(0, o.scroll * SIZE.height), 5000, STUCK);
@@ -315,7 +324,7 @@ export class Browsers {
   /** Is there a card form on the page, and in which frames? Only the shop's own ones and those of companies that handle payments. */
   private async cardForm(t: Tab): Promise<{ f: Frame; has: Record<string, string> }[]> {
     const top = new URL(t.page.mainFrame().url()); if (!this.secure(top)) throw new Error("This page isn't encrypted, so no card goes in there."); const out: { f: Frame; has: Record<string, string> }[] = [];
-    for (const f of t.page.frames().slice(0, 24)) { let u: URL; try { u = new URL(f.url()); } catch { continue; } if (f !== t.page.mainFrame() && !(this.secure(u) && (siteOf(u.hostname) === siteOf(top.hostname) || PAYERS.test(u.hostname)))) continue; const has = await within(f.evaluate(CARDS) as Promise<Record<string, string>>, 4000, STUCK).catch(() => null); if (has && Object.values(has).some(Boolean)) out.push({ f, has }); } return out;
+    for (const f of t.page.frames().slice(0, FRAMES)) { let u: URL; try { u = new URL(f.url()); } catch { continue; } if (f !== t.page.mainFrame() && !(this.secure(u) && (siteOf(u.hostname) === siteOf(top.hostname) || PAYERS.test(u.hostname)))) continue; const has = await within(f.evaluate(CARDS) as Promise<Record<string, string>>, 4000, STUCK).catch(() => null); if (has && Object.values(has).some(Boolean)) out.push({ f, has }); } return out;
   }
   async takesCard(scope: string): Promise<boolean> { const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open the checkout first."); return (await this.cardForm(t)).some(x => x.has.number); }
   /** Types the owner's card into the form in front of it. It presses nothing: paying is a step of its own. Nothing of the card is given back. */

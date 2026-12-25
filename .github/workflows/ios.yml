@@ -102,6 +102,7 @@ jobs:
     needs: simulator-app
     if: ${{ !cancelled() && (needs.simulator-app.result == 'success' || inputs.reuse) }}
     runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -115,10 +116,14 @@ jobs:
           import sys, json
           devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
           print([x for x in devs if x['name'].startswith('iPad')][-1]['udid'])")
-          tests() { xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" "$@" 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
-            || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; exit 1; }; grep -E "skipped|Test skipped" tests.log | sort -u | head -20 || true; }
-          PHOTOS=0; bash tools/photo_check.sh "$UDID" "$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app)" || PHOTOS=$?
-          [ -n "${{ inputs.reuse }}" ] || tests; exit $PHOTOS
+          tests() { xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" -test-timeouts-enabled YES -maximum-test-execution-time-allowance 240 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
+            || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; return 1; }; grep -E "skipped|Test skipped" tests.log | sort -u | head -20 || true; }
+          photos() { bash tools/photo_check.sh "$UDID" "$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app)"; }
+          # Now and then the simulator itself falls over on these Macs. It gets one fresh start, and a mistake of ours fails twice.
+          anew() { echo "::warning::A fresh simulator, once more"; xcrun simctl shutdown "$UDID" || true; sleep 5; xcrun simctl erase "$UDID" || true; }
+          PHOTOS=0; photos || { anew; photos || PHOTOS=$?; }
+          if [ -z "${{ inputs.reuse }}" ]; then tests || { grep -qiE "SpringBoard|simulator.*(crash|died|quit)|failed to (launch|background)|Early unexpected exit|exceeded execution time|lost connection" tests.log || exit 1; anew; tests || exit 1; }; fi
+          exit $PHOTOS
 
   screens:
     # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network).
@@ -181,40 +186,54 @@ jobs:
           pick = [x for x in devs if x['name'] == want] or [x for x in devs if x['name'].startswith(want.split(' (')[0])] \
               or [x for x in devs if x['name'].startswith(kind)]
           print(pick[-1]['udid'])" "$WANT")
-          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
-          xcrun simctl ui "$UDID" appearance $LOOK
-          [ -z "$TEXT" ] || xcrun simctl ui "$UDID" content_size "$TEXT"
-          xcrun simctl install "$UDID" "$APP"
-          # The first launch on a fresh simulator is slow; do it once before taking pictures.
-          xcrun simctl launch "$UDID" "$BID" -WingmanScreens empty; sleep 40
-          for item in $SCENES; do
-            [ -z "$SIZE" ] || item="$item@$SIZE"
-            scene=${item%@*}; win=""; [ "$item" != "$scene" ] && win="-WingmanWindow ${item#*@}"
+          ready() {
+            xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b > /dev/null
+            xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
+            xcrun simctl ui "$UDID" appearance $LOOK || true
+            [ -z "$TEXT" ] || xcrun simctl ui "$UDID" content_size "$TEXT"
+            xcrun simctl install "$UDID" "$APP"
+            # The first launch on a fresh simulator is slow; do it once before taking pictures.
+            xcrun simctl launch "$UDID" "$BID" -WingmanScreens empty; sleep 40
+          }
+          # One picture. Not 0: what went wrong is in WHY.
+          take() {
+            local item=$1 scene win shot PID READY try
+            scene=${item%@*}; win=""; [ "$item" = "$scene" ] || win="-WingmanWindow ${item#*@}"
+            shot="shots/$TAG-${item/@/-}-$LOOK.png"
             xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
             READY="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Documents/scene-ready"
             rm -f "$READY"
             PID=$(xcrun simctl launch "$UDID" "$BID" -WingmanScreens $scene $win | awk '{print $NF}')
-            shot="shots/$TAG-${item/@/-}-$LOOK.png"
+            [ -n "$PID" ] || { WHY="didn't start"; return 1; }
             # The app says when this scene is in front, so the Home Screen is never taken for it.
             for try in $(seq 1 60); do
-              kill -0 "$PID" || { echo "::error::Wingman quit on $TAG $item $LOOK"; exit 1; }
+              kill -0 "$PID" 2>/dev/null || { WHY="quit"; return 1; }
               [ "$(cat "$READY" 2>/dev/null)" = "$scene" ] && break
-              [ "$try" = 60 ] && { echo "::error::$TAG $item $LOOK never came to the front"; exit 1; }
+              [ "$try" = 60 ] && { WHY="never came to the front"; return 1; }
               sleep 2
             done
             # Wait until the screen has drawn: a blank one compresses to almost nothing. A flat page is small too.
             for try in $(seq 1 12); do
               sleep 3
-              kill -0 "$PID" || { echo "::error::Wingman quit on $TAG $item $LOOK"; exit 1; }
-              xcrun simctl io "$UDID" screenshot "$shot"
+              kill -0 "$PID" 2>/dev/null || { WHY="quit"; return 1; }
+              xcrun simctl io "$UDID" screenshot "$shot" || { WHY="gave no picture"; return 1; }
               if [ "$(stat -f %z "$shot")" -gt 30000 ]; then
                 # What moves in settles a moment later.
-                sleep 3; xcrun simctl io "$UDID" screenshot "$shot"
-                break
+                sleep 3; xcrun simctl io "$UDID" screenshot "$shot" || true
+                return 0
               fi
-              [ "$try" = 12 ] && { echo "::error::$TAG $item $LOOK never drew"; exit 1; }
             done
+            WHY="never drew"; return 1
+          }
+          ready; AGAIN=0
+          for item in $SCENES; do
+            [ -z "$SIZE" ] || item="$item@$SIZE"
+            take "$item" && continue
+            # The simulator falls over now and then on these Macs. A scene that fails on a fresh one as well is our mistake.
+            echo "::warning::$TAG $item $LOOK $WHY; once more on a fresh simulator"; AGAIN=$((AGAIN + 1))
+            [ "$AGAIN" -le 3 ] || { echo "::error::too many scenes needed a second try"; exit 1; }
+            xcrun simctl shutdown "$UDID" || true; sleep 5; xcrun simctl erase "$UDID" || true; ready
+            take "$item" || { echo "::error::$TAG $item $LOOK $WHY, twice"; exit 1; }
           done
           ls -la shots
       - if: always()

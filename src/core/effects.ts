@@ -59,7 +59,10 @@ function face(t: string): string {
 /** "Yes, delete my account": the part after the yes is what it does. */
 const whole = (t: string) => { const m = clean(t).match(/^(?:(?:yes,? )?i(?:'m| am) sure|yes|no|ok|okay|don't wait|hurry)[,:]? (.+)$/i); return m ? m[1]! : t; };
 const words = (s: string) => s.split(" ").filter(Boolean).length;
-const MONEY = /(?:[$€£¥]\s?\d|\b\d+[.,]\d{2}\s?(?:usd|eur|gbp|€|£)|\b(?:usd|eur|gbp)\s?\d)/i;
+const MONEY = /(?:[$€£¥₹₩₺₽]\s?\d|\b\d+[.,]\d{2}\s?(?:usd|eur|gbp|chf|kr|€|£)|\d\s?(?:€|zł|₽|₺|元|円)|\b(?:usd|eur|gbp|chf)\s?\d)/i;
+/** The same buttons in the languages shops speak most. German law even says what has to stand on them. */
+const PAYS_ABROAD = /^(?:(?:jetzt |nun )?(?:zahlungs|kosten)pflichtig (?:bestellen|buchen|kaufen|abonnieren)|(?:jetzt |nun |verbindlich |direkt )?(?:bestellen|kaufen|bezahlen|zahlen|buchen|abonnieren)(?: (?:und|&) (?:be)?zahlen)?|mit \S+(?: \S+)? (?:be)?zahlen|(?:be)?zahlen mit .+|bestellung (?:aufgeben|abschließen|absenden|abschicken|bestätigen)|kauf (?:abschließen|bestätigen)|commander(?: maintenant| et payer)?|(?:passer|valider|confirmer|finaliser) (?:(?:la|ma|votre|le|mon) )?(?:commande|paiement|achat)|(?:payer|acheter|régler|s'abonner)(?: maintenant| avec .+| \d.*)?|(?:comprar|pagar)(?: ahora| ya| agora| con .+| com .+| \d.*)?|(?:realizar|hacer|finalizar|confirmar|fazer|concluir|tramitar|efectuar) (?:(?:el|la|o|a) )?(?:pedido|compra|pago|pagamento)|(?:acquista|compra|ordina|paga)(?: ora| adesso| con .+)?|(?:invia|conferma|completa|effettua) (?:l'|il |la )?(?:ordine|acquisto|pagamento)|(?:nu |direct )?(?:kopen|betalen|afrekenen)|bestelling (?:plaatsen|afronden)|(?:köp|betala|beställ|køb|betal|bestil|kjøp|bestill)(?: nu| nå)?|(?:slutför|gennemfør|fullfør) (?:köp|køb|kjøp|beställning(?:en)?)|(?:kup|kupuję|zapłać|zamawiam|zamawiam i płacę|kup teraz)|złóż zamówienie|satın al|hemen al|öde|ödeme yap|siparişi (?:onayla|ver|tamamla)|(?:купить|оплатить|заказать)(?: сейчас| заказ)?|(?:оформить|подтвердить) заказ)$/i;
+const PAYS_EAST = /^(?:立即|马上|馬上|确认|確認|去)?(?:购买|購買|付款|支付|下单|下單|结算|結算)(?:する)?$|^提交(?:订单|訂單)$|^(?:注文|購入|支払い?|お支払い)(?:を?確定)?(?:する|う)?$|^(?:바로 ?)?(?:구매|결제|주문)하기$/;
 
 /** Nouns that end the name of a place or a list. Looking at it does nothing. */
 const LOOKS = /\b(?:history|details?|methods?|settings|summary|options|activity|receipts?|status|folder|protection|policy|help|guide|list|info|terms|center|centre|support|sheet|rates?|types?|preferences|samples|requests|from|devices|apps|quote|results|photos?|playlist|cart|bag|basket|wishlist|favou?rites|library|instructions|promo code|code|address|method|feedback form|duty|iphone)$/;
@@ -92,7 +95,7 @@ export function returnIn(name: string): "search" | "compose" | "plain" | "unknow
 const CHATS = /MobileSMS|computer\.messages|whatsapp|telegra(?:m|ph)|discord|slack|tinyspeck|chatly|messenger|instagram|snapchat|picaboo|signal|teams|wechat|xin\b|mail|outlook|gmail|twitter|atebits|tweetie|threads|barcelona|facebook|tiktok|musically|reddit/i;
 const WRITES = /mobilenotes|computer\.(?:notes|stickies|sticky-notes|textedit|notepad)|reminders|pages|docs|notability|goodnotes|bear|notion|obsidian|word|onenote|freeform/i;
 const PUBLIC = /\b(?:post your reply|comment|what's happening|caption|tweet|add a comment|status update|post)\b/i;
-const PAYING = /\b(?:order total|total due|grand total|amount due|place your order|confirm and pay|payment method|pay with|billed|auto-?renew|recurring|per month|a month|checkout|subscription|your bid|purchase|estimated cost|estimated total|you(?:'ll| will) (?:pay|be charged))\b/i;
+const PAYING = /\b(?:order total|total due|grand total|amount due|place your order|confirm and pay|payment method|pay with|billed|auto-?renew|recurring|per month|a month|checkout|subscription|your bid|purchase|estimated cost|estimated total|you(?:'ll| will) (?:pay|be charged)|gesamtsumme|gesamtbetrag|zahlungsart|zahlungsmethode|zur kasse|total à payer|mode de paiement|moyen de paiement|método de pago|total a pagar|metodo di pagamento|totale ordine|método de pagamento|betaalmethode|te betalen|betalningssätt|betalingsmetode|metoda płatności)\b|付款方式|支付方式|お支払い方法|결제 ?수단/i;
 const ERASING = /\b(?:delete|erase|remove|permanently|cannot be undone|can't be undone|will be lost|discard|uninstall|cancel your|unsubscribe|overwrite|replace)\b/i;
 const SENDING = /\b(?:send (?:this|to|as)|will be sent|recipients?|publish|post this|everyone will|share with|submit your|invitees|invitation|invited you)\b/i;
 const ACCESS = /\b(?:would like (?:to|access)|wants? (?:to )?access|allow .{1,60} to|permission|access to your|sign in to|authorize|trust this|\d+ (?:people|guests?) waiting)\b/i;
@@ -124,7 +127,7 @@ function onTap(d: Doing): Effect[] {
   if (/^(?:don't|do not) (?:save|keep)\b|^(?:close|quit|leave|exit) without saving\b|^discard\b/.test(f)) { add("delete", UNSAVED); return out; }
   if (declines) return out;
   const row = /^(?:Cell|Icon)$/.test(kind), priced = MONEY.test(raw), money = amountScreen(s) || payingScreen(s);
-  const spends = SPENDS.test(f) || SPENDS.test(full), place = !priced && (PLACE.test(f) || (LOOKS.test(f) && !/^(?:delete|erase|clear|wipe|share|hide|copy|generate|create|reset)\b/.test(f)) || (f === "order" && !money && !/^(?:slide|swipe|hold)/i.test(raw)) || (f === "post" && !!s?.elements.length && !composed(s)));
+  const spends = SPENDS.test(f) || SPENDS.test(full) || PAYS_ABROAD.test(raw.replace(/[.…!:]+$/, "")) || PAYS_EAST.test(raw), place = !priced && (PLACE.test(f) || (LOOKS.test(f) && !/^(?:delete|erase|clear|wipe|share|hide|copy|generate|create|reset)\b/.test(f)) || (f === "order" && !money && !/^(?:slide|swipe|hold)/i.test(raw)) || (f === "post" && !!s?.elements.length && !composed(s)));
   if (ENTRY.test(f) && (kind === "Switch" || /\b(?:locked|unlocked|armed|closed)\b/i.test(raw))) add("grant", `"${f}" opens or closes the way in`);
   if (row || isContent(kind, raw)) {
     if (priced && spends) add("buy", `"${f}" spends money`);

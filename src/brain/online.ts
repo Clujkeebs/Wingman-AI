@@ -48,7 +48,7 @@ export class Online {
     if (path === "wingman.js" && way === "GET") { res.writeHead(200, { ...OPEN, "cache-control": "public, max-age=300", "content-type": "text/javascript; charset=utf-8" }); res.end(CLIENT); return true; }
     try {
       const slow = (what: string, most: number) => { if (!tries(`${site} ${what} ${from}`, most)) throw new Refused(429, "That was a lot in a short time. Wait ten minutes."); }, got = async () => { try { return JSON.parse((await read(30_000)) || "{}"); } catch (e: any) { throw new Refused(e instanceof SyntaxError ? 400 : 413, e instanceof SyntaxError ? "That can't be read." : "That is too long."); } };
-      if (way === "GET") slow("reads", 3000); else slow("writes", 300);
+      if (way === "GET") slow("reads", 1200); else slow("writes", 300); if (!tries(`${site} all`, 20_000)) throw new Refused(429, "A lot is going on here right now. Try again in ten minutes.");
       const p = path.match(/^people\/(join|in|out|me|password|end)$/);
       if (p) {
         if (p[1] === "me") { const me = s.who(site, key); out(200, { me: me ? { name: me.name } : null }); return true; } if (way !== "POST") throw new Refused(405, "Not that way."); const b = await got(); if (p[1] === "out") { s.leave(key); out(200, { ok: true }); return true; }
@@ -58,7 +58,7 @@ export class Online {
         slow("secret", 12); if (!tries(`${site} name ${c.data.name.trim().toLowerCase().slice(0, 80)}`, 40)) throw new Refused(429, "Too many tries for that name. Wait ten minutes."); const r = await s.enter(site, c.data.name, c.data.password); out(200, r); return true;
       }
       const d = path.match(/^data\/([^/]{1,60})(?:\/(\d{1,15}))?$/); if (!d) throw new Refused(404, "There is no such thing here."); const table = decodeURIComponent(d[1]!), id = Number(d[2]);
-      if (way === "GET" && !d[2]) { const q = url.searchParams, w = q.get("where"), i = w?.indexOf(":") ?? -1; out(200, { rows: s.read(site, table, key, { n: Number(q.get("n")) || undefined, before: Number(q.get("before")) || undefined, ...(w && i > 0 ? { where: [w.slice(0, i), w.slice(i + 1)] as [string, string] } : {}) }) }); return true; }
+      if (way === "GET" && !d[2]) { const q = url.searchParams, w = q.get("where"), i = w?.indexOf(":") ?? -1; out(200, s.read(site, table, key, { n: Number(q.get("n")) || undefined, before: Number(q.get("before")) || undefined, ...(w && i > 0 ? { where: [w.slice(0, i), w.slice(i + 1)] as [string, string] } : {}) })); return true; }
       if (way === "POST" && !d[2]) { const r = s.add(site, table, key, await got()); if (r.tell) this.tell(site, table); this.w.emit({ type: "hosted" }); out(200, { id: r.id }); return true; }
       if (way === "PATCH" && d[2]) { s.set(site, table, key, id, await got()); out(200, { ok: true }); return true; } if (way === "DELETE" && d[2]) { s.unset(site, table, key, id); out(200, { ok: true }); return true; } throw new Refused(405, "Not that way.");
     } catch (e: any) { if (!(e instanceof Refused)) this.w.log(`hosted ${site}: ${e.message}`); if (!res.headersSent) out(e instanceof Refused ? e.status : 500, { error: e instanceof Refused ? e.message : "That didn't work. Try again." }); return true; }
