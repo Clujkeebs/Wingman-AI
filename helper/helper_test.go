@@ -332,7 +332,7 @@ func TestHandsStopWhereTheyMust(t *testing.T) {
 
 func TestClosest(t *testing.T) {
 	there := []string{"Google Chrome", "Chrome Remote Desktop", "Microsoft Word", "WordPad", "Notes", "Sticky Notes", "Visual Studio Code", "Xcode", "Figma", "zoom.us", "System Settings"}
-	for in, want := range map[string]string{"chrome": "Google Chrome", "Word": "Microsoft Word", "notes": "Notes", "code": "Visual Studio Code", "xcode": "Xcode", "figma app": "Figma", "zoom": "zoom.us", "settings": "System Settings", "photoshop": "", "x": ""} {
+	for in, want := range map[string]string{"chrome": "Google Chrome", "Word": "Microsoft Word", "notes": "Notes", "code": "Visual Studio Code", "xcode": "Xcode", "figma app": "Figma", "zoom": "zoom.us", "settings": "System Settings", "photoshop": "", "x": "", "Apple Notes": "Notes", "Adobe Illustrator": "", "take notes on zoom": ""} {
 		if got := closest(in, there); got != want {
 			t.Errorf("%s: %q, not %q", in, got, want)
 		}

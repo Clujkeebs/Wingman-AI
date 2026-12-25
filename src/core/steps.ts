@@ -34,6 +34,7 @@ export function deviceWords(op: string, args: any = {}, target?: string): Words 
     case "enter": return both("Pressing Return", "Pressed Return");
     case "open": case "open_app": { const a = appName(args.app); return both(`Opening ${a}`, `Opened ${a}`); }
     case "url": case "open_url": { const h = site(args.url); return h ? both(`Opening ${h}`, `Opened ${h}`) : both("Opening a link", "Opened a link"); }
+    case "keys": return both("Pressing keys", "Pressed keys");
     case "swipe": return both("Scrolling", "Scrolled");
     case "back": return both("Going back", "Went back");
     case "home": return both("Going to the Home Screen", "Went to the Home Screen");
@@ -192,6 +193,7 @@ export function toolCard(name: string, input: any): Card {
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) return { text: `Change the file ${plain(input?.file_path ?? input?.notebook_path)}`, doing: "changing a file" };
   const [, server, tool] = name.match(/^mcp__(.+?)__(.+)$/) ?? [, "", name], words = tool!.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase().trim();
   if (server === "wingman") {
+    if (tool === "computer" && input?.do) return { text: `${({ open: "Open", send: "Get", save: "Save", quit: "Close", copy: "Put on the clipboard:", lock: "Lock", sleep: "Let sleep" } as Record<string, string>)[input.do] ?? `${String(input.do)[0]!.toUpperCase()}${String(input.do).slice(1)}`} ${plain(input.url ?? input.app ?? String(input.path ?? input.file ?? input.text ?? "").split(/[\\/]/).at(-1))} on your computer`.replace(/\s+/g, " "), doing: "using your computer" };
     if (tool === "screen_task") return { text: `On your device: ${plain(input?.goal)}`, doing: "using your device" };
     const known = toolWords(name, input), what = tool === "ask_tact" ? "Ask the service you named" : words[0]!.toUpperCase() + words.slice(1);
     return { text: `${what}${about ? `. ${about}` : ""}`, doing: known ? lower(known.doing) : "doing that" };

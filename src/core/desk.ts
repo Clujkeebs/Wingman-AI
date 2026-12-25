@@ -4,7 +4,7 @@ import { dial } from "./dials.js";
 
 export interface Sought { words: string; kind?: "pdf" | "picture" | "video" | "sound" | "spreadsheet" | "presentation" | "document" | "folder"; days?: number; /** Only the newest one is meant. */ last?: true; /** "~/Downloads" */ folder?: string }
 export type DeskAsk = { do: "open"; what: string; file?: Sought; /** Number of one that was shown. */ shown?: number } | { do: "send" | "bin"; file: Sought; what: string; shown?: number } | { do: "find"; file: Sought; what: string }
-  | { do: "save"; what: string } | { do: "list"; folder: string } | { do: "quit"; app: string } | { do: "apps" } | { do: "look"; ask: string; show?: true } | { do: "volume"; to?: number; by?: number; mute?: boolean } | { do: "media"; what: "playpause" | "next" | "previous" } | { do: "lock" } | { do: "sleep" } | { do: "pasted" } | { do: "how" } | { do: "cant"; what: string } | { do: "folder"; folder: string };
+  | { do: "save"; what: string } | { do: "list"; folder: string } | { do: "quit"; app: string } | { do: "apps" } | { do: "look"; ask: string; show?: true } | { do: "volume"; to?: number; by?: number; mute?: boolean } | { do: "media"; what: "playpause" | "next" | "previous" } | { do: "lock" } | { do: "sleep" } | { do: "pasted" } | { do: "how" } | { do: "use"; goal: string } | { do: "folder"; folder: string };
 export interface DeskCtx { /** They sit at a computer that Wingman may use. */ here?: boolean; /** Files that were shown a moment ago, as they were listed. */ shown?: readonly string[]; /** Is this the name of an app there, or of a site? */ known?: (name: string) => boolean }
 /** Which of theirs, when they say it. */
 export type Which = "mac" | "pc" | undefined;
@@ -80,7 +80,7 @@ export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
   }
   if (!on && !ctx.here) return null;
   // Said to be done with its mouse and keys. Nothing here may do it on the iPad instead.
-  if (on && (m = core.match(/^(type|click|press|tap|scroll|drag|double[- ]click|right[- ]click|fill (?:in|out))\b/))) return { do: "cant", what: m[1]!.replace(/^fill.*/, "type").replace(/^(?:double|right)[- ]/, "") };
+  if (/^(?:type|click|press|tap|scroll|double[- ]click|right[- ]click|fill (?:in|out)|select|tick|check the|uncheck|hit)\b/.test(core) && (on || ctx.known?.(core.match(/ (?:in|into|inside|on|to) (?:the |my )?([\w .&+'-]{2,30})$/)?.[1] ?? ""))) return { do: "use", goal: say(core) };
   if (/^(?:what(?:'s| is| apps? (?:is|are)| do i have| have i got)|which apps? (?:is|are)|what programs are) (?:currently )?(?:open|running)(?: right now)?$/.test(core)) return { do: "apps" };
   if ((m = core.match(/^(?:open|show me|show|go to)(?: up)? (?:my |the )?(downloads?|desktop|documents|pictures|movies|videos|music) folder$/))) return { do: "folder", folder: FOLDERS[m[1]!]! };
   if ((m = core.match(/^(?:what(?:'s| is| are| files are)|show me(?: what's)?|show|list|open)(?: (?:in|on))? (?:the files (?:in|on) )?(?:my |the )?(downloads?|desktop|documents|pictures|movies|videos)(?: folder)?$/)) && !(m[0].startsWith("open") || !on && /^(?:pictures|videos)$/.test(m[1]!))) return { do: "list", folder: FOLDERS[m[1]!]! };

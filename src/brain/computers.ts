@@ -53,6 +53,9 @@ export class Computers {
   private get line(): Line | undefined {
     const kind = this.want.getStore(), fits = (l: Line) => !kind || (kind === "mac" ? l.os === "darwin" : l.os !== "darwin"), sits = this.beside(this.page.getStore() ?? null); if (sits && fits(sits)) return sits; return [...this.lines.values()].filter(fits).sort((a, b) => b.at - a.at)[0];
   }
+  /** For the hands (hands/computer.ts): the same line as everything else. */
+  readonly pc = { ask: (what: string, args: object = {}, ms = 20_000) => this.ask(what, args, ms), there: () => this.there, session: () => this.line?.door ?? 0 };
+  get usable(): boolean { return !!this.line?.can.includes("scene"); }
   /** Is this the name of an app there, or of a site? */
   knows = (name: string): boolean => { const w = name.toLowerCase().replace(/ app$/, "").trim(); return !!w && ((this.line?.apps ?? []).some(a => a === w || a.endsWith(` ${w}`) || a.startsWith(`${w} `)) || appLinks(name).some(u => u.startsWith("https://"))); };
   /** Runs what is for the kind of computer they named. */
@@ -119,8 +122,8 @@ export class Computers {
   async do(a: DeskAsk, task: number | null, signal?: AbortSignal): Promise<Done> { try { return await this.run(a, task, signal); } catch (e: any) { return { ok: false, say: /[.!?]$/.test(e.message) ? e.message[0].toUpperCase() + e.message.slice(1) : `${e.message[0].toUpperCase()}${e.message.slice(1)}.` }; } }
   private async run(a: DeskAsk, task: number | null, signal?: AbortSignal): Promise<Done> {
     const yes = (say: string) => ({ ok: true, say }), no = (say: string) => ({ ok: false, say }), log = (what: string, about = "") => this.w.audit.log("owner", `computer.${what}`, about.slice(0, 80));
-    if (a.do === "how") return yes(this.there ? `I can use your ${this.word()} already. Say “open Figma on my ${this.word()}”, “send me the invoice PDF from my ${this.word()}” or “what's on my ${this.word()} screen?”.` : this.how());
-    if (!this.line) return no(this.away()); if (a.do === "cant") return no(`I can't ${a.what} on your ${this.word()}. There I open things, find and send files, see the screen and set the sound.`); const here = this.here, at = here ? "" : ` on your ${this.word()}`, file = (x: { file?: Sought; shown?: number; what: string }) => x.shown !== undefined ? this.list[x.shown]!.file : null;
+    if (a.do === "how") return yes(this.there ? `I can use your ${this.word()} already. Say “open Figma on my ${this.word()}”, “send me the invoice PDF from my ${this.word()}” or “click Export in Figma on my ${this.word()}”.` : this.how());
+    if (!this.line) return no(this.away()); const here = this.here, at = here ? "" : ` on your ${this.word()}`, file = (x: { file?: Sought; shown?: number; what: string }) => x.shown !== undefined ? this.list[x.shown]!.file : null;
     switch (a.do) {
       case "open": {
         const open = async (f: There) => { await this.ask("open", { path: f.path }); log("open", f.name); return yes(`Opened ${text(f.name, 80)}${at}.`); }, f = file(a); if (f) return open(f);
@@ -132,6 +135,7 @@ export class Computers {
         const link = appLinks(a.what).find(u => u.startsWith("https://")); if (link) return url(link.replace(/^https:\/\/m\./, "https://www."), a.what.replace(/^[a-z]/, c => c.toUpperCase()));
         const s = sought(a.what), l = s ? await this.find(s) : []; if (l.length === 1) return open(l[0]!); if (l.length > 1) { this.look(l, task, "Open"); return yes(`There is no app called ${a.what} there, but these files. Which one?`); } return no(`There is no app or file called ${a.what} on your ${this.word()}.`);
       }
+      case "use": return this.w.useComputer(a.goal, task);
       case "folder": await this.ask("open", { path: a.folder }); return yes(`Opened ${a.folder.slice(2)}${at}.`);
       case "send": { const f = file(a) ?? await this.one(a.file, a.what, task, "Send me"); if (typeof f === "string") return f.startsWith("Which") ? yes(f) : no(f); if (f.folder) return no("That is a whole folder. Say which file in it you want."); const k = await this.fetch(f.path); log("send", f.name); this.w.show({ kind: "file", id: k.id }, { task }); return yes(`Here is ${text(f.name, 80)}, changed ${this.when(f.changed)}.`); }
       case "find": case "list": {

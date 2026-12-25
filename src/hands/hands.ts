@@ -100,6 +100,8 @@ export class Hands {
   private tags?: Set<string>;
   private asking = false;
   private size?: { w: number; h: number };
+  /** On a computer each app can be on another display, and its places are counted from that one. */
+  protected manyScreens = false;
   private noTapPoints = false;
   /** The screen before something was opened: if the next read still shows it, the app was slow. */
   private before: Screen | null = null;
@@ -179,6 +181,7 @@ export class Hands {
     const asked = Date.now(), r = await this.rpc<any>("page_source", { visible_only: true, max_children: 60, ...(this.lean ? { lean: true } : {}) });
     const nodes = parsePageSource(String(r.source ?? ""));
     const root = nodes.find(n => n.kind === "Application")?.frame;
+    if (root && this.manyScreens) this.size = { w: root.w, h: root.h };
     // After a turn the screen has the same sides the other way round.
     if (root && this.size && root.w === this.size.h && root.h === this.size.w) this.size = { w: root.w, h: root.h };
     if (root && this.size) { const now = `${Math.round(root.w)}x${Math.round(root.h)}+${Math.round(root.x)}+${Math.round(root.y)} of ${this.size.w}x${this.size.h}`; if (now !== this.window) { this.window = now; this.onWindow?.(now); } }
@@ -291,7 +294,7 @@ export class Hands {
 
   /** Tap one or more elements (by number from the last read) or points, in one request when possible.
    *  `watch`: seconds to wait for the screen to answer. `fresh`: the caller has just read the screen, so the runner need not check it again. */
-  async tap(targets: Array<number | Point>, opts: { watch?: number; fresh?: boolean } = {}): Promise<string> {
+  async tap(targets: Array<number | Point>, opts: { watch?: number; fresh?: boolean; /** On a computer. */ how?: "double" | "right" } = {}): Promise<string> {
     const pts = targets.map(t => (typeof t === "number" ? this.elementPoint(t) : t));
     this.settled = undefined; this.learn();
     const into = pts.length === 1 ? this.elementAt(pts[0]!) : undefined;
@@ -299,7 +302,7 @@ export class Hands {
     const app = this.last?.app ?? "";
     this.tappedIn = openable(app) ? app : ""; // the Home Screen has Wingman's own icon
     if (pts.length === 1) {
-      const r = await this.tapOne(pts[0]!, opts.watch ? { settle: true, settle_timeout: opts.watch } : { settle: false, ...(opts.fresh && this.lean ? { lean: true } : {}) });
+      const r = await this.tapOne(pts[0]!, opts.watch ? { settle: true, settle_timeout: opts.watch, ...(opts.how ? { how: opts.how } : {}) } : { settle: false, ...(opts.fresh && this.lean ? { lean: true } : {}) });
       if (r?.settle) this.settled = { stable: r.settle.stable, changed: r.settle.screen_changed };
       // The label comes from the screen, so it is data like the rest of it.
       const hit = scan(String((typeof r?.hit === "string" ? r.hit : r?.hit?.label) ?? "").replace(/\s+/g, " "));

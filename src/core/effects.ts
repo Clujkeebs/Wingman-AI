@@ -89,8 +89,8 @@ export function returnIn(name: string): "search" | "compose" | "plain" | "unknow
   if (/^(?:ask|say|talk|type|tell|send|respond|answer|leave|drop|speak|share|join the|start (?:a|the)|add a (?:note|comment|message|reply))\b/i.test(f)) return "unknown";
   return FINDS.test(f) || /^(?:from|to)$|\b(?:postal|coupon|promo|voucher|code|e-?mail|user ?name|minimum|maximum|min|max|state|country|region|neighbou?rhood|street|page|number|age|weight|height|guests?|keywords?|link|company|year|month|day|hours?|minutes?|qty|colou?r|category|nickname)\b/i.test(f) ? "plain" : "unknown";
 }
-const CHATS = /MobileSMS|whatsapp|telegra(?:m|ph)|discord|slack|tinyspeck|chatly|messenger|instagram|snapchat|picaboo|signal|teams|wechat|xin\b|mail|outlook|gmail|twitter|atebits|tweetie|threads|barcelona|facebook|tiktok|musically|reddit/i;
-const WRITES = /mobilenotes|reminders|pages|docs|notability|goodnotes|bear|notion|obsidian|word|onenote|freeform/i;
+const CHATS = /MobileSMS|computer\.messages|whatsapp|telegra(?:m|ph)|discord|slack|tinyspeck|chatly|messenger|instagram|snapchat|picaboo|signal|teams|wechat|xin\b|mail|outlook|gmail|twitter|atebits|tweetie|threads|barcelona|facebook|tiktok|musically|reddit/i;
+const WRITES = /mobilenotes|computer\.(?:notes|stickies|sticky-notes|textedit|notepad)|reminders|pages|docs|notability|goodnotes|bear|notion|obsidian|word|onenote|freeform/i;
 const PUBLIC = /\b(?:post your reply|comment|what's happening|caption|tweet|add a comment|status update|post)\b/i;
 const PAYING = /\b(?:order total|total due|grand total|amount due|place your order|confirm and pay|payment method|pay with|billed|auto-?renew|recurring|per month|a month|checkout|subscription|your bid|purchase|estimated cost|estimated total|you(?:'ll| will) (?:pay|be charged))\b/i;
 const ERASING = /\b(?:delete|erase|remove|permanently|cannot be undone|can't be undone|will be lost|discard|uninstall|cancel your|unsubscribe|overwrite|replace)\b/i;

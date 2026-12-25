@@ -228,7 +228,9 @@ itself. Ten wrong numbers, and whoever said them waits ten minutes. Photos, your
 Settings, Computers on that page also has "Let Wingman use this Mac" (or PC): one line to paste into Terminal or PowerShell, and a small
 program lies in your own folder and starts when you sign in. From then on: "open Figma on my computer", "send me the invoice PDF from my
 Mac", "what did I download today on my computer", "put that on my computer", "what does the error on my computer screen say", "turn it down
-on my Mac", "lock my computer". Sitting at the page on that computer, leave "on my computer" out. An agent can look at files there too
+on my Mac", "lock my computer". It works inside the apps there too, with the mouse and keys: "tell the shipping channel in Slack on my
+computer that I bring paper tomorrow", "make a new folder called Receipts in Finder on my Mac", "click Export as CSV in Sheets on my PC".
+Sending, buying and deleting ask as they do on the iPad, and nothing is typed when another app came to the front. Sitting at the page on that computer, leave "on my computer" out. An agent can look at files there too
 ("make an agent that watches the downloads folder on my computer"): find, read, take a copy and put one into Downloads, nothing else. When
 you didn't speak of your computer to it, it asks once.
 
@@ -239,7 +241,8 @@ and folders; programs and scripts are opened by you. The mouse and the keys stop
 PowerShell and the apps that keep passwords are neither read nor typed into. The line works once and for ten minutes. A new version comes from
 this project's releases and is run only when its sum is right. "Sign my computers out" takes it off, and so does `~/.wingman/wingman off`
 (on Windows `& "$env:LOCALAPPDATA\Wingman\wingman.exe" off`). A Mac asks you once for each: files in Documents and Downloads, the screen,
-the mouse and keys. `helper/`, `src/brain/computers.ts`, `src/core/desk.ts`.
+the mouse and keys (System Settings, Privacy & Security, Accessibility). `helper/`, `src/brain/computers.ts`, `src/hands/computer.ts`,
+`src/core/desk.ts`.
 
 ## Settings, said
 

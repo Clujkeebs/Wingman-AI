@@ -55,6 +55,8 @@ func closest(said string, there []string) string {
 			s = 400
 		case len(want) > 3 && strings.HasPrefix(f, want):
 			s = 300
+		case len(f) > 3 && strings.HasSuffix(want, " "+f): // they say Google Sheets, and here it is Sheets
+			s = 250
 		}
 		if s > 0 {
 			s -= min(200, len(f)-len(want)) // the shortest that fits

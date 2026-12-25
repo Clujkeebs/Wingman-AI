@@ -50,6 +50,7 @@ import { Outbox } from "./out.js";
 import type { Timed } from "../core/amend.js";
 import { sayHours } from "../core/steer.js";
 import type { DoorAsk } from "../core/doorway.js";
+import { ComputerHands } from "../hands/computer.js";
 import { Computers } from "./computers.js";
 import { Doors } from "./doors.js";
 import { tellRings } from "../core/rings.js";
@@ -608,7 +609,8 @@ export class Wingman {
 
   async gateTool(name: string, input: any, scope: string, taint: Taint = this.taint): Promise<Decision> {
     if (name.startsWith("mcp__hands__")) return { allow: true }; // gated inside the hands server per action
-    const mutates = !READONLY_TOOLS.test(name);
+    // On their own computer the tool itself says no after something suspicious. An address can carry something away, so that one asks like the others.
+    const theirs = name === "mcp__wingman__computer" && !input?.url, mutates = !READONLY_TOOLS.test(name) && !(theirs && /^(?:find|list|read|look|apps|pasted|use)$/.test(input?.do));
     const text = typeof input === "object" ? JSON.stringify(input).slice(0, 400) : String(input);
     // Work on the screen is judged step by step while it happens. What it is called beforehand spends and sends nothing.
     if (name === "mcp__wingman__screen_task" || name === "mcp__wingman__browser") { this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, redactPrivate(text, false).slice(0, 160)); return { allow: true }; }
@@ -620,7 +622,7 @@ export class Wingman {
     // After a warning the owner answered with "go on", work that stays on the server goes on. Everything that leaves it asks, whatever rights the agent has.
     // They showed the picture and said what to do with it. What lands in their own files, calendar or lists can be taken back.
     const soft = this.onlySaw(scope, taint), net = soft && name === "Bash" && !leaves(name, input) && !this.staysHere(scope, String(input?.command ?? "")), out = leaves(name, input) || net || (soft && mutates && /^mcp__(?!wingman__|hands__|tact__)/.test(name));
-    const doubt = taint.on && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || out || !(this.trusts(scope) || soft));
+    const doubt = taint.on && !theirs && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || out || !(this.trusts(scope) || soft));
     const r = mutates || (taint.on && out) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || out, tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: out, key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, net ? { ...toolCard(name, input), text: "Run a program that may use the internet" } : toolCard(name, input)) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
@@ -1211,7 +1213,7 @@ export class Wingman {
   }
 
   /** The screen loop's and a replay's actions, judged like every other one. */
-  private gateLoop(a: Action, target: string | undefined, scope: string, tainted: boolean, at?: At): Promise<Decision> {
+  private gateLoop(a: Action, target: string | undefined, scope: string, tainted: boolean, at?: At, soft = false): Promise<Decision> {
     const text = target ?? (a.op === "type" ? a.text : a.op === "open" ? a.app : a.op === "url" ? a.url : a.op === "swipe" ? a.dir : undefined);
     const op = ({ tap: "tap", type: "type", enter: "enter", open: "open", url: "url", swipe: "swipe", home: "home" } as Record<string, Doing["op"]>)[a.op];
     if (!op) return Promise.resolve({ allow: true });
@@ -1226,7 +1228,7 @@ export class Wingman {
         return Promise.resolve({ allow: false, slip: true, reason: `${does[0]!.why}, and the owner did not ask for that. Is it already as they asked? Then reply done.` } as Decision);
       }
     }
-    return this.judge(op, a.op, text, { controls: at?.controls ?? [], screen: at?.screen ?? this.hands.last, field: at?.field }, scope, tainted, { declared: a.op === "tap" ? a.does : undefined });
+    return this.judge(op, a.op, text, { controls: at?.controls ?? [], screen: at?.screen ?? this.hands.last, field: at?.field }, scope, tainted, { declared: a.op === "tap" || a.op === "enter" ? a.does : undefined, soft });
   }
   /** Taps that were turned back once because nobody asked for what they do. */
   private slips = new Set<string>();
@@ -1539,8 +1541,9 @@ export class Wingman {
     const before = this.hands.acts;
     try {
       const r = await screenLoop(goal, {
-        hands: this.hands, chat, signal: sig, onStatus, already, isTainted: () => taint.on, fresh, back: () => this.backStep(),
-        gate: (a, target, tainted, at) => this.gateLoop(a, target, scope, tainted || taint.on, at),
+        hands: this.hands, ...(this.device.name === "computer" ? { desk: this.computers.word() } : {}), chat, signal: sig, onStatus, already, isTainted: () => taint.on, fresh, back: () => this.backStep(),
+        // They had it look at their computer before: that picture is no reason to ask about each click there. What lasts still asks.
+        gate: (a, target, tainted, at) => this.gateLoop(a, target, scope, tainted || taint.on, at, !tainted && !!taint.seen && this.device.name === "computer"),
       }, context);
       const who = scope === "me" ? "wingman" : `autopilot:${scope}`;
       if (r.tainted) this.markTaint(taint, "screen", { reasons: (r.flags ?? []).flatMap(f => f.reasons) }); // its summary goes back to the session that asked
@@ -1548,11 +1551,11 @@ export class Wingman {
       if (r.turns?.length) this.audit.log(who, "screen_task.timing", undefined, `recall ${Math.round(recallMs)}; ` + r.turns.map(t => [t.readMs, t.firstTokenMs, t.modelMs, t.gateMs, t.actMs].map(Math.round).join("/") + ` ${t.parsed}+${t.unparsed}`).join("; ").slice(0, 900));
       if (r.layout) this.audit.log(who, "screen_task.layout", undefined, r.layout.slice(0, 2000));
       this.audit.log(scope === "me" ? "wingman" : `autopilot:${scope}`, "screen_task", goal.slice(0, 120), `${r.ok ? "ok" : "not done"}: ${r.summary.slice(0, 120)} (${r.steps.length} steps, ${r.modelCalls} calls)`);
-      if (r.ok && r.steps.length && !r.lasting && !taint.on && !already.length && repeatable(goal) && !r.steps.some(s => s.action.op === "back" || s.action.op === "wait")) {
+      if (this.device.name !== "computer" && r.ok && r.steps.length && !r.lasting && !taint.on && !already.length && repeatable(goal) && !r.steps.some(s => s.action.op === "back" || s.action.op === "wait")) {
         const app = r.steps[0]!.fp.split("#")[0] || from, went = r.steps.every(s => /^(?:tap|open|url|home|swipe)$/.test(s.action.op)) && /^(?:please )?(?:go|open|show|pull|take|get|bring|jump|switch|navigate)\b/i.test(goal);
         this.recipes.save(`r-${app}-${intentKey(goal).slice(0, 48).replace(/ /g, "-")}`, goal, r.steps, { app, say: went ? r.summary : undefined });
       }
-      if (!r.ok && !r.question && !r.final && r.brain === undefined && !sig.aborted) await this.lessonFromFailure(goal, r);
+      if (this.device.name !== "computer" && !r.ok && !r.question && !r.final && r.brain === undefined && !sig.aborted) await this.lessonFromFailure(goal, r);
       return r;
     } catch (e) {
       if (!(e instanceof DeviceOffline)) throw e;
@@ -1586,12 +1589,12 @@ export class Wingman {
     const relay = new RelayTransport(name === "ipad" ? undefined : null);
     const saved = kvGet(this.db, `handskey:${name}`);
     const key: KeyRecord | null = saved ? JSON.parse(saved) : name === "ipad" ? loadKey() : null;
-    const hands = new Hands(name === "ipad" && this.defaultTransport ? this.defaultTransport : relay, key);
+    const hands = name === "computer" ? new ComputerHands(this.computers.pc) : new Hands(name === "ipad" && this.defaultTransport ? this.defaultTransport : relay, key);
     hands.onAction = (m, p, ms) => { if (m !== "page_source" && m !== "screenshot") this.audit.log("wingman", `hands.${m}`, name, `${JSON.stringify(redactPrivate(JSON.stringify(p), false)).slice(0, 200)} ${ms.toFixed(0)}ms`); };
     const device = name;
-    hands.onAim = ({ x, y, w, h, phase, on }) => this.emit({ type: "pointer", device, x: round(x / w), y: round(y / h), aspect: round(w / h), phase, ...(on ? { boxes: outline(on, w, h) } : {}) });
+    if (name !== "computer") hands.onAim = ({ x, y, w, h, phase, on }) => this.emit({ type: "pointer", device, x: round(x / w), y: round(y / h), aspect: round(w / h), phase, ...(on ? { boxes: outline(on, w, h) } : {}) });
     hands.onWindow = now => this.audit.log("wingman", "hands.window", name, `${now}${relay.display?.external ? `, monitor ${relay.display.size ?? ""} ${relay.display.role ?? ""}` : ""}`.trim());
-    hands.onLeaving = () => this.emit({ type: "leaving", device });
+    if (name !== "computer") hands.onLeaving = () => this.emit({ type: "leaving", device });
     hands.onBubble = show => this.emit({ type: "bubble", device, show });
     hands.hold = () => this.clearToAct();
     hands.ownBundle = () => {
@@ -2895,6 +2898,15 @@ export class Wingman {
   cancelReminder(id: number) { if (this.lock.get()?.job === id) return void this.endLock(false); this.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(id); this.emit({ type: "reminders" }); }
   /** A computer comes in with the digits it shows. That opens everything of theirs, so it takes their own words in the app or on a computer
    *  that is in already: a message, another program and a model can't do it. */
+  /** Something is done in an app on their Mac or PC, with its mouse and keys: the same hands, the same questions before it sends, buys or deletes. */
+  async useComputer(goal: string, task: number | null, how: { ask?: boolean } = {}): Promise<{ ok: boolean; say: string; brain?: string; tokens?: number }> {
+    const word = this.computers.word(); if (!this.computers.usable) return { ok: false, say: this.computers.there ? `The program on your ${word} is too old for that. It gets the new one by itself in a while.` : this.computers.away() };
+    if (!this.meter.subscription && !this.driver()) return { ok: false, say: `I can't work inside apps right now: ${this.meter.why("claude-plan")}.` };
+    try {
+      const r = await this.onDevice("computer", () => { this.hands.newJob(); return this.screenTask(goal, "me", this.focus.getStore()?.signal, (s, phase) => this.liveStep(task, s, phase), false); });
+      return { ok: r.ok, say: r.question ?? r.summary, tokens: r.tokensIn + r.tokensOut, ...(r.brain !== undefined ? { brain: r.brain } : {}) };
+    } catch (e: any) { if (e.name === "AbortError" || this.focus.getStore()?.signal.aborted) throw e; const s = String(e instanceof DeviceOffline ? e.code : e.message); return { ok: false, say: `${s[0]!.toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? "" : "."}` }; }
+  }
   /** Where the page for a computer is, as it is typed in. */
   page(): string { return `${this.publicUrl.replace(/\/p\/\d+$/, "").replace(/^https?:\/\//, "")}/app`; }
   private async door(ask: DoorAsk): Promise<{ ok: boolean; say: string }> {

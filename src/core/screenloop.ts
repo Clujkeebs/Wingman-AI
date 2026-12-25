@@ -13,10 +13,26 @@ import type { EffectKind } from "./effects.js";
 import { briefElements, type Element } from "../ictrl/pagesource.js";
 
 export type Action =
-  | { op: "tap"; n: number[]; /** A place in the picture, for what the list does not have. */ at?: { x: number; y: number }; /** The words the model read on it. */ on?: string; /** What the model says this tap does for good. */ does?: EffectKind } | { op: "type"; text: string } | { op: "enter" } | { op: "open"; app: string }
+  | { op: "tap"; n: number[]; /** A place in the picture, for what the list does not have. */ at?: { x: number; y: number }; /** The words the model read on it. */ on?: string; /** What the model says this tap does for good. */ does?: EffectKind; /** On a computer: opens a thing in a list, or its menu. */ how?: "double" | "right" } | { op: "type"; text: string } | { op: "enter"; does?: EffectKind } | { op: "open"; app: string }
   | { op: "url"; url: string } | { op: "swipe"; dir: "up" | "down" | "left" | "right" } | { op: "home" }
   | { op: "wait"; s: number } | { op: "ask"; q: string } | { op: "done"; summary: string }
-  | { op: "back" } | { op: "brain"; need: string };
+  | { op: "back" } | { op: "brain"; need: string } | { op: "keys"; keys: string[] };
+
+/** What is written for a computer and not for an iPad: two clicks, the other button, keys together. */
+const KEYS = /^(?:escape|tab|shift\+tab|up|down|left|right|home|end|pageup|pagedown|backspace|(?:cmd|shift|cmd\+shift)\+(?:up|down|left|right|home|end)|cmd\+(?:shift\+)?[acvxzflnstwrpbiuk])$/;
+export function deskLine(line: string): Action | null {
+  const l = line.trim().replace(/^[-*\d.)\s]+(?=[a-z])/i, ""), m = l.match(/^(double|right)[- ](?:tap|click)\s+(.+)$/i); if (m) { const a = parseLine(`tap ${m[2]}`); return a?.op === "tap" ? { ...a, how: m[1]!.toLowerCase() as "double" | "right" } : null; }
+  const back = l.match(/^(?:keys?|press)\s+"?(?:enter|return)"?(\s*!\s*\w+)?$/i); if (back) return parseLine(`enter${back[1] ?? ""}`);
+  const k = l.match(/^(?:keys?|press)\s+"?([a-z+ ]+?)"?$/i)?.[1]?.toLowerCase().replace(/\s*\+\s*/g, "+").replace(/\bctrl\b|\bcommand\b|\bcontrol\b/g, "cmd").replace(/^esc$/, "escape").replace(/ /g, ""); if (k) return KEYS.test(k) ? { op: "keys", keys: k.split("+") } : null;
+  // Scrolling down shows what is further down. On an iPad the finger goes up for that.
+  const s = l.match(/^(?:scroll|swipe|page)\s+(up|down|left|right)$/i)?.[1]?.toLowerCase(); if (s) return { op: "swipe", dir: ({ up: "down", down: "up", left: "right", right: "left" } as const)[s as "up"] };
+  const a = parseLine(l.replace(/^click\b/i, "tap")); return a?.op === "home" || a?.op === "back" ? null : a;
+}
+export const deskSystem = (kind: string) => SCREEN_SYSTEM
+  .replace("You operate an iPad for its owner, who talks to you while looking at it.", `You operate their ${kind} with its mouse and keys, for its owner, who talks to you while looking at it.`)
+  .replace(/^tap N "the words on it".*$/m, `tap N "the words on it" | tap @X,Y "what is there" (a place in the picture) | double tap N "…" (opens a file or folder in a list) | right tap N "…" (its menu) | type "text" | enter | keys cmd+f (also escape, tab, up, down, left, right, cmd+a/c/v/x/z/s/n/t/w/l; cmd means ${kind === "Mac" ? "Command" : "Ctrl"}) | scroll up|down | open "App" | url "https://…" | wait S | ask "one short question" | brain "what is needed" | done "one short sentence to the owner"`)
+  .replace("then swipe up for more", "then scroll down for more").replace("Never scroll, go back or open something", "Never scroll or open something").replace("(tab bar, sidebar, profile, menu, \"More\")", "(the menu bar at the top, the toolbar, the sidebar, a right tap)")
+  .replace("Never type passwords or codes.", `Never type passwords or codes. To write into a field that has text already: tap it, keys cmd+a, then type. In a browser a new page is: keys cmd+l, then type, then enter. Terminal and password apps are closed to you.`);
 
 export function parseLine(line: string): Action | null {
   const l = line.trim().replace(/^[-*\d.)\s]+(?=[a-z])/i, "");
@@ -24,7 +40,7 @@ export function parseLine(line: string): Action | null {
   if ((m = l.match(/^tap\s+@?\(?\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\)?\s*(?:"([\s\S]*?)"[a-z ]{0,24})?\s*(?:!\s*(buy|send|post|delete|grant))?$/i))) return { op: "tap", n: [], at: { x: Number(m[1]), y: Number(m[2]) }, ...(m[3] ? { on: m[3] } : {}), ...(m[4] ? { does: m[4].toLowerCase() as EffectKind } : {}) };
   if ((m = l.match(/^tap\s+((?:\d+\s*)+)(?:"([\s\S]*?)"[a-z ]{0,24})?\s*(?:!\s*(buy|send|post|delete|grant))?$/i))) return { op: "tap", n: m[1].trim().split(/\s+/).map(Number), ...(m[2] ? { on: m[2] } : {}), ...(m[3] ? { does: m[3].toLowerCase() as EffectKind } : {}) };
   if ((m = l.match(/^type\s+"([\s\S]*)"$/i))) return { op: "type", text: m[1] };
-  if (/^(enter|return|submit)$/i.test(l)) return { op: "enter" };
+  if ((m = l.match(/^(?:enter|return|submit)(?:\s+"[^"]*")?\s*(?:!\s*(buy|send|post|delete|grant))?$/i))) return { op: "enter", ...(m[1] ? { does: m[1].toLowerCase() as EffectKind } : {}) };
   if ((m = l.match(/^open\s+"?([^"]+)"?$/i))) return { op: "open", app: m[1] };
   if ((m = l.match(/^url\s+"?([^"\s]+)"?$/i))) return { op: "url", url: m[1] };
   if ((m = l.match(/^swipe\s+(up|down|left|right)$/i))) return { op: "swipe", dir: m[1].toLowerCase() as any };
@@ -96,6 +112,8 @@ export interface At { controls: Element[]; screen: Screen; field?: string }
 
 export interface LoopDeps {
   hands: Hands;
+  /** It is a computer: "Mac" or "PC". */
+  desk?: string;
   /** `stop` ends the reply early once an action changed the screen; what follows would be thrown away. */
   chat: (messages: ChatMsg[], onDelta: (t: string) => void, stop?: AbortSignal) => Promise<ChatOut>;
   /** `asked`: the owner answered a card, so time passed. `at`: the controls, the screen they are on and the field in use. */
@@ -119,7 +137,7 @@ export interface LoopDeps {
   already?: string[];
 }
 
-const CHANGES_SCREEN = new Set<Action["op"]>(["tap", "enter", "open", "url", "swipe", "home", "back"]);
+const CHANGES_SCREEN = new Set<Action["op"]>(["keys", "tap", "enter", "open", "url", "swipe", "home", "back"]);
 const LEADS_AWAY = new Set<Action["op"]>(["url", "open", "swipe", "home"]);
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 type Outcome = "screen changed" | "no visible change" | "result unknown";
@@ -223,7 +241,7 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
     const t: Turn = { readMs: performance.now() - readAt, firstTokenMs: 0, modelMs: 0, gateMs: 0, actMs: 0, model: "", parsed: 0, unparsed: 0 };
     turns.push(t);
     if (!layout && screen.app === "com.apple.MobileSMS") layout = screen.elements.slice(0, 60).map(e => `${e.kind} ${e.x},${e.y} ${e.w}x${e.h} ${e.text.length}`).join("; ");
-    const wrapped = asData("iPad screen", `app ${screen.app}${screen.name && !screen.app.startsWith("com.apple.") ? ` (${screen.name})` : ""}\n${screen.alert === undefined ? "" : `A system prompt is on top${screen.alert ? `: ${screen.alert}` : ""}\n`}${screen.blind ? "This app does not tell its controls, so there is no list. Work from the picture: tap @X,Y." : briefElements(screen.elements, screen.keyboard)}`);
+    const wrapped = asData(deps.desk ? `${deps.desk} screen` : "iPad screen", `app ${screen.app}${screen.name && !screen.app.startsWith("com.apple.") ? ` (${screen.name})` : ""}\n${screen.alert === undefined ? "" : `A system prompt is on top${screen.alert ? `: ${screen.alert}` : ""}\n`}${screen.blind ? "This app does not tell its controls, so there is no list. Work from the picture: tap @X,Y." : briefElements(screen.elements, screen.keyboard)}`);
     if (wrapped.flagged) { tainted = true; if (flags.length < 5) flags.push({ app: screen.app, reasons: wrapped.reasons, counts: wrapped.counts }); }
     const been = screen.blind ? 0 : (seen.get(screen.fingerprint) ?? 0) + 1; seen.set(screen.fingerprint, been);
     const notes = [screen.note, been > 2 ? "You were on this same screen before in this request. Do not repeat the same steps: reply done if it is as asked, else try another way." : "",
@@ -276,6 +294,10 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
         return again(`tap ${shown}: not repeated, it did nothing. If it is already as asked, reply done; else try another way`);
       }
       if (a.op === "type" && !typed && !screen.keyboard && !field && !screen.elements.some(e => FIELD.test(e.kind)) && screen.elements.length > 2 && steps.at(-1)?.action.op !== "tap") return again("type: no text field is open here. Tap one first");
+      // Without a field in use the keys go to the window itself, and there each letter can be a command.
+      if (deps.desk && a.op === "type" && !typed && !field && !screen.keyboard && !(steps.at(-1) && /^(?:tap|keys)$/.test(steps.at(-1)!.action.op))) return again("type: no text field is in use. Tap one first");
+      // Return presses the button a window puts forward, whatever it does. So it needs a field that is being written in, else the button itself is tapped and judged.
+      if (deps.desk && a.op === "enter" && !typed && !field && !screen.keyboard) return again("enter: no field is in use. Tap the button itself");
       let points: Array<number | { x: number; y: number }> = found.map(e => ({ x: e!.x, y: e!.y }));
       const careful = tainted || !!deps.isTainted?.();
       if (a.op === "tap" || a.op === "type" || a.op === "enter" || LEADS_AWAY.has(a.op)) {
@@ -320,19 +342,19 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
         const how = deps.back ? await deps.back() : null;
         t.actMs += performance.now() - at;
         if (how === null) return again("back: there is no way back here");
-      } else if (a.op === "tap") await hands.tap(points, points.length === 1 ? { watch: 1.5 } : {}); else {
+      } else if (a.op === "tap") await hands.tap(points, points.length === 1 ? { watch: 1.5, ...(a.how ? { how: a.how } : {}) } : {}); else {
         try { await exec(hands, a); }
         catch (e) {
           // Not an app here: it was a place in this one, or a site. Look again instead of giving up.
           if (!(e instanceof NoSuchApp)) throw e;
-          return again(`open ${(a as { app?: string }).app}: there is no such app on this iPad. Look for it in the app in front`);
+          return again(`open ${(a as { app?: string }).app}: there is no such app on this ${deps.desk ?? "iPad"}. Look for it in the app in front`);
         }
       }
       t.actMs += performance.now() - at;
       if (words) deps.onStatus?.(words.done, "done");
       looked = a.op === "swipe" || a.op === "back" ? looked + 1 : 0;
       steps.push({ action: a, target, fp: screen.fingerprint });
-      did.push(describe(a, shown));
+      did.push(deps.desk && a.op === "swipe" ? `scroll ${{ up: "down", down: "up", left: "right", right: "left" }[a.dir]}` : describe(a, shown));
       dead = null; typed ||= a.op === "type";
       if (a.op === "tap") field = only && FIELD.test(only.kind) ? only.text.split(" = ")[0] || only.kind : undefined;
       if (a.op === "type") lastTyped = a.text;
@@ -345,9 +367,9 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
       }
     };
     const runLine = (raw: string) => {
-      const { line, then } = splitThen(raw), a = parseLine(line);
+      const { line, then } = splitThen(raw), a = deps.desk ? deskLine(line) : parseLine(line);
       // An action it wrote in a way nobody can read did not happen, so nothing after it may say that it did.
-      if (!a) { if (line.trim()) t.unparsed++; if (/^\W*(?:tap|type|swipe|open|url|enter|home|back)\b/i.test(line)) chain = chain.then(() => { if (!stop && !over) { did.push(`"${line.trim().slice(0, 60)}": not done, that line could not be read`); over = true; } }); return; }
+      if (!a) { if (line.trim()) t.unparsed++; if (/^\W*(?:tap|type|swipe|open|url|enter|home|back|double|right|keys?|press|click|scroll)\b/i.test(line)) chain = chain.then(() => { if (!stop && !over) { did.push(`"${line.trim().slice(0, 60)}": not done, that line could not be read`); over = true; } }); return; }
       t.parsed++;
       chain = chain.then(() => act(a, then));
       chain.catch(() => enough.abort()); // reported by the await below
@@ -364,7 +386,7 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
     picture = await seeing;
     if (!picture && screen.blind) return end({ ok: false, summary: "I can't see this app right now. Open Wingman once and try again." });
     const about = await context, words = `${about ? `${about}\n` : ""}Owner now: ${goal.replace(/\s+/g, " ")}\nDone so far: ${did.slice(-10).join("; ") || "nothing"}\n${notes.map(n => n + "\n").join("")}${picture ? `The picture is ${picture.w} wide and ${picture.h} high.\n` : ""}${wrapped.text}`;
-    const messages: ChatMsg[] = [{ role: "system", content: SCREEN_SYSTEM }, { role: "user", content: picture ? [{ type: "text", text: words }, { type: "image", mime: picture.mime, data: picture.data }] : words }];
+    const messages: ChatMsg[] = [{ role: "system", content: deps.desk ? deskSystem(deps.desk) : SCREEN_SYSTEM }, { role: "user", content: picture ? [{ type: "text", text: words }, { type: "image", mime: picture.mime, data: picture.data }] : words }];
     const asked = performance.now();
     let out: ChatOut, heard = "";
     try {
@@ -395,12 +417,13 @@ export async function screenLoop(goal: string, deps: LoopDeps, context: string |
     }
     if (t.parsed) nudged = false; else if (nudged) break; else nudged = true;
   }
-  return end({ ok: false, summary: deps.signal?.aborted ? "Stopped." : "I couldn't finish that on the iPad." });
+  return end({ ok: false, summary: deps.signal?.aborted ? "Stopped." : `I couldn't finish that on the ${deps.desk ?? "iPad"}.` });
 }
 
 export function describe(a: Action, target?: string): string {
   switch (a.op) {
-    case "tap": return `tap ${target ?? a.n.join(" ")}`;
+    case "tap": return `${a.how ? `${a.how} ` : ""}tap ${target ?? a.n.join(" ")}`;
+    case "keys": return `keys ${a.keys.join("+")}`;
     case "type": return `type "${a.text.slice(0, 40)}"`;
     case "open": return `open ${a.app}`;
     case "url": return `open ${a.url}`;
@@ -414,6 +437,7 @@ export async function exec(h: Hands, a: Action, resolveTap?: (n: number) => numb
     case "tap": return h.tap(a.n.map(n => (resolveTap ? resolveTap(n) : n)));
     case "type": return h.type(a.text);
     case "enter": return h.type("", true);
+    case "keys": return (h as Hands & { press?: (k: string[]) => Promise<string> }).press?.(a.keys);
     case "open": return h.openApp(a.app);
     case "url": return h.openUrl(a.url);
     case "swipe": return h.swipe(a.dir);
