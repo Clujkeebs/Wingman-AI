@@ -38,3 +38,11 @@ test("a rule the owner silenced is silent although it tells at once; what was op
 test("what a piece of news is about", () => {
   assert.equal(aboutOf({ agent: "scout", key: "agent:scout:1" }), "scout"); assert.equal(aboutOf({ key: "mail" }), "mail"); assert.equal(aboutOf({ key: "when:3:99:x" }), "when:3"); assert.equal(aboutOf({ key: "app:12" }), "app"); assert.equal(aboutOf({}), "");
 });
+
+test("at night news waits for someone who sleeps, and reaches someone who just asked for it", async () => {
+  const d = mkdtempSync(join(tmpdir(), "wr3-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), rang: string[] = []; w.startAgent = () => {}; w.notices.out = (n: any) => rang.push(n.title); w.notices.night = () => true;
+  const news = (title: string) => { w.notices.lastBuzz = 0; w.notices.add({ kind: "done", title, agent: "scout", key: `agent:scout:${title}` }); };
+  news("while asleep"); assert.deepEqual(rang, [], "nobody is up");
+  w.makeAgent({ name: "Scout", role: "prices" }, "Look now."); news("Scout is done"); assert.deepEqual(rang, ["2 updates"], "they asked for it a moment ago, and hear what waited too");
+  await w.handle("good night", { source: "voice" }).catch(() => {}); news("later"); assert.equal(rang.length, 1, "they went to bed");
+});

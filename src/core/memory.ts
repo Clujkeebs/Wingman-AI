@@ -93,7 +93,7 @@ export class Memory {
   /** Is this memory about what was said? The six nearest of hundreds are always found, and mostly have nothing to do with it. With only words
    *  to go by, they share one that means something; a real embedding finds what is said differently, so its nearest three stay. */
   about(said: string, found: Mem[]): Mem[] {
-    const words = (t: string) => new Set((t.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !COMMON.has(w)).map(w => w.slice(0, 5))), mine = words(said);
+    const words = (t: string) => new Set((t.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !COMMON.has(w)).map(w => w.replace(/(?<=[a-z]{2}[^s])s$/, "").slice(0, 5))), mine = words(said);
     return found.filter((m, i) => (i < 3 && !(this.embedder instanceof HashEmbedder)) || [...words(m.body)].some(w => mine.has(w)));
   }
 

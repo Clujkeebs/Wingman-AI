@@ -277,7 +277,48 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     private func letGo() {
         silence.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // Told that Wingman is done, the other app would start again what you just asked to pause.
+        try? AVAudioSession.sharedInstance().setActive(false, options: hushed ? [] : .notifyOthersOnDeactivation)
+    }
+
+    // MARK: What other apps play
+
+    /// You asked for quiet: the other app stays paused until you say that it may go on.
+    private var hushed = false
+    /// iOS pauses what another app plays when Wingman takes the sound for itself instead of mixing, and lets it go on when Wingman
+    /// gives the sound back and says so. "done", "still" playing, or "nothing" to do.
+    func others(play: Bool) async -> String {
+        let s = AVAudioSession.sharedInstance()
+        let mic = engine.isRunning
+        if play {
+            guard hushed else { return "nothing" }
+            hushed = false
+            silence.stop()
+            if mic { engine.pause() }
+            try? s.setActive(false, options: .notifyOthersOnDeactivation)
+            if mic {
+                try? s.setActive(true)
+                try? engine.start()
+            }
+            stayAwake()
+            return "done"
+        }
+        guard s.isOtherAudioPlaying else { return "nothing" }
+        let was = (category: s.category, mode: s.mode, options: s.categoryOptions)
+        let alone: AVAudioSession.CategoryOptions = mic ? was.options.subtracting([.mixWithOthers, .duckOthers]) : []
+        do {
+            try s.setCategory(mic ? .playAndRecord : .playback, mode: .default, options: alone)
+            try s.setActive(true)
+        } catch {
+            try? s.setCategory(was.category, mode: was.mode, options: was.options)
+            stayAwake()
+            return "still"
+        }
+        hushed = true
+        try? await Task.sleep(for: .milliseconds(500))
+        if s.isOtherAudioPlaying { hushed = false }
+        if mic || speaking { try? s.setCategory(was.category, mode: was.mode, options: was.options) } else { closeSession() }
+        return hushed ? "done" : "still"
     }
 
     // MARK: Staying awake

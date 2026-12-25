@@ -101,8 +101,8 @@ export class Core {
   }
 
   // ---------- jobs: opened and closed in Tact ----------
-  /** The project other AIs know this work by. */
-  projectOf(a: Agent) { return a.slug === SELF ? "wingman" : a.repo ? projectName(a.repo) : "wingman"; }
+  /** The project other AIs know this work by. What an agent without a repository learns is about the owner, not about how to build Wingman. */
+  projectOf(a: Agent) { return a.slug === SELF ? "wingman" : a.repo ? projectName(a.repo) : TAUGHT; }
   /** A run that repeats every hour would use up a small plan in a day. Those run by the copy, unless there is plenty. */
   private affords() { const u = this.state().usage; return !u || !!u.unlimited || (u.limit >= 2000 && u.remaining > u.limit / 4); }
   /** Are quick requests written to Tact's log too? Each costs a call, so only where they do not run out. */

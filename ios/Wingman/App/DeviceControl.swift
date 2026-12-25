@@ -56,6 +56,10 @@ final class DeviceControl: ObservableObject {
     @Published var keep = false
     /// Start it when Wingman is next in front, if that is before this moment. A request waits two minutes, a tap on Start for as long as it takes.
     private var startBy: Date?
+    /// You started it by hand and nothing has opened yet: it waits for you, however long Apple's files take.
+    private var tapped = false
+    /// You tapped a notification so that it starts, so the talk says when that didn't work. Else only its page in Settings does.
+    @Published var told = false
     // Starting it again for a new request of yours, once per outage.
     private var askedAt: Date?
     private var downAt: Date?
@@ -126,11 +130,11 @@ final class DeviceControl: ObservableObject {
 
     /// The one Start button. Mounts Apple's files if a restart took them away, opens the helper and waits until
     /// it really answers.
-    func startHelper() { Task { await turnOn() } }
+    func startHelper() { tapped = true; Task { await turnOn() } }
 
     /// From a notification: iOS opens Wingman first, and only then may it open the helper.
     func startWhenOpen() {
-        startBy = .distantFuture
+        startBy = .distantFuture; told = true
         if UIApplication.shared.applicationState == .active { Task { await resume() } }
     }
 
@@ -187,7 +191,7 @@ final class DeviceControl: ObservableObject {
     private func launch() async {
         busy = "Getting hold of your screen"
         guard UIApplication.shared.applicationState == .active else {
-            startBy = .now.addingTimeInterval(120)
+            startBy = tapped ? .distantFuture : .now.addingTimeInterval(120)
             problem = "Open Wingman to start it."
             return
         }
@@ -197,6 +201,7 @@ final class DeviceControl: ObservableObject {
             problem = "The second app for this isn’t installed. In SideStore, install iCTRL Runner from the Wingman source, then tap Start."
             return
         }
+        tapped = false
         Relay.shared.hurry()
         for _ in 0..<30 {
             await Relay.shared.checkRunner()
@@ -416,7 +421,7 @@ struct ControlProgress: View {
             }
             if let p = control.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
             Text(control.busy.hasPrefix("Downloading") ? "You can leave this screen or the app. It carries on from here."
-                 : control.busy.hasPrefix("Starting") ? "Wait here until it answers. This can take half a minute." : "Keep Wingman open while it turns on.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                 : control.busy.hasPrefix("Getting hold") ? "Wait here until it answers. This can take half a minute." : "Keep Wingman open while it turns on.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

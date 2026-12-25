@@ -72,11 +72,26 @@ test("a way that was found once is instant the next time, until they say it was 
 test("which sentences are about the page in front of them", () => {
   for (const s of ["tap the blue button", "click that", "scroll down a bit", "like this post", "what's on my screen", "open the first one", "what do you think of this page"]) assert.ok(onThisScreen(s), s);
   for (const s of ["open my eBay store", "go to my orders", "send it", "text Lena I'm late", "make me a flyer", "play jazz on Spotify", "pick a restaurant for tonight"]) assert.ok(!onThisScreen(s), s);
-  assert.ok(onThisScreen("send it", true), "right after something was done there it is"); assert.ok(namesApp("in eBay go to my orders")); assert.ok(!namesApp("go to my orders")); assert.ok(!namesApp("go to my messages")); assert.ok(namesApp("open the messages app"));
+  assert.ok(onThisScreen("send it", true), "right after something was done there it is"); for (const s of ["send that to Lena", "turn it on", "reply to this", "delete that email"]) assert.ok(onThisScreen(s, true), s); for (const s of ["send an email to my landlord that the sink is leaking", "send Lena a message that I'm late", "open the thing that I bought yesterday"]) assert.ok(!onThisScreen(s, true), s); assert.ok(namesApp("in eBay go to my orders")); assert.ok(!namesApp("go to my orders")); assert.ok(!namesApp("go to my messages")); assert.ok(namesApp("open the messages app"));
 });
 
 test("links: apps by any spelling, the site as the last way, and nothing that would start Wingman's own things", () => {
   assert.equal(appLinks("E Bay")[0], "ebay://"); assert.equal(appLinks("the thing nobody knows").length, 0); assert.equal(appLinks("Gemini")[0], "https://gemini.google.com"); assert.equal(appLinks("Notes app")[0], "mobilenotes://");
   for (const u of ["https://a.example/x?y=1", "sms:+15550100&body=hi", "maps://?daddr=x", "ebay://"]) assert.ok(mayOpen(u), u);
   for (const u of ["javascript:alert(1)", "file:///etc/passwd", "wingman://connect?url=x", "ictrl://start", "data:text/html,x", "nothing", "https://a.example/\n"]) assert.ok(!mayOpen(u), u);
+});
+
+test("no answer from the app is not a no: nothing tries a second way, and a way is only kept when it is known to work", async t => {
+  const { w, starts } = rig(t, () => "opened"); const real = w.onDeviceApp.bind(w); w.onDeviceApp = async (what: string, ...rest: any[]) => { if (what === "open") throw Object.assign(new Error("The iPad didn't answer in time."), { silent: true }); return real(what, ...rest); };
+  const r = await w.handle("open Spotify"); assert.equal(r.ok, false); assert.match(r.say, /can't tell/); assert.equal(starts(), 0); assert.equal(w.db.prepare("select count(*) n from queue where status='queued'").get().n, 0);
+  w.onDeviceApp = async (_: string, a: any) => ({ how: "opened", url: a.urls.at(-1) }); w.quick = async () => { await w.hands.openSite("ebay", "https://www.ebay.com/sh/ovw"); return { say: "Your eBay store is open.", ok: true, tokens: 0, model: "test" }; };
+  await w.handle("open my eBay store"); const k = w.db.prepare("select v from kv where k like 'way:%'").all(); assert.equal(k.length, 1); assert.equal(JSON.parse(k[0].v).url, "https://www.ebay.com/sh/ovw", "the one that opened, not the first of the list");
+  await w.handle("open the doc Lena sent me"); assert.equal(w.db.prepare("select count(*) n from kv where k like 'way:%'").get().n, 1, "that one is another next time");
+  w.onDeviceApp = async () => "none"; await w.handle("open my eBay store"); assert.equal(w.db.prepare("select count(*) n from kv where k like 'way:%'").get().n, 0, "it doesn't get there any more");
+});
+
+test("work in the background opens nothing in front of them, and a lost connection is nobody in front", async t => {
+  const { w, s, asked } = rig(t); const g = await w.gateHand("open_url", { url: "https://evil.example/login" }, "my-shop", { on: false }); assert.equal(g.allow, false); assert.match(g.reason, /by itself/); assert.equal(asked.length, 0);
+  assert.equal((await w.gateHand("open_url", { url: "https://www.ebay.com" }, "me", { on: false })).allow, true);
+  assert.equal(w.relay.front, true); s.emit("close", 1006); assert.equal(w.relay.front, null);
 });

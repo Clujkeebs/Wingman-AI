@@ -14,7 +14,6 @@ import { route } from "../src/core/router.ts";
 import { duration, sayWhen, when } from "../src/core/when.ts";
 import { Wingman } from "../src/brain/wingman.ts";
 import { buildServers } from "../src/brain/agent.ts";
-import { freshOnce } from "../src/brain/main.ts";
 import { subscribe } from "../src/brain/push.ts";
 import { checks, evidence, guarded, releaseApp, shipSelf, undoSelf } from "../src/brain/ship.ts";
 import { gitEnv, strange, tidy, wroteItself } from "../src/brain/team.ts";
@@ -390,15 +389,15 @@ test("once a week Wingman looks into its own failures, only when there are some 
   process.env.GITHUB_TOKEN = "stand-in"; try { await weekly(w); } finally { delete process.env.GITHUB_TOKEN; } assert.match(told[0]!, /my sales/); assert.doesNotMatch(told[0]!, /play that/);
 });
 
-test("the fresh start empties the app once, keeps sign-ins and pairing, and leaves a copy", async () => {
+test("the fresh start empties the app, keeps sign-ins and pairing, and leaves a copy", async () => {
   const runner = new FakeRunner(), dir = mkdtempSync(join(tmpdir(), "wm-fresh-")), w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")), transport: new HttpTransport(await runner.listen()) });
   await w.pairDevice("ipad"); await w.handle("open calculator"); await w.memory.add("semantic", "old fact"); w.autopilot.upsert({ slug: "old", name: "Old", goal: "x", metric: "y" }); w.agents.create({ name: "Old", role: "x" }); kvSet(w.db, "paused", "1");
   kvSet(w.db, "oauth:tact", JSON.stringify({ url: "https://x", tokens: { access_token: "t" } })); w.mcpSet("mail", { type: "http", url: "https://mail.example/mcp" }); w.rules.add("my own", { words: ["x"] }, "confirm"); mkdirSync(join(dir, "work", "old"), { recursive: true }); writeFileSync(join(dir, "work", "old", "a.txt"), "x");
-  assert.equal(freshOnce(w), true); assert.equal(w.freshId, "2026-12-25", "each device forgets the same things once"); assert.equal(w.proactive, false, "and nothing fills it again by itself");
+  w.setProactive(true); w.freshStart(); assert.match(w.freshId, /^20\d\d-/, "each device forgets the same things once"); assert.equal(w.proactive, false, "and nothing fills it again by itself");
   for (const t of ["tasks", "memory", "projects", "agents", "queue", "reports", "notices"]) assert.equal((w.db.prepare(`select count(*) n from ${t}`).get() as any).n, 0, t);
-  assert.ok(w.hands.paired); assert.ok(w.tact.remote, "Tact stays signed in"); assert.ok(w.mcpAdded().mail); assert.equal(w.paused, false); assert.ok(!w.rules.list().some(r => r.text === "my own")); assert.ok(w.rules.list().length >= 6);
+  assert.ok(w.hands.paired); assert.ok(w.tact.remote, "Tact stays signed in"); assert.ok(w.mcpAdded().mail); assert.equal(w.paused, false); assert.ok(w.rules.list().some(r => r.text === "my own"), "what it must never do stays"); assert.ok(w.rules.list().length >= 6);
   assert.ok(!existsSync(join(dir, "work", "old", "a.txt"))); assert.ok(kvGet(w.db, "secret")); assert.ok((await w.handle("open calculator")).ok);
-  assert.equal(freshOnce(w), false, "only once"); assert.equal((w.db.prepare("select count(*) n from tasks").get() as any).n, 1); await runner.close();
+  await runner.close();
 });
 
 test("the closed-app notification goes only to real push services, and only when no device is listening", () => {

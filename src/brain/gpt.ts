@@ -17,6 +17,7 @@ const tools = {
   read_screen: ["Read the current app and numbered controls. Use before each tap or type and after actions to verify results.", z.object({})],
   view_screen: ["Inspect the current screen image only if numbered controls are insufficient.", z.object({})],
   open_app: ["Launch an installed app by its name.", z.object({ app: short })],
+  open_url: ["Open a page, or a place in an app, by its full address: https, maps:, sms:, tel:, mailto:.", z.object({ url: z.string().min(4).max(2000) })],
   tap: ["Tap exactly one numbered control from your last read_screen.", z.object({ number: z.int().positive() })],
   type_text: ["Type into the current field without pressing Return.", z.object({ text: z.string().min(1).max(4000) })],
   swipe: ["Reveal more screen content in the chosen direction.", z.object({ direction: z.enum(["up","down","left","right"]) })],
@@ -31,7 +32,7 @@ const tools = {
   needs_owner: ["Record a specific blocker for the owner. This does not perform the blocked operation.", z.object({ question: short })],
 } as const;
 type Name = keyof typeof tools;
-const deviceTools = new Set<Name>(["read_screen","view_screen","open_app","tap","type_text","swipe","home"]);
+const deviceTools = new Set<Name>(["read_screen","view_screen","open_app","open_url","tap","type_text","swipe","home"]);
 const sensitive = /\b(send|submit|post|publish|delete|remove|erase|confirm|authorize|allow|install|share|pay|transfer|purchase|order|buy|subscribe|place bid|sign in|log in|checkout)\b/i;
 const privateField = /\b(password|passcode|verification code|one.time code|security code|otp|securetextfield|recovery phrase)\b/i;
 const busy = new WeakSet<Device>();
@@ -158,7 +159,7 @@ export async function runGPT(w: Wingman, job: Job) {
       const id = w.enqueueAutopilot(args.goal, undefined, job.task, device.name);
       return output("Queued in Activity as #" + id + (w.paused ? ". Autopilot is paused." : ""));
     }
-    if (!hands.paired) return fail("Tapping on this device isn't set up yet. It is in Settings, under Screen control.");
+    if (!hands.paired && !(/^open_(?:app|url)$/.test(name) && hands.byApp?.())) return fail("Tapping on this device isn't set up yet. It is in Settings, under Screen control.");
     if (!acquired) {
       if (busy.has(device)) return fail("Another task is using this device. Check Activity.");
       busy.add(device); acquired = true;
@@ -207,8 +208,8 @@ export async function runGPT(w: Wingman, job: Job) {
     if (words) job.step(words.doing, "doing");
     if (name === "tap") await hands.tap([number], { fresh: true });
     else if (name === "type_text") await hands.type(args.text, false);
-    else if (name === "open_app") {
-      const light = hands.byApp?.() !== undefined, how = await hands.openApp(args.app);
+    else if (name === "open_app" || name === "open_url") {
+      const light = hands.byApp?.() !== undefined, how = name === "open_app" ? await hands.openApp(args.app) : await hands.openUrl(args.url);
       if (light && /^(?:opened|waits)/.test(how) && hands.byApp?.() !== undefined) { skippedAction = ""; pendingCheck = false; snapshot = undefined; observed = true; if (words) job.step(words.done, "done"); return output(`${how}. Its screen was not looked at.`); }
     }
     else if (name === "swipe") await hands.swipe(args.direction);

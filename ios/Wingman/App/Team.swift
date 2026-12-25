@@ -7,6 +7,7 @@ extension AgentItem {
         if waiting { return "Waits for your answer" }
         if working { return OwnerStep.shown(step) ?? "Working" }
         if paused { return "Paused" }
+        if failed { return "Stopped: " + Speech.plain(last.replacingOccurrences(of: "I stopped: ", with: "")).replacing("\n", with: " ") }
         if !last.isEmpty, !lastMine { return "Done: " + Speech.plain(last).replacing("\n", with: " ") }
         if let next { return "Next: " + (Calendar.current.isDateInToday(next) ? "" : next.formatted(.dateTime.weekday(.wide)) + ", ") + next.formatted(date: .omitted, time: .shortened) }
         return "Nothing to do right now"

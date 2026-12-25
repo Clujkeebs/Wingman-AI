@@ -116,11 +116,18 @@ struct TodayRoom: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(today.items) { i in DayRow(item: i, open: false) }
                 ForEach(rings) { RemindRow(item: $0) }
-                if !today.on { ask } else if today.items.isEmpty, rings.isEmpty { Text("Nothing today. Say “remind me to…” and it stands here.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
+                if !today.on { ask } else if today.blocked { blocked } else if today.items.isEmpty, rings.isEmpty { Text("Nothing today. Say “remind me to…” and it stands here.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
                 if today.on { Button("Don’t show my calendar here") { withAnimation(Spring.answer) { today.leave() } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44).padding(.top, 10) }
             }
         }
         .task { await today.load() }
+    }
+    private var blocked: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Wingman may not see your calendar or Reminders. You can allow it in the Settings app.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+            Button { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } } label: { QuietLabel(text: "Open Settings", filled: true) }.buttonStyle(Pressed())
+        }
+        .padding(.top, 4)
     }
     private var ask: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -316,10 +323,12 @@ struct AgentMenu: View {
             Button(paused ? "Wake it up" : "Pause", systemImage: paused ? "play" : "pause") { Task { _ = await chat.change(["paused": !paused]) } }
             if !own { Button("Change its name or job", systemImage: "pencil") { chat.panel = .edit } }
             Button("What it learned", systemImage: "graduationcap") { chat.panel = .learned }
+            if let code = chat.agent?.page { Link(destination: code) { Label("Its code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right") } }
             if !own, !able.isEmpty {
                 Menu("Thinks with", systemImage: "cpu") {
-                    Button("Wingman’s own") { runOn(nil) }
-                    ForEach(able) { ai in Button(ai.name) { runOn(ai.id) } }
+                    let now = chat.agent?.ai ?? ""
+                    Toggle("Wingman’s own", isOn: Binding(get: { now.isEmpty }, set: { _ in runOn(nil) }))
+                    ForEach(able) { ai in Toggle(ai.name, isOn: Binding(get: { now == ai.name }, set: { _ in runOn(ai.id) })) }
                 }
             }
             Divider()
@@ -395,7 +404,10 @@ struct AgentTalk: View {
         // Your own words and its questions come into sight. What it writes by itself never pulls you away from what you read.
         .onChange(of: chat.messages.last?.id) { _, _ in if chat.messages.last?.mine == true { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
         .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
-        .safeAreaInset(edge: .top, spacing: 0) { if let agent { AgentTop(agent: agent, kin: kin, page: page, alone: alone) } }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let agent { AgentTop(agent: agent, kin: kin, page: page, alone: alone) }
+            else if alone { BackToWingman().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, page.gutter).padding(.top, 6) } // not known here, or not yet
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { dock }
         .onChange(of: typed) { _, now in stage.drafts[.agent(slug)] = now }
         .onChange(of: chat.unsent, initial: true) { _, lost in
@@ -466,10 +478,13 @@ struct AgentTop: View {
     let agent: AgentItem, kin: Kin, page: Page
     var alone = false
     @EnvironmentObject private var brain: Brain
+    @ObservedObject private var feed = HomeFeed.shared
     @State private var whole = false
     @State private var stopping = false
     private var again: String {
         if agent.paused { return "Paused. It does nothing until you wake it." }
+        if feed.paused { return "Everything is paused" }
+        if agent.failed { return "It stopped. Tell it to try again, or what to do differently." }
         guard let next = agent.next else { return "" }
         let time = next.formatted(date: .omitted, time: .shortened)
         return "Works again " + (Calendar.current.isDateInToday(next) ? "today at " : Calendar.current.isDateInTomorrow(next) ? "tomorrow at " : next.formatted(.dateTime.weekday(.wide)) + " at ") + time
@@ -514,27 +529,47 @@ final class NewAgent: ObservableObject {
     static let mark = "Make an agent for this: "
     @Published var making = ""
     @Published var problem = ""
+    /// The same words sent again are the same agent: it may exist although no answer came back.
+    private var sent = (text: "", ref: "")
     func make(_ said: String) {
         let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, making.isEmpty else { return }
         problem = ""
+        guard !LocalAnswer.on else {
+            back(text, "Private is on, so I didn’t send that. Agents work on your server. To make one, turn private off in Settings, Your AIs.")
+            return
+        }
+        if sent.text != text { sent = (text, UUID().uuidString) }
+        let ref = sent.ref
         withAnimation(Spring.room) { making = text }
         guard !Fixture.on else { return }
+        let hold = BackgroundHold("Make an agent") // you may look at something else while it is made
         Task {
+            defer { hold.end() }
             do {
-                let row = try await SharedConfig.post("/v1/agents/make", ["text": text], timeout: 40)
+                let row = try await SharedConfig.post("/v1/agents/make", ["text": text, "ref": ref], timeout: 40)
+                sent = ("", "")
                 if let new = AgentItem(row), !HomeFeed.shared.has(new.slug) { HomeFeed.shared.agents.insert(new, at: 0) }
                 making = ""; Haptics.tick()
                 if let slug = row["slug"] as? String { if Stage.shared.at == .new { Stage.shared.go(.agent(slug)) } }
                 await HomeFeed.shared.load()
             } catch {
-                // It may exist all the same: the list knows.
                 await HomeFeed.shared.load()
                 withAnimation(Spring.room) { making = "" }
-                problem = "That didn’t start. " + error.localizedDescription
-                Stage.shared.drafts[.new] = text
+                back(text, "No answer came back. Send it again: if it is already at work, you won’t get a second one. " + error.localizedDescription)
             }
         }
+    }
+    /// Your words stay, and you are told why where you are.
+    private func back(_ text: String, _ why: String) {
+        Stage.shared.drafts[.new] = text
+        if Stage.shared.at == .new { problem = why } else { Brain.shared.notice = why }
+    }
+}
+
+struct BackToWingman: View {
+    var body: some View {
+        Button { Stage.shared.go(.wingman) } label: { Label("Wingman", systemImage: "chevron.left").font(.body.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
 }
 
@@ -552,7 +587,7 @@ struct NewTalk: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if alone { Button { stage.go(.wingman) } label: { Label("Wingman", systemImage: "chevron.left").font(.body.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain) }
+                if alone { BackToWingman() }
                 if listening { SpokenWords(text: voice.transcript) }
                 else if !new.making.isEmpty { making }
                 else { ask }

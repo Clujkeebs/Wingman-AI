@@ -37,6 +37,8 @@ final class TodayFeed: ObservableObject {
     @Published var items: [TodayItem] = []
     /// You want your calendar and Reminders on the Today page. Nobody sees them there before you said so, whatever iOS allows.
     @Published private(set) var on = Fixture.on || UserDefaults.standard.bool(forKey: "todayHere")
+    /// iOS gives Wingman neither your calendar nor your Reminders, which is not the same as an empty day.
+    @Published private(set) var blocked = false
     /// On its way to an agent right now.
     @Published private var handing: Set<String> = []
 
@@ -44,6 +46,8 @@ final class TodayFeed: ObservableObject {
         guard !Fixture.on else { return }
         let now = on ? TodayItem.pick(await DeviceTools.day(), now: Date(), most: 8) : []
         if now != items { items = now }
+        let shut = on && !DeviceTools.seesDay
+        if shut != blocked { blocked = shut }
     }
     func connect() { set(true); Task { await DeviceTools.askForDay(); await load() } }
     func leave() { set(false); items = [] }

@@ -1,0 +1,59 @@
+// "Turn it down", "make the screen brighter", "pause the music": Wingman does these itself, so nothing takes over your screen. What it
+// answers is what the device has afterwards, never what was asked for.
+import AVFoundation
+import MediaPlayer
+import UIKit
+
+@MainActor
+enum Dials {
+    /// iOS changes the volume for an app only through its own slider.
+    private static let knob = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 160, height: 40))
+    /// How loud it was before "mute".
+    private static var before: Double?
+
+    static func turn(_ what: String, _ a: [String: Any]) async throws -> Any {
+        let to = (a["to"] as? NSNumber)?.doubleValue
+        let by = (a["by"] as? NSNumber)?.doubleValue ?? 0
+        switch what {
+        case "sound": return await Voice.shared.others(play: a["play"] as? Bool ?? false)
+        case "brightness":
+            guard let screen = window?.windowScene?.screen, UIApplication.shared.applicationState != .background else {
+                throw DeviceTools.Problem("iOS lets me change the brightness only while Wingman is open.")
+            }
+            screen.brightness = CGFloat(aim(from: Double(screen.brightness), to: to, by: by))
+            return Double(screen.brightness)
+        case "volume": return try await volume(to: to, by: by, mute: a["mute"] as? Bool)
+        default: throw DeviceTools.Problem("This version of Wingman can’t do that yet.")
+        }
+    }
+    nonisolated static func aim(from now: Double, to: Double?, by: Double) -> Double { min(1, max(0, to ?? now + by)) }
+
+    private static func volume(to: Double?, by: Double, mute: Bool?) async throws -> Double {
+        let session = AVAudioSession.sharedInstance()
+        let now = Double(session.outputVolume)
+        var want = aim(from: now, to: to, by: by)
+        if mute == true {
+            if now > 0 { before = now }
+            want = 0
+        } else if mute == false {
+            want = now > 0 ? now : before ?? 0.4
+        }
+        if knob.superview == nil { window?.addSubview(knob) }
+        knob.isAccessibilityElement = false
+        knob.accessibilityElementsHidden = true
+        try? await Task.sleep(for: .milliseconds(60)) // the slider comes a moment later
+        guard let slider = knob.subviews.compactMap({ $0 as? UISlider }).first else { throw stuck }
+        slider.setValue(Float(want), animated: false)
+        slider.sendActions(for: .valueChanged)
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(50))
+            if abs(Double(session.outputVolume) - want) < 0.05 { return want }
+        }
+        guard abs(Double(session.outputVolume) - now) > 0.01 else { throw stuck }
+        return Double(session.outputVolume)
+    }
+    private static var stuck: DeviceTools.Problem { DeviceTools.Problem("iOS didn’t let me change the volume just now. The buttons on the side do it.") }
+    private static var window: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    }
+}

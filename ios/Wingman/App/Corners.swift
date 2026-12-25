@@ -66,6 +66,7 @@ struct ThingsRoom: View {
     @ObservedObject private var shelf = Shelf.shared
     @ObservedObject private var notes = Notes.shared
     @ObservedObject private var today = TodayFeed.shared
+    @Environment(\.dynamicTypeSize) private var type
     private var next: String {
         let rings = feed.reminders.filter { $0.kind != "lock" }.count
         if let first = today.items.first { return first.title + (first.when(Fixture.now ?? Date()).isEmpty ? "" : ", " + first.when(Fixture.now ?? Date())) }
@@ -96,12 +97,17 @@ struct ThingsRoom: View {
     }
     private func line(_ icon: String, _ text: String, _ detail: String, _ to: Corner) -> some View { row(icon, text, detail) { Stage.shared.show(to) } }
     private func row(_ icon: String, _ text: String, _ detail: String, go: @escaping () -> Void) -> some View {
-        Button(action: go) {
+        // Side by side, and one above the other when the letters are large.
+        let place = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        return Button(action: go) {
             HStack(spacing: 16) {
                 Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.signal).frame(width: 28)
-                Text(text).font(.body.weight(.semibold)).lineLimit(1).fixedSize()
-                Spacer(minLength: 8)
-                Text(detail).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
+                place {
+                    Text(text).font(.body.weight(.semibold)).lineLimit(2).layoutPriority(1)
+                    if !type.isAccessibilitySize { Spacer(minLength: 0) }
+                    Text(detail).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
             }
             .frame(minHeight: 56).contentShape(Rectangle())

@@ -3,6 +3,7 @@
 // Everything about the iPad that needs understanding goes to the screen model with the conversation and the screen,
 // and only real reasoning reaches a big model. A lane that turns out wrong hands over to the next one; it never ends
 // the request.
+import { dial, type Dial } from "./dials.js";
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
@@ -12,6 +13,7 @@ export type Lane =
   | { lane: "back"; say: string }                              // what Wingman just did, turned around
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
+  | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
@@ -61,7 +63,7 @@ const BIG = /\b(build|make me|create (a|an|my)|design|launch|grow|advertis|marke
 const DEVICE = /\b(on (my|the) (iphone|phone)|tap|text|message|imessage|reply|dm|send|call|facetime|scroll|on (my|the) ipad|in (the )?app|post (it|this)|like|follow|check my (messages|notifications|screen)|play|pause|turn (on|off)|volume|brightness|wifi|bluetooth|airplane)\b/;
 
 /** One new agent, and what it is for. Several at once, or a change to one that is there, is for the model that knows them. */
-const HIRE = /^(?:(?:please|can you|could you|hey|okay|ok|now|i want you to|i need you to|i'd like you to|let's|go ahead and)[ ,]+)*(?:make|create|set up|build|start|spin up|give me|launch|get me|hire|add|i want|i need|i'd like|new)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: [\w-]+)? (?:agent|bot|helper|worker)\b[,:.!?]?\s*((?:(?:it|that|which|who|to|for|called|named|and|whose|with|where|when|every|on)\b|["“])[\s\S]*|)$/i;
+const HIRE = /^(?:(?:please|can you|could you|hey|okay|ok|now|i want you to|i need you to|i'd like you to|let's|go ahead and)[ ,]+)*(?:(?:make|create|set up|build|spin up|give me|new)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: (?!(?:the|my|our|this|that|your|his|her|their|its)\b)[\w-]+)? (?:agent|bot|helper|worker)|(?:start|launch|get me|hire|add|i want|i need|i'd like)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: (?!(?:the|my|our|this|that|your|his|her|their|its)\b)[\w-]+(?= \w+ (?:that|which|who)\b))? (?:agent|bot|helper|worker))\b[,:.!?]?\s*((?:(?:it|that|which|who|to(?! (?:the|my|our|a|an|this)\b)|for|called|named|and|whose|with|where|when|every|on)\b|["“])[\s\S]*|)$/i;
 
 /** What is going on around a sentence. */
 export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent: string }[]; teaching?: boolean;
@@ -81,6 +83,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   eyes?: boolean;
   /** They show something with these words: the camera is open, or a photo goes along. */
   sees?: boolean;
+  /** The app can turn the volume and the brightness itself. */
+  dials?: boolean;
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -92,7 +96,7 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
 export function onThisScreen(said: string, /** Something was done on the screen a moment ago, so "send it" is about that. */ active = false): boolean {
   const u = unfill(norm(said)), all = norm(said);
   return /^(?:tap|click|press|touch|hit|swipe|scroll|zoom|pinch|drag|paste|submit|refresh|reload|back|go back|page (?:up|down))\b/.test(u)
-    || (active && /^(?:select|pick|choose|open|like|unlike|follow|unfollow|share|reply|close|dismiss|play|pause|skip|mute|unmute|turn|send|save|read|delete|check|fill|answer)\b.* ?\b(?:this|that|it|these|those|here)\b/.test(all))
+    || (active && /^(?:select|pick|choose|open|like|unlike|follow|unfollow|share|reply|close|dismiss|play|pause|skip|mute|unmute|turn|send|save|read|delete|check|fill|answer) (?:(?:this|that|it|these|those)\b.*|(?:\w+ ){1,3}?(?:this|that|it|these|those|here)(?: (?:one|on|off|in|up|out|please|now|again|to|with)\b.*)?)$/.test(all))
     || /^(?:like|unlike|follow|unfollow|share|save|skip|close) (?:this|that)\b/.test(all)
     || /\b(?:on|in|at|from) (?:my|the|this) (?:screen|page|window|tab)\b|\b(?:this|that|the) (?:button|page|screen|window|tab|menu|field|box|popup)\b|\b(?:the )?(?:first|second|third|last|top|bottom) (?:one|result|item|post|video|message|link|button|row)\b|\bwhat(?:'s| is| am i)\b.*\b(?:here|looking at)\b|\bin front of (?:me|you)\b/.test(u);
 }
@@ -222,10 +226,11 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
+  if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
   // In a break, "resume" and "I'm back" are about the session.

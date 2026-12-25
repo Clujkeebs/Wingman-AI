@@ -58,13 +58,13 @@ export const HAND_TOOLS: ToolSpec[] = [
   },
   {
     name: "open_url", device: true, mutates: false,
-    description: "Open a page, or a place in an app, by its link (https, maps:, sms:, tel:, mailto:, shortcuts:, app deep links). A site opens in its own app when they have it. Works at once and does not touch the screen, so it is the best way to anything that has an address.",
+    description: "Open a page, or a place in an app, by its link (https, maps:, sms:, tel:, mailto:, app deep links; maps://?daddr=PLACE is the way there). A site opens in its own app when they have it. Works at once and does not touch the screen, so it is the best way to anything that has an address.",
     shape: { url: z.string() },
     run: async (h, a) => ({ text: await h.openUrl(a.url) }),
   },
   {
     name: "run_shortcut", device: true, mutates: true,
-    description: "Run an Apple Shortcut by name, optionally with text input. Use for timers, alarms, focus, HomeKit and anything a Shortcut already does.",
+    description: "Run one of their own Apple Shortcuts by its exact name, optionally with text input. Only one they named or told you about before: never guess a name, there is none for Do Not Disturb, timers or lights unless they made it.",
     shape: { name: z.string(), input: z.string().optional() },
     run: async (h, a) => ({ text: await h.runShortcut(a.name, a.input) }),
   },

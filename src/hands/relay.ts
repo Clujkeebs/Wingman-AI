@@ -127,7 +127,7 @@ export class RelayTransport implements Transport {
     ws.on("close", code => {
       clearInterval(beat);
       const current = this.ws === ws;
-      if (current) { this.down ??= { at: Date.now(), socket: true }; this.ws = null; this.runner = null; clearTimeout(this.grace); }
+      if (current) { this.down ??= { at: Date.now(), socket: true }; this.ws = null; this.runner = null; this.front = null; clearTimeout(this.grace); }
       this.dropPending(ws);
       this.onClosed?.({ id, ageMs: Date.now() - since, code, current });
     });

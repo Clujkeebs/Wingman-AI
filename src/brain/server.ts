@@ -21,7 +21,6 @@ import { offers } from "./offers.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import type { Duplex } from "node:stream";
-import { hire } from "./hire.js";
 import { WebSocketServer, WebSocket } from "ws";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -435,9 +434,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
       // One sentence, and there is an agent for it, at work.
       if (p === "/v1/agents/make" && req.method === "POST") {
-        const b = z.object({ text: z.string().trim().min(3).max(4000) }).safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say what it should do." });
+        const b = z.object({ text: z.string().trim().min(3).max(4000), /** The same words sent again, because no answer came back, are the same agent. */ ref: z.string().max(80).optional() }).safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say what it should do." });
         if (w.core.missing) return json(res, 409, { error: w.core.first }); if (!w.meter.choose("reason").length && !w.ais.all().some(a => a.model)) return json(res, 409, { error: "There is no AI yet that an agent could think with. Choose one in Settings, under AIs." });
-        try { return json(res, 200, w.agentView(await hire(w, b.data.text))); } catch (e: any) { return json(res, 400, { error: e.message }); }
+        try { return json(res, 200, w.agentView(await w.hireOnce(b.data.text, b.data.ref))); } catch (e: any) { return json(res, 400, { error: e.message }); }
       }
       // An agent's browser: what it shows, and the owner's own hand in it. What he types there is never logged.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/browser(\.jpg)?$/); if (m) {
@@ -606,7 +605,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/wipe" && req.method === "POST") {
         if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
         if (JSON.parse((await body(req)) || "{}").confirm !== "wipe") return json(res, 400, { error: "Send confirm: wipe" });
-        return json(res, 200, w.wipe());
+        return json(res, 200, w.freshStart());
       }
       if (p === "/v1/kill" && req.method === "POST") return json(res, 200, await w.handle("stop everything", { source: "chat" }));
       return json(res, 404, { error: "not found" });

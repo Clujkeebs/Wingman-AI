@@ -8,6 +8,8 @@ private func words(_ v: Any?) -> String { v as? String ?? "" }
 struct AgentItem: Identifiable, Equatable {
     let slug: String, name: String, job: String, repo: String, branch: String, status: String, step: String, last: String
     let code: Bool, lastMine: Bool, paused: Bool
+    /// Its last run ended without a result, and what it said last is why.
+    let failed: Bool
     /// Wingman's own, like the session that improves it: its name and job are fixed.
     let own: Bool
     /// The AI of yours it runs on. Empty is Wingman's usual one.
@@ -33,6 +35,7 @@ struct AgentItem: Identifiable, Equatable {
         self.slug = slug; self.name = name; self.status = status
         job = words(row["role"]); repo = words(row["repo"]); branch = words(row["branch"]); step = words(row["step"])
         code = row["kind"] as? String == "code"
+        failed = row["failed"] as? Bool ?? false
         paused = status == "paused"; own = row["own"] as? Bool ?? false; ai = words(row["ai"])
         let web = row["browser"] as? [String: Any]
         browserURL = web?["url"] as? String; browserTitle = words(web?["title"]); browserClosed = web?["closed"] as? Bool ?? false

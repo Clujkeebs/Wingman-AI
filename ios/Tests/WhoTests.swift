@@ -51,4 +51,17 @@ final class WhoTests: XCTestCase {
     func testACardThatNamesAnAgent() {
         XCTAssertEqual(ShownCard(["id": 1, "card": ["kind": "agent", "slug": "scout"]])?.what, .agent("scout")); XCTAssertNil(ShownCard(["id": 1, "card": ["kind": "agent"]]))
     }
+
+    /// A run that ended without a result never reads as done.
+    func testStoppedIsNotDone() {
+        var row: [String: Any] = ["slug": "scout", "name": "Scout", "status": "idle", "last": ["who": "agent", "text": "I stopped: the page did not load.", "ts": 1.0]]
+        XCTAssertTrue(AgentItem(row)!.line.hasPrefix("Done: "))
+        row["failed"] = true
+        XCTAssertEqual(AgentItem(row)!.line, "Stopped: the page did not load.")
+    }
+    func testDialsStayInTheirRange() {
+        XCTAssertEqual(Dials.aim(from: 0.9, to: nil, by: 0.3), 1)
+        XCTAssertEqual(Dials.aim(from: 0.1, to: nil, by: -0.3), 0)
+        XCTAssertEqual(Dials.aim(from: 0.5, to: 0.25, by: 0), 0.25)
+    }
 }

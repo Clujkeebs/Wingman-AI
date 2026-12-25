@@ -43,20 +43,6 @@ export function cleanTestData(w: Wingman) {
   w.audit.log("wingman", "migration.clean-test-data", "queue, test project, test outcomes");
 }
 
-/** The owner asked to start over with an empty app and keep only the connections: on 24 December, and again on the 25th. Once each, with a
- *  full copy kept. */
-export function freshOnce(w: Wingman, id = "2026-12-25"): boolean {
-  if (kvGet(w.db, `fresh:${id}`)) return false;
-  kvSet(w.db, `fresh:${id}`, String(Date.now())); // first, so that a crash in the middle never repeats it
-  const had = (w.db.prepare("select count(*) n from tasks").get() as any).n;
-  if (!had) return false; // a new brain is empty already
-  const r = w.freshStart();
-  kvSet(w.db, "paused", "0"); // an empty app has nothing to hold back
-  w.setProactive(false); // and it stays empty until they ask for something
-  w.log(`fresh start: ${JSON.stringify(r.removed)}; copy in ${r.backup}`);
-  return true;
-}
-
 /** Loud boot banner: what is on, what is off, and why. */
 export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
@@ -81,7 +67,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
   cleanTestData(w);
-  freshOnce(w);
   await w.github.refresh();
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
   bootBanner(w);

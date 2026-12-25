@@ -524,7 +524,7 @@ final class Brain: ObservableObject {
                     return
                 }
                 requests[i].uncertain = true
-                requests[i].progress = "This may not have arrived. Look in Settings, Everything it did, before you ask again."
+                requests[i].progress = "This may not have arrived. Look in Settings, More, Everything it did, before you ask again."
                 setState("needs-you", error.localizedDescription)
                 await recover()
             }
@@ -557,7 +557,7 @@ final class Brain: ObservableObject {
             guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
                   let ok = row["ok"] as? Int else { continue }
             if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int) }
-            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Settings, Everything it did."], speak: false)
+            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Settings, More, Everything it did."], speak: false)
         }
     }
 

@@ -94,6 +94,11 @@ struct SettingsStack: View {
     var body: some View {
         NavigationStack(path: $path) {
             Listing {
+                if feed.muted {
+                    Button { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) } } label: {
+                        Label { VStack(alignment: .leading, spacing: 2) { Text("Notifications are off").font(.body.weight(.medium)).foregroundStyle(Palette.ink); Text("Nothing can reach you while you’re in another app. Turn them on.").font(.subheadline).foregroundStyle(Palette.ink2) } } icon: { Image(systemName: "bell.slash.fill").foregroundStyle(Palette.signal) }
+                    }
+                }
                 ForEach(SettingsEntry.all(guest: feed.guest)) { e in
                     let label = Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) }
                     NavigationLink(value: e.id) { label }

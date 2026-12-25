@@ -40,6 +40,8 @@ export class Notices {
   silent: () => boolean = () => false;
   /** Set by Wingman: he is locked in, so small news waits. */
   held: () => boolean = () => false;
+  /** Set by Wingman: the owner is up and using it, whatever the clock says. The night only holds news from someone who sleeps. */
+  awake: () => boolean = () => false;
   private lastBuzz = 0;
   constructor(private db: DB, private out: (n: Notice, more: number, all: Notice[]) => void, private zone: () => string, private now: () => number = Date.now) {
     db.exec("create table if not exists notices (id integer primary key, ts integer not null, kind text not null, title text not null, body text not null default '', agent text, run text, approval text, key text, seen integer default 0, sent integer default 0, taken integer default 0)");
@@ -97,7 +99,7 @@ export class Notices {
   /** Send what was held, when it is a good moment. Called on every heartbeat. `due`: it has waited for this moment, so not five minutes more. */
   flush(due = false) {
     const now = this.now();
-    if (this.night(now) || this.held() || !due && now - this.lastBuzz < GAP) return;
+    if (this.night(now) && !this.awake() || this.held() || !due && now - this.lastBuzz < GAP) return;
     this.buzz((this.db.prepare("select * from notices where sent=0 and seen=0 and ts>? order by id").all(now - 86_400_000) as unknown as Notice[]));
   }
   get(id: number): Notice | undefined { return this.db.prepare("select id,ts,kind,title,body,agent,run,approval,options,seen,sent,taken,key from notices where id=?").get(id) as unknown as Notice | undefined; }

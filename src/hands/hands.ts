@@ -26,7 +26,7 @@ const HOME = "com.apple.springboard", DAY = 86_400_000;
 const unnamed = (name: string) => `unnamed.${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "app"}`;
 const openable = (app: string) => app.includes(".") && !app.startsWith("unnamed.") && app !== HOME;
 /** What a link is about, in words: a site by its name, a call or a text as that. */
-const hostOf = (url: string) => { const m = url.match(/^https?:\/\/(?:www\.|m\.)?([^/?#:]+)/i); return m ? m[1]! : /^sms:/i.test(url) ? "the text" : /^(?:tel|facetime)/i.test(url) ? "the call" : /^maps:/i.test(url) ? "the way there" : /^mailto:/i.test(url) ? "the mail" : "it"; };
+const hostOf = (url: string) => { const m = url.match(/^https?:\/\/(?:www\.|m\.)?([^/?#:]+)/i); return m ? m[1]! : /^sms:/i.test(url) ? "the text" : /^(?:tel|facetime)/i.test(url) ? "the call" : /^maps:/i.test(url) ? /[?&]daddr=/i.test(url) ? "the way there" : "Maps with that search" : /^mailto:/i.test(url) ? "the mail" : "it"; };
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 /** The screen as it looks, in points: a place in the picture is a place on the screen. */
@@ -381,7 +381,7 @@ export class Hands {
   /** Opens it with the app alone. Null: the screen has to do it. */
   private async light(urls: string[], name: string): Promise<string | null> {
     const open = this.byApp?.(), fine = urls.filter(mayOpen); if (!open || !fine.length) return null;
-    const how = await open(fine, name).catch(() => "none" as const); if (how === "none") return null;
+    const how = await open(fine, name); if (how === "none") return null;
     if (how === "opened") { this.before = null; this.last = null; this.tappedIn = ""; } // what was read before is not what is there now
     return how === "opened" ? `opened ${name}` : ONE_TAP;
   }
@@ -424,7 +424,8 @@ export class Hands {
     u.searchParams.set("name", name);
     if (input) { u.searchParams.set("input", "text"); u.searchParams.set("text", input); }
     this.onLeaving?.();
-    return await this.light([u.toString()], name) ?? this.go(u.toString());
+    const by = await this.light([u.toString()], name); if (!by) return this.go(u.toString());
+    return by.startsWith("opened") ? `Shortcuts was asked to run "${name}". Whether they have one by that name, and what it did, can't be seen from here: say it that way.` : by;
   }
 
   async info() { return quietly(() => this.rpc<any>("device_info")); }

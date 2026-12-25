@@ -152,7 +152,67 @@ struct ShellView: View {
 
     private var busy: Bool { brain.requests.contains(where: \.running) || !feed.work.isEmpty }
 
+    // Four parts, one around the other: in one piece the compiler gives up on it.
     var body: some View {
+        asking
+        .onChange(of: feed.wanted, initial: true) { _, slug in
+            guard let slug else { return }
+            feed.wanted = nil
+            if slug.isEmpty { toTalk() } else { stage.go(.agent(slug)) }
+        }
+        // Designs you just asked for fill in where they are large. Beside three columns there is room for that.
+        .onChange(of: looks.newest) { _, id in
+            guard let id else { return }
+            looks.newest = nil
+            if Page(width: window.width, height: window.height).three, stage.at == .wingman, stage.corner == .day { stage.show(.looks(id)) }
+        }
+        .onChange(of: feed.hiring) { _, on in if on { feed.hiring = false; stage.go(.new) } } // "make me an agent", without what for
+        .onChange(of: feed.linking, initial: true) { _, _ in openLink() }
+        .onChange(of: feed.agents.map(\.slug)) { _, now in left(now) }
+        .onChange(of: brain.connected) { _, on in if on, services.list.isEmpty { Task { await loadLinks() } } }
+    }
+    /// The agent on the screen was removed.
+    private func left(_ now: [String]) {
+        guard case .agent(let slug) = stage.at, !now.contains(slug), !Fixture.on else { return }
+        stage.go(.wingman)
+    }
+
+    private var running: Bool { brain.requests.contains(where: \.running) }
+    private var asking: some View {
+        sheets
+        .task(id: phase) { await poll() }
+        .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
+        .onChange(of: brain.showApproval, initial: true) { _, on in if on { showQuestion() } }
+        // What you ask Wingman, and what it has to ask you, are said where you can see them.
+        .onChange(of: brain.pressing.map(\.id)) { was, now in if now.count > was.count { stage.go(.wingman) } }
+        .onChange(of: brain.aim, initial: true) { _, now in stage.acts(now, running: running) }
+        .onChange(of: running) { _, on in stage.acts(brain.aim, running: on) }
+        .onChange(of: brain.requests.first?.id) { _, _ in asked() }
+    }
+    private func showQuestion() {
+        brain.showApproval = false
+        if brain.pressing.isEmpty { toTalk() } else { stage.go(.wingman) }
+    }
+    private func asked() {
+        if !Fixture.on { stage.acts(nil, running: false) }
+        if stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() }
+    }
+
+    private var offering: Binding<Bool> { Binding(get: { apps.offered != nil }, set: { if !$0 { apps.offered = nil } }) }
+    private var coding: Binding<Bool> { Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } }) }
+    private var sheets: some View {
+        layout
+        .connectPrompt(links) { Wiring.start() }
+        .alert("Add \(apps.offered?.title ?? "")?", isPresented: offering, presenting: apps.offered) { o in
+            Button("Add it") { apps.add(o) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
+        .sheet(isPresented: coding) { CodeSheet() }
+        .sheet(isPresented: $services.mailForm) { MailForm() }
+        .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
+    }
+
+    private var layout: some View {
         GeometryReader { geo in
             let page = Page(width: geo.size.width, height: geo.size.height)
             let form = Page(width: geo.size.width, height: max(geo.size.height, window.height))
@@ -168,37 +228,6 @@ struct ShellView: View {
         .background { GeometryReader { geo in Color.clear.onChange(of: geo.size, initial: true) { _, now in window = now } }.ignoresSafeArea() }
         .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.ink).tint(Palette.signal)
-        .connectPrompt(links) { Wiring.start() }
-        .alert("Add \(apps.offered?.title ?? "")?", isPresented: Binding(get: { apps.offered != nil }, set: { if !$0 { apps.offered = nil } }), presenting: apps.offered) { o in
-            Button("Add it") { apps.add(o) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
-        .sheet(isPresented: Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } })) { CodeSheet() }
-        .sheet(isPresented: $services.mailForm) { MailForm() }
-        .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
-        .task(id: phase) { await poll() }
-        .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
-        .onChange(of: brain.showApproval, initial: true) { _, on in if on { brain.showApproval = false; if brain.pressing.isEmpty { toTalk() } else { stage.go(.wingman) } } }
-        // What you ask Wingman, and what it has to ask you, are said where you can see them.
-        .onChange(of: brain.pressing.map(\.id)) { was, now in if now.count > was.count { stage.go(.wingman) } }
-        .onChange(of: brain.aim, initial: true) { _, now in stage.acts(now, running: brain.requests.contains(where: \.running)) }
-        .onChange(of: brain.requests.contains(where: \.running)) { _, on in stage.acts(brain.aim, running: on) }
-        .onChange(of: brain.requests.first?.id) { _, _ in if !Fixture.on { stage.acts(nil, running: false) }; if stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() } }
-        .onChange(of: feed.wanted, initial: true) { _, slug in
-            guard let slug else { return }
-            feed.wanted = nil
-            if slug.isEmpty { toTalk() } else { stage.go(.agent(slug)) }
-        }
-        // Designs you just asked for fill in where they are large. Beside three columns there is room for that.
-        .onChange(of: looks.newest) { _, id in
-            guard let id else { return }
-            looks.newest = nil
-            if Page(width: window.width, height: window.height).three, stage.at == .wingman, stage.corner == .day { stage.show(.looks(id)) }
-        }
-        .onChange(of: feed.hiring) { _, on in if on { feed.hiring = false; stage.go(.new) } } // "make me an agent", without what for
-        .onChange(of: feed.linking, initial: true) { _, _ in openLink() }
-        .onChange(of: feed.agents.map(\.slug)) { _, now in if case .agent(let slug) = stage.at, !now.contains(slug), !Fixture.on { stage.go(.wingman) } }
-        .onChange(of: brain.connected) { _, on in if on, services.list.isEmpty { Task { await loadLinks() } } }
     }
 
     /// Where everything that was said and asked stands. In a wide window it always does; else what you opened makes way.
@@ -210,15 +239,22 @@ struct ShellView: View {
     // MARK: Wide
 
     private func wide(_ page: Page) -> some View {
-        let open = stage.room(feed.agents), folded = stage.folded || page.width < 940, side: CGFloat = folded ? 92 : 300, rest = page.width - side
-        let settings = stage.at == .settings
-        let middle = !open ? rest : settings ? max(260, rest * 0.33) : min(560, max(360, rest * 0.475))
+        let open = stage.room(feed.agents), folded = stage.folded || page.width < 940
+        let side: CGFloat = folded ? 92 : 300
+        let rest: CGFloat = page.width - side
+        let middle: CGFloat = open ? talkWidth(rest) : rest
         return HStack(spacing: 0) {
             SideList(style: folded ? .faces : .full, canFold: page.width >= 940).frame(width: side).background { Palette.side.ignoresSafeArea() }
             MiddleColumn(page: Page(width: middle, height: page.height)).frame(width: middle)
             if open { RoomColumn(page: Page(width: rest - middle, height: page.height), shape: .side).frame(maxWidth: .infinity, maxHeight: .infinity).transition(.move(edge: .trailing)) }
         }
         .animation(Spring.room, value: open)
+    }
+
+    /// How wide the talk is beside something that is open.
+    private func talkWidth(_ rest: CGFloat) -> CGFloat {
+        if stage.at == .settings { return max(260, rest * 0.33) }
+        return min(560, max(360, rest * 0.475))
     }
 
     // MARK: Upright: the list, and the talk with the room above it
@@ -571,20 +607,22 @@ struct PhoneTop: View {
                 key("gearshape.fill", "Settings") { stage.go(.settings) }
             }
             .padding(.leading, 20).padding(.trailing, 12)
-            if !short { faces }
+            faces
         }
         .padding(.top, 6).padding(.bottom, short ? 6 : 12)
         .background { UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }
     }
+    /// In a low window only the faces, so that the talk keeps its place.
+    private var size: CGFloat { short ? 34 : 50 }
     private var faces: some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(feed.team + feed.sessions) { a in
-                    face(a.name, a.waiting ? "Asks you" : a.working ? "Working" : a.unseen > 0 ? "Done" : "") { AgentFace(agent: a, size: 50, behind: Palette.side) } go: { stage.go(.agent(a.slug)) }
+                    face(a.name, a.waiting ? "Asks you" : a.working ? "Working" : a.failed ? "Stopped" : a.unseen > 0 ? "Done" : "") { AgentFace(agent: a, size: size, behind: Palette.side) } go: { stage.go(.agent(a.slug)) }
                 }
-                face("New agent", "") { NewFace(size: 50) } go: { stage.go(.new) }
+                face("New agent", "") { NewFace(size: size) } go: { stage.go(.new) }
             }
-            .padding(.horizontal, 14).padding(.top, 4)
+            .padding(.horizontal, 14).padding(.top, short ? 0 : 4)
         }
         .scrollIndicators(.hidden)
     }
@@ -596,12 +634,12 @@ struct PhoneTop: View {
         return Button(action: go) {
             VStack(spacing: 4) {
                 picture
-                Text(name).font(.footnote.weight(.semibold)).lineLimit(1)
-                if !state.isEmpty { Text(state).font(.caption2.weight(.medium)).foregroundStyle(state == "Asks you" ? Palette.signal : Palette.ink2).lineLimit(1) }
+                if !short { Text(name).font(.footnote.weight(.semibold)).lineLimit(1) }
+                if !short, !state.isEmpty { Text(state).font(.caption2.weight(.medium)).foregroundStyle(state == "Asks you" ? Palette.signal : Palette.ink2).lineLimit(1) }
             }
-            .frame(width: 76).contentShape(Rectangle())
+            .frame(width: short ? 46 : 76).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).accessibilityLabel(state.isEmpty ? name : name + ", " + state)
     }
 }
 

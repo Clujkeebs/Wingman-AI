@@ -501,6 +501,7 @@ struct SetupBlock: View {
     var body: some View {
         if feed.needsAi, !LocalAnswer.ready { NoteLine(text: "Wingman needs an AI to think with. Bring one you have, or get one that runs right here for free.", button: "Choose") { Stage.shared.settings("ais") } }
         else if !control.busy.isEmpty { NoteLine(text: control.busy, button: "Details") { Stage.shared.settings("screen") } }
+        else if control.told, !control.problem.isEmpty { NoteLine(text: control.problem, button: "Fix") { control.told = false; Stage.shared.settings("screen") } }
         else if feed.paused { NoteLine(text: "Everything is paused, your agents too.", button: "Resume") { feed.resume() } }
         else if let s = wanted { signIn(s) }
         else if updates.available != nil, updates.countdown == nil { UpdateBanner() }
