@@ -29,6 +29,8 @@ export function offers(w: Wingman): Offer[] {
   if (helpers[0]) add("Agents", `What did ${helpers[0].name} find?`, "Ask any of your agents by name");
   add("Agents", "Make an agent that tells me what's new in trading cards every morning", "It works on its own computer, also while your iPad is off");
   if (w.has("web", "ipad") || w.has("web", "iphone")) add("Agents", "Make an agent that answers my buyers on eBay", "It writes the replies and asks before it sends, until you say that it needn't");
+  const stock = w.minis.list().find(m => /card|sale|sell|stock|inventor|shop/i.test(m.spec.title) && m.spec.fields.some(f => f.type === "money"));
+  if (stock && (w.has("web", "ipad") || w.has("web", "iphone"))) add("Agents", `Make an agent that lists everything in ${stock.spec.title} on eBay`, "One after the other, with the pictures you took. It asks before the first one goes up");
   add("Agents", "Make an agent that finds ten shops that could sell my pottery", "It works in its own browser and hands you the list");
   if (LooksRoom.here) add("Building", "Make me three versions of a flyer for my shop", "Three finished designs side by side, you pick one");
   add("Building", linked.has("github") || w.github.token ? "Build me a page for my shop, and show me before it goes live" : "Connect my GitHub", linked.has("github") || w.github.token ? "It writes, tests and shows it to you" : "Then it can build and fix things for days");
