@@ -46,6 +46,9 @@ export function offers(w: Wingman): Offer[] {
   add("Agents", "Make an agent that finds ten shops that could sell my pottery", "It works in its own browser and hands you the list");
   if (LooksRoom.here) add("Building", "Make me three versions of a flyer for my shop", "Three finished designs side by side, you pick one");
   add("Building", linked.has("github") || w.github.token ? "Build me a page for my shop, and show me before it goes live" : "Connect my GitHub", linked.has("github") || w.github.token ? "It writes, tests and shows it to you" : "Then it can build and fix things for days");
+  add("Building", "Make a page for my bake sale where people can order", "It's online in minutes, keeps the orders and tells you when one comes in");
+  if (linked.has("github") || w.github.token) add("Building", "Make a real iPad app that counts my workouts", "An agent writes it, a Mac builds it, and you install it with one tap");
+  if (w.withCan("card")) add("Agents", "Make an agent that finds the cheapest noise-cancelling headphones and buys them for me", "It compares the real prices. Your iPad shows you shop and total, and asks for your face");
   add("Building", "Your answers are too long, change that", "You can change Wingman itself by saying what bothers you");
   if (w.ais.all().filter(a => a.model && a.preset !== "elevenlabs").length + (w.smallProvider() ? 1 : 0) + (w.chatgptThere ? 1 : 0) > 1) add("Your AIs", "Ask all my AIs which laptop I should get", "Every AI you connected answers, side by side");
   return out;
