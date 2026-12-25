@@ -11,7 +11,7 @@ const Plan = z.object({ name: z.string().trim().min(2).max(28), job: z.string().
 export type Plan = z.infer<typeof Plan>;
 
 const HOW = `Somebody wants an agent: a worker of their own that runs in the background on its own computer, with a browser, the web and their linked accounts. From what they say, write down what it is. Answer with one JSON object and nothing else:
-{"name": one or two words they would call it by, from what it is about, like "Card News" or "Flat Hunter", never with the word agent or bot. A name they gave is its name,
+{"name": one or two words they would call it by, from what it is about, like "Card News" or "Flat Hunter": never one everyday word alone (Trips, Inbox, Cards), never a person's first name, never with the word agent or bot. A name they gave is its name,
 "job": what it does, in full sentences spoken to it, with every detail they gave and none you made up,
 "first": what it does right now. For something that repeats: one first real run now, with what is really there. Never a sample, an example or a preview: when something of theirs is missing, it does what goes without it and asks for that one thing. For a single thing: that thing,
 "schedule": only when they want it again and again: "daily HH:MM", "weekdays HH:MM", "weekly mon HH:MM" or "every 4h" (several with a comma), in their time. Morning is 08:00, evening 18:00. Watching something for a change is "every 4h" unless they say how often. Else "",

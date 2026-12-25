@@ -36,6 +36,14 @@ test("everyday sentences with the same words stay what they are", () => {
   for (const [s, want] of [["have Scout run every night at 12", "daily 00:00"], ["have Scout run every night at 1", "daily 01:00"], ["have Scout run every night at 10", "daily 22:00"], ["have Scout run every evening at 7", "daily 19:00"]] as const) assert.equal((route(s, ctx()) as any).ask.schedule, want, s);
   assert.equal(lane("turn the sound back on"), "dial"); for (const s of ["you can talk again", "schedule a briefing on Monday at 9", "move my briefing to 3 pm", "log out of this account", "sign me out of all devices", "sign me out of the app"]) assert.doesNotMatch(lane(s), /^wish/, s);
 });
+test("everyday words are not an agent, a rule or a time to work", () => {
+  const more = { minis: [{ slug: "runs", title: "Runs" }, { slug: "home", title: "Home" }] }, crew = { agents: [...agents, { slug: "trips", name: "Trips" }, { slug: "notes", name: "Notes" }] }, of = (s: string) => lane(s, { ...more, ...crew }, crew);
+  for (const s of ["open my notes", "delete my notes", "trash my notes", "rename my notes to work notes", "delete my inbox", "delete my trips", "cancel my trips", "open home", "open the home app", "go to home", "move trips to Friday", "move Maria to 3 pm", "move Maria to Friday at 3", "schedule Maria at 3"]) assert.doesNotMatch(of(s), /^(?:crew|room|gone)/, s);
+  assert.equal(of("delete my trips agent"), "crew remove trips"); assert.equal(of("open my runs"), "room"); assert.equal(of("change Scout to every day at 9"), "crew when scout"); assert.equal(of("run Maria at 5"), "crew run maria");
+  // "Never send that" is about that one thing. As a rule it would have stopped everything that is sent.
+  for (const s of ["never send that", "never send it", "never share that", "never order that again", "never touch that", "never order from there again", "don't ever call me that", "never do that again"]) assert.notEqual(of(s), "rule", s);
+  for (const s of ["never text my ex again", "never post on X", "ask me before you use my card"]) assert.equal(of(s), "rule", s);
+});
 test("quiet for an afternoon is not quiet every night", () => {
   const w = (s: string) => { const x: any = wish(s, NOW, "America/New_York"); return x ? `${x.what} ${x.hours ?? ""}`.trim() : null; };
   for (const s of ["don't disturb me from 2 to 3", "be quiet from 3 to 4 pm", "don't notify me from 9 to 5"]) assert.equal(w(s), null, s); assert.equal(w("quiet hours from 10 to 7"), "night 22-7"); assert.equal(w("don't notify me from 10 pm to 6 am"), "night 22-6");

@@ -86,7 +86,7 @@ const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const ALL = /^(?:(?:all|every|each)(?: single)?(?: one)?(?: of)?(?: (?:my|the|your|these|those))? (?:agents?|bots?|helpers?)|(?:my|the|these|those) (?:agents|bots|helpers|team)|agents)$/, EVERYONE = /^(?:everyone|everybody)$/, THOSE = /^(?:everyone|everybody|all of them|them all|them|all)$/;
 const IT = /^(?:it|him|her|(?:that|this) one)$/, NEAR = /^(?:that|this|the) (?:agent|bot|helper|guy)$/;
 /** Words that are something else first. An agent of that name is meant when they say agent. */
-const COMMON = /^(?:music|mail|e?mails?|notes?|calendar|reminders?|messages?|texts?|photos?|news|weather|lights?|timers?|alarms?|safari|camera|maps?|home|settings|wingman|files?|clock|phone|youtube|spotify|the? ?music|everything|video|song|page|screen)$/;
+const COMMON = /^(?:music|mail|e?mails?|notes?|calendar|reminders?|messages?|texts?|photos?|news|weather|lights?|timers?|alarms?|safari|camera|maps?|home|settings|wingman|files?|clock|phone|youtube|spotify|the? ?music|everything|video|song|page|screen|trips?|inbox|runs?|cards?|sales?|orders?|homework|workouts?|recipes?|tasks?|to-?dos?|chats?|calls?|meetings?|events?|contacts?|groceries|shopping|budget|money|books?|school|work|health|sleep|gym|flights?|bills?|listings?|deals?|games?|movies?|shows?|apps?)$/;
 
 /** Null: nothing about an agent that is there, or not surely. */
 export function steer(said: string, t: Team): Steer | null {
@@ -101,14 +101,15 @@ const ONCE = (s: string, had: string, now: boolean) => !/\b(?:every|each|only|da
 function read(said: string, t: Team): Steer | null {
   const raw = said.replace(/[’]/g, "'").replace(/\s+/g, " ").replace(/[.!?]+\s*$/, "").trim().replace(/^(?:(?:please|can you|could you|will you|would you|i want you to|i need you to|i'd like you to|go ahead and|just|okay|ok|hey|now|then|and)[ ,]+)+/i, "").replace(/(?:,? (?:please|for me|thanks|thank you|instead))+$/i, ""), u = raw.toLowerCase().replace(/,/g, "").replace(/\s+/g, " ").trim();
   // `sharp`: it changes the agent itself. Then "it" has to be the agent beyond doubt, and never while an agent is being spoken to.
-  const one = (w: string, sharp = false): string | null => {
+  const one = (w: string, sharp = false, listed = false): string | null => {
     const s = w.trim(); if (IT.test(s)) return t.sure || sharp && t.loose ? null : t.near ?? null; if (NEAR.test(s)) return t.near ?? (/ (?:agent|bot|helper)$/.test(s) && t.agents.length === 1 ? t.agents[0]!.slug : null);
-    const named = !!t.sure || /(?:^my .+| agent| bot| helper)$/.test(s), k = flat(s.replace(/^(?:my|the|our) /, "").replace(/ (?:agent|bot|helper)$/, "").replace(/'s$/, "")); if (!k) return / (?:agent|bot|helper)$/.test(` ${s}`) && t.agents.length === 1 ? t.agents[0]!.slug : null;
+    const named = !!t.sure || listed && !/^my /.test(s) || / (?:agent|bot|helper)$/.test(s), k = flat(s.replace(/^(?:my|the|our) /, "").replace(/ (?:agent|bot|helper)$/, "").replace(/'s$/, "")); if (!k) return / (?:agent|bot|helper)$/.test(` ${s}`) && t.agents.length === 1 ? t.agents[0]!.slug : null;
     const hit = t.agents.filter(a => flat(a.name) === k); return hit.length === 1 && (named || !COMMON.test(hit[0]!.name.toLowerCase()) && !t.else?.(hit[0]!.name.toLowerCase())) ? hit[0]!.slug : !hit.length && /^(?:my|the) .*\b(?:agent|bot)\b/.test(s) ? t.find?.(s.replace(/\b(?:my|the|agent|bot|that|which|who)\b/g, " ").replace(/\s+/g, " ").trim()) ?? null : null;
   };
   const who = (w: string | undefined, sharp = false): string[] | "all" | null => {
     const s = (w ?? "").replace(/^both /, "").trim(); if (!s) return null; if (ALL.test(s) || !t.sure && (THOSE.test(s) && t.those || EVERYONE.test(s) && !sharp)) return "all"; const whole = one(s, sharp); if (whole) return [whole];
-    const parts = s.split(/ and | & |, /).map(p => one(p, sharp)); return parts.length > 1 && parts.every(Boolean) ? [...new Set(parts as string[])] : null;
+    const names = s.split(/ and | & |, /); if (names.length < 2 || !names.some(p => one(p, sharp))) return null; // next to one that is surely an agent, an everyday word is one too
+    const parts = names.map(p => one(p, sharp, true)); return parts.every(Boolean) ? [...new Set(parts as string[])] : null;
   };
   const m = (re: RegExp, text = u) => text.match(re), some = (d: "stop" | "resume" | "run" | "remove" | "open" | "found" | "pause" | "mute" | "unmute", w: string | undefined): Steer | null => { const x = who(w, /^(?:remove|open|mute|unmute)$/.test(d)); return x ? { do: d, who: x } : null; };
   let r: RegExpMatchArray | null, x: Steer | null = null; const W = "(.{2,60}?)";
@@ -123,7 +124,7 @@ function read(said: string, t: Team): Steer | null {
   // Its hours, before "have Scout …" and "run Scout …" mean something to do now.
   if ((r = m(new RegExp(`^(?:have|make|let|get|tell|ask) ${W} (?:to )?(?:only )?(?:run|work|check|look|go|report|start|post|come back|wake up|do (?:it|that|this|its thing|its job)) (.+)$`)) ?? m(new RegExp(`^${W} should (?:only |now )?(?:run|work|check|look|go|report|start|post|do (?:it|that|this|its thing|its job)) (.+)$`)) ?? m(new RegExp(`^(?:run|schedule|start) ${W} ((?:every|each|once|twice|three times|daily|hourly|weekly|nightly|only|on|at|for|in|tomorrow|tonight|today|this|next)\\b.+)$`)) ?? m(new RegExp(`^(?:make|have) ${W} ((?:every|each|once|twice|three times|daily|hourly|weekly|nightly)\\b.+)$`)) ?? m(new RegExp(`^(?:change|set|switch|move) ${W}(?:'s? (?:schedule|times?|hours))? to (.+)$`)))) {
     const w = who(r[1], true); if (w && w !== "all") {
-      const had = t.agents.find(a => a.slug === w[0])?.schedule ?? "", once = ONCE(r[2]!, had, /^(?:run|start) /.test(u)) ? when(r[2]!.replace(/^(?:again|for) /, ""), t.now, t.tz) : null; if (once && !once.every && !once.rest) return { do: "run", who: w, at: once.at };
+      const had = t.agents.find(a => a.slug === w[0])?.schedule ?? "", lone = !/\b(?:every|each|daily|hourly|weekly|nightly|only|once|twice|times|weekdays?|weekends?|when|if)\b|days\b/.test(r[2]!); if (lone && (/^schedule /.test(u) || /^(?:change|set|switch|move) /.test(u) && !had)) return null; const once = !/^(?:change|set|switch|move) /.test(u) && ONCE(r[2]!, had, /^(?:run|start) /.test(u)) ? when(r[2]!.replace(/^(?:again|for) /, ""), t.now, t.tz) : null; if (once && !once.every && !once.rest) return { do: "run", who: w, at: once.at };
       const s = hours(r[2]!, had); if (s !== null) return { do: "when", who: w, schedule: s };
     }
   }
