@@ -79,6 +79,7 @@ repository is public.
 | Logins for the agents' own browser: `src/core/vault.ts`, `Browsers.signIn`, `Wingman.login`, routes `/v1/vault` | done on the brain, `test/vault.test.ts`; the pages for it come with the two helpers | The apps |
 | Pages online with a database and accounts (`src/core/hosted.ts`, `src/brain/online.ts`), paying with the owner's card (`Browsers.card`, `Wingman.payCard`), `/privacy`, `/terms`, `/safety` (`web/*.html`, address from `WINGMAN_CONTACT`) | done on the brain, `test/hosted.test.ts`, `card.test.ts`, `early.test.ts` | A lawyer should read the three pages before Wingman is sold; set `WINGMAN_CONTACT` |
 | Apps an agent builds, installed from Wingman: tool `ipad_app`, `src/brain/apps.ts`, script and starter in `src/brain/appkit/` | done; `.github/workflows/app-kit.yml` builds the starter on a real Mac | Read that run. Nobody has installed one on a real iPad yet |
+| Servers from the internet (`src/core/mcpguard.ts`): their tools are read before an AI gets them, and daily | done, `test/mcpguard.test.ts` | The apps show why one is off as its error; a button of its own for "use it anyway" is missing |
 | Wingman improving itself: a change needs a test that fails on what is live (`proves` in `src/brain/ship.ts`), failed and corrected agent runs are evidence, a version that starts three times in 20 minutes is taken back | done, `test/agents.test.ts` | It has not yet had to take back a real one |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 

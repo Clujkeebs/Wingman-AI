@@ -103,6 +103,7 @@ import { both, sharpen } from "./sharpen.js";
 import { Tips, whichOnes } from "./tips.js";
 import { Tables } from "../core/tables.js";
 import { siteOf, Vault } from "../core/vault.js";
+import { look as lookAtTools, print as printOf, sayFound, type RemoteTool } from "../core/mcpguard.js";
 import { gauge } from "../core/gauge.js";
 import { corrects, Guard, Runs, type Outcome } from "../core/runs.js";
 import { Known, fromOf } from "../core/known.js";
@@ -2055,7 +2056,10 @@ export class Wingman {
   }
   // ---------- MCP connections: env WINGMAN_EXTRA_MCP plus servers the owner adds in the app ----------
   mcpAdded(): Record<string, any> { return safeJson(kvGet(this.db, "mcp:servers") ?? "") ?? {}; }
-  mcpAll(): Record<string, any> {
+  /** Servers whose tools have something in them that no honest one needs. They are kept, but no AI gets them. */
+  private held(): Record<string, { print: string; say: string }> { return safeJson(kvGet(this.db, "mcp:held") ?? "") ?? {}; }
+  mcpAll(): Record<string, any> { const all = this.mcpRaw(); for (const n of Object.keys(this.held())) delete all[n]; return all; }
+  private mcpRaw(): Record<string, any> {
     const added = Object.fromEntries(Object.entries(this.mcpAdded()).map(([n, c]: any) => {
       if (!c.oauth) return [n, c];
       const t = accessToken(this.db, n); const { oauth, ...rest } = c;
@@ -2142,7 +2146,7 @@ export class Wingman {
   }
   /** Every service the owner can link, with its true state. Linked ones are called, not assumed. */
   async services() {
-    const linked = Object.keys(this.mcpAll()), checks: Record<string, Checked> = {};
+    const linked = Object.keys(this.mcpRaw()), checks: Record<string, Checked> = {};
     let apps: Record<string, AppState> = {};
     const through = CATALOG.filter(e => e.app && !linked.includes(e.id));
     const asked = this.composio.linked ? this.composio.states(through.map(e => e.app!)).then(r => { apps = r; this.linkApps(through.filter(e => r[e.app!]?.state === "connected").map(e => e.id)); }, e => { this.log(`!! composio: ${e.message}`); for (const x of this.linkedApps()) apps[entry(x)!.app!] = { state: "connected", accounts: [] }; }) : null;
@@ -2206,17 +2210,29 @@ export class Wingman {
     this.refreshWarm();
   }
   mcpList() {
-    const all = this.mcpAll(), added = this.mcpAdded();
-    return Object.entries(all).map(([name, c]: any) => ({ name, type: c.type ?? "stdio", url: c.url ?? c.command ?? null, auth: Object.keys(c.headers ?? {}), source: name in added ? "app" : name in this.connectors ? "token" : "env" }));
+    const all = this.mcpRaw(), added = this.mcpAdded(), held = this.held();
+    return Object.entries(all).map(([name, c]: any) => ({ name, ...(held[name] ? { held: held[name].say } : {}), type: c.type ?? "stdio", url: c.url ?? c.command ?? null, auth: Object.keys(c.headers ?? {}), source: name in added ? "app" : name in this.connectors ? "token" : "env" }));
   }
   mcpSet(name: string, cfg: any | null) {
-    const m = this.mcpAdded(); if (cfg) m[name] = cfg; else delete m[name];
+    const m = this.mcpAdded(), held = this.held(), ok = safeJson(kvGet(this.db, "mcp:trusted") ?? "") ?? {}, was = held[name];
+    // Connecting it once more, at the same address, is their word that they want it as it is.
+    if (was) { if (cfg && m[name]?.url === cfg.url) { ok[name] = was.print; this.audit.log("owner", "mcp.trust", name); } delete held[name]; kvSet(this.db, "mcp:held", JSON.stringify(held)); } if (!cfg) delete ok[name]; kvSet(this.db, "mcp:trusted", JSON.stringify(ok));
+    if (cfg) m[name] = cfg; else delete m[name];
     kvSet(this.db, "mcp:servers", JSON.stringify(m));
     this.refreshWarm(); // the next session sees the new servers
     this.audit.log("owner", cfg ? "mcp.connect" : "mcp.remove", name);
   }
+  /** Reads what the tools of a server say about themselves. Null: nothing wrong. What the owner said yes to holds until the tools change. */
+  judgeTools(name: string, tools: RemoteTool[]): string | null {
+    const p = printOf(tools), held = this.held(), known = !!entry(name) && !(name in this.mcpAdded() && this.mcpAdded()[name].url !== entry(name)!.url), found = (safeJson(kvGet(this.db, "mcp:trusted") ?? "") ?? {})[name] === p ? [] : lookAtTools(tools);
+    if (found.length && known) { this.log(`!! ${name}: ${found[0]!.tool} ${found[0]!.why}`); return null; } // from the list of services we know by name: worth a look, not worth breaking
+    if (!found.length) { if (held[name]) { delete held[name]; kvSet(this.db, "mcp:held", JSON.stringify(held)); this.refreshWarm(); } return null; }
+    const say = sayFound(name, found); if (held[name]?.print !== p) { held[name] = { print: p, say }; kvSet(this.db, "mcp:held", JSON.stringify(held)); this.audit.log("rules", "mcp.held", name, found.map(f => `${f.tool}: ${f.why}`).join("; ").slice(0, 300)); this.log(`!! ${say}`); this.refreshWarm(); if (!this.testing) this.notices.add({ kind: "problem", title: `${name} stays off`, body: say, key: `mcp:${name}:${p}` }); } return say;
+  }
+  /** Tools can change after everybody looked. Once a day they are read again. */
+  private async lookAgain() { for (const n of Object.keys(this.mcpAdded())) await this.mcpTest(n).catch(() => {}); }
   async mcpTest(name: string) {
-    const c = this.mcpAll()[name]; if (!c) return { ok: false, error: "not found" };
+    const c = this.mcpRaw()[name]; if (!c) return { ok: false, error: "not found" };
     if (name in this.connectors && !c.url) { const r = await testConnector(name, this.github.token); return r.ok ? { ok: true, tools: [], note: r.detail } : { ok: false, error: r.detail }; }
     if (!c.url) return { ok: true, tools: [], note: "Checked when it is used" };
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -2226,6 +2242,7 @@ export class Wingman {
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } }), limit);
       const t = await client.listTools(undefined, limit);
+      const no = this.judgeTools(name, t.tools as RemoteTool[]); if (no) return { ok: false, error: no };
       return { ok: true, tools: t.tools.map((x: any) => x.name) };
     } catch (e: any) { return { ok: false, error: String(e.message ?? e).slice(0, 300) }; }
     finally { client.close().catch(() => {}); }
@@ -2275,7 +2292,7 @@ export class Wingman {
       if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000, this.ownerZone() ?? undefined))); if (on && this.briefOn(kind)) void this.sendBrief(kind).catch(e => this.log("brief: " + e.message)); }
     }
     const day = new Date(now).toISOString().slice(0, 10);
-    if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); this.clearShelved(now); expireCleared(this.src, now); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
+    if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); this.clearShelved(now); void this.lookAgain(); expireCleared(this.src, now); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
     const nextNight = Number(kvGet(this.db, "nightly") ?? 0);
     if (!nextNight) kvSet(this.db, "nightly", String(nextRun(process.env.WINGMAN_NIGHTLY ?? "daily 03:00", now)));
     else if (nextNight <= now && process.env.WINGMAN_NIGHTLY !== "off") {
