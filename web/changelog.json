@@ -1,0 +1,78 @@
+[
+ { "id": "questions-pictures-links", "date": "2026-12-25", "title": "More to read, and a link to share", "from": [], "what": [
+  "[Thirty questions](/faq) with short answers, [a look inside](/look), and this page.",
+  "Everybody on the early access list and everybody with an account has a link. A friend who comes through it moves you both up the list. [How that works](/friends)",
+  "People who write or talk about Wingman can [ask to be a partner](/partners).",
+  "A link to these pages shows a picture when you send it to somebody, and the pages load less than before." ] },
+ { "id": "pay-sign-in-publish", "date": "2026-12-25", "title": "Agents can sign in, get to the checkout and put pages online", "from": ["2ab20be", "d22c9df", "8b331ee", "de9aaf5"], "what": [
+  "Keep a login for your agents: it lies encrypted, is typed in by code on exactly that site, and no AI ever sees it.",
+  "A card stays on your iPad or iPhone. Each payment shows the shop and the total and needs your face or finger.",
+  "Pages that agents put online can have accounts and a small database.",
+  "[Privacy](/privacy), [terms](/terms) and [safety](/safety) in plain words. The parts on the iPad come with the next version of the app." ] },
+ { "id": "real-apps", "date": "2026-12-25", "title": "Agents build real iPhone and iPad apps", "from": ["b7c4971", "bc205b6"], "what": [
+  "Say what you want, like an app for your workouts. An agent writes it, Macs at GitHub build it in a private repository of yours, and you install it with one tap through SideStore." ] },
+ { "id": "one-lead", "date": "2026-12-25", "title": "One Wingman leads, many work", "from": ["069f950", "0279d7c", "814d79b", "1fe453c", "2bde7e0"], "what": [
+  "A board shows who does what, how far it is, and what waits for you.",
+  "What you write to a busy agent waits until it is done with the thing in hand, unless it has to go in at once.",
+  "Lock an agent in on one thing, and it goes on round after round until it can show that it’s done.",
+  "Put several agents in one chat. They hand work to each other by name.",
+  "Each agent has routines with switches, notes with where they came from, and tables of its own." ] },
+ { "id": "free-ai-auto", "date": "2026-12-25", "title": "A free AI is built in, and Auto picks for you", "from": ["2bde7e0"], "what": [
+  "One tap, no key. The companies behind it may learn from what is written there, so nothing private goes to it.",
+  "Auto picks the AI for each thing you ask, and lets another one go on when one is slow or used up." ] },
+ { "id": "new-look", "date": "2026-12-25", "title": "A new look", "from": ["4132945", "814d79b", "5016fa5"], "what": [
+  "Every agent is a bird of its own. On the computer and on a phone the page is new, and so is this website. The iPad app gets it with its next version." ] },
+ { "id": "no-notice", "date": "2026-12-25", "title": "The iPad works without Apple’s “Automation Running” notice", "from": ["151420e", "63d65dd", "c05d378"], "what": [
+  "Tapping inside other apps is off until you turn it on, so the notice doesn’t show up by itself.",
+  "The next version of the app sets Apple’s own alarms, plays your music, runs your Shortcuts and sees your screen while you share it." ] },
+ { "id": "mac-pc", "date": "2026-12-25", "title": "Wingman on your Mac or PC", "from": ["c591cfc", "4ef71b5", "afd40cb", "5b1aa09", "38ca5cb", "4b819d3"], "what": [
+  "Open it in any browser and let it in with six digits that you say on the iPad.",
+  "Paste one line, once, and it can work there too: open things, find and send files, tidy a folder, click and type in your apps.",
+  "Hold the right Command key, or right Ctrl on a PC, say it and let go." ] },
+ { "id": "at-once", "date": "2026-12-25", "title": "Everyday things at once", "from": ["6b40949", "7794623", "9b72de0", "4d72565", "73b9ed3", "7f115cc", "46e2a6e"], "what": [
+  "The weather, your calendar, your lists, what is near you, sums, scores, news and prices are answered without waiting for an AI.",
+  "“Call Nate”, “move my dentist appointment to 4” and “add milk to my grocery list” just happen." ] },
+ { "id": "by-talking", "date": "2026-12-25", "title": "Agents and settings change by talking", "from": ["8d37bce", "781e001", "862bf2f", "48d1d64", "4e2cce0"], "what": [
+  "“Pause Scout until Monday”, “what are my agents doing?”, “be quiet at night”, “never send anything to my boss”.",
+  "Its voice changes the same way: “another one”, “deeper”, “keep it”. Undo takes any of it back." ] },
+ { "id": "sites-know-you", "date": "2026-12-25", "title": "Websites that know you", "from": ["9ef1cdc", "b3eb2ac"], "what": [
+  "Sign in once on the real page, on your iPad. From then on Wingman looks things up there as you, out of sight, and asks before it buys, sends or deletes.",
+  "“List this card on eBay for 45 dollars” takes the picture along and asks one question at the end." ] },
+ { "id": "eyes", "date": "2026-12-25", "title": "It can look", "from": ["61928a3", "cb2523f", "84c6a15"], "what": [
+  "Hold something up and ask about it, or hold things up one after the other and it writes the list.",
+  "“Keep an eye on this and tell me when the water boils.”" ] },
+ { "id": "notes", "date": "2026-12-25", "title": "Notes of a meeting or a class", "from": ["4d24031", "71a2938", "89d6895"], "what": [
+  "The iPad listens and writes along. The sound is never kept. Afterwards there is a short version and what there is to do, each with the sentence it came from." ] },
+ { "id": "photos-paper", "date": "2026-12-25", "title": "Photos, designs and paper", "from": ["b631fad", "ccb7a85", "30835dd"], "what": [
+  "Find photos by what is in them, and put them on a list or on sale.",
+  "“Make me three versions of a flyer”, then change one by saying what.",
+  "Print, sign or send what Wingman has, in Apple’s own sheets." ] },
+ { "id": "careful", "date": "2026-12-25", "title": "More careful with itself and with strangers", "from": ["c2694ab", "df86a49", "7d26a00"], "what": [
+  "When Wingman changes its own code, a test has to fail before the change and pass after it.",
+  "A tool server from the internet is read by plain code before an AI gets it, and again every day. One that hides orders stays off." ] },
+ { "id": "agents", "date": "2026-12-24", "title": "Agents and coding sessions", "from": ["a72e887", "d084bd5", "8c46e8a"], "what": [
+  "Make a helper by saying what it should do. It has its own memory, files, hours and browser, and goes on when your devices are off.",
+  "Give one a repository, and it works on its own branch for as long as it takes.",
+  "Say what isn’t good about Wingman, and it works on that itself. “Undo that change” takes it back." ] },
+ { "id": "mail-small-apps", "date": "2026-12-24", "title": "Mail that is already answered, and small apps", "from": ["17ea4a9", "abf1b8d", "46ec531", "499fe0b"], "what": [
+  "New mail gets a finished reply in your way of writing. Nothing goes out without you. It works with Gmail and with any mailbox that has an app password.",
+  "“Make me an app that tracks my card sales” takes half a minute, and a widget shows it on the Home Screen." ] },
+ { "id": "when-undo-ask-all", "date": "2026-12-24", "title": "When this happens, undo that, ask all my AIs", "from": ["29358d5", "709e7dd", "4d07fff"], "what": [
+  "“When my landlord writes, tell me right away.”",
+  "“Undo that” turns around what the last answer did.",
+  "One question to all the AIs you’ve connected, with who disagrees." ] },
+ { "id": "own-ais-invite", "date": "2026-12-24", "title": "Your own AIs, apps by name, and other people", "from": ["8c46e8a", "5cc9492", "853124d", "5e89445"], "what": [
+  "Use your own key for any AI, or a model on the iPad or your computer at home.",
+  "Gmail, Google Calendar, Slack and many more connect by name, with their own sign-in.",
+  "Invite people to your server. Each one gets a separate Wingman, closed off from yours." ] },
+ { "id": "talk-mode", "date": "2026-12-23", "title": "Hands-free talking, and setting up without a computer", "from": ["e5b287e", "fca6c49"], "what": [
+  "A screen just for talking, answers you can copy or have read aloud, and your chat is still there after a restart.",
+  "The iPad app can be installed on the iPad alone." ] },
+ { "id": "ipad-updates", "date": "2026-12-22", "title": "The iPad app updates through SideStore", "from": ["3bae5a9", "d1aea31", "85c4131"], "what": [
+  "Each new version shows up in SideStore, and the app says when there is one.",
+  "One screen to talk to Wingman instead of many, and a copy of the database every night." ] },
+ { "id": "conversation", "date": "2026-12-19", "title": "Wingman becomes a conversation", "from": ["07b46d5", "cf52f1e", "ef60a62"], "what": [
+  "Your words, the answers, and each step while it works, on one screen.",
+  "“Make a page and put it online” works without any keys.",
+  "Sign in with a ChatGPT plan to use it for answers." ] }
+]

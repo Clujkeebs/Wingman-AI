@@ -34,7 +34,8 @@ import { COOKIE, named, type Door } from "./doors.js";
 import { lines, script } from "./helper.js";
 import { whichOnes } from "./tips.js";
 import { board } from "./board.js";
-import { CODE, MANIFEST, PAPERS, ROBOTS, SITE, webFile } from "./web.js";
+import { MANIFEST, webFile } from "./web.js";
+import { Site } from "./site.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
 import { JOIN_CSP, joinPage, type People } from "./people.js";
@@ -119,7 +120,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const cookie = (req: IncomingMessage, key: string, age = 90 * 86_400) => `${COOKIE}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${/^(?:localhost|127\.0\.0\.1)(?::|$)/.test(String(req.headers.host)) ? "" : "; Secure"}`;
   /** Someone the owner invited: their key opens their own Wingman and nothing here. */
   const guest = (req: IncomingMessage, url: URL) => { const d = door(req); return d?.person ? people?.byId(d.person) ?? null : people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null; };
-  const started = Date.now();
+  const started = Date.now(), site = new Site(w, people, inner);
   const connector = connectorPath(w);
 
   /** Where a request comes from. The host in front writes X-Real-IP itself; in a list of addresses only the last one isn't the caller's own word. */
@@ -171,20 +172,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
       }
-      if (p === "/" && req.method === "GET" && webFile(SITE, req, res, w.publicUrl)) return;
+      // The public pages, the early access list, friends' links and partners.
+      if (await site.open(req, res, url, { place: place(req), tries })) return;
       if ((p === "/" || p === "/app") && req.method === "GET") { return webFile("index.html", req, res)!; }
-      if (PAPERS.test(p) && req.method === "GET" && webFile(`${p.slice(1)}.html`, req, res)) return;
-      if (p === "/og.png" && req.method === "GET" && webFile("og.png", req, res)) return;
-      if (p === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); return res.end(ROBOTS); }
-      if (p === "/code") { res.writeHead(302, { location: CODE }); return res.end(); }
-      // Off the list again, by whoever knows the address. It says the same whether it was on it or not.
-      if (p === "/v1/early/off" && req.method === "POST" && !inner) { res.setHeader("cache-control", "no-store"); if (!tries(`early ${place(req)}`, 6)) return json(res, 429, { error: "That was a lot of tries. Wait ten minutes." }); const raw0 = await body(req, 2000), b = z.object({ email: z.string().max(300) }).safeParse((() => { try { return JSON.parse(raw0); } catch { return null; } })()); return b.success ? (w.early.off(b.data.email), json(res, 200, { ok: true })) : json(res, 400, { error: "Type the address you left." }); }
-      // Anyone may leave an address on the public page. The answer never says whether it was there already.
-      if (p === "/v1/early" && req.method === "POST" && !inner) {
-        res.setHeader("cache-control", "no-store"); if (!tries(`early ${place(req)}`, 6)) return json(res, 429, { error: "That was a lot of tries. Wait ten minutes." });
-        const raw = await body(req, 2000), b = z.object({ email: z.string().max(300) }).safeParse((() => { try { return JSON.parse(raw); } catch { return null; } })()); if (!b.success) return json(res, 400, { error: "Type your email address first, like you@example.com." });
-        try { if (w.early.add(b.data.email)) w.wantsIn(); return json(res, 200, { ok: true }); } catch (e: any) { return json(res, 400, { error: e.message }); }
-      }
       { const m = p.match(/^\/desk\/([a-z0-9-]+\.(?:js|css|woff2))$/); if (m && req.method === "GET" && webFile(m[1]!, req, res)) return; }
       { const m = p.match(/^\/helper\/([\w-]{20,60})(\.ps1)?$/); if (m && req.method === "GET") { const s = script(w.publicUrl, m[1]!, !!m[2]), there = w.doors.waits(m[1]!); res.writeHead(s ? 200 : 404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" }); return res.end(!s ? "" : there ? s : m[2] ? "Write-Host 'This line is over. Get a new one in Wingman, under Settings, Computers.'\n" : "echo 'This line is over. Get a new one in Wingman, under Settings, Computers.'\n"); } }
       // The program there trades the word in that line for a key, and gives the key back when it is taken off.
@@ -251,17 +241,17 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (p === "/v1/me") return json(res, 200, { name: g.name, guest: true });
           if (p === "/v1/speech" && req.method === "POST") { const raw = await body(req, 16_000); let v = ""; try { v = String(JSON.parse(raw).voice ?? ""); } catch { /* speak says so */ } return v.startsWith("own:") ? people.pass(g, req, res, req.url, Buffer.from(raw)) : speak(res, raw, () => {}); }
           if (p === "/v1/transcribe" && req.method === "POST") { try { return json(res, 200, await people.listen(g, async () => transcribe(await rawBody(req, 12 * 1024 * 1024), String(req.headers["content-type"] ?? "audio/webm"), "", true))); } catch (e: any) { return json(res, 503, { error: e.message }); } }
+          if (await site.mine(req, res, url, g.id)) return;
           return people.pass(g, req, res);
         }
       }
-      if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
+      if (!authed(req, url)) { if (site.lost(req, res, url)) return; return json(res, 401, { error: "owner token required" }); }
+      if (await site.mine(req, res, url, 0)) return;
       if (p === "/v1/doors" || p.startsWith("/v1/doors/")) return doors(req, res, p, 0);
       if (people && p === "/v1/people") {
         if (req.method === "POST") { const b = z.object({ name: z.string().trim().min(1).max(40) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Who is it for?" }); try { const r = people.invite(b.data.name); w.audit.log("owner", "person.invite", b.data.name); return json(res, 200, { ...r, list: people.list() }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
         return json(res, 200, { list: people.list(), early: w.early.count() });
       }
-      if (p === "/v1/early" && !inner) return json(res, 200, { list: w.early.list(), count: w.early.count() });
-      { const m = p.match(/^\/v1\/early\/(\d+)$/); if (m && !inner && req.method === "DELETE") { w.early.remove(Number(m[1])); return json(res, 200, { list: w.early.list(), count: w.early.count() }); } }
       if (people) { const m = p.match(/^\/v1\/people\/(\d+)$/); if (m) {
         const id = Number(m[1]); if (req.method === "DELETE") { await people.remove(id); w.audit.log("owner", "person.remove", String(id)); }
         else if (req.method === "POST") { const b = z.object({ blocked: z.boolean() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "That can't be changed." }); people.block(id, b.data.blocked); w.audit.log("owner", "person.block", String(id), String(b.data.blocked)); }

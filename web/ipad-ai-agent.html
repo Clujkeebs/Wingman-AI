@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>An AI agent on the iPad: what works, and what Apple doesn’t allow</title>
+<meta name="description" content="What an AI agent can really do on an iPad: calendar, reminders, photos, camera, websites and agents that go on by themselves. And where Apple’s rules end it.">
+<!--head-->
+<link rel="stylesheet" href="/desk/site.css">
+<link rel="stylesheet" href="/desk/pages.css">
+<link rel="modulepreload" href="/desk/flock.js">
+<script type="module" src="/desk/pages.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<!--top-->
+
+<main id="main" class="wide leaf">
+<header class="start">
+  <h1>An AI agent for your iPad.</h1><i class="bird" data-bird="toucan cobalt" aria-hidden="true"></i>
+  <p class="lead">An iPad doesn’t let one app reach into another. So an agent there has to work differently than on a computer. This is how Wingman does it, and where it ends.</p>
+</header>
+
+<section class="topic" aria-labelledby="t-rules">
+<h2 id="t-rules">What Apple allows</h2>
+<div><p>Each app on an iPad lives behind its own wall. No app may read the screen of another one or press its buttons by itself. An “agent that uses your iPad for you” therefore has three honest ways to get something done:</p>
+<ol>
+<li><b>Apple’s own interfaces.</b> With your permission, an app may work with your calendar, reminders, contacts, photos, camera, location and Shortcuts. Nothing opens and nothing moves on the screen.</li>
+<li><b>Pages inside the app.</b> A website that you’ve signed in to can be read and used in a page that belongs to the app.</li>
+<li><b>A computer elsewhere.</b> Long work is done by agents on a server, with browsers of their own. The iPad only shows it.</li>
+</ol>
+<p>Wingman uses all three. There’s a fourth way, tapping through other apps with Apple’s test tools. It works, and it comes with a notice that says “Automation Running”. In Wingman it’s an extra that is off until you want it, and <a href="/faq#automation-running">the notice can’t be hidden</a>.</p></div>
+</section>
+
+<section class="topic" aria-labelledby="t-does">
+<h2 id="t-does">What you can say</h2>
+<div class="said-so"><dl>
+<div><dt>“Move my dentist appointment to 4.”</dt><dd>It’s changed in your calendar at once. “Undo that” puts it back.</dd></div>
+<div><dt>“Find the photo with the wifi password.”</dt><dd>The iPad looks for it by itself, also for words in a picture. Your server only hears how many there are.</dd></div>
+<div><dt>“What am I holding?”</dt><dd>It opens the camera and says it. Hold things up one after the other, and it writes the list.</dd></div>
+<div><dt>“How much did I sell on eBay this week?”</dt><dd>The first time you sign in on eBay’s own page. After that it looks it up out of sight.</dd></div>
+<div><dt>“Take notes.”</dt><dd>The iPad turns what is said in the room into words. The sound is never kept.</dd></div>
+<div><dt>“Remind me to buy milk when I get to the supermarket.”</dt><dd>The place is looked up on the iPad, and Apple’s Reminders rings there. For this, your server never learns where you are.</dd></div>
+<div><dt>“Make an agent that looks for flats and tells me in the morning.”</dt><dd>It works on your server all night. The iPad can be off.</dd></div>
+</dl></div>
+</section>
+
+<figure class="shot">
+  <div class="scene" data-land="day" data-seed="11"><img src="/pictures/look-ipad.webp" width="1770" height="1230" alt="Wingman on a screen as large as an iPad’s, with the agent Rosa asking whether to take a train or a flight." loading="lazy" decoding="async"></div>
+  <figcaption><b>It asks, you tap</b><span>Wingman’s page in the browser of a screen as large as an iPad’s. What it shows is made up for the picture.</span></figcaption>
+</figure>
+
+<section class="topic" aria-labelledby="t-not">
+<h2 id="t-not">What doesn’t work</h2>
+<div><ul>
+<li>It can’t listen to a call that runs on the same iPad, because iPadOS gives the microphone to the call.</li>
+<li>The camera works only while Wingman is in front.</li>
+<li>iPadOS stops apps that are out of sight after a while. Agents don’t mind, because they aren’t on the iPad, but a page inside the app then waits until you open it again.</li>
+<li>Google doesn’t accept its own sign-in inside such a page, so Gmail and Google Calendar are connected in another way.</li>
+<li>Without internet, a small model on the iPad can talk and write. It can’t open anything.</li>
+</ul></div>
+</section>
+
+<section class="topic" aria-labelledby="t-get">
+<h2 id="t-get">Which iPad, and how to get it</h2>
+<div><p>The app needs iPadOS or iOS 18 or later. It isn’t in the App Store, so you install it with SideStore, which signs it with your own Apple Account and refreshes it every seven days. You also need <a href="/self-hosted-ai-assistant">a server</a>, your own or one that somebody lets you in to.</p>
+<p>If that’s too much for now, open Wingman in Safari and put it on the Home Screen. You talk to the same agents there. What’s missing is what needs the app: the iPad’s own calendar and photos, the camera, and taking notes.</p></div>
+</section>
+
+<div class="next"><a class="pill dark" href="/#early">Ask for early access</a><a class="pill" href="/faq#install">How to install it</a><a class="pill" href="/look">Look inside</a></div>
+</main>
+
+<!--foot-->
+</body>
+</html>

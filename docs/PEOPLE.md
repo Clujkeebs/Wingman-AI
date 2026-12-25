@@ -19,6 +19,9 @@ everybody; what is said is not kept.
 The owner sees names, when someone was last here, and can pause or remove them. There is no page that shows what is in a guest's
 Wingman. Removing, or the guest's own "Delete my Wingman", deletes the folder.
 
+Somebody with an account has a link for friends under Settings, Friends ([how it counts](SITE.md#friends)). It leads to the early access list and
+lets nobody in by itself.
+
 Limits: 25 people, eight awake at once; one who was away for three days sleeps until the next request. They share the server's
 memory, disk and network, so this is for people the owner knows, not for the public.
 

@@ -1,6 +1,7 @@
 // Wingman on a computer, in any browser: the page lies in web/ and is served from here as it is, with no secrets in it. What it may load
 // and run is only what comes from this server.
 import { createHash } from "node:crypto";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join } from "node:path";
@@ -14,19 +15,28 @@ export const MANIFEST = JSON.stringify({
 });
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png" };
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" };
 const HOME = [join(import.meta.dirname, "../../web"), join(process.cwd(), "web")].find(d => existsSync(join(d, "index.html"))) ?? "", kept = new Map<string, { data: Buffer; tag: string }>();
 
-/** The public page stands at the front door, the app behind it. */
-export const SITE = "site.html", ROBOTS = "User-agent: *\nAllow: /$\nAllow: /desk/\nAllow: /og.png\nAllow: /privacy\nAllow: /terms\nAllow: /safety\nDisallow: /\n", CODE = "https://github.com/Clujkeebs/Wingman-AI";
-/** What holds between Wingman and the people who use it. Each says where to write to, when whoever runs this server set an address (WINGMAN_CONTACT). */
-export const PAPERS = /^\/(privacy|terms|safety)$/;
-const contact = () => { const c = (process.env.WINGMAN_CONTACT ?? "").trim(); return /^[^\s@<>"'&]+@[^\s@<>"'&]+\.[a-z]{2,}$/i.test(c) ? `Write to <a href="mailto:${c}">${c}</a>.` : "Ask whoever gave you this address, or open an issue at <a href=\"/code\">the code</a>, without anything private in it."; };
+const PRODUCTION = process.env.NODE_ENV === "production";
+/** What a browser unpacks by itself. The same file is packed once and kept. */
+const packed = new Map<string, Buffer>(), PACKS = /^(?:text\/|image\/svg|application\/(?:json|atom\+xml|xml|manifest\+json))/;
+function pack(req: IncomingMessage, tag: string, type: string, data: Buffer): { data: Buffer; how?: "br" | "gzip" } {
+  if (data.length < 900 || !PACKS.test(type)) return { data }; const can = String(req.headers["accept-encoding"] ?? ""), how = /\bbr\b/.test(can) ? "br" : /\bgzip\b/.test(can) ? "gzip" : null; if (!how) return { data };
+  const k = `${tag} ${how}`; let d = packed.get(k); if (!d) { d = how === "br" ? brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: PRODUCTION ? 10 : 4 } }) : gzipSync(data, { level: 8 }); if (packed.size > 200) packed.clear(); packed.set(k, d); } return { data: d, how };
+}
+const tagOf = (data: Buffer) => createHash("sha256").update(data).digest("base64url").slice(0, 20);
+/** One thing that anybody may read: with a mark, so that it is sent once, and packed when that helps. */
+export function give(req: IncomingMessage, res: ServerResponse, o: { data: Buffer; type: string; tag?: string; /** Seconds it may be kept without asking again. */ keep?: number; status?: number; head?: Record<string, string> }): void {
+  const tag = o.tag ?? tagOf(o.data), p = pack(req, tag, o.type, o.data), etag = `"${tag}${p.how ? `-${p.how}` : ""}"`;
+  const head = { etag, "cache-control": o.keep ? `public, max-age=${o.keep}` : "no-cache", vary: "accept-encoding", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "permissions-policy": "microphone=(self), camera=(), geolocation=()", "cross-origin-opener-policy": "same-origin", ...(o.type.startsWith("text/html") ? { "content-security-policy": CSP } : {}), ...o.head };
+  if (!o.status && String(req.headers["if-none-match"] ?? "").split(/,\s*/).some(t => t.replace(/^W\//, "") === etag)) { res.writeHead(304, head); return void res.end(); }
+  res.writeHead(o.status ?? 200, { ...head, "content-type": o.type, "content-length": p.data.length, ...(p.how ? { "content-encoding": p.how } : {}) }); res.end(req.method === "HEAD" ? undefined : p.data);
+}
+/** A file of the page as it lies there. Undefined: there is none. In production it is read once. */
+export function fileOf(name: string): Buffer | undefined { const had = kept.get(name); if (had && PRODUCTION) return had.data; const at = join(HOME, name); if (!HOME || !existsSync(at)) return; const data = readFileSync(at); kept.set(name, { data, tag: tagOf(data) }); return data; }
 /** One of the page's own files. The name has been checked already. Undefined: there is none. */
-export function webFile(name: string, req: IncomingMessage, res: ServerResponse, /** The address people see, for the picture under a link to it. */ at0 = ""): true | undefined {
-  const at = join(HOME, name); if (!HOME || !existsSync(at)) return; let f = kept.get(name);
-  if (!f || process.env.NODE_ENV !== "production") { const file = readFileSync(at), data = at0 && name === SITE ? Buffer.from(file.toString().replace('content="/og.png"', `content="${at0}/og.png"`)) : PAPERS.test(`/${name.replace(/\.html$/, "")}`) ? Buffer.from(file.toString().replaceAll("{{contact}}", contact())) : file; f = { data, tag: `"${createHash("sha256").update(data).digest("base64url").slice(0, 20)}"` }; kept.set(name, f); }
-  const head = { etag: f.tag, "cache-control": "no-cache", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "permissions-policy": "microphone=(self), camera=(), geolocation=()", "cross-origin-opener-policy": "same-origin", ...(name.endsWith(".html") ? { "content-security-policy": CSP } : {}) };
-  if (req.headers["if-none-match"] === f.tag) { res.writeHead(304, head); res.end(); return true; }
-  res.writeHead(200, { ...head, "content-type": TYPES[extname(name)] ?? "application/octet-stream", "content-length": f.data.length }); res.end(f.data); return true;
+export function webFile(name: string, req: IncomingMessage, res: ServerResponse): true | undefined {
+  const data = fileOf(name); if (!data) return; const type = TYPES[extname(name)] ?? "application/octet-stream";
+  give(req, res, { data, type, tag: kept.get(name)!.tag, ...(/\.woff2$/.test(name) ? { keep: 30 * 86_400 } : /\.(?:png|jpg|webp)$/.test(name) ? { keep: 86_400 } : {}) }); return true;
 }

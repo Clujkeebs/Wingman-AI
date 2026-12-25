@@ -5,20 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Wingman: say it, and it’s done</title>
 <meta name="description" content="The helper you talk to on your iPad, iPhone, Mac and PC. It finds the file, writes the reply and watches the price while you sleep, and it asks before it matters.">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#FFFFFF">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Wingman">
-<meta property="og:title" content="Say it. Done.">
-<meta property="og:description" content="Wingman finds the file, writes the reply and watches the price while you sleep. You just tell it, the way you’d tell a friend.">
-<meta property="og:image" content="/og.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Say it. Done. A small round bird stands between the words, above bright fields seen from the air.">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="preload" href="/desk/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/desk/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
+<!--head-->
 <link rel="stylesheet" href="/desk/site.css">
 <link rel="modulepreload" href="/desk/dom.js">
 <link rel="modulepreload" href="/desk/flock.js">
@@ -33,7 +20,7 @@
     <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#2742D0"/><path d="M15.6 54.3C15.6 33.7 33.7 21.6 82.7 21.6C82.700 43.900 63.900 54.300 39.700 54.300Z" fill="#fff"/><path d="M34.500 79.200C34.500 63.700 47.500 57.700 82.700 57.700C82.700 71.500 69.200 79.200 50.900 79.200Z" fill="#9DB1FF"/></svg>
     <span>Wingman</span>
   </a>
-  <nav aria-label="On this page"><a href="#three">How it works</a><a href="#where">Where it runs</a><a href="#questions">Questions</a></nav>
+  <nav aria-label="Pages"><a href="#three">How it works</a><a href="/look">Look inside</a><a href="/faq">Questions</a><a href="/changelog">What’s new</a></nav>
   <a class="pill dark small" href="/app">Open Wingman</a>
 </header>
 
@@ -188,7 +175,7 @@
 </section>
 
 <section class="wide questions" id="questions" aria-labelledby="questions-h">
-  <h2 id="questions-h">Questions</h2>
+  <div><h2 id="questions-h">Questions</h2><p class="lead all-of-them">There are more of them <a href="/faq">on a page of their own</a>.</p></div>
   <div class="list">
     <details><summary>What can’t it do yet?</summary><p>There is no App Store version, so the iPad app is installed by hand, and you need a server of your own. It can’t listen to a call that runs on the same iPad, and it doesn’t make pictures. It’s early, so some things will go wrong. When one does, tell it: it can change its own code, test the change, and ask you before it goes live.</p></details>
     <details><summary>Is it free?</summary><p>The code is free and open, under the Apache 2.0 licence. You pay for the server it runs on and for the AI you connect. A free AI is built in, and a model on your own computer or iPad costs nothing per question.</p></details>
@@ -223,11 +210,6 @@
 
 </main>
 
-<footer class="foot">
-  <div class="wide">
-    <nav aria-label="More"><a href="/app">Open Wingman</a><a href="#questions">Questions</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/safety">Safety</a><a href="/code" data-code>The code</a></nav>
-    <p>Open source, Apache 2.0. The names, chats and numbers on this page are samples.</p>
-  </div>
-</footer>
+<!--foot-->
 </body>
 </html>

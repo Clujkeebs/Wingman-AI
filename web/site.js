@@ -3,6 +3,7 @@
 import { h, icon } from "./dom.js";
 import { bird } from "./flock.js";
 import { cloud, gull, land, DAY, NIGHT } from "./land.js";
+import { carry, linkRow, post, sent } from "./way.js";
 
 const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
 const calm = matchMedia("(prefers-reduced-motion: reduce)"), wide = matchMedia("(min-width: 1000px)");
@@ -258,8 +259,9 @@ function night() {
   const form = $("#early-form"), field = $("#early-mail"), button = $("button", form), note = $("#early-say");
   form.addEventListener("submit", async e => {
     e.preventDefault(); const tell = (t, cls) => { note.textContent = t; note.className = `fine ${cls}`; }, email = field.value.trim(); if (!field.checkValidity() || !email) { tell("Type your email address first, like you@example.com.", "bad"); return field.focus(); }
-    button.disabled = true; let r; try { const a = await fetch("/v1/early", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) }); r = await a.json(); } catch { r = { error: "That didn’t go through. Check your connection and try again." }; } button.disabled = false;
-    if (r.ok) { tell(typeof r.ok === "string" ? r.ok : "You’re on the list. You’ll get a mail when there is one for you.", "good"); form.hidden = true; } else tell(r.error || "That didn’t go through. Try again in a moment.", "bad");
+    button.disabled = true; const r = await post("/v1/early", { email, ...(sent ? { r: sent } : {}) }); button.disabled = false; if (r.error) return tell(r.error, "bad");
+    tell("You’re on the list. You’ll get a mail when there is one for you.", "good"); form.hidden = true;
+    if (r.link) note.after(h("div", { class: "yourlink" }, h("p", {}, "Bring a friend, and you both move up. This is your link:"), linkRow(r.link, "Your link"), h("p", { class: "fine" }, h("a", { href: r.mine }, "See how many came"), ". Keep that page, there is no other way in.")));
   });
 }
 
@@ -277,4 +279,4 @@ for (const el of $$("i.bird[data-who]")) pose(el, el.dataset.state === "working"
 for (const el of $$("i.art[data-art]")) el.append(draw(ART[el.dataset.art]()));
 for (const el of $$(".cast li")) el.classList.add("hops");
 for (const el of $$(".scene[data-land]")) { soon.observe(el); seen.observe(el); }
-app($("#demo")); climb(); ownBrowser($("#mock-browser")); ownRoutines($("#mock-routines")); ownNotes($("#mock-notes")); ownGroup($("#mock-group")); odd($("#odd")); asks($("#mock-ask")); night(); landing();
+app($("#demo")); climb(); ownBrowser($("#mock-browser")); ownRoutines($("#mock-routines")); ownNotes($("#mock-notes")); ownGroup($("#mock-group")); odd($("#odd")); asks($("#mock-ask")); night(); landing(); carry();

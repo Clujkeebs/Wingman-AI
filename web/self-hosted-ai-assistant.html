@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A self-hosted AI assistant: what it takes to run Wingman</title>
+<meta name="description" content="Run an AI assistant with agents on your own server: what you need, what lies where, what still goes to others, and how agents are kept apart.">
+<!--head-->
+<link rel="stylesheet" href="/desk/site.css">
+<link rel="stylesheet" href="/desk/pages.css">
+<link rel="modulepreload" href="/desk/flock.js">
+<script type="module" src="/desk/pages.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<!--top-->
+
+<main id="main" class="wide leaf">
+<header class="start">
+  <h1>An AI assistant on your own server.</h1><i class="bird" data-bird="penguin cobalt" aria-hidden="true"></i>
+  <p class="lead">Wingman is meant to be run by the person who uses it. Here is what you need, what stays with you, and what doesn’t.</p>
+</header>
+
+<section class="topic" aria-labelledby="t-need">
+<h2 id="t-need">What you need</h2>
+<div><ul>
+<li><b>A server that is always on</b> and can run one Docker image. The image brings the brain, a browser for the agents, speech in both directions and the tools for tables, PDFs and pictures.</li>
+<li><b>A disk that stays</b>, mounted at <code>/data</code>. Everything lies there, in SQLite files and folders.</li>
+<li><b>An address with https</b>, so that your devices can reach it.</li>
+<li><b>An AI.</b> Your own key, a ChatGPT plan, or the free one that is built in.</li>
+<li><b>A Tact account.</b> Tact is a separate service that holds what your AIs remember about you. Wingman starts without it only when you set <code>WINGMAN_TACT=optional</code>, to try it out.</li>
+</ul>
+<p>The one we run stands at Railway, because a push there builds and starts it. Nothing in it depends on Railway.</p></div>
+</section>
+
+<section class="topic" aria-labelledby="t-start">
+<h2 id="t-start">How it starts</h2>
+<div><ol>
+<li>Copy <a href="/code">the repository</a> and let your host build the <code>Dockerfile</code>, or build it yourself.</li>
+<li>Give it a disk at <code>/data</code> and set <code>WINGMAN_TOKEN</code>, a long random word that is your key, and <code>WINGMAN_PUBLIC_URL</code>, its address.</li>
+<li>Open <code>/health</code>. It says whether everything is there.</li>
+<li>Open <code>/app</code> in a browser, choose “I set up this server myself”, and give it your key.</li>
+<li>Connect Tact and an AI there. Everything else can wait: mail, calendar, Slack and the rest are sign-ins in the settings, without keys.</li>
+</ol>
+<p>All variables stand in <a href="https://github.com/Clujkeebs/Wingman-AI/blob/HEAD/docs/SETUP.md">the setup guide</a>.</p></div>
+</section>
+
+<section class="topic" aria-labelledby="t-where">
+<h2 id="t-where">What lies where</h2>
+<div><table>
+<tr><th>On your server</th><td>Chats, agents and their files, notes, tables, small apps, logins (encrypted), a record of what was done, and a copy of the database for each of the last seven days.</td></tr>
+<tr><th>On your iPad</th><td>Cards, in Apple’s Keychain. Your photos, calendar and place: the server gets what a question needs, when you ask it.</td></tr>
+<tr><th>At your AI</th><td>What an answer needs. With a model on your own computer or iPad, nothing leaves the house for that.</td></tr>
+<tr><th>At Tact</th><td>What is remembered about you in the long run, and a short account of each job.</td></tr>
+<tr><th>Nowhere</th><td>The sound of your voice. It’s turned into words on the server and thrown away, unless you set a key for a speech service of your own.</td></tr>
+</table></div>
+</section>
+
+<section class="topic" aria-labelledby="t-apart">
+<h2 id="t-apart">Agents on your machine, kept apart</h2>
+<div><p>An agent can run programs, so it matters what it can reach. In the Docker image each one is a system user of its own. It can read its own folder and nothing else of yours: not the database, not your sign-ins, not the folder of another agent. Keys never get to it, because the program passes calls on and adds the key outside.</p>
+<p>Its browser goes only to public addresses, so no page can lead it into your network. If the machine can’t keep agents apart like that, the agent doesn’t run and says why.</p>
+<p>You can <a href="/faq#family">invite up to 25 people</a>. Each gets a process, a system user and a folder of their own.</p></div>
+</section>
+
+<section class="topic" aria-labelledby="t-honest">
+<h2 id="t-honest">Before you start</h2>
+<div><ul>
+<li>It’s young. Read <a href="/changelog">what’s new</a>, and expect it to change often.</li>
+<li>Whoever gets the whole server gets everything on it, the box with the logins and its key as well. Keep it up to date, and guard your key.</li>
+<li>One server is right for one person and a handful of guests. It isn’t built for thousands.</li>
+<li>If your copy sits in a repository that you’ve connected, Wingman can work on itself: a change goes live only after its tests have passed, and “undo that change” takes it back.</li>
+</ul></div>
+</section>
+
+<div class="next"><a class="pill dark" href="/code">Get the code</a><a class="pill" href="/safety">How safety works</a><a class="pill" href="/faq">All questions</a></div>
+</main>
+
+<!--foot-->
+</body>
+</html>

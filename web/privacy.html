@@ -5,10 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Privacy: what Wingman keeps, and who else sees it</title>
 <meta name="description" content="What Wingman keeps, where it lies, which companies get to see what, and how you get it deleted. In plain words.">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#FFFFFF">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="preload" href="/desk/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<!--head-->
 <link rel="stylesheet" href="/desk/site.css">
 <link rel="stylesheet" href="/desk/paper.css">
 <script type="module" src="/desk/paper.js"></script>
@@ -16,13 +13,7 @@
 <body>
 <a class="skip" href="#main">Skip to the text</a>
 
-<header class="wide top">
-  <a class="home" href="/" aria-label="Wingman, home">
-    <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#2742D0"/><path d="M15.6 54.3C15.6 33.7 33.7 21.6 82.7 21.6C82.700 43.900 63.900 54.300 39.700 54.300Z" fill="#fff"/><path d="M34.500 79.200C34.500 63.700 47.500 57.700 82.700 57.700C82.700 71.500 69.200 79.200 50.900 79.200Z" fill="#9DB1FF"/></svg>
-    <span>Wingman</span>
-  </a>
-  <nav aria-label="The papers"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/safety">Safety</a></nav>
-</header>
+<!--top-->
 
 <main id="main" class="paper">
 <h1>Privacy</h1>
@@ -32,7 +23,7 @@
 <section class="short"><h2>The short version</h2><ul>
   <li>Your chats, agents, files and logins lie on the server your Wingman runs on.</li>
   <li>An AI gets what it needs for the thing you asked. You choose which AI.</li>
-  <li>Nothing is sold, there are no ads, and these pages count and track nobody. A link that pays Wingman says so right there.</li>
+  <li>Nothing is sold, there are no ads, and these pages do not track individuals. A link that pays Wingman says so right there.</li>
   <li>No AI is ever shown the logins you keep, and cards never lie on the server.</li>
   <li>You can delete all of it yourself.</li>
 </ul></section>
@@ -70,9 +61,13 @@
 <p>Websites an agent opens for you see a visit from the server, not from your home. Only when it uses a page inside the app on your iPad does the visit come from there.</p>
 
 <h2 id="pages">These public pages</h2>
-<p>No cookies, no counters, no scripts from others. If you leave your email for early access, it is kept to tell you about that, and for nothing else.</p>
+<p>No cookies, no scripts from others, and nothing is stored on your device. Only links that somebody was given to share are counted: a number for the day, and nothing about you. If you leave your email for early access, it is kept to tell you about that, and for nothing else.</p>
 <form class="gone" id="off" novalidate><label class="off" for="off-mail">Your email address</label><input id="off-mail" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required><button class="pill" type="submit">Take me off the list</button></form>
 <p class="fine" id="off-say" aria-live="polite"></p>
+
+<h2 id="friends">Friends and partners</h2>
+<p>Everybody on the early access list, everybody with an account and every partner has a link. When you come through one, the number of that link goes up by one. So that you aren’t counted twice, the server makes a sum of your internet address and your browser’s name, with a key that is only in its memory. The sum is never written down, and both are gone soon after midnight. If you ask for early access, the list notes whose link brought you, so that you both move up. Whoever gave you the link sees two numbers and never who you are.</p>
+<p>Whoever asks to be a partner leaves a name, an email address, a place and a few words. They are read by whoever runs this server. After a no they are deleted within 30 days. Partners can leave at any time, and all of it goes, except for bare lines about money that was booked.</p>
 
 <h2 id="sites">Pages that people make with Wingman</h2>
 <p>An agent can put a page online for somebody, with accounts and a small database. On such a page, whoever made it is responsible for what they ask you for. Your password there is kept only as a scrambled value nobody can turn back. You can delete your account, and what you wrote goes with it.</p>
@@ -95,11 +90,6 @@
 <p>This page changes when Wingman does, and the date on top with it. Every earlier version can be read in the open code.</p>
 </main>
 
-<footer class="foot">
-  <div class="wide">
-    <nav aria-label="More"><a href="/">Home</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/safety">Safety</a><a href="/code" data-code>The code</a></nav>
-    <p>Open source, Apache 2.0.</p>
-  </div>
-</footer>
+<!--foot-->
 </body>
 </html>

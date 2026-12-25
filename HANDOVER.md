@@ -59,6 +59,9 @@ repository is public.
 
 - The website at `/` (`web/site.html`, `site.js`, `site.css`, `og.png`), the app at `/app`. Early access list: `src/core/early.ts`, read with
   the tool `early_access` or `GET /v1/early` with the owner's key.
+- The pages behind it (`docs/SITE.md`): questions (`web/faq.json`, each with its proof in the code), **what's new (`web/changelog.json`: add an entry on top when something for
+  people goes live)**, `/look`, three pages to read, `/llms.txt`, sitemap, feed, previews (`tools/site/`). `src/brain/site.ts` gives each page its head and foot.
+- Links for friends, and partners with a ledger written by hand (`src/core/referrals.ts`, `/v1/referrals`, `handover/contract-site.md`).
 - The computer and phone page in the new look (`web/desk.js` and beside it `panel.js`, `groups.js`, `finder.js`, `scene.js`, `touch.js`,
   `install.js`), installable, with Cmd/Ctrl+K.
 - "What did everybody get done?" from the run log (`Crew.roundup`), as a table under the answer (card `crew`).
@@ -88,15 +91,14 @@ repository is public.
 
 ## Being built
 
-**Start here.** December 25, evening: four pieces of work stopped in the middle because the usage ran out. They lie as patches in
+**Start here.** December 25, evening: four pieces of work originally stopped in the middle because the usage ran out. The remaining ones lie as patches in
 `handover/patches/`, made against commit `de9aaf5`, and what each was asked to do is in `handover/briefs/` (read `COMMON.md` first). Bring
 them in one after the other, in this order, each with its own check, commit and push:
 
-    git apply --3way --index handover/patches/site.patch     # solve conflicts, npm test, the gate, look at the pages, commit
+    git apply --3way --index handover/patches/flows.patch     # solve conflicts, npm test, the gate, look at the pages, commit
 
 | Patch | State | What is left |
 |---|---|---|
-| `site.patch` | **Finished and tested** (683 tests): `/faq`, `/changelog`, `/look`, `/friends`, `/partners`, search and AI files, link previews | Merge. Its tests say which sentences stop being true when the others arrive. How to add to it: `docs/SITE.md` in the patch |
 | `flows.patch` | Engine, steps, starts and their tests are done; the pages (`web/flows.js`, `flow-edit.js`) look right | A browser test of the pages (`test/flows-page.test.ts` is begun), docs, a contract for the iPad |
 | `learn.patch` | Feedback, signs of unhappiness, sharing by consent, admin page, papers | The test with a guest in a process of their own fails (`test/admin.test.ts`); find out why. Then the pages |
 | `night.patch` | `src/core/night.ts`, `src/brain/night.ts`, 13 tests pass | Types and neighbouring tests, the Mac and PC program staying awake, the iPad's part (`handover/briefs/night.md`), the pages |
@@ -116,7 +118,7 @@ Then: Winglet (first row below), then the iPad build and its release, which carr
 ## Known gaps
 
 - Nobody has paid with a real card, kept a real login or installed an agent's app on a real iPad yet; all of it is tested with stand-ins.
-- A lawyer should read `/privacy` and `/terms` before Wingman is sold, and `WINGMAN_CONTACT` has to be set.
+- A lawyer should read `/privacy` and `/terms` before Wingman is sold. `WINGMAN_CONTACT` is set on Railway.
 - The new page on computers hasn't been tried in Safari or Firefox.
 - Nobody has seen the newest iPad build on a real iPad except the owner.
 - The Mac program is tried on Intel Macs; the build for Apple chips is made but not tried on one.

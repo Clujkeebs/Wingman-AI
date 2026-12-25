@@ -37,7 +37,7 @@ npx tsx src/evals/run.ts      # eval cases; --gate fails on a regression
 npm run build && node dist/brain/main.js
 ```
 
-Docs: [setup](docs/SETUP.md), [numbers](docs/NUMBERS.md), [runner relaunch](docs/RUNNER_RELAUNCH.md),
+Docs: [setup](docs/SETUP.md), [the website](docs/SITE.md), [numbers](docs/NUMBERS.md), [runner relaunch](docs/RUNNER_RELAUNCH.md),
 [Mac checklist](docs/MAC_CHECKLIST.md). Licenses and attributions: [LICENSE](LICENSE), [NOTICE](NOTICE).
 
 Claude plan sign-in (`CLAUDE_CODE_OAUTH_TOKEN`) is used for the owner's personal use only. Do not offer it

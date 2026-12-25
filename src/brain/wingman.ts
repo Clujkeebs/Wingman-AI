@@ -95,6 +95,7 @@ import { Groups } from "./groups.js";
 import { Routines } from "./routines.js";
 import { Self } from "./self.js";
 import { Early } from "../core/early.js";
+import { Referrals } from "../core/referrals.js";
 import { Native } from "./native.js";
 import { Goals } from "./goals.js";
 import { Auto } from "./auto.js";
@@ -222,6 +223,7 @@ export class Wingman {
   readonly native: Native;
   /** Who left an address on the public page. */
   readonly early: Early;
+  readonly referrals: Referrals;
   /** Which AI does what, and what is used up. */
   readonly auto = new Auto(this);
   /** Set in tests. */
@@ -446,6 +448,7 @@ export class Wingman {
     this.mail = new Mailroom(this); this.openMailbox();
     this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
     this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.tables = new Tables(this.db); this.vault = new Vault(this.db, process.env.WINGMAN_VAULT_KEY_FILE || join(this.dataDir, "vault.key")); this.early = new Early(this.db); this.native = new Native(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.referrals = new Referrals(this.db, this.early);
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");

@@ -89,6 +89,8 @@ still apply to sending).
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | optional | Commands, confirms and briefs in Telegram |
 | `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_OWNER_ID` | optional | The same in Slack (`/slack/events`) |
 | `GITHUB_TOKEN` | optional | Instead of connecting GitHub in Settings, which is the usual way |
+| `WINGMAN_CONTACT` | optional | The mail address on the privacy and terms pages |
+| `WINGMAN_SEARCH_GOOGLE`, `WINGMAN_SEARCH_BING` | optional | The words that show Google Search Console and Bing whose site it is ([the website](SITE.md)) |
 | `WINGMAN_TZ` | optional | Your time zone for briefs (07:00 and 21:00) and the nightly run (03:00) |
 
 ## Shortcuts the brain can call

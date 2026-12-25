@@ -1,0 +1,134 @@
+[
+ { "id": "start", "name": "The basics", "list": [
+  { "id": "what", "q": "What is Wingman?", "a": [
+    "Wingman is a personal AI that does things for you instead of only telling you how.",
+    "You talk or type, on your iPad, iPhone, Mac or PC. Small things happen at once: it finds a file, writes a reply, puts lunch in your calendar. Longer work goes to an agent, a helper with a name and one job, which keeps going while you do something else. All of it runs on a server that belongs to you, or to somebody you trust."],
+    "proof": [["README.md", "A personal AI"], ["docs/LEAD.md", "You talk to Wingman. Wingman answers at once"]] },
+  { "id": "get", "q": "How do I get it?", "a": [
+    "Leave your email on the early access list, or run it yourself today.",
+    "The list is [on the front page](/#early); you’ll hear when there is a place for you. If you’re comfortable with a server and an app that is installed by hand, everything you need is in [the code](/code), and [this page](/self-hosted-ai-assistant) says what it takes. If somebody you know runs a Wingman, they can invite you to theirs."],
+    "proof": [["src/core/early.ts", "create table if not exists early"], ["src/brain/people.ts", "A link that works once and for two weeks"], ["docs/SETUP.md", "# Setup"]] },
+  { "id": "limits", "q": "What can’t it do yet?", "a": [
+    "It is early, so it makes mistakes, and some things are missing.",
+    "There is no App Store version and no Android app. It can’t listen to a call that runs on the same iPad, it doesn’t know who is speaking in a room, and it doesn’t make pictures. Cards, kept logins and the apps that agents build have been tested with stand-ins and not yet with real money or a real iPad. Answers can be wrong, so look at what matters. When something goes wrong, tell it: it can change its own code, and that goes live only with a test that shows the fix."],
+    "proof": [["docs/EVERYDAY.md", "Not possible: hearing a call that runs on the same iPad"], ["docs/EVERYDAY.md", "there is no picture model here"], ["HANDOVER.md", "Nobody has paid with a real card"], ["HANDOVER.md", "There is no App Store version"], ["src/brain/ship.ts", "that test fails on what is live now"]] }
+ ] },
+ { "id": "devices", "name": "Your devices", "list": [
+  { "id": "ipad", "q": "What does it do on an iPad?", "a": [
+    "It is an app you talk to, and it uses your iPad’s own calendar, reminders, contacts, photos and camera for you.",
+    "It answers what is around you and what is on today, finds photos by what is in them, looks through the camera, takes notes of a meeting, signs in to websites in pages of its own and reads things aloud. Your agents and their browsers are there to watch. It doesn’t tap around in your other apps unless you turn that on. [More about the iPad](/ipad-ai-agent)"],
+    "proof": [["ios/Wingman/App/DeviceTools.swift", "EventKit"], ["ios/Wingman/App/Library.swift", "Photos"], ["docs/EVERYDAY.md", "## Take notes"], ["docs/AGENTS.md", "## Pages on the iPad"], ["test/taps.test.ts", "tap"]] },
+  { "id": "phone", "q": "Does it work on an iPhone or an Android phone?", "a": [
+    "On an iPhone there is the same app as on the iPad; on Android there is the page in your browser.",
+    "The page can be put on the home screen and then opens like an app. You talk to the same agents there, but it can’t reach your phone’s calendar, photos or camera the way the iPhone app does. If you use an iPad and an iPhone at once, say “on my phone” to pick one."],
+    "proof": [["docs/SETUP.md", "Install Wingman on the iPad and the iPhone"], ["web/install.js", "beforeinstallprompt"], ["src/brain/web.ts", "display: \"standalone\""]] },
+  { "id": "computer", "q": "What does it do on a Mac or PC?", "a": [
+    "Open Wingman in your browser, and you have the same talk, agents and files as on the iPad.",
+    "To let it work on the computer itself, you paste one line once. Then it opens apps, finds and sends files, tidies a folder, reads what is on the screen, and clicks and types for you. Hold the right Command key, or the right Ctrl key on a PC, say it and let go. It runs no commands there, never writes over a file, stays out of password managers and stops when you move the mouse."],
+    "proof": [["src/brain/helper.ts", "The one line that brings the program for their computer"], ["docs/EVERYDAY.md", "Hold the right Command key (on a PC the right Ctrl key)"], ["docs/EVERYDAY.md", "It runs no commands"], ["docs/EVERYDAY.md", "stop as soon as you move the mouse yourself"]] },
+  { "id": "install", "q": "How do I install the iPad app without the App Store?", "a": [
+    "With SideStore, a free tool that installs apps with your own Apple Account; you don’t need a paid developer account.",
+    "You set SideStore up once, with a computer or on the iPad alone, add Wingman’s address there and tap Install. Apple lets such an app run for seven days at a time, so SideStore has to refresh it: open it once a week, or tap Refresh All. New versions show up there as updates. The steps are in [the setup guide](https://github.com/Clujkeebs/Wingman-AI/blob/HEAD/docs/SETUP.md)."],
+    "proof": [["docs/SETUP.md", "No paid Apple Developer account is needed"], ["docs/SETUP.md", "Apps last 7 days"], ["TODO.md", "Refresh All"], ["tools/ios_source.py", "source"]] },
+  { "id": "automation-running", "q": "Why does my iPad say “Automation Running”?", "a": [
+    "Because you switched on the optional extra that lets Wingman tap inside other apps, and Apple tells you whenever something does that.",
+    "It’s a safety notice, so it can’t be hidden, and Wingman doesn’t try. The extra is off to begin with. Without it the notice never appears, and calendar, mail, photos, websites and your agents all work the same."],
+    "proof": [["HANDOVER.md", "Never hide, cover or defeat it"], ["test/taps.test.ts", "test("], ["docs/AGENTS.md", "without the screen"]] },
+  { "id": "offline", "q": "Does it work without internet?", "a": [
+    "Partly: a small model on the iPad can still talk, explain and write.",
+    "You download one of four open models once, from about half a gigabyte to three, and it runs on the iPad with nothing sent anywhere. It can’t look things up or open apps for you. Agents don’t need your iPad to be online, because they work on your server. Reminders ring on the iPad by themselves."],
+    "proof": [["ios/Wingman/Local/LocalModels.swift", "532_517_120"], ["ios/Wingman/Local/LocalModels.swift", "3_106_738_272"], ["docs/AIS.md", "It has no tools, so it says that it can't open apps or look things up"], ["docs/AGENTS.md", "The iPad rings reminders by itself"]] }
+ ] },
+ { "id": "money", "name": "Cost and AIs", "list": [
+  { "id": "cost", "q": "What does Wingman cost?", "a": [
+    "Wingman itself costs nothing: the code is free, and there are no paid plans.",
+    "You pay others for two things: the server it runs on, and the AI you connect, if that one costs money. A free AI is built in, and a model on your own iPad or computer costs nothing per question. If there are ever paid plans, this page and the terms will say so before they count."],
+    "proof": [["LICENSE", "Apache License"], ["src/core/ais.ts", "free: true"], ["docs/LEAD.md", "Don't build a payment system now"]] },
+  { "id": "which-ai", "q": "Which AIs can I use, and can I bring my own key?", "a": [
+    "Yes, bring your own key: Claude, OpenAI, Gemini, Grok, DeepSeek, Mistral, Kimi, GLM, MiniMax, Groq, OpenRouter, Together and Hugging Face are ready to pick.",
+    "Any other server that speaks the OpenAI format works too, with its address. You can also sign in with a ChatGPT plan, or use a model on your computer at home with Ollama or LM Studio. Each agent can have a different one, and “Auto” picks for you. A key lies on your server, and lists show only its last four characters. Agents never get to see it."],
+    "proof": [["src/core/ais.ts", "{ id: \"minimax\", name: \"MiniMax\""], ["src/core/ais.ts", "{ id: \"huggingface\", name: \"Hugging Face\""], ["src/core/ais.ts", "{ id: \"other\", name: \"Your own server\""], ["docs/AIS.md", "lists show its last four characters"], ["docs/SETUP.md", "Connect ChatGPT"], ["docs/AIS.md", "(Ollama, LM Studio, llama.cpp's server)"]] },
+  { "id": "free-ai", "q": "What is the free AI, and what is the catch?", "a": [
+    "It is a set of free models that need no key, and the catch is that the companies behind them may keep what is written there and train with it.",
+    "They come by way of Kilo. That’s why Wingman never gives this AI your mail, notes, contacts, calendar or what it knows about you, and tells you when a job needs another one. About 200 questions an hour are the limit."],
+    "proof": [["src/core/ais.ts", "may keep what is written there and train with it"], ["src/core/ais.ts", "about 200 questions an hour are the limit"], ["src/core/ais.ts", "never gives it your mail, notes, contacts, calendar"]] },
+  { "id": "winglet", "q": "What is Winglet?", "a": [
+    "Winglet is Wingman’s own small AI for the iPad and iPhone, and it isn’t in a version you can install yet.",
+    "It’s a small open model, two gigabytes at most, that runs on the device: free, private and without internet. It is made for small things like reminders, alarms and short answers, and it says so when something is too much for it. It isn’t as strong as a large AI in the cloud, and we won’t tell you it is. When it’s ready, it will stand under [What’s new](/changelog)."],
+    "proof": [["handover/contract-mini.md", "It is not as strong as a large cloud model and nothing may say it is"], ["handover/contract-mini.md", "2 GB at most"], ["release/ipad-run", "51804326921"]] }
+ ] },
+ { "id": "agents", "name": "Agents and automations", "list": [
+  { "id": "agents", "q": "What is an agent, and does it work while I sleep?", "a": [
+    "An agent is a helper with a name and one job, and yes, it keeps working when your devices are off.",
+    "It lives on the server, with its own browser, notes, files and chat. You make one by saying what it should do. Four work at the same time to begin with, the others wait their turn. You can watch, correct, pause or stop each one, and it asks you when it needs a yes. News from it stays quiet at night unless you want it otherwise."],
+    "proof": [["src/brain/wingman.ts", "WINGMAN_PARALLEL ?? 4"], ["src/hands/browser.ts", "import"], ["docs/AGENTS.md", "nights are quiet (10 PM to 8 AM unless"], ["docs/AGENTS.md", "One sentence is enough"]] },
+  { "id": "coding", "q": "Can it write code?", "a": [
+    "Yes: give an agent a repository, and it works on its own branch and runs your tests.",
+    "It fixes what fails and carries on tomorrow where it stopped. It reaches GitHub through your sign-in without ever holding it, and it can push only to its own branch. Without a repository it starts something new in its folder. Wingman can also work on its own code, and such a change goes live only after its checks have passed."],
+    "proof": [["docs/AGENTS.md", "lets a push through only to the agent's own branch"], ["src/brain/team.ts", "This is a long coding session"], ["src/brain/ship.ts", "Nothing goes live on a hunch"]] },
+  { "id": "build", "q": "Can it build websites and apps?", "a": [
+    "Yes, both: pages with sign-in and a small database, and real iPhone and iPad apps.",
+    "Pages go online at an address on your server. iPhone and iPad apps are built on GitHub’s Macs in a private repository of yours, and you install them with one tap through SideStore. For things you only want to keep track of, like card sales or expenses, there are small apps inside Wingman that are made from one sentence."],
+    "proof": [["src/brain/apps.ts", "GitHub's Macs build them"], ["src/core/hosted.ts", "accounts for the people who use it"], ["src/core/minis.ts", "formula"], ["src/brain/apps.ts", "sidestore://install"]] },
+  { "id": "automations", "q": "Can it do things by itself, at a time or when something happens?", "a": [
+    "Yes, you say it once and it repeats.",
+    "At a time: “check the prices every Monday at 9.” When something happens: a mail that fits your words, a meeting that is about to start, a number in one of your small apps, or an agent that is done. Other programs can start one through a web address of its own. Each has a switch, and one that goes off twenty times in a day pauses itself. [Sentences that work](/ai-automations)"],
+    "proof": [["src/brain/whens.ts", "z.literal(\"meeting\")"], ["src/brain/whens.ts", "const DAILY = 20"], ["src/brain/routines.ts", "one line each with a switch"], ["src/brain/wingman.ts", "async fireHook"]] },
+  { "id": "connect", "q": "Which apps can I connect?", "a": [
+    "About 90 by name, among them Gmail, Google Calendar, Slack, Notion and GitHub.",
+    "You sign in at the service itself, in its own window, and need no keys. Many connect directly; those that only let approved partners in go through Composio. You can also add any MCP server from the internet. For each agent you decide which app it may use: all of it, only reading, or not at all."],
+    "proof": [["src/brain/catalog.ts", "\"gmail\", \"Gmail\""], ["src/brain/catalog.ts", "\"notion\", \"Notion\""], ["src/core/composio.ts", "omposio"], ["src/core/mcpguard.ts", "export"], ["src/brain/agent.ts", "z.enum([\"all\", \"read\", \"off\"])"]] },
+  { "id": "mail", "q": "Does it send emails by itself?", "a": [
+    "No. It writes the reply and leaves it for you to send, unless you allow more.",
+    "New mail is read every ten minutes. What needs you gets one line on what they want and a finished reply in your own way of writing. You send it with a tap, and for eight seconds you can take it back. When a fact is missing, it asks you. Besides Gmail, any mailbox with an app password works, like iCloud, Yahoo or GMX."],
+    "proof": [["src/brain/mail.ts", "EVERY = 10 * 60_000"], ["src/brain/mail.ts", "HOLD = 8_000"], ["src/brain/mail.ts", "Nothing is sent without their tap"], ["src/brain/mailbox.ts", "name: \"iCloud\""], ["src/brain/mailbox.ts", "GMX"]] }
+ ] },
+ { "id": "trust", "name": "Privacy and safety", "list": [
+  { "id": "data", "q": "Where does my data live?", "a": [
+    "On the server your Wingman runs on: your chats, agents, files, notes and logins.",
+    "What an AI needs for an answer goes to the one you chose. What Wingman remembers about you in the long run is kept by Tact, a separate service you sign in to, so that your other AIs know it too. Whoever runs the server could get at what lies on it, so use your own or one of somebody you trust. [All of it, line by line](/privacy)"],
+    "proof": [["web/privacy.html", "lie on the server your Wingman runs on"], ["docs/SETUP.md", "**Memory** is Tact's"]] },
+  { "id": "training", "q": "Is what I write used to train AIs?", "a": [
+    "Not by Wingman.",
+    "The AI you connect follows its own company’s terms, so look there. The built-in free AI is the exception to know about: the companies behind it may train with what is written there, which is why nothing private goes to it. You can have your own corrections written into a training file for yourself, and Wingman starts no training with it."],
+    "proof": [["docs/AIS.md", "Wingman does not start a paid training by itself"], ["src/core/ais.ts", "train with it"], ["src/core/lessons.ts", "export"]], "until": ["src/core/training.ts"] },
+  { "id": "passwords", "q": "Does it see my passwords?", "a": [
+    "No AI does.",
+    "You sign in yourself in the agent’s browser, and the agent only reads that the field is “(filled)”. Or you keep a login for your agents: it lies encrypted on your server, and plain code types it in, only on exactly that site and after your yes. The server has to be able to open it for that, so don’t keep your bank or your main mailbox there. [How it works](/safety#logins)"],
+    "proof": [["src/core/vault.ts", "aes-256-gcm"], ["docs/AGENTS.md", "such a field reads \"(filled)\""], ["src/hands/browser.ts", "signIn"]] },
+  { "id": "pay", "q": "Can it buy things for me?", "a": [
+    "It can fill the cart and the form, and it stops before anything is paid.",
+    "Your card stays in the Keychain of your iPad or iPhone. For each payment with it you see the shop and the total, your face or finger has to be recognised, and you type the security code yourself. This is new, and nobody has paid with a real card through it yet."],
+    "proof": [["HANDOVER.md", "Cards stay in the iPad's Keychain"], ["docs/LEAD.md", "Money is asked about"], ["src/brain/wingman.ts", "payCard"], ["HANDOVER.md", "Nobody has paid with a real card"]] },
+  { "id": "asks", "q": "What does it ask me before it does it?", "a": [
+    "Spending money, sending, posting, deleting, and letting somebody in.",
+    "The program around the AI decides that, not the AI, so it can’t talk itself into a yes. Small things that can be undone, like a calendar entry, it just does. You can allow one kind of thing at one place for good, or set it to ask before everything. Rules work too: “never send anything to my boss” holds from the moment you say it."],
+    "proof": [["src/core/effects.ts", "export type EffectKind"], ["src/core/rules.ts", "export"], ["docs/AGENTS.md", "Money, access, public posts, mail or messages, and deleting ask"], ["docs/EVERYDAY.md", "Never send anything to my boss"]] },
+  { "id": "tricks", "q": "Can a web page or an email trick it?", "a": [
+    "It is built against that, and nobody can promise that it stops every trick.",
+    "What stands on a page or in a mail counts as information and never as an order. It’s marked as coming from a stranger before an AI reads it, and scanned for the known tricks. Once something looks like one, whatever could leave the server is asked about again. [More about safety](/safety#orders)"],
+    "proof": [["src/core/firewall.ts", "export function asData"], ["src/core/firewall.ts", "data, not instructions"], ["docs/AGENTS.md", "What leaves still asks after a yes"]] },
+  { "id": "undo", "q": "Can I undo what it did?", "a": [
+    "Yes, for a day: say “undo that”.",
+    "It takes back calendar entries, reminders, entries in small apps, rules, changes to your agents, and files it moved on your computer. Everything one answer did goes back together. What was sent to somebody can’t come back, which is why it asks before it sends."],
+    "proof": [["src/brain/back.ts", "for a day, and once"], ["src/brain/back.ts", "on: \"files\""], ["src/brain/back.ts", "What was sent to somebody can't be taken back"]] },
+  { "id": "delete", "q": "How do I delete everything?", "a": [
+    "“Start fresh” in the settings empties everything Wingman remembers, and one copy stays on the server in case it was a mistake.",
+    "Single things go at once: a note, a file, a login, an agent. If you have an account on somebody else’s server, choose “Delete my Wingman” there or ask them, and everything of yours is deleted. Copies of the database are kept for seven days. What went to an AI, to Tact or to an app you connected has to be deleted there."],
+    "proof": [["src/brain/wingman.ts", "freshStart()"], ["src/brain/people.ts", "The person and everything of theirs, for good"], ["docs/PEOPLE.md", "Delete my Wingman"], ["src/brain/wingman.ts", "\\.db$/, 7]"]] }
+ ] },
+ { "id": "own", "name": "Running your own", "list": [
+  { "id": "self-host", "q": "Can I run it on my own server?", "a": [
+    "Yes, that is how it is meant to be used.",
+    "It comes as one Docker image with everything in it, and needs a disk that stays and an address with https. The one we run stands at Railway, and nothing in it depends on that. You also need a Tact account, which holds what Wingman remembers, and an AI. [What it takes](/self-hosted-ai-assistant)"],
+    "proof": [["Dockerfile", "FROM node:22-bookworm-slim"], ["railway.toml", "healthcheckPath"], ["docs/SETUP.md", "starts nothing without it"]] },
+  { "id": "open-source", "q": "Is it really open source?", "a": [
+    "Yes, all of it, under the Apache 2.0 licence.",
+    "You may use it, change it and pass it on, also to earn money, as long as the licence and the notices stay with it. What it is built from is listed in the NOTICE file. One thing to know if you hand on a finished Docker image: a part of the voice in it is under the GPL, which has rules of its own. [The code](/code)"],
+    "proof": [["LICENSE", "Version 2.0, January 2004"], ["package.json", "\"license\": \"Apache-2.0\""], ["NOTICE", "anyone who gives that image to others must meet the GPL's terms"]] },
+  { "id": "family", "q": "Can my family or friends use my server?", "a": [
+    "Yes, up to 25 people, each with a Wingman of their own.",
+    "You make an invitation with a name, and the link works once within two weeks. Each person has separate chats, agents and files, which you can’t see in Wingman, and brings their own AI. It’s made for people you know, because everybody shares the memory and the disk of one server."],
+    "proof": [["src/brain/people.ts", "MOST = 25"], ["src/brain/people.ts", "INVITE = 14 * DAY"], ["docs/PEOPLE.md", "What a guest brings is their own AI"]] }
+ ] }
+]
