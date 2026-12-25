@@ -8,7 +8,7 @@ import { LOOKOUT, type Wingman } from "./wingman.js";
 import { SELF } from "./ship.js";
 
 /** An agent as it was, so that it can be that again. */
-export interface Was { slug: string; name: string; schedule: string | null; task: string | null; paused: boolean; until: string | null; quiet: boolean; busy: boolean; free: { kind: EffectKind; place: string }[] }
+export interface Was { slug: string; name: string; schedule: string | null; task: string | null; paused: boolean; until: string | null; quiet: boolean; may: EffectKind[]; busy: boolean; free: { kind: EffectKind; place: string }[] }
 const and = (l: string[]) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`, DAY = 86_400_000;
 
 export class Crew {
@@ -22,7 +22,7 @@ export class Crew {
   mine(): Agent[] { return this.w.agents.list().filter(a => a.slug !== LOOKOUT && a.slug !== SELF && a.origin !== "wingman" && (this.w.testing || a.origin !== "test")); }
   team(near?: string): Team { return { agents: this.w.agents.list().filter(a => a.slug !== LOOKOUT && a.slug !== SELF).map(a => ({ slug: a.slug, name: a.name, schedule: a.schedule })), near, now: Date.now(), tz: this.w.ownerZone() ?? "America/New_York", else: n => !!this.w.hands.knows(n), find: s => this.w.agents.find(s)?.slug ?? null }; }
 
-  private was(a: Agent): Was { return { slug: a.slug, name: a.name, schedule: a.schedule, task: a.task, paused: a.status === "paused", until: kvGet(this.w.db, `agent:until:${a.id}`) ?? null, quiet: this.quiet(a), busy: this.w.agentBusy(a.id), free: this.w.agents.free(a.id) }; }
+  private was(a: Agent): Was { return { slug: a.slug, name: a.name, schedule: a.schedule, task: a.task, paused: a.status === "paused", until: kvGet(this.w.db, `agent:until:${a.id}`) ?? null, quiet: this.quiet(a), may: a.may, busy: this.w.agentBusy(a.id), free: this.w.agents.free(a.id) }; }
   /** It works as always, and only its questions ring. */
   quiet(a: Agent): boolean { return !this.w.notices.rings(a.slug); }
   private keep(a: Agent, say: string, task: number | null) { this.w.back.note({ on: "agent", id: a.id, was: this.was(a) }, say, task); }
@@ -30,7 +30,7 @@ export class Crew {
   restore(id: number, was: Was) {
     const w = this.w; let a = w.agents.byId(id); if (!a) throw new Error("That agent is gone for good.");
     if (!a.active) { if (!w.agents.revive(id, was.slug)) throw new Error("That agent is gone for good."); w.db.prepare("delete from kv where k=?").run(`agent:gone:${id}`); a = w.agents.byId(id)!; }
-    w.agents.set(id, { name: was.name, task: was.task }); w.agents.setFree(id, was.free); w.notices.setRings(a.slug, !was.quiet); w.scheduleAgent(a, was.schedule, was.task ?? undefined); w.pauseAgent(a, was.paused); if (was.paused && was.until) kvSet(w.db, `agent:until:${id}`, was.until);
+    w.agents.set(id, { name: was.name, task: was.task, may: was.may }); w.agents.setFree(id, was.free); w.notices.setRings(a.slug, !was.quiet); w.scheduleAgent(a, was.schedule, was.task ?? undefined); w.pauseAgent(a, was.paused); if (was.paused && was.until) kvSet(w.db, `agent:until:${id}`, was.until);
     if (was.busy && !was.paused && !w.agentBusy(id)) w.tellAgent(w.agents.byId(id)!, "Carry on where you stopped.", "note"); w.refreshWarm(); w.emit({ type: "agents" });
   }
   /** Gone from every list and doing nothing any more. What it knew and where it is signed in goes a day later, so that until then it can come back. */
@@ -82,6 +82,16 @@ export class Crew {
       case "mute": case "unmute": {
         const on = ask.do === "mute"; for (const a of all) { if (this.quiet(a) !== on) this.keep(a, on ? `${a.name} rings again.` : `${a.name} is quiet again.`, task); w.notices.setRings(a.slug, !on); w.audit.log("owner", "agent.change", a.slug, ask.do); }
         const s = all.length > 1; return yes(on ? `${them} ${s ? "don't" : "doesn't"} ring any more. What ${s ? "they find" : "it finds"} is on ${s ? "their pages" : "its page"}, and ${s ? "they still ask" : "it still asks"} when ${s ? "they need" : "it needs"} you.` : `${them} ${s ? "tell" : "tells"} you again when something is done.`);
+      }
+      case "may": {
+        const kinds = ask.kinds.filter(k => k !== "buy"), money = ask.kinds.includes("buy"), s = all.length > 1, verbs = (l: string[], j = "and") => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} ${j} ${l.at(-1)}`;
+        if (ask.on && !kinds.length) return yes(`${them} always ${s ? "ask" : "asks"} before spending money. That stays.`);
+        for (const a of all) {
+          this.keep(a, `${a.name} asks as before.`, task); w.agents.set(a.id, { may: ask.on ? [...new Set([...a.may, ...kinds])] : a.may.filter(k => !(ask.kinds as string[]).includes(k)) }); if (!ask.on) w.agents.setFree(a.id, w.agents.free(a.id).filter(f => !(ask.kinds as string[]).includes(f.kind))); w.audit.log("owner", "agent.change", a.slug, `may ${ask.on ? "" : "not "}${ask.kinds.join(", ")}`);
+          // What it is waiting to hear about right now is answered with it.
+          if (ask.on) for (const q of w.agents.openAsks()) if (q.agent === a.id && q.does.length && q.does.every(d => (kinds as string[]).includes(d))) w.answerAsk(q.id, true);
+        }
+        w.emit({ type: "agents" }); return yes(ask.on ? `${them} may ${verbs(kinds)} without asking now.${money ? ` Before spending money ${s ? "they" : "it"} always ${s ? "ask" : "asks"}.` : ""}` : `${them} ${s ? "ask" : "asks"} before ${s ? "they" : "it"} ${verbs(ask.kinds.map(k => s ? k : `${k}s`), "or")} now.`);
       }
       case "name": {
         const a = one!, name = ask.name.slice(0, 40), other = w.agents.list().find(x => x.id !== a.id && x.name.toLowerCase() === name.toLowerCase()); if (other) return { ok: false, say: `You already have an agent called ${other.name}.` };

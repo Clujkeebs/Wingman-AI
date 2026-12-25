@@ -12,7 +12,7 @@ import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
-import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, toolEffects, atWorkHere, usesNetwork, type Effect as Does, type Doing } from "../core/effects.js";
+import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, toolEffects, atWorkHere, usesNetwork, type Effect as Does, type Doing, type EffectKind } from "../core/effects.js";
 import { Recipes, intentKey, repeatable } from "../core/recipes.js";
 import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
@@ -44,6 +44,7 @@ import { Clocks } from "./clock.js";
 import { agenda } from "../core/agenda.js";
 import { whereIs } from "../core/rooms.js";
 import { Crew } from "./crew.js";
+import { settle } from "./settle.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
 import { tellRings } from "../core/rings.js";
@@ -353,7 +354,7 @@ export class Wingman {
     this.pad = new PadPages((args, ms, device) => this.onPad(args, ms, device)); this.pad.there = d => this.has("web", d); this.pad.onChange = () => this.emit({ type: "agents" });
     this.web.busy = scope => /^(?:working|waiting)$/.test(this.agents.get(scope.replace(/^agent-/, ""))?.status ?? "");
     this.web.last = { get: s => safeJson(kvGet(this.db, `browser:${s}`)) ?? null, set: (s, v) => { if (v) kvSet(this.db, `browser:${s}`, JSON.stringify(v)); else this.db.prepare("delete from kv where k=?").run(`browser:${s}`); } };
-    this.lock = new LockIn(this.db); this.notices.held = () => this.lock.on; this.notices.awake = () => this.awake;
+    this.lock = new LockIn(this.db); this.notices.held = () => this.lock.on || Number(kvGet(this.db, "notify:hush") ?? 0) > Date.now(); this.notices.awake = () => this.awake;
     this.shelf = new Shelf(this.db, this.dataDir);
     this.minis = new Minis(this.db, () => new Intl.DateTimeFormat("en-CA", { timeZone: this.ownerZone() ?? "America/New_York" }).format(Date.now()));
     this.composio = new Composio(() => accessToken(this.db, COMPOSIO.id));
@@ -415,7 +416,8 @@ export class Wingman {
     const how = this.memory.list("me", "procedural").filter(m => !m.key?.startsWith("tact:")).slice(0, 30).map(m => `- ${m.body}`);
     const projects = this.autopilot.list().map(p => `- ${p.name}: ${p.goal}`);
     const tact = kvGet(this.db, "tact:profile:text");
-    return [this.lessons.rules(0), tact ? `Who the owner is and what they are doing, from Tact (their memory across all their work):\n${tact}` : "", facts.length ? `About the owner:\n${facts.join("\n")}` : "", how.length ? `How the owner wants things done (follow these):\n${how.join("\n")}` : "", built.length ? `What the owner has built (their own products):\n${built.join("\n")}` : "", projects.length ? `The owner's Autopilot projects:\n${projects.join("\n")}` : ""].filter(Boolean).join("\n\n");
+    const rules = this.rules.own().slice(0, 20).map(r => `- ${r}`);
+    return [rules.length ? `Rules the owner set. They hold in everything you do, whatever else is asked:\n${rules.join("\n")}` : "", this.lessons.rules(0), tact ? `Who the owner is and what they are doing, from Tact (their memory across all their work):\n${tact}` : "", facts.length ? `About the owner:\n${facts.join("\n")}` : "", how.length ? `How the owner wants things done (follow these):\n${how.join("\n")}` : "", built.length ? `What the owner has built (their own products):\n${built.join("\n")}` : "", projects.length ? `The owner's Autopilot projects:\n${projects.join("\n")}` : ""].filter(Boolean).join("\n\n");
   }
 
   // ---------- trust: rule cards + double-verify ----------
@@ -632,6 +634,13 @@ export class Wingman {
     this.audit.log("wingman", "rule.proposed", text, effect);
     this.emit({ type: "rule-proposed", id, text, effect });
     return id;
+  }
+  /** A rule in their own words. One that holds Wingman back is theirs to make in a sentence. One that lets go of a question asks for a yes. */
+  async setRule(said: string, match: Match, effect: Effect, task: number | null): Promise<string> {
+    const text = said.replace(/^(?:new rule|rule|please)[: ]+/i, "").replace(/\s+/g, " ").trim().replace(/[.!]+$/, "").replace(/^\p{L}/u, c => c.toUpperCase());
+    if (effect === "allow" && await this.askConfirm(`From now on: “${text}”?`, ["It lets something happen without a question."], false, undefined, ["grant"]) !== "approved") return "Okay, I keep asking.";
+    const id = this.rules.add(text, match, effect); this.back.note({ on: "set", kv: [], rules: [[id, false]] }, "That rule is gone.", task); this.audit.log("owner", "rule.add", text, effect); this.refreshWarm();
+    return effect === "block" ? "Okay, I never do that. My agents know it too." : effect === "confirm" ? "Okay, I ask you first." : "Okay, that needs no question any more.";
   }
   approveRule(id: number, ok: boolean) { this.rules.setActive(id, ok); this.audit.log("owner", ok ? "rule.approved" : "rule.rejected", String(id)); }
 
@@ -889,11 +898,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1040,8 +1049,7 @@ export class Wingman {
       }
       case "rule": {
         const { match, effect } = ruleFromWords(lane.text);
-        this.proposeRule(lane.text, match, effect);
-        return { ...none, ok: true, say: lane.say };
+        return { ...none, ok: true, say: await this.setRule(lane.text, match, effect, task) };
       }
       case "direct": {
         const name = this.device.name === "iphone" ? "iPhone" : "iPad";
@@ -1136,6 +1144,7 @@ export class Wingman {
         if (there) return { ...none, ok: true, say: there === "behind" ? "It's open in Wingman." : "Here it is." }; if (mini) { this.show({ kind: "mini", slug: mini }, { task }); return { ...none, ok: true, say: "Here it is." }; }
         if (r.to === "today" && this.day.there) return this.runLane({ lane: "day", ask: agenda("what's on my calendar today", "what's on my calendar today")!, goal: lane.goal, say: "" }, task, onText); return { ...none, ok: true, say: whereIs(r) };
       }
+      case "wish": try { const r = await settle(this, lane.wish, task); return r ? { ...none, ...r } : this.quick(lane.goal, task, onText); } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "gone": return { ...none, ok: true, say: this.dropMinis(lane.minis, task) };
       case "crew": try { return { ...none, ...await this.crew.do(lane.ask, task) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "team": {
@@ -2112,10 +2121,10 @@ export class Wingman {
     const on = !this.core.missing; // nothing starts by itself before there is an account; what he set still rings
     if (!this.testing) this.purgeTests(now - 3_600_000); // a test run that crashed before tidying up
     // briefs
-    for (const [kind, at] of [["morning", process.env.WINGMAN_MORNING ?? "daily 07:00"], ["evening", process.env.WINGMAN_EVENING ?? "daily 21:00"]] as const) {
-      const next = Number(kvGet(this.db, `brief:${kind}`) ?? 0);
+    for (const kind of ["morning", "evening"] as const) {
+      const at = this.briefAt(kind), next = Number(kvGet(this.db, `brief:${kind}`) ?? 0);
       if (!next) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now, this.ownerZone() ?? undefined))); continue; }
-      if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000, this.ownerZone() ?? undefined))); if (on && this.proactive) void this.sendBrief(kind).catch(e => this.log("brief: " + e.message)); }
+      if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000, this.ownerZone() ?? undefined))); if (on && this.briefOn(kind)) void this.sendBrief(kind).catch(e => this.log("brief: " + e.message)); }
     }
     const day = new Date(now).toISOString().slice(0, 10);
     if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); expireCleared(this.src, now); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
@@ -2438,7 +2447,7 @@ export class Wingman {
   }
   /** Questions of an agent that no longer make sense disappear everywhere. */
   private closeAsks(a: Agent, key: string) { for (const id of this.agents.close(a.id, key)) { this.notices.settle(`a${id}`); this.emit({ type: "confirm-closed", id: `a${id}` }); } }
-  private answerAsk(id: number, ok: boolean, always = false): boolean {
+  answerAsk(id: number, ok: boolean, always = false): boolean {
     let also = 0; const free = ok && always && this.canAlways(id), ask = this.agents.answer(id, ok); if (!ask) return false;
     this.notices.settle(`a${id}`); this.emit({ type: "confirm-closed", id: `a${id}` });
     this.audit.log("owner", `ask.${ok ? "yes" : "no"}`, `a${id}`);
@@ -2769,6 +2778,11 @@ export class Wingman {
 
   // ---------- looking ahead ----------
   /** Off until they turn it on: nothing shows up here that nobody asked for. */
+  /** When a brief comes, and whether: what they said about it, else it goes along with looking ahead. */
+  briefAt(kind: "morning" | "evening"): string { return kvGet(this.db, `brief:at:${kind}`) ?? (kind === "morning" ? process.env.WINGMAN_MORNING ?? "daily 07:00" : process.env.WINGMAN_EVENING ?? "daily 21:00"); }
+  briefOn(kind: "morning" | "evening"): boolean { const v = kvGet(this.db, `brief:on:${kind}`); return v ? v === "1" : this.proactive; }
+  /** Signed out of a site in the pages on their device. False: that app isn't there, or can't yet. */
+  async forgetSite(site: string): Promise<boolean> { const on = ["ipad", "iphone"].filter(d => this.has("web", d)); let done = false; for (const d of on) done = await this.onDeviceApp("web", { op: "forget", page: "-", site }, 6000, d).then(() => true, () => false) || done; if (done) this.audit.log("owner", "site.signout", site); return done; }
   get proactive() { return kvGet(this.db, "proactive") === "1"; }
   setProactive(on: boolean) { kvSet(this.db, "proactive", on ? "1" : "0"); }
   /** Twice a day: is there something he would be glad to hear now? Only with something to look at, and never for nothing. */
@@ -3017,7 +3031,7 @@ export class Wingman {
     for (const [from, name] of [[join(this.dataDir, "work"), "work"], [this.skillsDir, "learned"], [join(this.dataDir, "export"), "export"], ...(home.startsWith(resolve(this.dataDir)) ? [[join(home, ".claude", "projects"), "sessions"]] : [])] as [string, string][])
       if (existsSync(from)) try { renameSync(from, join(box, name)); } catch (e: any) { this.log(`fresh start: ${name} stays: ${e.message}`); }
     this.agents = new Agents(this.db);
-    kvSet(this.db, "paused", "0"); this.setProactive(false); // an empty app has nothing to hold back, and stays empty until they ask for something
+    kvSet(this.db, "paused", "0"); this.setProactive(false); this.db.prepare("delete from kv where k like 'brief:on:%' or k like 'brief:at:%' or k='notify:hush'").run(); // an empty app has nothing to hold back, and stays empty until they ask for something
     this.db.prepare("delete from kv where k like 'fresh:%'").run(); kvSet(this.db, `fresh:${new Date().toISOString()}`, "1"); // every device forgets the same things, once
     this.log(`fresh start: ${JSON.stringify(r.removed)}; copy in ${r.backup}`);
     return r;
@@ -3122,18 +3136,13 @@ export function connectedLine(w: Wingman): string {
 
 /** Owner's words → a deterministic rule card (proposed, not active until tapped). */
 export function ruleFromWords(text: string): { match: Match; effect: Effect } {
-  const t = text.toLowerCase();
-  const effect: Effect = /\bnever\b|don't ever|do not ever|\bblock\b/.test(t) && !/never ask/.test(t) ? "block" : /never ask|don't ask|without asking|just do/.test(t) ? "allow" : "confirm";
-  const amount = t.match(/\$\s?(\d+(?:\.\d+)?)/);
-  const apps = [...t.matchAll(/\b(?:in|on) (?:the )?([a-z][a-z0-9 ]{1,20}?)(?: app)?(?:\b|$)/g)].map(m => m[1].trim()).filter(a => !/^(my|the|a|it)$/.test(a)).slice(0, 2);
-  const stop = new Set(["always", "never", "ask", "me", "before", "let", "you", "do", "the", "a", "an", "to", "in", "on", "my", "any", "anything", "rule", "new", "over", "more", "than", "and", "or", "for", "app", "without", "asking", "just", "dont", "don't", "ever", "i", "it", "of", "with"]);
-  const words = t.replace(/\$\s?\d+(\.\d+)?/g, "").replace(/[^a-z ]/g, " ").split(/\s+/).filter(x => x.length > 2 && !stop.has(x) && !apps.includes(x)).slice(0, 4);
-  const match: Match = {};
-  if (words.length) match.words = words;
-  if (apps.length) match.app = apps;
-  if (amount) match.amount_over = Number(amount[1]);
-  if (!words.length && !apps.length && !amount) match.any_mutation = true;
-  return { match, effect };
+  const t = text.toLowerCase().replace(/[’]/g, "'"), effect: Effect = /never ask|don't ask|without asking|just do/.test(t) ? "allow" : /\bask\b/.test(t) ? "confirm" : /\bnever\b|don't ever|do not ever|\bblock\b/.test(t) ? "block" : "confirm";
+  const amount = t.match(/\$\s?(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?) (?:dollars|bucks)/), kinds = ([["send", /\b(?:send|text|e-?mail|mail|message|reply|respond|write|contact|dm)(?:s|ing)?\b/], ["post", /\b(?:post|publish|tweet|shar(?:e|ing))(?:s|ing)?\b/], ["delete", /\b(?:delet(?:e|ing)|remov(?:e|ing)|eras(?:e|ing))s?\b/], ["buy", /\b(?:buy|order|pay|purchas(?:e|ing)|spend)(?:s|ing)?\b/]] as [EffectKind, RegExp][]).filter(k => k[1].test(t)).map(k => k[0]);
+  const apps = [...t.matchAll(/\b(?:in|on|open(?:ing)?|us(?:e|ing)|touch(?:ing)?) (?:the )?([a-z][a-z0-9 ]{1,20}?)(?: app)?(?= (?:without|over|for|to|and|or|at|when|after|before)\b|[.,!]|$)/g)].map(m => m[1]!.trim()).filter(a => !/^(?:my|the|a|it|anything|something|weekends?|weekdays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|public|behalf|line)\b/.test(a)).slice(0, 2);
+  const stop = new Set("always never ask me before let you do the a an to in on my any anything rule new over more than and or for app without asking just dont don't ever i it is are be not of with from your please first something everything that this them they him her one all at if when send sending text texting texts email emailing emails e-mail mail mails mailing message messaging messages reply replying respond write writing contact post posting posts publish tweet share sharing delete deleting remove removing erase buy buying order ordering pay paying purchase purchasing spend spending money open opening use using touch touching dollars bucks out online".split(" "));
+  const words = t.replace(/\$\s?\d+(\.\d+)?|\d+ (?:dollars|bucks)/g, "").replace(/[^a-z' ]/g, " ").split(/\s+/).filter(x => x.length > 2 && !stop.has(x) && !apps.some(a => a.split(" ").includes(x))).slice(0, 4);
+  const match: Match = { every: true, ...(kinds.length ? { effects: kinds } : {}), ...(words.length ? { all: words } : {}), ...(apps.length ? { app: apps } : {}), ...(amount ? { amount_over: Number(amount[1] ?? amount[2]) } : {}) };
+  return { match: Object.keys(match).length > 1 ? match : { any_mutation: true }, effect };
 }
 
 /** A short name from what it is for: "watch the price of keycaps" is Keycaps price watch only to a model; here it is its first real words. */

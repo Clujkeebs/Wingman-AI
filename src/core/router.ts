@@ -18,6 +18,7 @@ import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
 import { voicing, type Voicing } from "./voicing.js";
 import { lockWords, type Ask } from "./lockin.js";
+import { wish, type Wish } from "./wishes.js";
 import { clearing, room, type Room } from "./rooms.js";
 import { steer, type Steer, type Team } from "./steer.js";
 export type Lane =
@@ -50,6 +51,7 @@ export type Lane =
   | { lane: "rule"; text: string; say: string }
   | { lane: "remind"; kind: "timer" | "alarm" | "reminder"; text: string; goal: string; say: string } // Wingman's own, no model and no other app
   | { lane: "room"; room: Room; goal: string; say: string }                    // a place inside Wingman itself: the app goes there
+  | { lane: "wish"; wish: Wish; goal: string; say: string }                    // how Wingman should behave: quiet, brief, what needs a yes
   | { lane: "gone"; minis: string[]; goal: string; say: string }               // a small app they made here goes, and can come back
   | { lane: "crew"; ask: Steer; goal: string; say: string }                    // stop, pause, reschedule, rename or remove his agents, or hear what one found: no model
   | { lane: "team"; agent: string; text: string; goal: string; say: string }   // said to one of his agents by name
@@ -293,7 +295,7 @@ function found(utterance: string, ctx: RouteCtx): Lane {
   return whole;
 }
 /** What may start by itself in a sentence that was looked at again. */
-const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew|room|gone)$/;
+const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew|room|gone|wish)$/;
 function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -306,12 +308,13 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone" || l.lane === "wish") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct" || l.lane === "crew") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.crew && !ctx.teaching) { const ask = steer(unwake(utterance), ctx.crew); if (ask) return { lane: "crew", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.minis && !ctx.teaching) { const r = room(unwake(utterance), ctx.minis); if (r) return { lane: "room", room: r, goal: utterance.trim(), say: "" }; const g = clearing(unwake(utterance), ctx.minis); if (g) return { lane: "gone", minis: g, goal: utterance.trim(), say: "" }; }
+  if (!ctx.teaching) { const w = wish(unwake(utterance), ctx.lock?.now ?? Date.now(), ctx.lock?.tz ?? "America/New_York"); if (w && !(w.what === "unhush" && ctx.lock?.on) && !(w.what === "hush" && ctx.lock && lockWords(unwake(utterance).trim(), ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine))) return { lane: "wish", wish: w, goal: utterance.trim(), say: "" }; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; const c = clock(u, figures); if (c) return { lane: "clock", ask: c, goal: utterance.trim(), say: "" };
     const l = live(u); if (l) return { lane: "live", ask: l, goal: utterance.trim(), say: "" };
@@ -367,7 +370,8 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
   if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };
-  if ((m = u.match(/^(always|never) (ask( me)? before|let you|do) (.+)$/)) || (m = u.match(/^(new rule|rule)[: ]+(.+)$/))) return { lane: "rule", text: u, say: "Rule card drafted. Tap to approve." };
+  // In their own words, because every agent reads it later. Not while something is open that "never" may be about.
+  if (/^(?:always|never) (?:ask(?: me)? before|let you|do) .+$|^(?:new rule|rule)[: ]+.+$|^(?:always )?ask me (?:first )?before (?:you )?(?:ever )?(?:send|text|e-?mail|message|reply|write|post|publish|share|buy|order|pay|spend|delete|remove|open|use|call|book|answer|contact) .+$|^(?:never|don't ever|do not ever) (?:ever )?(?:send|text|e-?mail|message|reply|respond|write|post|publish|share|buy|order|pay|spend|delete|remove|open|use|touch|call|book|answer|contact|tell|give|sign|log) .+$/.test(u) && !/^ask me before (?:\d|noon|tomorrow|tonight)/.test(u)) return { lane: "rule", text: said, say: "" };
 
   // Flow: "type ..." / "write this: ..." puts cleaned text in the focused field; dictionary and snippets teach it words.
   const raw = said.replace(/\s*\bon (my|the) (iphone|phone|ipad)\b[.!]?\s*$/i, "");

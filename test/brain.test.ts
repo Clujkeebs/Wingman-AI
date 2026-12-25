@@ -49,19 +49,19 @@ test("instant lane: direct steps ack fast and run on the iPad; rules, memory, ki
   assert.match(w.aboutMe(), /school email/);
   assert.ok((await w.memory.recall("school email")).length);
 
-  // rule cards: proposed inactive, active after the owner's tap
+  // rule cards: a rule that holds it back is there at once, every agent knows it, and undo takes it away
   const before = w.rules.list().length;
-  await w.handle("always ask me before sending messages in slack");
-  const proposed = events.find(e => e.type === "rule-proposed");
-  assert.ok(proposed); assert.equal(w.rules.list().length, before);
-  w.approveRule(proposed.id, true);
-  assert.equal(w.rules.list().length, before + 1);
+  assert.equal((await w.handle("always ask me before sending messages in slack")).say, "Okay, I ask you first."); assert.equal(w.rules.list().length, before + 1); assert.match(w.aboutMe(), /Rules the owner set[^]*- Always ask me before sending messages in slack/);
+  assert.equal(w.rules.decide({ action: "slack__send_message", app: "slack", text: "hi", mutates: true, source: "owner", asked: true, effects: ["send"] }).effect, "confirm"); assert.equal(w.rules.decide({ action: "gmail__send", app: "gmail", text: "hi", mutates: true, source: "owner", asked: true, effects: ["send"] }).effect, "allow");
+  assert.equal((await w.handle("undo")).say, "That rule is gone."); assert.equal(w.rules.list().length, before); assert.equal((await w.handle("Never send anything to my boss.")).say, "Okay, I never do that. My agents know it too."); assert.equal(w.rules.decide({ action: "gmail__send", text: "to my boss: hi", mutates: true, source: "owner", asked: true, effects: ["send"] }).effect, "block"); assert.equal(w.rules.decide({ action: "gmail__send", text: "to Lena: hi", mutates: true, source: "owner", asked: true, effects: ["send"] }).effect, "allow"); await w.handle("undo");
+  // one that lets go of a question needs a yes, by voice
+  const asks = w.handle("new rule: never ask before texting Lena"); for (let i = 0; i < 100 && !events.some(e => e.type === "confirm" && /texting Lena/i.test(e.text)); i++) await wait(10); assert.equal(w.rules.list().length, before); await w.handle("yes"); assert.equal((await asks).say, "Okay, that needs no question any more."); assert.equal(w.rules.list().length, before + 1); await w.handle("undo");
 
   // double verify: a money move asks; the owner's "yes" lets it run
   assert.equal((await w.gateHand("type", { text: "pay $40 to the landlord" }, "me")).allow, true, "typing spends nothing");
   const p = w.gateHand("tap", { targets: [{ x: 1, y: 1 }] }, "me", w.taint, "Pay $40");
   await wait(10);
-  const c = events.find(e => e.type === "confirm");
+  const c = events.findLast(e => e.type === "confirm");
   assert.ok(c, "confirm event");
   w.answerConfirm(c.id, true);
   assert.equal((await p).allow, true);
@@ -185,7 +185,8 @@ test("brain server: auth, iPad relay tunnel, SSE say, remote MCP connector, hook
 });
 
 test("rule words become deterministic cards; seeded projects are removed once; only owner projects run", async () => {
-  assert.deepEqual(ruleFromWords("always ask me before paying over $50"), { match: { words: ["paying"], amount_over: 50 }, effect: "confirm" });
+  assert.deepEqual(ruleFromWords("always ask me before paying over $50"), { match: { every: true, effects: ["buy"], amount_over: 50 }, effect: "confirm" });
+  assert.deepEqual(ruleFromWords("Never send anything to my boss"), { match: { every: true, effects: ["send"], all: ["boss"] }, effect: "block" }); assert.deepEqual(ruleFromWords("never open TikTok"), { match: { every: true, app: ["tiktok"] }, effect: "block" });
   assert.equal(ruleFromWords("never post on twitter").effect, "block");
   assert.equal(ruleFromWords("never ask before opening youtube").effect, "allow");
   const w = new Wingman(fresh());

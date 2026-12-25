@@ -204,6 +204,16 @@ for a day. What went out to somebody can't come back. `src/brain/back.ts`.
 Maps on your device and the reminder goes into Apple's Reminders, so your iPhone rings for it too. Your server never learns where
 you are. For home and work it asks for the address once. `ios/Wingman/App/Places.swift`.
 
+## Settings, said
+
+"Don't ring at night", "quiet hours from 10 to 7", "don't disturb me for an hour", "send me a brief every weekday at 6:30", "turn off the
+brief", "stop asking me before you send", "ask me before you do anything", "sign me out of eBay", "forget everything you know about me"
+(`src/core/wishes.ts`, `src/brain/settle.ts`): understood and done without a model, and "undo" takes it back. Spending money, giving access
+and posting in public keep their question whatever is said. Forgetting asks once, and what lies in Tact is not thrown away with a sentence.
+
+"Never send anything to my boss", "ask me before you text my mom" is a rule from that moment on: checked in code where the words can be seen,
+and told to every agent. A rule that lets go of a question asks for a yes first.
+
 ## What may ring
 
 Reminders, questions and trouble always ring. Small news rings too, until you put four in a row from the same agent away

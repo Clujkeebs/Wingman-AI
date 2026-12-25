@@ -1,7 +1,7 @@
 // "Undo that." Wingman does small things without asking first, so each of them can be taken back: entries in the owner's
 // calendar and Reminders, in their small apps, their agents, and Wingman's own reminders and rules. What one answer did goes back together,
 // the newest part first, for a day, and once. What was sent to somebody can't be taken back, and is never listed here.
-import type { DB } from "../core/db.js";
+import { kvSet, type DB } from "../core/db.js";
 import type { Was } from "./crew.js";
 import type { Wingman } from "./wingman.js";
 
@@ -13,6 +13,8 @@ export type Act =
   /** An entry of a small app as it was, and as it was left. Null: there was none. */
   | { on: "row"; app: string; id: number; was: string | null; now: string | null }
   | { on: "when"; id: number }
+  /** Settings as they were: what is kept under a name (null: nothing), and rule cards that were on or off. */
+  | { on: "set"; kv: [string, string | null][]; rules: [number, boolean][] }
   /** A small app with all that is in it. */
   | { on: "mini"; id: number }
   /** An agent as it was: its name, its hours, its pause, or that it was there. */
@@ -55,7 +57,7 @@ export class Back {
   private async turn(a: Act): Promise<void> {
     const w = this.w;
     if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
-    if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }
+    if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "set") { for (const [k, v] of a.kv) if (v === null) w.db.prepare("delete from kv where k=?").run(k); else kvSet(w.db, k, v); for (const [id, on] of a.rules) w.rules.setActive(id, on); return; } if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }
     if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was, a.now); w.emit({ type: "minis" }); return; }
     if (!a.active) return w.cancelReminder(a.id);
     if (!w.reinstate(a.id)) throw new Error("Its time has passed.");

@@ -69,6 +69,11 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
     func run(_ a: [String: Any]) async throws -> Any {
         let page = a["page"] as? String ?? "", op = a["op"] as? String ?? ""
         guard !page.isEmpty else { throw Problem("Which page?") }
+        if op == "forget" { // "sign me out of eBay"
+            let site = a["site"] as? String ?? ""
+            guard sites.contains(site) else { throw Problem("You aren’t signed in there.") }
+            forget(site); return ["ok": "yes"]
+        }
         used[page] = Date()
         if op == "open" { return try await go(page, a["url"] as? String ?? "") }
         guard let view = open[page] else { throw Problem("closed") }

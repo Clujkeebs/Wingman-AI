@@ -16,6 +16,8 @@ export interface Facts { action: string; app?: string; text?: string; amount_usd
   asked?: boolean }
 export interface Card { id: number; text: string; match: Match; effect: Effect; active: number }
 export interface Match { action?: string[]; app?: string[]; words?: string[]; amount_over?: number; any_mutation?: boolean; effects?: EffectKind[];
+  /** Everything that is named has to be there: "never send anything to my boss" is about sending, and only to the boss. */
+  every?: boolean; all?: string[];
   /** Does not hold when the owner just asked for exactly this one thing. */
   unless_asked?: boolean }
 
@@ -63,6 +65,11 @@ export class Rules {
     return Number(this.db.prepare("insert into rules(text,match,effect,created) values(?,?,?,?)").run(text, JSON.stringify(match), effect, Date.now()).lastInsertRowid);
   }
   list(): Card[] { return (this.db.prepare("select * from rules where active=1").all() as any[]).map(r => ({ ...r, match: JSON.parse(r.match) })); }
+  /** What the owner wrote themself, for everybody who works for them to know. */
+  own(): string[] { const first = new Set([...DEFAULT_CARDS.map(c => c.text), ...Object.keys(V1)]); return this.list().filter(c => !first.has(c.text)).map(c => c.text); }
+  /** The cards every owner starts with that ask about these kinds of action, on or off. */
+  about(kinds: string[]): number[] { const mine = DEFAULT_CARDS.filter(c => c.effect === "confirm" && c.match.effects?.some(e => kinds.includes(e))).map(c => c.text); return (this.db.prepare("select id, text from rules").all() as any[]).filter(r => mine.includes(r.text)).map(r => Number(r.id)); }
+  isActive(id: number): boolean { return !!(this.db.prepare("select active from rules where id=?").get(id) as any)?.active; }
   setActive(id: number, on: boolean) { this.db.prepare("update rules set active=? where id=?").run(on ? 1 : 0, id); }
 
   decide(f: Facts): { effect: Effect; because: string[] } {
@@ -78,6 +85,11 @@ export class Rules {
       const m = c.match;
       let hit = false;
       if (m.unless_asked && f.asked && !f.tainted) continue;
+      if (m.every) {
+        const app = (f.app ?? "").toLowerCase(), more = m.amount_over !== undefined && f.amount_usd !== undefined && f.amount_usd <= m.amount_over;
+        if (!more && (!m.effects?.length || m.effects.some(e => effects.includes(e))) && (!m.app?.length || m.app.some(a => app.includes(a.toLowerCase()) || has(a.toLowerCase()))) && (m.all ?? []).every(has)) bump(c.effect, c.text);
+        continue;
+      }
       if (m.any_mutation) hit = true;
       if (m.action?.some(a => f.action === a || f.action.startsWith(a + "."))) hit = true;
       if (m.app?.some(a => (f.app ?? "").toLowerCase().includes(a.toLowerCase()))) hit = true;

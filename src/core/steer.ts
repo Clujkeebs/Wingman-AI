@@ -1,12 +1,15 @@
 // "Stop Scout", "pause it until Monday", "have Scout run every weekday at 7", "what did Scout find?": steering the agents that are there.
 // It is done here at once, never on the screen and never by an agent that was only told about it: one can't end or reschedule itself.
 import { dayOf, todayIn } from "./clock.js";
+import { kindsOf, type Kind } from "./kinds.js";
 import { digits, duration, moment, when } from "./when.js";
 
 export type Steer =
   | { do: "stop" | "pause" | "resume" | "run" | "remove" | "open" | "found" | /** It works on and doesn't ring. */ "mute" | "unmute"; who: string[] | "all"; /** A pause that ends by itself. */ until?: number; /** One run, at that moment. */ at?: number }
   | { do: "name"; who: string[]; name: string }
   | { do: "when"; who: string[]; /** Empty: only when they ask for it. */ schedule: string }
+  /** What it may do without asking first, or asks about again. */
+  | { do: "may"; who: string[] | "all"; kinds: Kind[]; on: boolean }
   | { do: "count"; who: "all" };
 export interface Team { agents: { slug: string; name: string; schedule?: string | null }[]; /** The one the talk was about a moment ago. */ near?: string; now: number; tz: string; /** A word that means something else too, like the name of an app. */ else?: (name: string) => boolean;
   /** "The price agent": the one those words fit, when only one does. */ find?: (words: string) => string | null; /** It is certain that agents are talked about. */ sure?: boolean }
@@ -109,6 +112,9 @@ function read(said: string, t: Team): Steer | null {
   let r: RegExpMatchArray | null, x: Steer | null = null; const W = "(.{2,60}?)";
 
   if (m(/^(?:how many|what|which) (?:agents|bots|helpers) (?:do i have|have i got|are there)(?: (?:now|right now|total|in total|so far))?$|^(?:list|name|tell me|read me) (?:all )?(?:of )?my (?:agents|bots|helpers)$|^who(?:'s| is| are)? (?:on )?(?:all )?my (?:agents|bots|team)$/)) return { do: "count", who: "all" };
+  // "Let Scout send mails without asking", "Scout should ask me before it posts".
+  if ((r = m(new RegExp(`^(?:let|allow|permit) ${W} (?:to )?(.+?) (?:without asking(?: me)?(?: first)?|on its own|by itself)$`)) ?? m(new RegExp(`^(?:allow|permit) ${W} to (.+)$`)) ?? m(new RegExp(`^${W} (?:can|may|is allowed to|are allowed to) (.+?) (?:without asking(?: me)?(?: first)?|on its own|by itself)$`)) ?? m(new RegExp(`^${W} (?:doesn't|does not|don't) (?:have|need) to ask (?:me )?(?:first )?(?:before (?:it |he |she |they )?|to |when (?:it |he |she |they )?)(.+)$`)))) { const w = who(r[1]), k = kindsOf(r[2]!); if (w && k.length) return { do: "may", who: w, kinds: k, on: true }; }
+  if ((r = m(new RegExp(`^(?:make |have |tell )?${W} (?:should |must |has to |have to |needs to |to )?(?:always )?asks? (?:me )?(?:first )?(?:before|when|whenever) (?:it |he |she |they )?(.+)$`)) ?? m(new RegExp(`^(?:don't|do not|never) let ${W} (.+?)(?: without asking(?: me)?(?: first)?| on its own| by itself)?$`)) ?? m(new RegExp(`^${W} (?:can't|cannot|may not|must not|shouldn't) (.+?) (?:without asking(?: me)?(?: first)?|on its own|by itself)$`)))) { const w = who(r[1]), k = kindsOf(r[2]!); if (w && k.length) return { do: "may", who: w, kinds: k, on: false }; }
   const RING = "(?:notifications?|notices|alerts|pings|updates|messages)";
   if ((r = m(new RegExp(`^(?:mute|silence|quiet|hush) ${W}$`)) ?? m(new RegExp(`^(?:turn off|switch off|stop|disable|no more|mute|i don't want(?: any)?(?: more)?) (?:all )?(?:the |my )?${RING} (?:from|for|by|of) ${W}$`)) ?? m(new RegExp(`^(?:put|set) ${W} (?:on|to) (?:silent|mute|quiet|do not disturb)$`)) ?? m(new RegExp(`^(?:tell |make |have )?${W} (?:to |should )?(?:be quiet|stop (?:notifying|pinging|bothering|bugging) me|not (?:notify|ping|bother|bug) me)$`))) && (x = some("mute", r[1]))) return x;
   if ((r = m(new RegExp(`^(?:unmute|un-mute) ${W}$`)) ?? m(new RegExp(`^(?:turn on|switch on|turn back on|enable) (?:all )?(?:the |my )?${RING} (?:from|for|by|of) ${W}(?: again)?$`)) ?? m(new RegExp(`^${W} (?:can|may|should) (?:notify|ping|tell) me again$`))) && (x = some("unmute", r[1]))) return x;

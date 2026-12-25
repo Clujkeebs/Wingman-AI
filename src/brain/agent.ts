@@ -3,6 +3,8 @@
 //   - Instant lane: one warm streaming-input session, pre-connected, so there is no cold start.
 //   - Autopilot: one session per project (resumed by id) so projects never pollute each other.
 // On rate limits or the daily cap, reasoning falls over to Codex CLI / API credits / OpenRouter.
+import { wish } from "../core/wishes.js";
+import { settle } from "./settle.js";
 import { Browsers } from "../hands/browser.js";
 import { query, createSdkMcpServer, tool, type SDKMessage, type SDKUserMessage, type Options, type CanUseTool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -130,6 +132,8 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
       if (a.do === "list") return w.whens.view().map(r => `${r.id}: ${r.title}. When: ${r.when}. Then: ${r.then}${r.on ? "" : " (off)"}${r.fired ? `, happened ${r.fired} times` : ""}`).join("\n") || "none"; if (taint.on) throw new Error("not while something suspicious was read; ask them again");
       if (a.do === "add") { if (!a.rule) throw new Error("say the rule"); const r = w.whens.add(a.rule); if (mine) w.back.note({ on: "when", id: r.id }, "That rule is gone."); w.audit.log("owner", "when.add", r.spec.title); return `set, number ${r.id}. When: ${w.whens.said(r.spec)}. Then: ${r.spec.then || "they are told"}.${r.spec.on.kind === "mail" ? " Mail is looked at every three minutes." : ""}`; }
       if (a.id == null) throw new Error("say which one: id, from list"); if (a.do === "remove") w.whens.remove(a.id); else w.whens.set(a.id, a.do === "on"); return "done"; })),
+    ...(scope === "me" ? [tool("settings", "Change how Wingman itself behaves, when they ask for it. Pass one plain sentence at a time, like: quiet hours from 10 pm to 7 am; don't disturb me until 5 pm; send me a brief every weekday at 7; turn off the evening brief; stop asking before you send; ask me before you do anything; stop suggesting things; sign me out of ebay.", { wish: z.string().max(200) }, async a => tryIt(async () => {
+      if (taint.on) throw new Error("not while something suspicious was read; ask them again"); const x = wish(a.wish, Date.now(), w.ownerZone() ?? "America/New_York"), r = x && await settle(w, x, w.warmTask); if (!r) throw new Error("I don't know that setting. Say it like one of the examples, or tell them it isn't there."); return r.say; }))] : []),
     tool("ring", "Whose small news may ring on their devices. Questions, trouble and reminders always do. about: an agent's name, \"mail\", or the title of a rule made with when. Leave about out to hear what is silent now.", { about: z.string().optional(), on: z.boolean().default(false) }, async a => tryIt(() => a.about ? w.ringFor(a.about, a.on) : w.notices.hushed().join(", ") || "everything rings")),
     tool("reminders", "Reminders, timers and alarms that are set. Pass cancel with an id to remove one.", { cancel: z.number().optional() }, async a => tryIt(() => { if (a.cancel) { const there = w.reminders().some(r => r.id === a.cancel); w.cancelReminder(a.cancel); if (there && mine) w.back.note({ on: "job", id: a.cancel, active: true }, "The reminder is set again."); } return w.reminders().map(r => `${r.id}: ${r.kind} ${r.text} at ${new Date(r.at).toISOString()}${r.schedule ? ` (${r.schedule})` : ""}`).join("\n") || "none"; })),
   ] : agent ? [
