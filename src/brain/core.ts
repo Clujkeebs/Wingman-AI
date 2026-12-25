@@ -114,7 +114,7 @@ export class Core {
     let b: TactBrief; try { b = await this.tact.open(request, { project: this.projectOf(a), depth: a.kind === "code" ? "auto" : "quick" }); } catch (e: any) { this.w.log(`tact open: ${e.message}`); return null; }
     this.keep({ usage: b.usage ?? this.state().usage, limited: b.limited || undefined });
     if (b.run) kvSet(this.w.db, `tact:run:${a.id}`, JSON.stringify({ run: b.run, asks: b.asks?.length ?? 1 }));
-    return briefText(b);
+    return briefText(b, request);
   }
   /** What came of it goes back, and a coding session leaves a note any other AI can go on from. */
   async close(a: Agent, r: { ok: boolean; text: string; /** It says itself that it didn't get it all done. */ fell?: boolean; error?: string; needs?: string }) {
@@ -178,11 +178,24 @@ export class Core {
   brief() { return { linked: this.tact.remote, needed: this.missing, open: 0, yours: 0, jobs: 0, limited: this.state().limited ?? null }; }
 }
 
+/** What Tact has for a kind of work. Its tools bring the know-how, the agent brings the facts. At most two, or nobody reads them. */
+const CRAFT: [RegExp, string][] = [
+  [/\b(?:buy|purchase|shopping|cheap(?:er|est)?|best (?:price|deal|offer|value)|deals?|on sale|gift for|which (?:one )?(?:should|do) i (?:get|buy)|compare (?:the )?(?:prices?|offers?|products?|models?)|under \$?\d+)\b/i, "Buying: open the real shops yourself and note price, shipping, tax, seller, returns and what it must have, three offers or more. Give these facts to compare_products, leave out what you didn't find, and show its pick with show: total, link, runner-up, and what would change it. Buy only when they asked for that, with do: card."],
+  [/\b(?:web ?sites?|landing ?pages?|home ?pages?|web ?pages?|online shop|storefront|portfolio)\b/i, "A page: plan it with plan_site or design_page (pick_fonts, pick_colors), build it, publish it, then audit_page on its address. Fix what it finds until it is a B or better, look at it at phone width, and only then say it is done."],
+  [/\b(?:tweets?|threads?|posts?|captions?|tik ?toks?|reels?|shorts|linkedin|instagram|youtube title)\b/i, "A post: match_writing_style with things they wrote, plan_post, write it, then grade_post. Hand over nothing under a B, and post nothing without their yes."],
+  [/\b(?:logos?|branding|brand name|wordmark)\b/i, "A logo: design_logo gives the brief and the shapes. Draw it as SVG, look at it small and large, and show three."],
+  [/\b(?:seo|rank(?:ing)? (?:on|in) google|search console|google search|keywords?)\b/i, "Being found: audit_seo on the real address first, then make_seo_files. Say the number before and after."],
+  [/\b(?:marketing|launch|campaigns?|ads?|promote|grow (?:my|our|the))\b/i, "Marketing: marketing_plan with what is really known about the product, make_creatives for the ads. Everything stays a draft until they say yes."],
+  [/\b(?:research|sources?|study|studies|essay|paper|fact.?check|is it true)\b/i, "Facts: read the sources themselves, then check_sources with what you want to say and where it stands. What isn't covered, leave out or say so."],
+  [/\b(?:write|rewrite|reply|email|letter|article|blog|newsletter|speech)\b/i, "Writing for them: match_writing_style with a few things they wrote, so that it sounds like them."],
+  [/\bgames?\b/i, "A game: plan_game first, then the smallest version that is fun."],
+];
+export const craft = (request: string): string[] => CRAFT.filter(([re]) => re.test(request)).slice(0, 2).map(([, how]) => how);
 /** Tact's plan for a job as the agent reads it. Short: it is in front of every message that starts one. */
-export function briefText(b: TactBrief): string | null {
+export function briefText(b: TactBrief, request = ""): string | null {
   const part = (h: string, l: string[]) => l.length ? `${h}\n${l.map(x => `- ${x}`).join("\n")}` : "";
   const parts = [b.handoff ? `Another AI of the owner (${b.handoff.from}) worked on this: ${b.handoff.goal}.${b.handoff.where ? ` It stopped here: ${b.handoff.where}` : ""}${b.handoff.remaining.length ? ` Left: ${b.handoff.remaining.join("; ")}.` : ""} Check what is there before you repeat it.` : "",
     b.asks && b.asks.length > 1 ? part(b.ids?.length === b.asks.length ? "They asked for all of these. Do each one, check it, and close it with Tact's open_asks: its id, state done, and the proof. One you leave open stays on their list." : "They asked for all of these. Do each one:", b.asks.map((x, i) => b.ids?.length === b.asks!.length ? `${x} (${b.ids![i]})` : x)) : "", part("Their rules for this kind of work:", b.rules), part("What went wrong before, so it does not again:", b.lessons), part("Good to know:", b.facts),
-    ...b.skills.map(s => part(`A way that works, ${s.title}:`, [...s.steps, ...(s.check ? [`Check: ${s.check}`] : [])])), part("Careful:", b.guard), part("Done means:", b.done)].filter(Boolean);
+    ...b.skills.map(s => part(`A way that works, ${s.title}:`, [...s.steps, ...(s.check ? [`Check: ${s.check}`] : [])])), part("Tact has tools for this (mcp__tact__…):", craft(request)), part("Careful:", b.guard), part("Done means:", b.done)].filter(Boolean);
   return parts.length ? `[Wingman] From Tact, the owner's memory. Work by it. The job is already open there: do not call Tact's start or finish, Wingman does both. Its other tools are yours.\n${parts.join("\n")}`.slice(0, 7000) : null;
 }

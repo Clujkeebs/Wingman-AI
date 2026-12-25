@@ -204,3 +204,9 @@ test("the owner's session keeps nothing from the request that started it, and ac
   s.onMessage({ type: "result", result: "Light.", session_id: "x" });
   assert.equal((await p).say, "Light."); assert.equal(w.warmDevice, undefined);
 });
+
+test("a job gets the tools Tact has for it, two at most, and none for what has nothing to do with them", async () => {
+  const { briefText, craft } = await import("../src/brain/core.ts"), empty: any = { rules: [], lessons: [], facts: [], skills: [], guard: [], done: [] };
+  assert.match(briefText(empty, "find me the best deal on a laptop under $900")!, /compare_products/); assert.match(craft("build a landing page for the bake sale")[0]!, /audit_page/); assert.match(craft("write a tweet about the launch").join(" "), /grade_post/); assert.match(craft("research which studies show that")[0]!, /check_sources/); assert.ok(craft("write a tweet about the marketing of my game and its website and logo").length <= 2);
+  for (const s of ["wake me at six", "sort my downloads folder", "what is on my calendar"]) { assert.deepEqual(craft(s), [], s); assert.equal(briefText(empty, s), null); }
+});

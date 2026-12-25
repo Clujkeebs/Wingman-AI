@@ -11,6 +11,7 @@ import { startTelegram } from "./telegram.js";
 import { startPush } from "./push.js";
 import { lockDown, People } from "./people.js";
 import { rehearse } from "./apart.js";
+import { shaky } from "./ship.js";
 
 /** The 7 projects an old build seeded from config/projects.json. Removed once; projects now exist
  *  only when the owner creates them. */
@@ -76,6 +77,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   await w.github.refresh();
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
   bootBanner(w);
+  // A change of its own that can't stay up is taken back by itself, before anything else gets the chance to end it again.
+  if (process.env.WINGMAN_GUEST !== "1" && shaky(w)) { w.log("!! my last change of myself doesn't stay up: I take it back"); w.undoImprovement(); }
   // Someone the owner invited runs in a process like this one, without the rest. It ends with the server that started it.
   const guest = process.env.WINGMAN_GUEST === "1", people = guest ? null : new People(w.db, w.dataDir, { publicUrl: w.publicUrl, command: [process.execPath, ...process.execArgv, process.argv[1]!], log: s => w.log(s), doors: w.doors, changed: () => w.emit({ type: "doors" }) });
   if (guest) { let n = 0; const open = new Map<number, (v: any) => void>(); process.on("message", (m: any) => { open.get(m?.door)?.(m.answer); open.delete(m?.door); });

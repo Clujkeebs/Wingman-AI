@@ -3483,7 +3483,7 @@ export function connectedLine(w: Wingman): string {
   return [`Linked accounts: ${all.length ? all.map(say).join(", ") : "none yet"}.`,
     apps.length ? `${apps.map(say).join(", ")} work through the composio tools: COMPOSIO_SEARCH_TOOLS finds the right tool, COMPOSIO_MULTI_EXECUTE_TOOL runs it.` : "",
     `Not linked, and one tap away with no key: ${[...CATALOG.map(e => e.id), "github"].filter(id => !all.includes(id) && !(id === "tact" && w.tact.remote)).join(", ")}. The moment their request needs one of these, call connect_account with it: the sign-in opens on their device and you go on once it is linked. Never send them to Settings and never use a link from the composio tools for it.`,
-    w.tact.remote ? "Tact is linked: it is their memory across all their work, and what you know about them below comes from it. Look things up there with ask_tact." : "",
+    w.tact.remote ? "Tact is linked: it is their memory across all their work, and what you know about them below comes from it. Look things up there with ask_tact. It also has what a good result needs: compare_products for what to buy (with prices you looked up), audit_page for a site, grade_post for a post, check_sources for facts." : "",
     "Never invent environment variable names or setup steps; only name the steps above."].filter(Boolean).join(" ");
 }
 

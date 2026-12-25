@@ -15,7 +15,7 @@ import { duration, sayWhen, when } from "../src/core/when.ts";
 import { Wingman } from "../src/brain/wingman.ts";
 import { baseOptions, buildServers } from "../src/brain/agent.ts";
 import { subscribe } from "../src/brain/push.ts";
-import { checks, evidence, guarded, releaseApp, shipSelf, undoSelf } from "../src/brain/ship.ts";
+import { agentTrouble, checks, evidence, guarded, proves, releaseApp, shaky, shipSelf, undoSelf } from "../src/brain/ship.ts";
 import { gitEnv, strange, tidy, wroteItself } from "../src/brain/team.ts";
 import { FakeRunner } from "../src/ictrl/fake-runner.ts";
 import { HttpTransport } from "../src/ictrl/client.ts";
@@ -487,4 +487,27 @@ test("the closed-app notification goes only to real push services, and only when
 test("the number of an agent, and so its system user, is never given to another", () => {
   const { w } = rig(), a = w.makeAgent({ name: "First", role: "x" }), b = w.makeAgent({ name: "Second", role: "x" }); w.removeAgent(b); const c = w.makeAgent({ name: "Third", role: "x" }); assert.ok(c.id > b.id, "not after it was removed");
   w.wipe(); const d = w.makeAgent({ name: "Fourth", role: "x" }); assert.ok(d.id > c.id && d.id > a.id, "and not after a fresh start");
+});
+
+test("a change of its own needs a test that fails without it, on a copy of what is live", async () => {
+  const { w } = rig(), r = repo(w); mkdirSync(join(r.dir, "test"), { recursive: true }); let ran: string[] = [], saw = ""; const prove = async (d: string, tests: string[]) => { ran = tests; saw = readFileSync(join(d, "src/core/router.ts"), "utf8"); return { fails: /real/.test(readFileSync(join(d, tests[0]!), "utf8")), log: "" }; };
+  r.change("src/core/router.ts", "two\n"); const bare = await shipSelf(w, r.a, { check: pass, prove }); assert.equal(bare.how, "again"); assert.match(bare.say, /has no test with it/); assert.deepEqual(ran, []);
+  r.change("test/router.test.ts", "always true\n"); const weak = await shipSelf(w, r.a, { check: pass, prove }); assert.match(weak.say, /also pass without it/); assert.deepEqual(ran, ["test/router.test.ts"]); assert.equal(saw, "one\n", "tried on what is live, not on the change"); assert.equal(r.live("src/core/router.ts"), "one");
+  r.change("test/router.test.ts", "real\n"); assert.ok((await shipSelf(w, r.a, { check: pass, prove })).ok); assert.equal(r.live("src/core/router.ts"), "two");
+  // Words in a document need no test, and nobody is asked for a yes to something that shows nothing.
+  r.change("README.md", "hello\n"); assert.ok((await shipSelf(w, r.a, { check: pass, prove })).ok); r.change("src/core/effects.ts", "loose\n"); assert.equal((await shipSelf(w, r.a, { check: pass, prove })).how, "again"); assert.equal(w.pendingApprovals().length, 0);
+});
+test("the real proof: a test that passes on what is live is told from one that fails", async () => {
+  const at = mkdtempSync(join(tmpdir(), "wm-prove-")), bin = mkdtempSync(join(tmpdir(), "wm-bin-")), path = process.env.PATH!; mkdirSync(join(at, "test")); mkdirSync(join(at, "src/evals"), { recursive: true }); writeFileSync(join(at, "src/evals/tidy.ts"), ""); writeFileSync(join(at, "package.json"), `{"type":"module"}`); symlinkSync(join(import.meta.dirname, "../node_modules"), join(at, "node_modules")); writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const file = (n: string, ok: boolean) => writeFileSync(join(at, n), `import { test } from "node:test"; import assert from "node:assert/strict"; test("x", () => assert.ok(${ok}));`); file("test/a.test.ts", true); file("test/b.test.ts", false);
+  try { process.env.PATH = `${bin}:${path}`; assert.equal((await proves(at, ["test/a.test.ts"])).fails, false); assert.equal((await proves(at, ["test/a.test.ts", "test/b.test.ts"])).fails, true); } finally { process.env.PATH = path; }
+});
+test("a version of its own that doesn't stay up is taken back, and only then", () => {
+  const { w } = rig(), was = process.env.RAILWAY_GIT_COMMIT_SHA, now = Date.now(); try {
+    process.env.RAILWAY_GIT_COMMIT_SHA = "abcdef1234567"; assert.equal(shaky(w, now), false, "not a change of its own"); kvSet(w.db, "self:live", JSON.stringify({ sha: "abcdef1234567", base: "0", at: now - 60_000 })); assert.equal(shaky(w, now), false); assert.equal(shaky(w, now + 60_000), false); assert.equal(shaky(w, now + 25 * 60_000), false, "it held in between"); assert.equal(shaky(w, now + 26 * 60_000), false); assert.equal(shaky(w, now + 27 * 60_000), true);
+    kvSet(w.db, "self:live", JSON.stringify({ sha: "1111111234567", base: "0", at: now })); assert.equal(shaky(w, now + 28 * 60_000), false, "something newer runs, and that isn't its own");
+  } finally { if (was === undefined) delete process.env.RAILWAY_GIT_COMMIT_SHA; else process.env.RAILWAY_GIT_COMMIT_SHA = was; }
+});
+test("what agents got wrong is there for the session that improves Wingman", () => {
+  const { w } = rig(), a = w.agents.create({ name: "Scout", role: "x" }); const id = w.runs.begin(a.id, "message", "find me a flat, my key is sk-ant-REDACTED"); w.runs.end(id, { outcome: "failed", error: "the page never loaded" } as any); const said = agentTrouble(w, 0).join("\n"); assert.match(said, /an agent: "find me a flat/); assert.match(said, /never loaded/); assert.doesNotMatch(said, /sk-ant-api03/); assert.match(evidence(w), /Runs of their agents that went wrong/);
 });
