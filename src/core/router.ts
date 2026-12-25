@@ -248,7 +248,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (ctx.around && !ctx.teaching) { const ask = around(u) ?? (ctx.places ? pick(u, ctx.places) : null); if (ask) return { lane: "around", ask, goal: utterance.trim(), say: "" }; }
-  if (ctx.day && !ctx.teaching && !ctx.eyes) { const ask = agenda(u, unwake(utterance).trim()); if (ask) return { lane: "day", ask, goal: utterance.trim(), say: "" }; }
+  if (ctx.day && !ctx.teaching && !ctx.eyes) { const ask = agenda(u, unwake(utterance).trim()); if (ask && !(ask.what === "event" && ctx.agents?.some(a => ask.text.toLowerCase().startsWith(a.name.toLowerCase())))) return { lane: "day", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.reach && !ctx.teaching) { const ask = reach(unwake(utterance)); if (ask && !ctx.agents?.some(a => a.name.toLowerCase() === ask.who.toLowerCase())) return { lane: "reach", ask, goal: utterance.trim(), say: "" }; }
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
