@@ -17,7 +17,7 @@ export const ROUTER_CASES: [string, string][] = [
   ["build a landing page for halflight store and deploy it", "quick"], ["research the best ebay listing titles for pokemon cards", "quick"],
   ["grow tact to 100 users with partnership outreach", "quick"], ["every morning check my store orders and summarize them", "quick"],
   ["put it on autopilot", "autopilot"], ["fix the bug in kestrel login and open a pull request", "quick"], ["write a proposal for a sponsorship with a card shop", "quick"],
-  ["what's 17 percent of 240", "quick"], ["what time is it in tokyo", "quick"], ["how do i say thank you in spanish", "quick"], ["what's on my plate today", "quick"],
+  ["what's 17 percent of 240", "local"], ["split 86 dollars by 4 with a 20 percent tip", "local"], ["how many people are in a jury", "quick"], ["play Drake on Spotify", "direct"], ["what time is it in tokyo", "quick"], ["how do i say thank you in spanish", "quick"], ["what's on my plate today", "quick"],
   ["summarize what you did today", "quick"], ["is it going to rain", "quick"], ["what's my locker number", "quick"],
   ["go to my texts with math", "screen"], ["go to my texts", "direct"], ["go to matt's texts", "screen"], ["open messages", "direct"], ["yo", "local"], ["Yo", "local"],
   ["hey wing man", "control"], ["Hey wing man open eBay", "direct"], ["hey wingmen stop everything", "control"], ["Hay wingman", "control"], ["Hey, Wingman.", "control"], ["ok wing-man", "control"],

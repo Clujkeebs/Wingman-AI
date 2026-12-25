@@ -6,6 +6,7 @@
 import { agenda, type Agenda } from "./agenda.js";
 import { around, type Around } from "./around.js";
 import { dial, type Dial } from "./dials.js";
+import { sums } from "./sums.js";
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
@@ -18,7 +19,7 @@ export type Lane =
   | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
   | { lane: "around"; ask: Around; goal: string; say: string } // the weather, what is near, the battery: facts, no model
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
-  | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
+  | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
   | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
@@ -328,6 +329,11 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     const url = site === "youtube" ? `https://m.youtube.com/results?search_query=${q}` : site === "ebay" ? `https://www.ebay.com/sch/i.html?_nkw=${q}` : site === "amazon" ? `https://www.amazon.com/s?k=${q}` : site === "reddit" ? `https://www.reddit.com/search/?q=${q}` : `https://www.google.com/search?q=${q}`;
     return { lane: "direct", steps: [{ tool: "open_url", args: { url } }], say: "Searching." };
   }
+  // An app of their own plays only what is tapped there, so this ends at the list. That is one tap away, and at once.
+  if ((m = cased.match(/^play (?:me )?(?:some |the )?(.{2,80}?) on (spotify|apple music|youtube music|youtube|you tube|soundcloud|netflix)$/i)) && !/^(?:this|that|it|music|something|anything|next)\b/i.test(m[1]!)) {
+    const [name, at] = ({ spotify: ["Spotify", "https://open.spotify.com/search/"], "apple music": ["Apple Music", "https://music.apple.com/us/search?term="], "youtube music": ["YouTube Music", "https://music.youtube.com/search?q="], youtube: ["YouTube", "https://www.youtube.com/results?search_query="], "you tube": ["YouTube", "https://www.youtube.com/results?search_query="], soundcloud: ["SoundCloud", "https://soundcloud.com/search?q="], netflix: ["Netflix", "https://www.netflix.com/search?q="] } as Record<string, [string, string]>)[m[2]!.toLowerCase()]!;
+    return { lane: "direct", steps: [{ tool: "open_url", args: { url: at + encodeURIComponent(m[1]!) } }], say: `Here is ${m[1]!} on ${name}. Tap the one you want.` };
+  }
   if ((m = u.match(/^run (the )?(.+?) shortcut$/)) || (m = u.match(/^run shortcut (.+)$/))) return { lane: "direct", steps: [{ tool: "run_shortcut", args: { name: titleCase(m[2] ?? m[1]) } }], say: "Running it." };
 
   // "do that again (but for eBay)" — reuse the last goal with a substitution
@@ -346,6 +352,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     : /^(what day is it|what's the date|what is the date|what's today's date|what is today's date|today's date)( today)?$/.test(small) ? "date" : null;
   if (HELP.test(small)) return { lane: "offers", say: "" };
   if (op) return { lane: "local", op, goal: utterance.trim(), say: "" };
+  if (!ctx.teaching) { const sum = sums(small); if (sum) return { lane: "local", op: "sum", goal: utterance.trim(), say: sum }; }
 
   if ((m = said.match(/^(?:put (?:it|this) on autopilot|autopilot)\b[: ,]*([\s\S]*)$/i))) return { lane: "autopilot", goal: m[1].trim() || ctx.lastGoal || u, say: "On it, putting it on Autopilot." };
   // Big requests are not routed by keyword: the main Claude session decides whether to do it now or hand it off.

@@ -793,7 +793,7 @@ export class Wingman {
     // Without the owner's Tact there is no owner to work for. Stop, yes and no came before this.
     if (this.core.missing && lane.lane !== "control") { lane = { lane: "local", op: "tact", goal: text.trim(), say: "" } as unknown as Lane; answer = this.core.first; this.wants = "tact"; this.emit({ type: "connect", service: "tact" }); }
     else if (lane.lane === "local") {
-      answer = this.localAnswer(lane.op, opts.tz);
+      answer = lane.op === "sum" ? lane.say : this.localAnswer(lane.op, opts.tz);
       if (!answer) lane = { lane: "quick", goal: lane.goal, say: "" }; // no time zone known: let the model handle it
     }
     // Nothing says this is about the iPad, and the iPad is not there: a question for the large model.
