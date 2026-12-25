@@ -133,7 +133,10 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
   ] : [];
   /** One step in a browser, and the page after it. */
   const page = async (a: { do: string; why?: string; on?: "here" | "ipad" } & Record<string, any>) => {
-    if (a.on === "ipad" && !w.has("web", "ipad") && !w.has("web", "iphone")) throw new Error(w.has("open") ? "Their Wingman app is too old for that and has to be updated. Until then use what else you have, like open_url." : "Wingman isn't open on their iPad right now, so its pages can't be used. It works again as soon as they open it.");
+    if (a.on === "ipad" && !w.has("web", "ipad") && !w.has("web", "iphone")) {
+      if (w.has("open")) throw new Error("Their Wingman app is too old for that and has to be updated. Until then use what else you have, like open_url.");
+      if (agent) w.padWaits(agent); throw new Error(`Wingman isn't open on their iPad right now, so its pages can't be used.${agent ? " You are started again by yourself as soon as it is. Do what doesn't need it now, and say in one sentence what waits for that." : ""}`);
+    }
     if (a.do === "sign_in") { if (a.on !== "ipad") throw new Error("That is for on: ipad. Here the owner opens your browser in Wingman and takes over."); if (taint.on) throw new Error("not while something suspicious was read"); return w.signIn(scope, a.why ?? ""); }
     const s = await w.browse(scope, a as any, taint); if (!s) return "closed"; const shut = a.on !== "ipad" && w.has("web", "ipad") && WALL.test(`${s.title}\n${s.text.slice(0, 1500)}`);
     return `${s.url}\n${asData(`page "${s.title.slice(0, 80)}"`, s.text || "(nothing to read yet)").text}${s.more ? "\n(the page goes on below: scroll)" : ""}${shut ? "\n(This site turns servers away. Open it with on: \"ipad\".)" : ""}`; };

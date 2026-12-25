@@ -2265,7 +2265,7 @@ export class Wingman {
     else if (this.agents.hasNew(a.id)) this.startAgent(a, "resumed");
     this.audit.log("owner", on ? "agent.pause" : "agent.resume", a.slug); this.emit({ type: "agents" });
   }
-  removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); void this.pad.close(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
+  removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); void this.pad.close(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.db.prepare("delete from kv where k=?").run(`pad:waits:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
   /** Something the owner shared in from another app. What they wrote with it is the job; what they shared is what it is about. */
   async shared(o: { to?: string; say: string; text?: string; link?: string; files: number[]; ref?: string }): Promise<{ agent: string; name: string; notes?: string }> {
     if (this.core.missing) throw new Error(this.core.first);
@@ -2408,7 +2408,15 @@ export class Wingman {
   // ---- his own calendar, reminders and contacts, through the app and without the screen ----
   private apps_ = new Map<object, { device: string; can: string[]; send: (o: object) => void }>();
   private asked = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  canDo(app: object, device: string, can: string[], send: (o: object) => void) { this.apps_.set(app, { device, can, send }); }
+  canDo(app: object, device: string, can: string[], send: (o: object) => void) { this.apps_.set(app, { device, can, send }); if (can.includes("web")) this.padBack(); }
+  /** An agent needed a page on the iPad while Wingman was closed there. It goes on by itself once it is open again. */
+  padWaits(a: Agent) { kvSet(this.db, `pad:waits:${a.id}`, String(Date.now())); }
+  private padBack() {
+    for (const r of this.db.prepare("select k, v from kv where k like 'pad:waits:%'").all() as { k: string; v: string }[]) {
+      this.db.prepare("delete from kv where k=?").run(r.k); const a = this.agents.byId(Number(r.k.slice(10)));
+      if (a?.active && a.status !== "paused" && Date.now() - Number(r.v) < 24 * 3_600_000) this.tellAgent(a, "The pages on their iPad are there again. Go on with what needed them.", "note", "the iPad is back");
+    }
+  }
   cantDo(app: object) { const had = this.apps_.get(app); this.apps_.delete(app); if (had?.can.includes("web")) this.pad.gone(); }
   /** An app that can listen to the room is there. */
   get canHear() { return [...this.apps_.values()].some(a => a.can.includes("notes")); }

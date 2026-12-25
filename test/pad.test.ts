@@ -67,6 +67,12 @@ test("an agent uses the same pages, its room shows them, and a site that turns t
   w.keepSites(["ebay.com", "x<script>", 4]); assert.deepEqual(w.sites, ["ebay.com"]); assert.match(buildSystem(w), /signed in on browser's pages at: ebay\.com/);
 });
 
+test("an agent that needs the iPad while it is away goes on by itself once it is back", async () => {
+  const d = mkdtempSync(join(tmpdir(), "wm-pad-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), a = w.agents.create({ name: "Scout", role: "sales" }), b = w.agents.create({ name: "Other", role: "news" }), told: any[] = []; w.tellAgent = (x: any, text: string, who: string) => told.push([x.slug, text, who]);
+  const go = (scope: string) => (buildServers(w, scope, { on: false }) as any).wingman.instance._registeredTools.browser.handler({ do: "open", url: "https://www.ebay.com", on: "ipad" }, {}); const said = (await go("agent-scout")).content[0].text; assert.match(said, /started again by yourself/); assert.equal(told.length, 0);
+  w.canDo({}, "ipad", ["open"], () => {}); assert.equal(told.length, 0, "an old app has no pages"); w.canDo({}, "ipad", ["open", "web"], () => {}); assert.deepEqual(told.map(t => [t[0], t[2]]), [["scout", "note"]]); w.canDo({}, "ipad", ["open", "web"], () => {}); assert.equal(told.length, 1, "once"); assert.ok(b);
+});
+
 test("the Swift test runs the scripts as they are now", async () => {
   const { scripts } = await import("../tools/pad-scripts.ts"); assert.equal(readFileSync(new URL("../ios/Tests/pad-scripts.json", import.meta.url), "utf8"), scripts(), "write them again: npx tsx tools/pad-scripts.ts");
 });
