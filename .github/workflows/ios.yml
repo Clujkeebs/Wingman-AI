@@ -10,7 +10,7 @@ on:
         default: false
 jobs:
   wingman-app:
-    runs-on: macos-15   # GitHub runs out of one kind of Mac or the other, so the jobs are spread over both
+    runs-on: macos-15-intel   # GitHub runs out of one kind of Mac or the other. macos-15 is the newer kind and three times as fast, when there is one
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +71,7 @@ jobs:
           path: ios/Wingman-${{ matrix.variant }}-unsigned.ipa
 
   simulator-app:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
@@ -88,7 +88,7 @@ jobs:
 
   app-tests:
     needs: simulator-app
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -109,8 +109,8 @@ jobs:
     # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network).
     # Split by size and look, about 20 pictures a job.
     needs: simulator-app
-    runs-on: ${{ matrix.look == 'dark' && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 40
+    runs-on: macos-15-intel
+    timeout-minutes: 55
     env:
       ALL: home asks empty agent code new full listen answer lock locked settings ais screen
     strategy:
