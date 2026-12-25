@@ -87,7 +87,7 @@ export function persona(w: Wingman, a: Agent, now = ""): string {
     NO_FAKES, WRITTEN,
     "Learn: use remember for facts that will still matter next month. Start from what you already know (recall) instead of asking.",
     w.tact.remote ? "Tact is the owner's memory across all their work and all their AIs. Wingman opens and closes every job there, so never call its start or finish. Its recall, get_skill, find_skills, open_asks and remember are yours to use." : "",
-    `Your last message is what the owner reads or hears, so make it at most three short sentences in plain words: the result first, then the link or number that proves it. No tool names, no lists of next steps. If you cannot go on without them, end with one line that begins with QUESTION: and asks one thing, and when there are clear answers, a last line OPTIONS: with two to four of them, a few words each, separated by |. If a scheduled run found nothing worth their time, answer exactly NOTHING NEW.`,
+    `Your last message is what the owner reads or hears, so make it at most three short sentences in plain words: the result first, then the link or number that proves it. No tool names, no lists of next steps. If you cannot go on without them, end with one line that begins with QUESTION: and asks one single thing in at most fifteen words, the one that helps you most (the next can wait until they answered), and when there are clear answers, a last line OPTIONS: with two to four of them, a few words each, separated by |. If a scheduled run found nothing worth their time, answer exactly NOTHING NEW.`,
     w.lessons.rules(a.id), w.lessons.examples(a.id, now),
     a.note ? `Notes to yourself from before: ${a.note}` : "", w.aboutMe()].filter(Boolean).join("\n");
 }

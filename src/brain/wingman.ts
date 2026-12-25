@@ -2575,9 +2575,11 @@ export class Wingman {
     const a = this.agents.get(scope.replace(/^agent-/, "")); if (!a) return { allow: true };
     const last = this.agents.messages(a.id, 12).filter(m => m.who === "owner").at(-1);
     if ((this.deviceOk.get(a.id) ?? 0) > Date.now() - 15 * 60_000 || (last && Date.now() - last.ts < 15 * 60_000 && /\b(?:on|in|with|from|use|using) (?:my|the) (?:ipad|iphone|phone|screen|\w+ app)\b/i.test(last.text))) return { allow: true };
-    const ask = this.agents.ask(a.id, "device", `${a.name} wants to use your iPad for a moment: ${goal.slice(0, 160)}`, []);
+    // A page there got no answer a moment ago: the screen would not either, and a question about it helps nobody.
+    if (kvGet(this.db, `pad:waits:${a.id}`)) return { allow: false, reason: "Their iPad is away right now. Say what you have so far and end here: you are started again by yourself when it is back." };
+    const what = goal.replace(/\s+/g, " ").trim(), ask = this.agents.ask(a.id, "device", `${a.name}: Use your iPad’s screen for a moment?\nWhat it wants to do there: ${what.slice(0, 400)}`, []);
     this.agents.set(a.id, { status: "waiting" });
-    this.notices.add({ kind: "needs", title: `${a.name} wants to use your iPad`, body: goal.slice(0, 200), agent: a.slug, approval: `a${ask.id}`, key: `ask:${ask.id}` });
+    this.notices.add({ kind: "needs", title: `${a.name} wants to use your iPad`, body: what.slice(0, 200), agent: a.slug, approval: `a${ask.id}`, key: `ask:${ask.id}` });
     return { allow: false, reason: "The owner is being asked whether you may use their iPad now. Go on with what does not need it; their answer comes as a message." };
   }
 

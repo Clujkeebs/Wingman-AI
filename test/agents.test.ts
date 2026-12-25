@@ -119,6 +119,13 @@ test("a question it no longer needs goes away by itself, one about its own chang
   w.tellAgent(w.agents.byId(a.id)!, "And hotels."); await idle(); assert.equal(w.pendingApprovals().length, 1); assert.equal((w.agentList()[0] as any).status, "waiting");
 });
 
+test("the iPad's screen is asked for in one short question, and not at all while the iPad is away", async () => {
+  const { w } = rig(), a = w.makeAgent({ name: "Store", role: "x" }), goal = "Open the eBay app and, without changing,\n sending or buying anything, read the Selling overview";
+  assert.equal(w.mayUseDevice("agent-store", goal).allow, false); const q = w.pendingApprovals()[0]!; assert.equal(q.text, "Store: Use your iPad’s screen for a moment?"); assert.deepEqual(q.because, ["What it wants to do there: Open the eBay app and, without changing, sending or buying anything, read the Selling overview"]);
+  assert.match(w.whoDoesWhat("all"), /^Store waits for your answer: Use your iPad’s screen for a moment\?$/); w.answerConfirm(q.id, true); assert.equal(w.mayUseDevice("agent-store", goal).allow, true);
+  const b = w.makeAgent({ name: "Other", role: "x" }); w.padWaits(b); const no = w.mayUseDevice("agent-other", goal); assert.equal(no.allow, false); assert.match(no.reason!, /started again/); assert.equal(w.pendingApprovals().length, 0); w.padDone(b); w.mayUseDevice("agent-other", goal); assert.equal(w.pendingApprovals().length, 1);
+});
+
 test("set to work is not idle: next in line it says so, and asked at once it is getting started", async () => {
   let free = () => {}; const wait = new Promise<void>(r => { free = r; }), { w, idle } = rig(async (_w, _f, on) => { await wait; on.answer("Done."); }), see = () => w.agentList().map((a: any) => `${a.status}: ${a.step}`);
   w.makeAgent({ name: "One", role: "x" }, "Find it."); assert.deepEqual(see(), ["working: Getting started"]); assert.equal(w.whoDoesWhat("all"), "One is getting started.");
