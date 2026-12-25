@@ -17,12 +17,13 @@ export function onPaper(text: string, title = ""): string {
 }
 
 export class Outbox {
-  private waits = new Map<string, { at: number; files: Attached[] }>();
+  /** Signing can take a day: they are called away with the pen in their hand. */
+  private waits = new Map<string, { until: number; files: Attached[] }>();
   constructor(private w: Wingman) {}
   async hand(how: "print" | "sign" | "share", a: { file?: string; text?: string; title?: string }): Promise<string> {
     if (!this.w.has("out")) throw new Error(this.w.has("open") ? "their Wingman app is too old for that and has to be updated" : "Wingman isn't open on their device");
     const text = a.text?.trim() ?? "", files = a.file?.trim() ? theirFiles(this.w, "me", a.file) : []; if (!files.length && !text) throw new Error("say what: file or text"); if (how === "sign" && (!files.length || !files.every(f => f.type === "application/pdf" || f.type.startsWith("image/")))) throw new Error("only a PDF or a picture can be signed");
-    const ticket = randomUUID(); for (const [k, v] of this.waits) if (Date.now() - v.at > 15 * 60_000) this.waits.delete(k); this.waits.set(ticket, { at: Date.now(), files });
+    const ticket = randomUUID(); for (const [k, v] of this.waits) if (Date.now() > v.until) this.waits.delete(k); this.waits.set(ticket, { until: Date.now() + (how === "sign" ? 24 * 60 : 15) * 60_000, files });
     const how_: any = await this.w.onDeviceApp("out", { how, ticket, names: files.map(f => f.name), ...(files.length ? {} : how === "print" ? { html: onPaper(text, a.title), title: a.title ?? "Wingman" } : { text }) }, 60_000, this.w.device.name); this.w.audit.log("owner", `out.${how}`, files.map(f => f.name).join(", ").slice(0, 120) || "text");
     return how_ === "none" ? "there is no printer sheet on this device" : how === "print" ? "the print sheet is open: they pick the printer and tap Print" : how === "sign" ? "it is open to sign: the pen, then plus, then Add Signature; the signed copy comes back to their files" : "the share sheet is open: they pick AirDrop, a person or an app";
   }

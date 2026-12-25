@@ -62,7 +62,7 @@ enum DeviceTools {
             return was
         case "todos":
             try await allow(.reminder)
-            return await open()
+            return await open(on: text("list"))
         case "add_todo":
             try await allow(.reminder)
             guard !text("title").isEmpty else { throw Problem("It needs a title.") }
@@ -208,10 +208,12 @@ enum DeviceTools {
         return k
     }
     /// What is still open in Reminders, the soonest first.
-    private static func open() async -> [[String: String]] {
-        await withCheckedContinuation { done in
+    private static func open(on list: String = "") async -> [[String: String]] {
+        let key = listKey(list)
+        return await withCheckedContinuation { done in
             store.fetchReminders(matching: store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)) { found in
-                let rows = (found ?? []).map { r -> (Date, [String: String]) in
+                let meant = (found ?? []).filter { key.isEmpty || listKey($0.calendar?.title ?? "") == key }
+                let rows = meant.map { r -> (Date, [String: String]) in
                     let due = r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
                     var row = ["id": r.calendarItemIdentifier, "title": r.title ?? "", "list": r.calendar?.title ?? ""]
                     if let due { row["due"] = due.formatted(.iso8601) }

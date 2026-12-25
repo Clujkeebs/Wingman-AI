@@ -10,10 +10,12 @@ interface Found { count: number; items: Photo[]; limited: boolean; /** How many 
 const FRESH = 15 * 60_000, MOST = 12, one = (x: unknown, n: number) => String(x ?? "").slice(0, n);
 
 export class PhotoRoll {
-  private shown: { at: number; items: Photo[] } | null = null;
+  /** `more`: there were more than came along, and all of them are meant with "those". */
+  private shown: { at: number; items: Photo[]; more?: Wanted } | null = null;
   private waits = new Map<string, Map<number, Buffer>>();
   constructor(private w: Wingman) {}
   get there() { return this.w.has("photos"); }
+  private those(): Record<string, unknown> { const s = this.shown; return s?.more ? this.want(s.more) : { ids: s?.items.map(i => i.id) ?? [] }; }
   /** "Delete those": as long as nothing else was done on the screen since. */
   recent(touched = 0): boolean { return !!this.shown && this.shown.at > touched && Date.now() - this.shown.at < FRESH; }
   private ask(args: Record<string, unknown>, ms: number): Promise<any> { return this.w.onDeviceApp("photos", args, ms, this.w.device.name); }
@@ -22,7 +24,8 @@ export class PhotoRoll {
   /** What is in them is looked for on the device, which takes a while the first time. */
   async find(a: Wanted, limit = 60): Promise<Found> {
     const r = await this.ask({ do: "find", ...this.want(a, limit) }, a.about ? 40_000 : 60_000), items = (Array.isArray(r?.items) ? r.items : []).slice(0, limit).map((x: any) => ({ id: one(x?.id, 120), at: Number(x?.at) || 0, kind: a.kind })).filter((x: Photo) => x.id);
-    if (items.length) this.shown = { at: Date.now(), items }; return { count: Math.max(Number(r?.count) || 0, items.length), items, limited: r?.limited === true, looked: Number(r?.looked) || undefined, all: r?.all !== false };
+    const count = Math.max(Number(r?.count) || 0, items.length), more: Wanted | undefined = count > items.length && !a.about ? { ...a, span: { from: a.span?.from, to: a.span?.to ?? Date.now(), said: a.span?.said ?? "" } } : undefined;
+    this.shown = items.length ? { at: Date.now(), items, more } : null; return { count, items, limited: r?.limited === true, looked: Number(r?.looked) || undefined, all: r?.all !== false };
   }
   private show(f: Found, task: number | null) { this.w.show({ kind: "photos", ids: f.items.slice(0, 40).map(i => i.id), count: f.count }, { task }); }
   /** The pictures themselves, small enough for a page or a model. They come in one by one over their own way. */
@@ -40,7 +43,7 @@ export class PhotoRoll {
 
   /** Null: none of theirs, and it may have meant one from somewhere else. */
   async answer(a: Ask, task: number | null): Promise<string | null> {
-    if (a.do === "delete") return this.remove(a.those ? { ids: this.shown?.items.map(i => i.id) ?? [] } : this.want(a));
+    if (a.do === "delete") return this.remove(a.those ? this.those() : this.want(a));
     const f = await this.find(a), days = a.span ? ` ${a.span.said}` : "", what = kindName(a.kind, f.count), few = f.limited ? " I only see the photos you picked for me; the Settings app changes that, under Wingman." : "";
     if (a.do === "count") return `${f.count ? `${f.count.toLocaleString("en-US")} ${what}` : `No ${kindName(a.kind, 0)}`}${days}.${few}`;
     if (!f.count && a.maybe) return null; if (!f.count) return a.about ? `I found none with ${a.about}${days}${f.looked && !f.all ? `, in the newest ${f.looked.toLocaleString("en-US")}` : ""}.${few}` : `There are no ${kindName(a.kind, 0)}${days}.${few}`;
@@ -60,7 +63,7 @@ export class PhotoRoll {
       return { text: f.count ? `${f.count} found${f.count > f.items.length ? `, the newest ${f.items.length} are` : ""}, newest first:\n${f.items.map((p, i) => `${i + 1}. ${p.kind}, ${this.w.sayDate(new Date(p.at).toISOString())}`).join("\n")}${f.looked && !f.all ? `\n(only the newest ${f.looked} were looked through)` : ""}${f.limited ? "\n(they let you see only some of their photos)" : ""}` : "none" };
     }
     if (a.do === "show") { const l = this.which(a.which ?? "all"); this.show({ count: l.length, items: l, limited: false }, this.w.warmTask); return { text: "they see them now" }; }
-    if (a.do === "delete" && !a.which?.trim()) throw new Error("say which of them, or all"); if (a.do === "delete") return { text: await this.remove({ ids: this.which(a.which ?? "").map(i => i.id) }) };
+    if (a.do === "delete" && !a.which?.trim()) throw new Error("say which of them, or all"); if (a.do === "delete") { const l = this.which(a.which!); return { text: await this.remove(/^\s*all\s*$/i.test(a.which!) ? this.those() : { ids: l.map(i => i.id) }) }; }
     const l = this.which(a.which ?? (a.do === "list" ? "all" : "last")); if (a.do === "look" && l.length > 6) throw new Error("six at a time at most");
     if (a.do === "look") { const all = await this.get(l); this.w.eyes.hold(all); return { text: `${all.length === 1 ? "The picture" : `${all.length} pictures`}. "photo" now means ${all.length === 1 ? "it" : "them"}, for attach and camera keep or give.`, pictures: all }; }
     // Each goes the way of a thing held up to the camera, so it is read, counted and kept with its picture.

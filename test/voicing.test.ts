@@ -20,7 +20,7 @@ test("its voice, its speed and whether it talks at all are changed by saying so"
   assert.equal(ask("be quiet")?.hush, true); assert.equal(ask("stop talking")?.hush, true);
 });
 test("what only sounds like it is left alone", () => {
-  for (const s of ["read this out loud", "talk to me about taxes", "talk to nate again", "speak spanish", "use another word", "the voice cuts out", "your voice is broken", "make a deeper search", "stop", "another one", "faster", "keep it", "next song", "use bella", "change the voice message to nate"]) assert.equal(ask(s), null, s);
+  for (const s of ["read this out loud", "talk to me about taxes", "talk to nate again", "speak spanish", "use another word", "the voice cuts out", "your voice is broken", "make a deeper search", "stop", "another one", "faster", "keep it", "next song", "use bella", "change the voice message to nate", "show me the replies", "just write back", "read the replies out loud", "read everything out loud", "don't say that out loud", "stop reading that out loud"]) assert.equal(ask(s), null, s);
   assert.equal(route("Wingman should stop reading long answers out loud", ctx).lane, "self"); assert.equal(route("your voice is broken", ctx).lane, "self");
 });
 test("right after a change the short words are about the voice", () => {
@@ -52,6 +52,7 @@ test("the sun is right to the minute or two, and stays down in the far north", (
 test("money and coins", () => {
   assert.deepEqual(clock("convert fifty euros to dollars", figures), { what: "money", n: 50, from: "EUR", to: "USD" }); assert.deepEqual(clock("how many lei is 100 dollars", figures), { what: "money", n: 100, from: "USD", to: "RON" }); assert.equal(clock("50 pounds in kilos", figures), null); assert.equal(route("50 pounds in kilos", ctx).lane, "local");
   assert.equal(tellMoney({ what: "money", n: 50, from: "EUR", to: "USD" }, 1.0695), "50 euros is about $53.48."); assert.equal(tellMoney({ what: "money", n: 1, from: "EUR", to: "USD" }, 1.0695), "1 euro is about $1.07.");
+  assert.equal(tellMoney({ what: "money", n: 1, from: "JPY", to: "GBP" }, 0.0048), "1 yen is about 0.0048 pounds.");
   assert.deepEqual(clock("how much is 0.5 bitcoin in dollars", figures), { what: "coin", n: 0.5, coin: "BTC" }); assert.equal(tellCoin({ what: "coin", n: 1, coin: "BTC" }, 95321.55), "Bitcoin is at $95,322."); assert.equal(clock("what's bitcoin", figures), null);
 });
 test("the services hear two names, an answer is kept, and a failure goes to a model", async () => {
