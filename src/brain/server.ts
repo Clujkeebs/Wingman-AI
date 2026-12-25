@@ -25,12 +25,13 @@ import { WebSocketServer, WebSocket } from "ws";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { deviceFromText, Wingman, Event, DEVICE_NAME } from "./wingman.js";
+import { deviceFromText, forEyes, Wingman, Event, DEVICE_NAME } from "./wingman.js";
 import { buildHandsMcp } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
-import { APP_HTML, MANIFEST, ICON, CSP } from "./web.js";
-import { ICON_180, ICON_512 } from "./icons.js";
+import { COOKIE, named, type Door } from "./doors.js";
+import { MANIFEST, webFile } from "./web.js";
+import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
 import { JOIN_CSP, joinPage, type People } from "./people.js";
 import { pushCount, pushKey, SERVICE_WORKER, subscribe } from "./push.js";
@@ -94,20 +95,43 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const token = ownerToken(w);
   const authed = (req: IncomingMessage, url: URL) => {
     const h = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "";
-    return !!h && eq(h, token);
+    return !!h && eq(h, token) || door(req)?.person === 0;
   };
+  /** A computer of theirs, by the key in its cookie. That counts only for what this very page asks: a cookie goes along by itself, so a request
+   *  has to come from here, and pages that agents made lie at an origin of their own. */
+  const door = (req: IncomingMessage): Door | null => {
+    const key = (req.headers.cookie ?? "").match(new RegExp(`(?:^|; ?)${COOKIE}=([\\w-]{40,60})(?:;|$)`))?.[1]; if (!key) return null;
+    const from = req.headers.origin, site = req.headers["sec-fetch-site"], here = () => { try { return new URL(String(from)).host === req.headers.host; } catch { return false; } };
+    if (from !== undefined ? !here() : site !== undefined ? site !== "same-origin" : req.method !== "GET" || !!req.headers.upgrade) return null;
+    return w.doors.who(key);
+  };
+  const cookie = (req: IncomingMessage, key: string, age = 90 * 86_400) => `${COOKIE}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${/^(?:localhost|127\.0\.0\.1)(?::|$)/.test(String(req.headers.host)) ? "" : "; Secure"}`;
   /** Someone the owner invited: their key opens their own Wingman and nothing here. */
-  const guest = (req: IncomingMessage, url: URL) => people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null;
+  const guest = (req: IncomingMessage, url: URL) => { const d = door(req); return d?.person ? people?.byId(d.person) ?? null : people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null; };
   const started = Date.now();
   const connector = connectorPath(w);
 
   // Whatever a stranger sends, the error is theirs. It never ends this process.
+  const tried = new Map<string, { n: number; at: number }>();
+  /** So many tries in ten minutes from one place. */
+  const tries = (from: string, most: number): boolean => { const t = tried.get(from), now = Date.now(); if (tried.size > 2000) tried.clear(); if (!t || now - t.at > 600_000) { tried.set(from, { n: 1, at: now }); return true; } return ++t.n <= most; };
   const server = createServer((req, res) => {
     const url = address(req); if (!url) { res.writeHead(400); return void res.end(); }
     route(req, res, url).catch(e => { w.log(`request failed: ${e?.message ?? e}`); failed(res, e, "That didn't work."); });
   });
   /** After a body that was cut off, the connection is of no more use. */
   const failed = (res: ServerResponse, e: any, say: string) => { if (res.headersSent) return void res.end(); const big = e?.message === "body too large"; if (big) res.setHeader("connection", "close"); json(res, big ? 413 : 500, { error: big ? "That is too much at once." : say }); };
+  /** Their computers: which are in, let one in, sign one out. "me" is the one that asks. */
+  const doors = async (req: IncomingMessage, res: ServerResponse, p: string, person: number): Promise<unknown> => {
+    res.setHeader("cache-control", "no-store"); const me = door(req)?.id ?? null, view = () => json(res, 200, { list: w.doors.list(person).map(d => ({ id: d.id, name: d.name, made: d.made, last: d.last, ...(d.id === me ? { me: true } : {}) })), page: `${w.publicUrl}/app` });
+    if (p === "/v1/doors" && req.method === "GET") return view();
+    if (p === "/v1/doors" && req.method === "POST") {
+      const b = z.object({ code: z.string().max(20) }).strict().safeParse(JSON.parse(await body(req, 2000))), d = b.success ? w.doors.open(b.data.code, person) : null; if (!d) return json(res, 410, { error: "No computer shows that number right now. It changes every five minutes." });
+      w.audit.log("owner", "door.open", d.name); w.emit({ type: "doors" }); return view();
+    }
+    const m = p.match(/^\/v1\/doors\/(me|\d+)$/); if (!m || req.method !== "DELETE") return json(res, 404, { error: "not found" }); const id = m[1] === "me" ? me : Number(m[1]);
+    if (id !== null) { w.doors.close(person, id); w.audit.log("owner", "door.close", String(id)); w.emit({ type: "doors" }); } if (id === me) res.setHeader("set-cookie", cookie(req, "", 0)); return view();
+  };
   const route = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> => {
     const p = url.pathname;
     try {
@@ -128,7 +152,19 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
       }
-      if ((p === "/" || p === "/app") && req.method === "GET") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-cache" }); return res.end(APP_HTML); }
+      if ((p === "/" || p === "/app") && req.method === "GET") { return webFile("index.html", req, res)!; }
+      { const m = p.match(/^\/desk\/([a-z0-9-]+\.(?:js|css|woff2))$/); if (m && req.method === "GET" && webFile(m[1]!, req, res)) return; }
+      // A computer asks to come in. It shows six digits, and they say them where they are in already.
+      if (p.startsWith("/door/") && req.method === "POST") {
+        res.setHeader("cache-control", "no-store"); const from = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",").at(-1)!.trim();
+        if (req.headers.origin !== undefined && (() => { try { return new URL(req.headers.origin!).host !== req.headers.host; } catch { return true; } })()) return json(res, 403, { error: "Open Wingman's own page." });
+        if (p === "/door/knock") { if (!tries(from, 20)) return json(res, 429, { error: "Too many tries. Wait ten minutes." }); const k = w.doors.knock(String(req.headers["user-agent"] ?? "")); return k ? json(res, 200, k) : json(res, 429, { error: "Too many computers are asking right now. Wait five minutes." }); }
+        const b = z.object({ secret: z.string().max(80).optional(), key: z.string().max(200).optional() }).strict().safeParse(JSON.parse(await body(req, 2000))); if (!b.success) return json(res, 400, { error: "That didn't work." });
+        if (p === "/door/wait") { const r = w.doors.claim(b.data.secret ?? ""); if (r.state === "open") { res.setHeader("set-cookie", cookie(req, r.key)); return json(res, 200, { state: "open" }); } return json(res, 200, r); }
+        // The long key works too, for whoever set up this server. It is exchanged for a door and never kept in the page.
+        if (p === "/door/key") { if (!tries(from, 10)) return json(res, 429, { error: "Too many tries. Wait ten minutes." }); const k = b.data.key?.trim() ?? "", g = k && !eq(k, token) ? people?.who(k) ?? null : null; if (!k || !eq(k, token) && !g) return json(res, 401, { error: "That key isn't right." }); res.setHeader("set-cookie", cookie(req, w.doors.make(named(String(req.headers["user-agent"] ?? "")), g?.id ?? 0).key)); return json(res, 200, { state: "open" }); }
+        return json(res, 404, { error: "not found" });
+      }
       if (p === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json" }); return res.end(MANIFEST); }
       if (p === "/sw.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "service-worker-allowed": "/" }); return res.end(SERVICE_WORKER); }
       if (p === "/icon-180.png" || p === "/icon-512.png" || p === "/apple-touch-icon.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" }); return res.end(p === "/icon-512.png" ? ICON_512 : ICON_180); }
@@ -162,6 +198,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); return people.pass(q, req, res, own[2]! + url.search, undefined, true); }
         const g = authed(req, url) ? null : guest(req, url);
         if (g) {
+          if (p === "/v1/doors" || p.startsWith("/v1/doors/")) return doors(req, res, p, g.id);
           if (p === "/v1/me" && req.method === "DELETE") { await people.remove(g.id); w.audit.log("owner", "person.left", g.name); return json(res, 200, { ok: true }); }
           if (p === "/v1/me") return json(res, 200, { name: g.name, guest: true });
           if (p === "/v1/speech" && req.method === "POST") { const raw = await body(req, 16_000); let v = ""; try { v = String(JSON.parse(raw).voice ?? ""); } catch { /* speak says so */ } return v.startsWith("own:") ? people.pass(g, req, res, req.url, Buffer.from(raw)) : speak(res, raw, () => {}); }
@@ -170,6 +207,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
       }
       if (!authed(req, url)) return json(res, 401, { error: "owner token required" });
+      if (p === "/v1/doors" || p.startsWith("/v1/doors/")) return doors(req, res, p, 0);
       if (people && p === "/v1/people") {
         if (req.method === "POST") { const b = z.object({ name: z.string().trim().min(1).max(40) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Who is it for?" }); try { const r = people.invite(b.data.name); w.audit.log("owner", "person.invite", b.data.name); return json(res, 200, { ...r, list: people.list() }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
         return json(res, 200, { list: people.list() });
@@ -462,7 +500,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); if (!await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.text })), cards: w.shelf.ofAgent(a.id) });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text })), cards: w.shelf.ofAgent(a.id) });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
         if (!m[2] && req.method === "POST") {
           const b = z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
@@ -494,7 +532,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         return json(res, 200, { proactive: w.proactive, ask: w.lenient ? "big" : "everything", quiet: w.notices.quiet, push: pushCount(w) });
       }
       if (p === "/v1/push/key" && req.method === "GET") return json(res, 200, { key: pushKey(w) });
-      if (p === "/v1/push/subscribe" && req.method === "POST") return subscribe(w, JSON.parse(await body(req))) ? json(res, 200, { ok: true }) : json(res, 400, { error: "This browser's push service is not known." });
+      if (p === "/v1/push/subscribe" && req.method === "POST") return subscribe(w, JSON.parse(await body(req)), door(req)?.id) ? json(res, 200, { ok: true }) : json(res, 400, { error: "This browser's push service is not known." });
       if (p === "/v1/push/test" && req.method === "POST") { w.pushOut?.({ title: "Wingman", body: "Notifications work.", url: "/app", tag: "test" }); return json(res, 200, { ok: pushCount(w) > 0 }); }
 
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
@@ -626,6 +664,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const opened = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", () => socket.destroy()); // from here on Node leaves the socket to us, and an error nobody hears ends the process
     const url = address(req); if (!url) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
+    // A computer that is signed out loses its open connection too, not only the next request.
+    const d = door(req); if (d) { const look = () => { if (!w.doors.has(d.id)) socket.destroy(); }, off = w.on(e => { if (e.type === "doors") look(); }), t = setInterval(look, 15_000); t.unref(); socket.on("close", () => { off(); clearInterval(t); }); }
     const g = authed(req, url) ? null : guest(req, url);
     if (g && ["/v1/dot", "/v1/relay"].includes(url.pathname)) return void people!.tunnel(g, req, socket, head).catch(() => socket.destroy());
     if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }

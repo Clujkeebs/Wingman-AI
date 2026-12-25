@@ -17,6 +17,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 RUN npx playwright-core install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY tsconfig.json ./
 COPY src ./src
+COPY web ./web
 COPY evals ./evals
 RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx \
  && rm -rf node_modules/onnxruntime-node/bin/napi-v*/darwin node_modules/onnxruntime-node/bin/napi-v*/win32 \

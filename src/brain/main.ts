@@ -71,8 +71,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
   bootBanner(w);
   // Someone the owner invited runs in a process like this one, without the rest. It ends with the server that started it.
-  const guest = process.env.WINGMAN_GUEST === "1", people = guest ? null : new People(w.db, w.dataDir, { publicUrl: w.publicUrl, command: [process.execPath, ...process.execArgv, process.argv[1]!], log: s => w.log(s) });
-  if (guest) { process.umask(0o077); process.on("disconnect", () => process.exit(0)); } else lockDown(w.dataDir);
+  const guest = process.env.WINGMAN_GUEST === "1", people = guest ? null : new People(w.db, w.dataDir, { publicUrl: w.publicUrl, command: [process.execPath, ...process.execArgv, process.argv[1]!], log: s => w.log(s), doors: w.doors });
+  if (guest) { let n = 0; const open = new Map<number, (v: any) => void>(); process.on("message", (m: any) => { open.get(m?.door)?.(m.answer); open.delete(m?.door); });
+    const ask = (what: object) => new Promise<any>((yes, no) => { const door = ++n; open.set(door, yes); setTimeout(() => { if (open.delete(door)) no(new Error("The server doesn't answer.")); }, 5000).unref(); process.send?.({ door, ...what }); });
+    w.doorway = { open: code => ask({ do: "open", code }), close: () => ask({ do: "close" }), list: () => ask({ do: "list" }) }; process.umask(0o077); process.on("disconnect", () => process.exit(0)); } else lockDown(w.dataDir);
   startServer(w, undefined, people); people?.wake();
   if (!guest) void rehearse(w).then(s => w.log(s));
   if (!guest) startTelegram(w);

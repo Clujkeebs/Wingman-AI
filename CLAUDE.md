@@ -9,4 +9,4 @@
 - Keep every license and attribution in NOTICE when you vendor or adapt code.
 - Plan sign-in (`CLAUDE_CODE_OAUTH_TOKEN`) is for the owner only. Never ship it as a feature for others.
 - Layout: `src/core` (logic), `src/brain` (agent, server, orchestrator), `src/hands` (iCTRL and MCP),
-  `src/evals`, `ios/` (Swift), `tools/dock`.
+  `src/evals`, `ios/` (Swift), `web/` (the page for computers, plain JavaScript), `tools/dock`.

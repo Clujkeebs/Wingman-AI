@@ -18,7 +18,8 @@ It belongs to its owner, who can [invite people](docs/PEOPLE.md): each gets a se
 - **Brain** (`src/`, TypeScript, Node 22): Claude Agent SDK, a router with an instant lane, a screen loop,
   replayable recipes, agents and coding sessions, memory (SQLite FTS5 + embeddings, and Tact), firewall, rules,
   audit log, kill switch, teach mode, nightly evals. Runs on Railway (`Dockerfile`, `railway.toml`).
-- **Web dot** (`/app` on the brain): the dot in any browser. Add it to the iPad Home Screen; no install.
+- **On a computer** (`/app` on the brain, `web/`): the same Wingman in any browser on a Mac or PC, without installing anything.
+  It shows six digits; say "connect my computer" and the digits to Wingman on the iPad, and it is in ([docs](docs/EVERYDAY.md#on-your-computer)).
 - **iPad app** (`ios/`, Swift, XcodeGen): the always-listening dot, PiP bubble, Lock Screen Live Activity,
   Siri / Control Center / widget / keyboard / AirPods triggers, and a relay that lets the brain reach the
   on-device iCTRL runner (taps, typing, screen reading).

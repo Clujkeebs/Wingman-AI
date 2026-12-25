@@ -5,8 +5,8 @@ import * as webpush from "web-push";
 import { kvGet, kvSet } from "../core/db.js";
 import type { Wingman } from "./wingman.js";
 
-type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
-const list = (w: Wingman): Sub[] => { try { return JSON.parse(kvGet(w.db, "push:subs") ?? "[]"); } catch { return []; } };
+type Sub = { endpoint: string; keys: { p256dh: string; auth: string }; /** The computer it rings on. Signed out, it rings no more. */ door?: number };
+const list = (w: Wingman): Sub[] => { try { return (JSON.parse(kvGet(w.db, "push:subs") ?? "[]") as Sub[]).filter(s => s.door === undefined || w.doors.has(s.door)); } catch { return []; } };
 function keys(w: Wingman) {
   const saved = kvGet(w.db, "vapid"); if (saved) return JSON.parse(saved) as { publicKey: string; privateKey: string };
   const k = webpush.generateVAPIDKeys(); kvSet(w.db, "vapid", JSON.stringify(k)); return k;
@@ -15,9 +15,9 @@ export const pushKey = (w: Wingman) => keys(w).publicKey;
 export const pushCount = (w: Wingman) => list(w).length;
 /** Only the push services of browsers: the address comes from a page, and the brain will call it. */
 const SERVICE = /^https:\/\/(?:[\w.-]+\.)?(?:push\.apple\.com|googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//;
-export function subscribe(w: Wingman, s: any): boolean {
+export function subscribe(w: Wingman, s: any, door?: number): boolean {
   if (!SERVICE.test(String(s?.endpoint ?? "")) || typeof s?.keys?.p256dh !== "string" || typeof s?.keys?.auth !== "string") return false;
-  kvSet(w.db, "push:subs", JSON.stringify([{ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }, ...list(w).filter(x => x.endpoint !== s.endpoint)].slice(0, 6)));
+  kvSet(w.db, "push:subs", JSON.stringify([{ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, ...(door === undefined ? {} : { door }) }, ...list(w).filter(x => x.endpoint !== s.endpoint)].slice(0, 6)));
   w.audit.log("owner", "push.on");
   return true;
 }

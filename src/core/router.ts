@@ -14,6 +14,7 @@ import { photos, type Photos } from "./photos.js";
 import { begun, hushed, plainly, unlike } from "./plainly.js";
 import { reach, type Reach } from "./reach.js";
 import { amend, type Timed } from "./amend.js";
+import { doorWords, type DoorAsk } from "./doorway.js";
 import { duration, when } from "./when.js";
 import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
@@ -39,6 +40,7 @@ export type Lane =
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
   | { lane: "reach"; ask: Reach; goal: string; say: string } // a call or a text to somebody in their contacts, ready to go
   | { lane: "rings"; ask: Rings; goal: string; say: string } // the timers, alarms and reminders that are set
+  | { lane: "door"; ask: DoorAsk; goal: string; say: string } // a computer of theirs comes in, or goes
   | { lane: "amend"; at: number; goal: string; say: string } // another time for what was set a moment ago
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum" | "again"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string; /** Whose status: one agent by name, or all of them. */ who?: string } // letgo and hold: the helper that uses the screen
@@ -112,6 +114,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   question?: string; questionDoes?: string[];
   /** now: the last answer did something that can be taken back. maybe: an older one did. */
   back?: "now" | "maybe";
+  /** A computer shows six digits right now. */
+  door?: boolean;
   /** The last answer set something with a time, so "make that noon" is about it. */
   timed?: Timed;
   /** Wingman is writing along in the room. */
@@ -310,6 +314,7 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
     const more = unwake(utterance).trim().match(/^(?:no|nope|nah|wait|actually)\b[\s,.]+(.{3,})$/i);
     if (more) return { lane: "control", op: "no", say: "", then: more[1]! };
   }
+  if (!ctx.teaching) { const ask = doorWords(unwake(utterance), !!ctx.door); if (ask) return { lane: "door", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.timed && ctx.lock && !ctx.teaching && ctx.question === undefined) { const at = amend(unwake(utterance), ctx.timed, ctx.lock.now, ctx.lock.tz); if (at) return { lane: "amend", at, goal: utterance.trim(), say: "" }; }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);

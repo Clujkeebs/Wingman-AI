@@ -1,0 +1,42 @@
+// Wingman on a computer, used in a real browser: come in, ask, watch it work, answer a question, talk to an agent, make one, hand over a file.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { openDb } from "../src/core/db.ts";
+import { Browsers } from "../src/hands/browser.ts";
+import { startServer } from "../src/brain/server.ts";
+import { Wingman } from "../src/brain/wingman.ts";
+
+process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; process.env.WINGMAN_TOKEN = "owner-token-that-is-long-enough-for-this-test"; process.env.CLAUDE_CODE_OAUTH_TOKEN = "stand-in";
+const skip = Browsers.here ? false : "no browser is installed here", sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+test("the whole way through, in a real browser", { skip, timeout: 90_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-desk-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv = startServer(w, 0); await new Promise<void>(r => srv.listening ? r() : srv.once("listening", () => r())); const at = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, answers: boolean[] = [];
+  w.quick = async (_g: string, task: number) => { w.liveStep(task, "Looking at what is open"); await sleep(500); for (const p of ["Ship the label ", "preview <img src=x onerror=alert(1)> ", "**first**."]) { w.emit({ type: "delta", task, text: p }); await sleep(60); } w.show({ kind: "checklist", title: "Before Saturday", items: ["Print the price tags", "Pack the binder"] }, { task }); return { task, lane: "quick", say: "Ship the label preview <img src=x onerror=alert(1)> **first**.", ok: true, tokens: 1, model: "x" }; };
+  w.runAgent = async (_w: any, _a: any, run: any) => { run.onStep?.("Comparing three stores"); await new Promise<void>(r => { if (run.signal.aborted) r(); else run.signal.addEventListener("abort", () => r(), { once: true }); }); return { text: "", ok: false, error: "stopped", sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 1, rateLimited: false, model: "x" }; };
+  w.hireOnce = async (text: string) => { const a = w.agents.create({ name: "Flat Hunter", role: text }); w.tellAgent(a, text); return a; };
+  const a = w.agents.create({ name: "Scout", role: "Watch prices" }); w.agents.say(a.id, "agent", "It dropped to **$479**."); const f = w.shelf.take("Ten shops.pdf", Buffer.from("%PDF hello")); w.db.prepare("update files set src='agent', agent=? where id=?").run(a.id, f.id);
+  const b = await chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}) }), ctx = await b.newContext({ viewport: { width: 1300, height: 860 }, acceptDownloads: true }), p = await ctx.newPage(), wrong: string[] = [];
+  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); }); p.setDefaultTimeout(8000); p.on("pageerror", e => wrong.push(e.message)); p.on("console", m => { if (m.type() === "error" && !/ 401 /.test(m.text())) wrong.push(m.text()); }); p.on("dialog", d => { wrong.push(`dialog: ${d.message()}`); void d.dismiss(); });
+  const sees = (sel: string, re: RegExp) => p.waitForFunction(([s, r]: any) => [...document.querySelectorAll(s)].some(e => new RegExp(r).test(e.textContent ?? "")), [sel, re.source]);
+
+  // In, without a key.
+  await p.goto(`${at}/app`); await sees(".digits", /\d{3} \d{3}/); const code = (await p.textContent(".digits"))!; await w.handle(`connect my computer ${code}`, { source: "voice" }); await p.waitForSelector(".desk"); assert.equal(await p.evaluate(() => document.cookie), ""); await sees(".side .who", /Scout.*Done: It dropped to \$479/);
+  // Ask, watch, read. What somebody writes is never markup.
+  await p.fill("textarea", "What should I ship first?"); await p.keyboard.press("Enter"); await sees(".steps .now", /Looking at what is open/); await sees(".said", /^Ship the label preview <img src=x onerror=alert\(1\)> first\.$/); assert.equal(await p.locator(".said img").count(), 0); assert.equal(await p.locator(".you", { hasText: "ship first" }).count(), 1);
+  await p.click('.ticks label:has-text("Print the price tags")'); await p.waitForTimeout(200); assert.deepEqual(w.shelf.get(1).state.ticked, [0]); await p.reload(); await sees(".said", /Ship the label/); assert.equal(await p.locator(".ticks input").first().isChecked(), true, "it is still so afterwards");
+  // A question, with a button that says what it does.
+  void w.askConfirm("Send “Running ten minutes late” to Matt?", ["You haven't texted Matt before."], false, undefined, ["send"]).then((r: string) => answers.push(r === "approved")); await p.click('.ask .pill.main:has-text("Send it")'); await p.waitForFunction(() => !document.querySelector(".ask")); await p.waitForTimeout(100); assert.deepEqual(answers, [true]);
+  // An agent: talk to it, stop it, pause it.
+  await p.click('.who:has-text("Scout")'); await sees(".said", /It dropped to \$479/); await p.fill("textarea", "Check two more stores"); await p.keyboard.press("Enter"); await sees(".steps .now", /Comparing three stores/); await p.click('.head .pill:has-text("Stop")'); await p.waitForFunction(() => !document.querySelector(".steps .now")); await p.click(".head .round"); await p.click('.menu button:has-text("Pause")'); await sees(".head p", /Paused/); assert.equal(w.agents.get("scout").status, "paused");
+  // One sentence, and there is a new one.
+  await p.click(".who.new"); await p.fill("textarea", "Find flats in Boston"); await p.keyboard.press("Enter"); await sees(".head h1", /Flat Hunter/); assert.match(p.url(), /#agent=flat-hunter$/);
+  // A file comes out, and one goes in.
+  await p.click(".things"); await p.click('.page .line:has-text("Files")'); const [dl] = await Promise.all([p.waitForEvent("download"), p.click('.kept li:has-text("Ten shops") a')]); assert.equal(dl.suggestedFilename(), "Ten shops.pdf"); await p.click(".who.wingman"); await p.setInputFiles("input[type=file]", { name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("hello") }); await p.fill("textarea", "What is in this?"); await p.keyboard.press("Enter"); await sees(".head h1", /Shared/); await sees(".you", /What is in this\?\s*hello\.txt$/);
+  // Signed out from the iPad: this page closes by itself.
+  await w.handle("sign my computers out", { source: "voice" }); await p.waitForSelector(".door"); await sees(".digits", /\d{3} \d{3}/); assert.deepEqual(wrong, []);
+});

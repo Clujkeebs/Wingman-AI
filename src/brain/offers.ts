@@ -15,6 +15,7 @@ export function offers(w: Wingman): Offer[] {
   if (screen) { add("Right now", "What's on my screen, and what should I do here?", "It looks and says what it thinks"); }
   add("Right now", "Set a timer for ten minutes", "It rings over every app");
   if (w.photos.there) add("Right now", "Delete my screenshots older than a month", "It finds them, and iOS asks you once");
+  if (!w.doors.list().length) add("Right now", "Connect my computer", "The same Wingman on your Mac or PC, in the browser");
   if (w.has("voice")) add("Right now", "Change your voice", "You hear the next one at once, and \"go back\" brings this one back");
   if (w.canHear) add("Right now", "Take notes of this meeting", "It listens along. After it you get the short version and the to-dos");
   if (w.canSee) add("Right now", "What am I holding?", "It opens the camera and looks. Ask about anything in front of you");

@@ -25,7 +25,7 @@ test("web dot: served without the token, carries no secrets, locked down by CSP;
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
   const html = await page.text();
-  assert.match(html, /Hey Wingman/);
+  assert.match(html, /<title>Wingman<\/title>/);
   assert.ok(!html.includes("test-owner-token"));
   assert.equal((await fetch(`${base}/manifest.webmanifest`)).status, 200);
   assert.equal((await fetch(`${base}/v1/reports`)).status, 401);

@@ -39,13 +39,11 @@ The native app uses [Codex device login](https://developers.openai.com/codex/aut
 
 Try “make an agent that checks the weather every morning at 7 and tells me what to wear”. It appears in the list on the left; tap it to talk to it and see its browser. **Activity** holds history, drafts, schedules and what Wingman improved about itself. For a device test, pair the runner and say “Open Calculator and tap 7.”
 
-## Optional browser access
+## On a computer
 
-Open `https://wingman-brain-production.up.railway.app/app` in Safari on the iPad, paste the owner token
-(Railway: service wingman-brain, then Variables, then `WINGMAN_TOKEN`), then Share and Add to Home Screen.
-Tap the dot and talk, or type. "Always listening" works while the page is open on screen; Safari stops the
-mic when it goes to the background. That needs the native app below. Screen control (tapping other apps)
-needs the iCTRL runner; everything else (answers, agents, memory, rules) works from the page.
+Open `https://wingman-brain-production.up.railway.app/app` in a browser on the Mac or PC. It shows six digits. Say "connect my
+computer" and the digits to Wingman on the iPad or iPhone, and it is in. More in [EVERYDAY](EVERYDAY.md#on-your-computer). In Chrome
+and Edge, "Install" in the address bar gives it a window and an icon of its own.
 
 ## Your iPad: iPad Air (5th generation), iPadOS 27.2.1
 
@@ -74,10 +72,9 @@ still apply to sending).
 
 - Install Wingman on the iPad and the iPhone. Each connects as `ipad` or `iphone`. Pair each runner once
   in Settings → Screen control (Pair with your brain, then Allow on the device). Say "on my phone" or "on the iPad" to pick
-  one; otherwise the default (web dot → Devices → Make default) or whichever is connected.
+  one; otherwise whichever is connected.
 - Second screen: on iPad, Settings → Open the second window, then drag it to the external monitor (Stage
-  Manager). On iPhone, plug into a display and the HUD shows there instead of a mirror. On the web, open
-  `/app` on the second screen too: both dots stay live.
+  Manager). On iPhone, plug into a display and the HUD shows there instead of a mirror. On a computer, open `/app`.
 
 ## Brain (Railway service `wingman-brain`, variables)
 

@@ -10,6 +10,7 @@ import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import type { DB } from "../core/db.js";
+import type { Doors } from "./doors.js";
 import { closeWork, endUser, makeCache, shut, TESTS } from "./apart.js";
 
 export interface Person { id: number; name: string; made: number; joined: number | null; last: number | null; blocked: number }
@@ -34,7 +35,7 @@ export const closed = (dir: string): boolean => process.getuid?.() !== 0 || shut
 export class People {
   private awake = new Map<number, Running>();
   private tries = new Map<string, { n: number; at: number }>();
-  constructor(private db: DB, private dir: string, private o: { publicUrl: string; command: string[]; log?: (s: string) => void }) {
+  constructor(private db: DB, private dir: string, private o: { publicUrl: string; command: string[]; log?: (s: string) => void; doors?: Doors }) {
     db.exec("create table if not exists people (id integer primary key autoincrement, name text not null, made integer not null, invite text, token text, joined integer, last integer, blocked integer not null default 0)");
     const t = setInterval(() => this.rest(), 5 * 60_000); t.unref();
   }
@@ -74,8 +75,10 @@ export class People {
     endUser(UID + id);
     rmSync(this.home(id), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
     if (existsSync(this.home(id))) throw new Error("Some of their files could not be deleted. Try again.");
-    this.db.prepare("delete from people where id=?").run(id);
+    this.o.doors?.close(id); this.db.prepare("delete from people where id=?").run(id);
   }
+  /** Who came in through a door of theirs. */
+  byId(id: number): Person | null { const p = this.get(id); return p && p.joined && !p.blocked ? p : null; }
   /** What they dictate is written down on this machine. One at a time for each of them and two altogether, so that the owner's own voice is not kept waiting. */
   private hearing = new Set<number>();
   async listen<T>(p: { id: number }, work: () => Promise<T>): Promise<T> {
@@ -109,6 +112,8 @@ export class People {
       WINGMAN_TTS: "off", WINGMAN_STT: "off", WINGMAN_NIGHTLY: "off", WINGMAN_WEEKLY: "off", NODE_OPTIONS: "--max-old-space-size=384" };
     const child = spawn(this.o.command[0]!, this.o.command.slice(1), { cwd: home, env, stdio: ["ignore", "ignore", "ignore", "ipc"], ...(root ? { uid, gid: uid } : {}) });
     const ready = up(port, child), r: Running = { child, port, key, ready, at: Date.now() }; this.awake.set(id, r);
+    // Their computers come in at this server, so their own process asks here. The digits and the number of the question, nothing else.
+    child.on("message", (m: any) => { const d = this.o.doors; if (!d || !Number.isSafeInteger(m?.door)) return; const back = (answer: unknown) => { if (child.connected) child.send({ door: m.door, answer }, () => {}); }; if (m.do === "open") back(d.open(String(m.code).slice(0, 12), id)?.name ?? null); else if (m.do === "close") back(d.close(id)); else back(d.list(id).map(x => x.name)); });
     child.on("error", () => {}); child.on("exit", code => { if (this.awake.get(id) === r) { this.awake.delete(id); this.o.log?.(`person ${id}: process ended (${code})`); } });
     ready.catch(() => { if (this.awake.get(id) === r) this.stop(id); });
     await ready; return r;
