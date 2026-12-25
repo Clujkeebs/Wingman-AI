@@ -17,7 +17,7 @@ import { runTool } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
 import type { Provider } from "../core/models.js";
 import { asData, scan } from "../core/firewall.js";
-import { StepWatch, type OwnerStep } from "../core/steps.js";
+import { beginning, StepWatch, type OwnerStep } from "../core/steps.js";
 import { agentEnv } from "../core/agent-env.js";
 import { chownSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -380,6 +380,7 @@ export class WarmSession {
     if (m.type === "stream_event") {
       const ev: any = (m as any).event;
       if (ev?.type === "content_block_delta" && ev.delta?.type === "text_delta") this.waiting[0]?.onText?.(ev.delta.text);
+      const begins = beginning(m); if (begins && this.waiting[0]) this.w.liveStep(this.currentTask, begins, "doing");
       if (ev?.type === "content_block_delta" && this.waiting[0]) this.waiting[0].firstMs ??= Date.now() - this.waiting[0].t0;
     }
     if (this.watch.see(m) && this.waiting[0]) this.waiting[0].acted = true;

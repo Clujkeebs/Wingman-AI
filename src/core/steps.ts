@@ -83,6 +83,11 @@ export function codeWords(name: string, input: any = {}, target?: string): Words
   return toolWords(name, input, target);
 }
 
+/** What a model is only just writing, before the tool runs: a page or a program takes it half a minute, and until then nothing would be told. */
+const WRITES_IT: Record<string, string> = { Write: "Writing it", Edit: "Changing it", MultiEdit: "Changing it", Bash: "Working it out", mcp__wingman__publish_site: "Building the page", mcp__wingman__make_app: "Making the app", mcp__wingman__show: "Putting it together", mcp__wingman__looks: "Planning the designs", mcp__wingman__mail: "Writing the reply", mcp__wingman__app_data: "Writing it down" };
+/** From a message of the running stream: the words for a tool call that has just begun, else null. */
+export function beginning(m: any): string | null { const b = m?.type === "stream_event" && m.event?.type === "content_block_start" ? m.event.content_block : null; return b?.type === "tool_use" ? WRITES_IT[b.name] ?? null : null; }
+
 /** The outline of a screen for the owner's map: where things are, never what they say. */
 export function outline(els: Array<{ kind: string; x: number; y: number; w: number; h: number }>, w: number, h: number, max = 60): number[][] {
   const to = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000, out: number[][] = [];

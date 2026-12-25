@@ -1740,8 +1740,11 @@ export class Wingman {
 
   // ---------- Autopilot ----------
   /** Record and broadcast one step of a background task. Only what is done is kept in its log. */
+  /** What each background run does this moment. */
+  private nowOn = new Map<number, string>();
   step(qid: number, text: string, phase?: Phase) {
     const ts = Date.now(), clean = redactPrivate(text, false).slice(0, 300);
+    if (phase === "doing") { this.nowOn.set(qid, clean); if (this.nowOn.size > 60) this.nowOn.delete(this.nowOn.keys().next().value!); }
     if (!phase || phase === "done") this.db.prepare("insert into steps(ts,qid,text) values(?,?,?)").run(ts, qid, clean);
     this.emit({ type: "step", qid, kind: "tool", ...(phase && { phase }), text: clean, ts });
   }
@@ -2339,7 +2342,7 @@ export class Wingman {
     const last = this.agents.messages(a.id, 12).filter(m => m.who !== "note").at(-1), q = this.db.prepare("select id, ts from queue where lane='agent' and status='running' and json_extract(task,'$.agent')=? order by id desc limit 1").get(a.id) as any;
     // Set to work and next in line is not "nothing to do".
     const soon = !q && a.status === "idle" && !this.paused && this.meter.choose("reason").length > 0 && !!this.db.prepare("select 1 from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=?").get(a.id);
-    const step = q ? (this.db.prepare("select text from steps where qid=? order by id desc limit 1").get(q.id) as any)?.text ?? null : soon ? this.autopilotActive < Number(process.env.WINGMAN_PARALLEL ?? 4) ? "Getting started" : "Starting as soon as another one is done" : null;
+    const step = q ? this.nowOn.get(q.id) ?? (this.db.prepare("select text from steps where qid=? order by id desc limit 1").get(q.id) as any)?.text ?? null : soon ? this.autopilotActive < Number(process.env.WINGMAN_PARALLEL ?? 4) ? "Getting started" : "Starting as soon as another one is done" : null;
     const next = (this.db.prepare("select min(next_at) t from jobs where kind='agent' and active=1 and json_extract(spec,'$.agent')=?").get(a.id) as any)?.t ?? null;
     return { slug: a.slug, name: a.name, kind: a.kind, role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, next: this.paused ? null : next, failed: !q && last?.who === "agent" && last.text.startsWith("I stopped: "), browser: (this.pad.has(`agent-${a.slug}`) ? { ...this.pad.where(`agent-${a.slug}`)!, pad: true } : null) ?? this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: [...a.may, ...this.agents.free(a.id).map(x => `${x.kind} ${placeName(x.place)}`)], ai: this.ais.get(a.ai)?.name ?? null, lessons: this.lessons.list(a.id).length, status: soon ? "working" as const : a.status, run: q?.id ?? null, since: q?.ts ?? null, step, unseen: this.agents.unseen(a.id), asks: a.status === "waiting" ? safeJson(kvGet(this.db, `agent:options:${a.id}`)) : null,
       last: last ? { ts: last.ts, who: last.who, text: last.text.slice(0, 280) } : null, at: a.last_at ?? a.created, own: a.origin === "wingman" };

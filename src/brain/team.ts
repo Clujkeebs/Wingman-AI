@@ -10,7 +10,7 @@ import { agentEnv } from "../core/agent-env.js";
 import { scan } from "../core/firewall.js";
 import type { Agent } from "../core/agents.js";
 import type { Provider } from "../core/models.js";
-import { StepWatch, codeWords } from "../core/steps.js";
+import { StepWatch, beginning, codeWords } from "../core/steps.js";
 import { agentAt, apart, cacheOf, dropPackages, envOf, hasSession, isSelf, options, ownerOf } from "./apart.js";
 import { baseOptions, type AgentResult, type OnStep, type Taint } from "./agent.js";
 import type { Wingman } from "./wingman.js";
@@ -170,12 +170,13 @@ export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<Age
   const lent = run.ai ? await w.aiRelay.lend(run.ai.env) : plan && (plan.CLAUDE_CODE_OAUTH_TOKEN || plan.ANTHROPIC_AUTH_TOKEN || plan.ANTHROPIC_API_KEY) ? await w.aiRelay.lend(plan) : null, repo = await w.gitRelay.lend(a);
   let gone = () => {};
   try {
-    const opts = baseOptions(w, scopeOf(a), { cwd, resume: a.session_id ?? undefined, abortController: ac, maxTurns: run.maxTurns ?? (a.kind === "code" ? 400 : 120),
+    const opts = baseOptions(w, scopeOf(a), { cwd, includePartialMessages: true, resume: a.session_id ?? undefined, abortController: ac, maxTurns: run.maxTurns ?? (a.kind === "code" ? 400 : 120),
       ...(run.ai ? { model: run.ai.model, fallbackModel: undefined } : run.model ? { model: run.model } : {}), systemPrompt: { type: "preset", preset: "claude_code", append: persona(w, a, run.first) } }, run.provider, run.taint, { signal: run.signal, onStep: run.onStep });
     const q = query({ prompt: input(), options: { ...opts, ...(me ? options(w, me) : {}), env: { ...(opts.env as Record<string, string>), ...lent?.env, ...gitEnv(w, true), ...repo?.env, ...(me ? envOf(me.uid, me.home) : {}) } } });
     gone = w.atWork(q, opts.mcpServers);
     for await (const m of q as AsyncIterable<any>) {
       if (m.session_id && m.session_id !== res.sessionId) { res.sessionId = m.session_id; run.onSession?.(m.session_id); }
+      const begins = beginning(m); if (begins) run.onStep?.(begins, "tool", "doing");
       acted = watch.see(m) || acted;
       if (m.type === "assistant") for (const b of m.message?.content ?? []) if (b?.type === "text" && b.text?.trim()) run.onStep?.(b.text.trim(), "text");
       if (m.type === "rate_limit_event" && m.rate_limit_info?.status === "rejected") { res.rateLimited = true; w.meter.markLimited(run.provider, m.rate_limit_info.resetsAt ? Number(m.rate_limit_info.resetsAt) * 1000 : Date.now() + 3_600_000); }
