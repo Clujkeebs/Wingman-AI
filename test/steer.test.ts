@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { openDb, kvGet } from "../src/core/db.ts";
-import { hours, sayHours, steer, steerHere, type Team } from "../src/core/steer.ts";
+import { hours, oftener, sayHours, steer, steerHere, type Team } from "../src/core/steer.ts";
 import { route } from "../src/core/router.ts";
 import { Wingman } from "../src/brain/wingman.ts";
 import { asItself } from "../src/brain/crew.ts";
@@ -34,6 +34,10 @@ test("hours in words become a schedule and are said back", () => {
   for (const [s, want, back] of all) { assert.equal(hours(s), want, s); assert.equal(sayHours(want), back); }
   assert.equal(hours("only on weekdays", "daily 09:30"), "weekdays 09:30", "the time it has stays"); assert.equal(hours("in the evening", "daily 07:00"), "daily 18:00", "but not the morning's in the evening");
   for (const s of ["every minute", "for walmart", "with ebay first", "every listing", "at 45", "less often"]) assert.equal(hours(s), null, s);
+});
+test("less often and more often go on from what it has", () => {
+  for (const [had, less, more] of [["daily 08:00", "every 2d", "daily 08:00, daily 18:00"], ["every 4h", "every 8h", "every 2h"], ["every 1h", "every 2h", "every 30m"], ["every 12h", "daily 08:00", "every 6h"], ["every 2d", "weekly mon 08:00", "daily 08:00"], ["weekdays 07:00", "weekly mon 07:00, weekly wed 07:00, weekly fri 07:00", "weekdays 07:00, weekdays 18:00"], ["daily 08:00, daily 18:00", "daily 08:00", "every 4h"], ["weekly tue 09:00", null, "weekly mon 09:00, weekly wed 09:00, weekly fri 09:00"]] as const) { assert.equal(oftener(had, false), less, had); assert.equal(oftener(had, true), more, had); }
+  assert.equal(said("make scout run less often"), "when scout every 2d"); assert.equal(said("Scout checks too often"), "when scout every 2d"); assert.equal(said("have scout check more often"), "when scout daily 08:00, daily 18:00"); assert.equal(said("have card watch run less often"), null, "it has no hours");
 });
 test("on its own page the name is left out", () => {
   const here = (s: string) => { const r = steerHere(s, { ...T, near: "music" }) as any; return r ? `${r.do} ${r.who} ${r.name ?? r.schedule ?? ""}`.trim() : null; };
@@ -69,6 +73,11 @@ test("a pause ends by itself, and undo ends it at once", async () => {
   const at = Number(kvGet(w.db, "agent:until:1")); w.crew.wake(at - 1000); assert.equal(w.agents.get("scout")!.status, "paused"); w.crew.wake(at + 1000); assert.equal(w.agents.get("scout")!.status, "idle"); assert.equal(kvGet(w.db, "agent:until:1") ?? null, null);
   await say("pause it"); assert.equal(w.agents.get("scout")!.status, "paused"); assert.equal(await say("undo"), "Scout is back on."); assert.equal(w.agents.get("scout")!.status, "idle"); assert.equal(jobs().length, 1); await idle(); assert.equal(given.length, 0, "nothing ran because of it");
 });
+test("a standing wish doesn't wake a paused agent, a word to it does", async () => {
+  const { w, say, idle, given } = rig(); w.makeAgent({ name: "Scout", role: "Watch the iPad Air." }); await say("pause scout for a week"); const scout = () => w.agents.get("scout")!;
+  w.tellAgent(scout(), "Only the important things from now on.", "owner", "message", true); await idle(); assert.equal(scout().status, "paused"); assert.equal(given.length, 0); assert.ok(kvGet(w.db, "agent:until:1"));
+  await say("resume scout"); await idle(); assert.match(given[0]!, /Only the important things/, "it reads it then"); await say("pause scout for a week"); await say("tell scout to look at walmart"); await idle(); assert.equal(scout().status, "idle"); assert.equal(kvGet(w.db, "agent:until:1") ?? null, null); assert.equal(given.length, 2);
+});
 test("its hours change, one run can be later, and both can be seen", async () => {
   const { w, say, jobs, idle, given } = rig(); w.makeAgent({ name: "Scout", role: "Watch the iPad Air.", schedule: "daily 08:00" });
   assert.equal(await say("have scout run every weekday at 7"), "Scout now runs every weekday at 7 AM."); assert.deepEqual(jobs().map(j => j.schedule), ["weekdays 07:00"]); assert.equal(await say("undo that"), "Scout runs every day at 8 AM again."); assert.deepEqual(jobs().map(j => j.schedule), ["daily 08:00"]);
@@ -85,8 +94,8 @@ test("an agent that was deleted comes back whole, and leaves nothing to a new on
   assert.equal(await say("pause all my agents"), "You have no agents yet. Say what one should do, and it starts.");
 });
 test("a quiet agent works on and only its questions ring", async () => {
-  const { w, say, idle } = rig(), rang = () => w.db.prepare("select count(*) n from notices where agent='scout'").get()!.n as number; w.makeAgent({ name: "Scout", role: "Watch the iPad Air." });
-  assert.match(await say("mute scout"), /^Scout doesn't ring any more\./); await say("tell scout to look now"); await idle(); assert.equal(rang(), 0); assert.equal(w.agents.unseen(1), 1); await say("mute scout"); assert.equal(await say("unmute scout"), "Scout tells you again when something is done."); await say("tell scout to look again"); await idle(); assert.equal(rang(), 1); await say("mute scout"); assert.equal(await say("undo"), "Scout rings again."); assert.equal(w.crew.quiet(1), false);
+  const { w, say, idle } = rig(), heard: any[] = []; w.on(e => { if (e.type === "notice") heard.push(e); }); const rang = () => heard.length; w.makeAgent({ name: "Scout", role: "Watch the iPad Air." });
+  assert.match(await say("mute scout"), /^Scout doesn't ring any more\./); await say("tell scout to look now"); await idle(); assert.equal(rang(), 0); assert.equal(w.agents.unseen(1), 1); await say("mute scout"); assert.equal(await say("unmute scout"), "Scout tells you again when something is done."); await say("tell scout to look again"); await idle(); assert.equal(rang(), 1); await say("mute scout"); assert.equal(await say("undo"), "Scout rings again."); assert.equal(w.crew.quiet(w.agents.get("scout")!), false);
 });
 test("a new name, said to Wingman or on its own page", async () => {
   const { w, say, given, idle } = rig(); w.makeAgent({ name: "Scout", role: "Watch the iPad Air." }); w.makeAgent({ name: "Card Watch", role: "Watch cards." });

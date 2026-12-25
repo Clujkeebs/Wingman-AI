@@ -2303,7 +2303,7 @@ export class Wingman {
   shipCheck?: Check;
 
   /** Something said to an agent. It reads it at once when it is working, else it starts. */
-  tellAgent(a: Agent, text: string, who: "owner" | "note" = "owner", why = "message"): void {
+  tellAgent(a: Agent, text: string, who: "owner" | "note" = "owner", why = "message", /** A pause stays: it reads this when it goes on. */ asleep = false): void {
     // "Tell Scout yes" answers what Scout asked.
     const word = who === "owner" ? text.trim().match(/^(?:(yes|yeah|yep|ok|okay|sure|go ahead|do it|approved?)|(no|nope|don't|do not|stop that))[.!]?$/i) : null, asked = word ? this.agents.openAsks().filter(x => x.agent === a.id) : [];
     if (word && asked.length === 1) { this.answerAsk(asked[0]!.id, !!word[1]); return; }
@@ -2311,7 +2311,8 @@ export class Wingman {
     // "Thanks" is kept, and is no job.
     if (who === "owner" && a.status !== "waiting" && /^(?:(?:ok|okay|great|cool)[, ]+)?(?:thanks|thank you|thx|good job|great job|nice(?: work| job| one)?|good work|well done|perfect|awesome|amazing|love it|great)(?: (?:so much|a lot|man|buddy))?[.!]*$/i.test(text.trim())) { this.agents.read(msg); this.emit({ type: "agents" }); return; }
     // Asking for work is his go-ahead: a pause from earlier must not swallow it.
-    if (who === "owner") { this.goAhead(); if (a.status === "paused") this.agents.set(a.id, { status: "idle" }); }
+    if (asleep && a.status === "paused") { this.emit({ type: "agents" }); return; }
+    if (who === "owner") { this.goAhead(); if (a.status === "paused") this.pauseAgent(a, false); }
     if (!nudge(a.id)) this.startAgent(a, why);
     this.emit({ type: "agents" });
   }
@@ -2352,7 +2353,7 @@ export class Wingman {
   /** Nothing of it runs or waits any more. */
   endAgent(a: Agent) { this.closeAsks(a, ""); const at = `agent-${a.slug}`; void this.web.close(at); void this.pad.close(at); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); }
   /** Where it is signed in, what it learned and what it was warned about. */
-  forgetAgent(id: number, slug: string) { void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options", "agent:quiet"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); }
+  forgetAgent(id: number, slug: string) { void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); }
   agentBusy(id: number): boolean { return !!this.db.prepare("select 1 from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").get(id); }
   /** Ends what it does or asks right now. It stays, with its hours. */
   stopAgent(a: Agent) { this.closeAsks(a, ""); kvSet(this.db, `agent:options:${a.id}`, "null"); this.agents.readAll(a.id); for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id); this.agents.set(a.id, { status: "idle" }); this.audit.log("owner", "agent.stop", a.slug); this.emit({ type: "agents" }); }
@@ -2662,7 +2663,7 @@ export class Wingman {
         if (quiet) { const o = this.offered(true); this.notices.add({ kind: q ? "needs" : "done", title: (o?.title ?? "Done").slice(0, 90), body: q ?? plain.slice(0, 280), agent: a!.slug, key: `offer:${o?.id ?? it.id}:${q ? "q" : "a"}`, urgent: true }); }
         // Its own change is reported once it is live. A question about it cannot wait for that.
         if (me && q) this.notices.add({ kind: "needs", title: "A question about your complaint", body: q, agent: a!.slug, key: `agent:${a!.slug}:${it.id}:q` });
-        if (!me && !quiet && (q || !this.crew.quiet(a!.id))) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
+        if (!me && !quiet) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
         if (!me && !quiet && !q) this.whens.agent(a!.slug, plain);
         this.emit({ type: "agents" });
       } }).catch((e: any): AgentResult => ({ text: "", error: String(e.message ?? e).slice(0, 300), sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider }));

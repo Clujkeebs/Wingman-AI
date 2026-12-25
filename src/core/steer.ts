@@ -59,6 +59,15 @@ export function hours(said: string, had = ""): string | null {
   if (new RegExp(`^(?:(?:every|each|on) )?${DAY}(?:(?: and| or)?(?: every| on)? ${DAY})*$`).test(s)) return [...new Set([...s.matchAll(new RegExp(`(${DAYS.join("|")})s?`, "g"))].map(m => m[1]!.slice(0, 3)))].map(d => on(`weekly ${d}`)).join(", ");
   return null;
 }
+/** "Less often" and "more often", from what it has now. Null: nothing sensible lies there. */
+export function oftener(had: string, more: boolean): string | null {
+  const all = had.split(",").map(s => s.trim()).filter(Boolean), e = all.length === 1 ? all[0]!.match(/^every (\d+) ?(m|min|h|hr|d)$/) : null; if (!all.length) return null;
+  if (e) { const h = Number(e[1]) * (e[2]![0] === "m" ? 1 / 60 : e[2]![0] === "h" ? 1 : 24), to = more ? h / 2 : h * 2; return to > 90 * 24 ? null : to === 168 || to > 72 ? "weekly mon 08:00" : to === 24 ? "daily 08:00" : to > 24 ? `every ${Math.round(to / 24)}d` : to >= 1 ? `every ${Math.round(to)}h` : to >= 0.5 ? "every 30m" : null; }
+  const time = all[0]!.match(/\d\d?:\d\d$/)?.[0] ?? "08:00", day = all.every(s => /^daily /.test(s)), wk = all.filter(s => /^weekly /.test(s)).map(s => s.slice(7, 10));
+  if (day) return more ? all.length > 1 ? "every 4h" : `daily ${time}, daily ${time < "14:00" ? "18:00" : "08:00"}` : all.length > 1 ? `daily ${time}` : "every 2d";
+  if (all.every(s => /^weekdays /.test(s))) return more ? all.length > 1 ? "every 4h" : `weekdays ${time}, weekdays ${time < "14:00" ? "18:00" : "08:00"}` : all.length > 1 ? `weekdays ${time}` : ["mon", "wed", "fri"].map(d => `weekly ${d} ${time}`).join(", ");
+  if (wk.length === all.length) return more ? wk.length > 2 ? `daily ${time}` : ["mon", "wed", "fri"].map(d => `weekly ${d} ${time}`).join(", ") : wk.length > 1 ? `weekly ${wk[0]} ${time}` : null; return null;
+}
 /** Until when a pause lasts. Null: words that name no moment. */
 function until(said: string, now: number, tz: string): number | null | undefined {
   const s = said.trim().replace(/^(?:for )?(?:now|the time being|a while|a bit)$/, ""); if (!s || /^until (?:further notice|i (?:say|tell|ask|want|need|get back|come back)\b.*)$/.test(s)) return undefined;
@@ -109,6 +118,9 @@ function read(said: string, t: Team): Steer | null {
       const had = t.agents.find(a => a.slug === w[0])?.schedule ?? "", once = ONCE(r[2]!, had, /^(?:run|start) /.test(u)) ? when(r[2]!.replace(/^(?:again|for) /, ""), t.now, t.tz) : null; if (once && !once.every && !once.rest) return { do: "run", who: w, at: once.at };
       const s = hours(r[2]!, had); if (s !== null) return { do: "when", who: w, schedule: s };
     }
+  }
+  if (r = m(new RegExp(`^(?:have|make|let|get|tell|ask) ${W} (?:to )?(?:(?:run|work|check|look|go|report|start|post|do (?:it|that|this)) )?(?:a (?:bit|little|lot) )?(less|more|not so|not as) often$`)) ?? m(new RegExp(`^${W} (?:should )?(?:runs?|works?|checks?|looks?|reports?) (?:a (?:bit|little|lot) |way |far )?(too|less|more|not so|not) often(?: enough)?$`))) {
+    const w = who(r[1]); if (w && w !== "all") { const s = oftener(t.agents.find(a => a.slug === w[0])?.schedule ?? "", /^more$/.test(r[2]!) || /enough$/.test(u)); if (s) return { do: "when", who: w, schedule: s }; }
   }
   if ((r = m(new RegExp(`^(?:pause|suspend|freeze|disable|deactivate|turn off|switch off|shut off|shut down) ${W}(?: ((?:until|for|over) .+))?$`)) ?? m(new RegExp(`^(?:put) ${W} on (?:hold|pause|ice)(?: ((?:until|for|over) .+))?$`)) ?? m(new RegExp(`^turn ${W} off(?: ((?:until|for|over) .+))?$`)) ?? m(new RegExp(`^(?:give ${W} a break)(?: ((?:until|for|over) .+))?$`)) ?? m(new RegExp(`^(?:stop) ${W} ((?:until|for|over) .+)$`)) ?? m(new RegExp(`^no more ${W} ((?:until|for|over) .+)$`)))) {
     const w = who(r[1]); if (w) { const end = r[2] ? until(r[2], t.now, t.tz) : undefined; return end === null ? null : { do: "pause", who: w, ...(end ? { until: end } : {}) }; }

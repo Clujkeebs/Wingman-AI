@@ -22,16 +22,15 @@ export class Crew {
   mine(): Agent[] { return this.w.agents.list().filter(a => a.slug !== LOOKOUT && a.slug !== SELF && a.origin !== "wingman" && (this.w.testing || a.origin !== "test")); }
   team(near?: string): Team { return { agents: this.w.agents.list().filter(a => a.slug !== LOOKOUT && a.slug !== SELF).map(a => ({ slug: a.slug, name: a.name, schedule: a.schedule })), near, now: Date.now(), tz: this.w.ownerZone() ?? "America/New_York", else: n => !!this.w.hands.knows(n), find: s => this.w.agents.find(s)?.slug ?? null }; }
 
-  private was(a: Agent): Was { return { slug: a.slug, name: a.name, schedule: a.schedule, task: a.task, paused: a.status === "paused", until: kvGet(this.w.db, `agent:until:${a.id}`) ?? null, quiet: this.quiet(a.id), busy: this.w.agentBusy(a.id), free: this.w.agents.free(a.id) }; }
+  private was(a: Agent): Was { return { slug: a.slug, name: a.name, schedule: a.schedule, task: a.task, paused: a.status === "paused", until: kvGet(this.w.db, `agent:until:${a.id}`) ?? null, quiet: this.quiet(a), busy: this.w.agentBusy(a.id), free: this.w.agents.free(a.id) }; }
   /** It works as always, and only its questions ring. */
-  quiet(id: number): boolean { return kvGet(this.w.db, `agent:quiet:${id}`) === "1"; }
-  hush(id: number, on: boolean) { if (on) kvSet(this.w.db, `agent:quiet:${id}`, "1"); else this.w.db.prepare("delete from kv where k=?").run(`agent:quiet:${id}`); }
+  quiet(a: Agent): boolean { return !this.w.notices.rings(a.slug); }
   private keep(a: Agent, say: string, task: number | null) { this.w.back.note({ on: "agent", id: a.id, was: this.was(a) }, say, task); }
   /** "Undo": what it is called, its hours, its pause, and that it is there at all. */
   restore(id: number, was: Was) {
     const w = this.w; let a = w.agents.byId(id); if (!a) throw new Error("That agent is gone for good.");
     if (!a.active) { if (!w.agents.revive(id, was.slug)) throw new Error("That agent is gone for good."); w.db.prepare("delete from kv where k=?").run(`agent:gone:${id}`); a = w.agents.byId(id)!; }
-    w.agents.set(id, { name: was.name, task: was.task }); w.agents.setFree(id, was.free); this.hush(id, was.quiet); w.scheduleAgent(a, was.schedule, was.task ?? undefined); w.pauseAgent(a, was.paused); if (was.paused && was.until) kvSet(w.db, `agent:until:${id}`, was.until);
+    w.agents.set(id, { name: was.name, task: was.task }); w.agents.setFree(id, was.free); w.notices.setRings(a.slug, !was.quiet); w.scheduleAgent(a, was.schedule, was.task ?? undefined); w.pauseAgent(a, was.paused); if (was.paused && was.until) kvSet(w.db, `agent:until:${id}`, was.until);
     if (was.busy && !was.paused && !w.agentBusy(id)) w.tellAgent(w.agents.byId(id)!, "Carry on where you stopped.", "note"); w.refreshWarm(); w.emit({ type: "agents" });
   }
   /** Gone from every list and doing nothing any more. What it knew and where it is signed in goes a day later, so that until then it can come back. */
@@ -81,7 +80,7 @@ export class Crew {
         return yes(one ? `${one.name} is gone.` : `${every ? `All ${all.length} are gone` : `${names} are gone`}.${every ? ` That was ${names}.` : ""}`);
       }
       case "mute": case "unmute": {
-        const on = ask.do === "mute"; for (const a of all) { if (this.quiet(a.id) !== on) this.keep(a, on ? `${a.name} rings again.` : `${a.name} is quiet again.`, task); this.hush(a.id, on); w.audit.log("owner", "agent.change", a.slug, ask.do); }
+        const on = ask.do === "mute"; for (const a of all) { if (this.quiet(a) !== on) this.keep(a, on ? `${a.name} rings again.` : `${a.name} is quiet again.`, task); w.notices.setRings(a.slug, !on); w.audit.log("owner", "agent.change", a.slug, ask.do); }
         const s = all.length > 1; return yes(on ? `${them} ${s ? "don't" : "doesn't"} ring any more. What ${s ? "they find" : "it finds"} is on ${s ? "their pages" : "its page"}, and ${s ? "they still ask" : "it still asks"} when ${s ? "they need" : "it needs"} you.` : `${them} ${s ? "tell" : "tells"} you again when something is done.`);
       }
       case "name": {
