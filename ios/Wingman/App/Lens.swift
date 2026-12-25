@@ -156,8 +156,9 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
 /// The live picture.
 struct LensView: UIViewRepresentable {
     let lens: Lens
-    /// Changes when the other camera is used.
-    let front: Bool, on: Bool
+    let on: Bool
+    /// Goes up when another camera is behind it, so that it is turned upright again.
+    let round: Int
     final class Glass: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var pane: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }

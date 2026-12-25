@@ -25,6 +25,7 @@ final class Eyes: ObservableObject {
     /// How many went in since the list was opened.
     @Published private(set) var times = 0
     @Published private(set) var starting = false
+    @Published private(set) var round = 0
     @Published var front = SharedConfig.defaults.bool(forKey: "eyesFront") { didSet { SharedConfig.defaults.set(front, forKey: "eyesFront") } }
     let lens = Lens()
     /// The room may be drawn in another place before it goes from the old one.
@@ -43,6 +44,7 @@ final class Eyes: ObservableObject {
             try? await Task.sleep(for: .milliseconds(400))
             guard rooms == 0 else { return }
             on = false; lens.stop()
+            UIApplication.shared.isIdleTimerDisabled = false
             if let l = list { list = nil; tidy(); await end(l) } // left with the arrow: what is in it stays
         }
     }
@@ -58,7 +60,8 @@ final class Eyes: ObservableObject {
         guard rooms > 0 else { lens.stop(); return }
         lens.onStill = { Task { @MainActor in Eyes.shared.stands() } }
         lens.watch(list != nil)
-        on = true
+        on = true; round += 1
+        UIApplication.shared.isIdleTimerDisabled = true // your hands are full
         if !asking.isEmpty { await answer() }
     }
     /// Sends what was asked before the camera was there, once it had time to find its focus.

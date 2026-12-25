@@ -41,7 +41,7 @@ struct EyesRoom: View {
         let shape = RoundedRectangle(cornerRadius: Radius.room, style: .continuous)
         return ZStack {
             Color.black
-            if Fixture.on { FixtureTable() } else { LensView(lens: eyes.lens, front: eyes.front, on: eyes.on).opacity(eyes.on ? 1 : 0) }
+            if Fixture.on { FixtureTable() } else { LensView(lens: eyes.lens, on: eyes.on, round: eyes.round).opacity(eyes.on ? 1 : 0) }
             if !eyes.trouble.isEmpty { trouble } else if !eyes.on { Spinner(color: .white, size: 34) }
         }
         .overlay(alignment: .top) { if !line.isEmpty { Text(line).font(.headline).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10).background(.black.opacity(0.55), in: Capsule()).padding(14).transition(.opacity).id(line) } }

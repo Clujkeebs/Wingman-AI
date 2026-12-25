@@ -114,6 +114,8 @@ struct Handed: Identifiable, Equatable {
     let name: String, what: What
     var small: UIImage?
     var icon: String { switch what { case .file: return "doc.fill"; case .link: return "link"; case .text: return "text.quote" } }
+    /// A photo or a picture file. A scanned page has a small picture too, but it is a paper.
+    var isPicture: Bool { if case .file = what { return small != nil && !name.lowercased().hasSuffix(".pdf") } else { return false } }
     static func == (a: Handed, b: Handed) -> Bool { a.id == b.id }
     static let most = 40 * 1024 * 1024
 }
@@ -161,7 +163,7 @@ final class Hand: ObservableObject {
         guard !things.isEmpty, !sending.contains(p) else { return false }
         guard !LocalAnswer.on else { Brain.shared.notice = "Private is on, so files stay on this device."; return true }
         // Pictures for Wingman itself go with your words, like something you hold up. It answers right here.
-        if p == .wingman, things.count <= 4, things.allSatisfy({ $0.small != nil && $0.icon == "doc.fill" }) {
+        if p == .wingman, things.count <= 4, things.allSatisfy(\.isPicture) {
             let files = things.compactMap { if case .file(let d) = $0.what { return d } else { return nil } }
             Task {
                 let small = await Task.detached(priority: .userInitiated) { files.compactMap { WingmanPhoto.jpeg($0) } }.value

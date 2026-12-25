@@ -2355,7 +2355,7 @@ export class Wingman {
     const list = op === "list" ? this.eyes.start(about, app) : null, done = op === "close" ? this.eyes.end() : "";
     try { await this.onDeviceApp("eyes", { do: op, ...(list ? { list: this.eyes.view(list) } : {}), ...(ask ? { ask } : {}) }, op === "close" ? 4000 : 30_000, this.device.name); }
     catch (e: any) { if (list) this.eyes.end(list.id); return op === "close" && done ? { ok: true, say: done } : { ok: false, say: e.message }; }
-    return { ok: true, say: op === "close" ? done || "Closed." : op === "list" ? "Hold them up one after the other. I write them down." : op === "paper" ? "Hold it over the page. Then tell me what to do with it." : ask ? "" : "I'm looking. Ask me about anything you see." };
+    return { ok: true, say: op === "close" ? done || "Closed." : op === "list" ? "Hold them up one after the other. I write them down." : op === "paper" ? "Hold it over the page. Then tell me what to do with it." : ask ? "Let me look." : "I'm looking. Ask me about anything you see." };
   }
   /** A helper made for one thing, told what it is. `flagged`: something in it looked like orders from somebody else. */
   agentWith(o: { name: string; role: string }, first: string, flagged = false): Agent { const a = this.makeAgent(o); if (flagged) this.agentTaint(a).on = true; this.tellAgent(a, first); return a; }
