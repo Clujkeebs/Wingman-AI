@@ -16,6 +16,7 @@ const CARDS = [
   ["changelog", "What’s new.", "What changed in Wingman, newest first.", "cockatoo violet", DAY, 13],
   ["friends", "Bring a friend.", "You both move up the early access list.", "flamingo raspberry", GOLD, 23],
   ["partners", "Tell people about it.", "For people who write, film or talk about it.", "woodpecker tangerine", GOLD, 31],
+  ["data", "What Wingman learns from.", "You decide what to share. You can take it back.", "owl leaf", DAY, 9],
   ["privacy", "Privacy, in plain words.", "What Wingman keeps, and who else sees it.", "kiwi brick", DAY, 37],
   ["terms", "The terms, in plain words.", "What you can expect, and what is expected.", "pelican lagoon", DAY, 41],
   ["safety", "How your things are kept safe.", "And where the limits are.", "owl violet", NIGHT, 11],

@@ -107,7 +107,7 @@ function drawSide() {
   sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length + two.length ? [title("groups", "Groups")] : []), ...groups, ...two, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
   const k = at.room?.kind; ui.side.querySelector(".things").classList.toggle("on", isThings(k)); ui.side.querySelector(".cog").classList.toggle("on", SET.has(k));
 }
-const SET = new Set(["settings", "ais", "vault", "apps", "mailbox", "alone", "voice", "computers"]), isThings = k => !!k && !["ideas", "learn", "board", "table"].includes(k) && !SET.has(k);
+const SET = new Set(["settings", "ais", "vault", "apps", "mailbox", "alone", "voice", "computers", "learning", "wish"]), isThings = k => !!k && !["ideas", "learn", "board", "table"].includes(k) && !SET.has(k);
 
 function drawStrip() {
   const now = Date.now(), away = at.agent || at.group || at.fresh, l = away ? [] : (S.home?.reminders ?? []).filter(r => r.kind === "timer" && r.at - now < 2 * 3_600_000 && r.at > now - 60_000), lock = away ? null : S.home?.lock;

@@ -13,9 +13,9 @@ import type { DB } from "../core/db.js";
 import type { Doors } from "./doors.js";
 import { closeWork, endUser, makeCache, shut, TESTS } from "./apart.js";
 
-export interface Person { id: number; name: string; made: number; joined: number | null; last: number | null; blocked: number }
+export interface Person { id: number; name: string; made: number; joined: number | null; last: number | null; blocked: number; /** Requests a day, 0 for as many as they like. */ most?: number }
 interface Running { child: ChildProcess; port: number; key: string; ready: Promise<void>; at: number }
-const DAY = 86_400_000, INVITE = 14 * DAY, MOST = 25, AWAKE = 8;
+export const DAY = 86_400_000, INVITE = 14 * DAY, MOST = 25; const AWAKE = 8;
 /** Their system users: 20001 and up. */
 export const UID = 20_000 + TESTS;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -36,11 +36,11 @@ export class People {
   private awake = new Map<number, Running>();
   private tries = new Map<string, { n: number; at: number }>();
   constructor(private db: DB, private dir: string, private o: { publicUrl: string; command: string[]; log?: (s: string) => void; doors?: Doors; /** A door opened or closed. */ changed?: () => void }) {
-    db.exec("create table if not exists people (id integer primary key autoincrement, name text not null, made integer not null, invite text, token text, joined integer, last integer, blocked integer not null default 0)");
+    db.exec("create table if not exists people (id integer primary key autoincrement, name text not null, made integer not null, invite text, token text, joined integer, last integer, blocked integer not null default 0)"); try { db.exec("alter table people add column most integer not null default 0"); } catch { /* it is there */ }
     const t = setInterval(() => this.rest(), 5 * 60_000); t.unref();
   }
   private get(id: number): Person | null { return (this.db.prepare("select id,name,made,joined,last,blocked from people where id=?").get(id) as unknown as Person | undefined) ?? null; }
-  list(): (Person & { awake: boolean })[] { return (this.db.prepare("select id,name,made,joined,last,blocked from people order by id").all() as unknown as Person[]).map(p => ({ ...p, awake: this.awake.has(p.id) })); }
+  list(): (Person & { awake: boolean })[] { return (this.db.prepare("select id,name,made,joined,last,blocked,most from people order by id").all() as unknown as Person[]).map(p => ({ ...p, awake: this.awake.has(p.id) })); }
 
   /** A link that works once and for two weeks. */
   invite(name: string): { id: number; link: string } {
@@ -65,6 +65,11 @@ export class People {
     if (Date.now() - (p.last ?? 0) > 60_000) this.db.prepare("update people set last=? where id=?").run(Date.now(), p.id);
     return p;
   }
+  /** Set by the server: what somebody's own process says about sharing (learning.ts), and that somebody is gone. */
+  hears?: (person: number, m: any) => object; left?: (person: number) => void;
+  private mostOf(id: number): number { return Number((this.db.prepare("select most from people where id=?").get(id) as any)?.most ?? 0); }
+  /** At most so many requests a day. 0: as many as they like. */
+  limit(id: number, most: number) { this.db.prepare("update people set most=? where id=?").run(most, id); const c = this.awake.get(id)?.child; if (c?.connected) c.send({ learn: 0, most }, () => {}); }
   block(id: number, on: boolean) { this.db.prepare("update people set blocked=? where id=?").run(on ? 1 : 0, id); if (on) this.stop(id); }
   /** The person and everything of theirs, for good. They stay in the list until their files are really gone, so that nothing of theirs is left without a name on it. */
   async remove(id: number) {
@@ -72,7 +77,7 @@ export class People {
     const c = this.awake.get(id)?.child; this.stop(id);
     if (c && c.exitCode === null && c.signalCode === null) await new Promise<void>(r => { const t = setTimeout(r, 9000); c.once("exit", () => { clearTimeout(t); r(); }); });
     // What their agents started may still run and write. As their own user this reaches only what is theirs; never without that user.
-    endUser(UID + id);
+    endUser(UID + id); this.left?.(id);
     rmSync(this.home(id), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
     if (existsSync(this.home(id))) throw new Error("Some of their files could not be deleted. Try again.");
     this.o.doors?.close(id); this.db.prepare("delete from people where id=?").run(id);
@@ -114,6 +119,8 @@ export class People {
     const ready = up(child), r: Running = { child, port, key, ready, at: Date.now() }; this.awake.set(id, r);
     // Their computers come in at this server, so their own process asks here. The digits and the number of the question, nothing else.
     child.on("message", (m: any) => { const d = this.o.doors; if (!d || !Number.isSafeInteger(m?.door)) return; const back = (answer: unknown) => { if (child.connected) child.send({ door: m.door, answer }, () => {}); }; if (m.do === "open") { back(d.open(String(m.code).slice(0, 12), id)?.name ?? (d.resting(id) ? "" : null)); this.o.changed?.(); } else if (m.do === "close") { back(d.close(id)); this.o.changed?.(); } else back(d.list(id).map(x => x.name)); });
+    // What they chose to share, and how much they use it. Only from the process that is theirs right now.
+    child.on("message", (m: any) => { if (!Number.isSafeInteger(m?.learn) || this.awake.get(id) !== r) return; let answer: object | null = null; try { answer = this.hears?.(id, m) ?? null; } catch { this.o.log?.(`person ${id}: could not sync feedback`); } if (child.connected) child.send({ learn: m.learn, answer, most: this.mostOf(id) }, () => {}); });
     child.on("error", () => {}); child.on("exit", code => { if (this.awake.get(id) === r) { this.awake.delete(id); this.o.log?.(`person ${id}: process ended (${code})`); } });
     ready.catch(() => { if (this.awake.get(id) === r) this.stop(id); });
     // The port was free a moment ago. When somebody else took it since, the process ends at once: then another one.

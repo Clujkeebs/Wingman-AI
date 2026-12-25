@@ -7,6 +7,7 @@ import { copy, total } from "./cards.js";
 import { h, icon, link, moment, size, span, sure, sync } from "./dom.js";
 import { PALS } from "./friends.js";
 import { FLOWS } from "./flows.js";
+import { FEEDBACK } from "./feedback.js";
 import { groupPanel } from "./groups.js";
 import { HOW, install, way } from "./install.js";
 import { learnRoom } from "./learn.js";
@@ -20,7 +21,7 @@ import { allowMic, setAloud, setVoice, speak, V } from "./voice.js";
 const THIS = /Android|iPhone|iPod/.test(navigator.userAgent) && /Mobi/.test(navigator.userAgent) ? "phone" : matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches ? "tablet" : "computer";
 
 export const ROOMS = {
-  agent: agentPanel, group: groupPanel, board: boardPanel, table: tableRoom, learn: learnRoom, ...ACCOUNTS, ...PALS, ...FLOWS,
+  agent: agentPanel, group: groupPanel, board: boardPanel, table: tableRoom, learn: learnRoom, ...ACCOUNTS, ...PALS, ...FEEDBACK, ...FLOWS,
   things(_r, act) {
     const open = k => () => act.room({ kind: k }), mail = S.home?.mail, own = (S.home?.reminders ?? []).filter(r => r.kind !== "lock");
     return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), maybe("/v1/flows/stats", row("play", "Automations", "", open("flows"))), maybe("/v1/hosted", row("globe", "Online", "", open("hosted"))), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
@@ -85,8 +86,7 @@ export const ROOMS = {
   // ---------- settings ----------
   settings(_r, act) {
     const open = k => () => act.room({ kind: k });
-    return page("Settings", act, null, rows(maybe("/v1/ais", row("brain", "AIs", "", open("ais"))), row("link", "Apps and accounts", "", open("apps")), maybe("/v1/vault", row("key", "Logins and cards", "", open("vault"))), row("hand", "What it may do alone", "", open("alone")), row("say", "Voice", "", open("voice")), row("desk", "Computers", "", open("computers")),
-      maybe("/v1/referrals", row("people", S.guest ? "Friends" : "Friends and partners", "", open("friends")))), dim("Everything else is in Wingman on your iPad. You can also just say it: “be quiet at night”, “always ask before sending”."),
+    return page("Settings", act, null, rows(maybe("/v1/referrals", row("people", S.guest ? "Friends" : "Friends and partners", "", open("friends"))), maybe("/v1/ais", row("brain", "AIs", "", open("ais"))), row("link", "Apps and accounts", "", open("apps")), maybe("/v1/vault", row("key", "Logins and cards", "", open("vault"))), row("hand", "What it may do alone", "", open("alone")), row("say", "Voice", "", open("voice")), row("desk", "Computers", "", open("computers")), maybe("/v1/learning", row("people", "What it learns from", "", open("learning"))), row("pen", "I wish it would…", "", open("wish")), S.guest ? null : maybe("/v1/admin/here", row("panel", "This server", "", () => { location.href = "/admin"; }))), dim("Everything else is in Wingman on your iPad. You can also just say it: “be quiet at night”, “always ask before sending”."),
       way() ? h("div", { class: "box" }, h("div", { class: "line" }, icon("app"), h("span", { class: "w" }, h("b", {}, "Install Wingman"), h("small", {}, way() === "ask" ? "It gets its own window and its own icon." : HOW)), way() === "ask" ? h("button", { class: "pill quiet", type: "button", onclick: () => void install() }, "Install") : null)) : null,
       h("p", {}, h("button", { class: "pill", type: "button", onclick: () => act.leave() }, `Sign this ${THIS} out`)),
       h("p", { class: "paper" }, maybe("/privacy", h("a", { href: "/privacy", target: "_blank", rel: "noopener" }, "Privacy")), maybe("/terms", h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms"))));

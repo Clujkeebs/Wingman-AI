@@ -89,6 +89,11 @@ repository is public.
   runs are evidence, a version that starts three times in twenty minutes is taken back (`shaky`).
 - The page on computers shows all of it (`web/board.js`, `work.js`, `accounts.js`, `learn.js`, `page.js`). Contract: `handover/contract-more.md`.
 - What the iPad app does without the helper, seen from the brain: `src/brain/native.ts`, `src/core/tunes.ts`.
+- Feedback and what is learned from it (`docs/FEEDBACK.md`): "Good" and "Not good" under an answer, wishes, signs that somebody is unhappy
+  (`src/core/signals.ts`), one list of problems that feeds the improver, "That works now" (`src/brain/learning.ts`). Sharing is off until a yes, each
+  person for themselves (`src/core/sharing.ts`, `nameless.ts`); the page `/data` says what it is and has to stay true to the letter. When its words
+  come to mean more, `PAPER` goes up. The training set for Winglet is made by hand (`src/core/training.ts`). Contract: `handover/contract-learn.md`.
+- The owner's page `/admin` (`web/admin.js`, `src/brain/admin.ts`): health, people in numbers, problems, the early list, what was done.
 
 ## Being built
 
@@ -98,11 +103,10 @@ repository is public.
 `handover/patches/`, made against commit `de9aaf5`, and what each was asked to do is in `handover/briefs/` (read `COMMON.md` first). Bring
 them in one after the other, in this order, each with its own check, commit and push:
 
-    git apply --3way --index handover/patches/learn.patch     # solve conflicts, npm test, the gate, look at the pages, commit
+    git apply --3way --index handover/patches/night.patch     # solve conflicts, npm test, the gate, look at the pages, commit
 
 | Patch | State | What is left |
 |---|---|---|
-| `learn.patch` | Feedback, signs of unhappiness, sharing by consent, admin page, papers | The test with a guest in a process of their own fails (`test/admin.test.ts`); find out why. Then the pages |
 | `night.patch` | `src/core/night.ts`, `src/brain/night.ts`, 13 tests pass | Types and neighbouring tests, the Mac and PC program staying awake, the iPad's part (`handover/briefs/night.md`), the pages |
 
 Nobody but their makers has read these four. Read them for mistakes before they go live, above all addresses anybody can call, what runs
@@ -120,7 +124,7 @@ Then: Winglet (first row below), then the iPad build and its release, which carr
 ## Known gaps
 
 - Nobody has paid with a real card, kept a real login or installed an agent's app on a real iPad yet; all of it is tested with stand-ins.
-- A lawyer should read `/privacy` and `/terms` before Wingman is sold. `WINGMAN_CONTACT` is set on Railway.
+- A lawyer should read `/privacy`, `/data` and `/terms` before Wingman is sold. `WINGMAN_CONTACT` is set on Railway.
 - The new page on computers hasn't been tried in Safari or Firefox.
 - Nobody has seen the newest iPad build on a real iPad except the owner.
 - The Mac program is tried on Intel Macs; the build for Apple chips is made but not tried on one.

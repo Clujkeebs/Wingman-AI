@@ -83,7 +83,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const guest = process.env.WINGMAN_GUEST === "1", people = guest ? null : new People(w.db, w.dataDir, { publicUrl: w.publicUrl, command: [process.execPath, ...process.execArgv, process.argv[1]!], log: s => w.log(s), doors: w.doors, changed: () => w.emit({ type: "doors" }) });
   if (guest) { let n = 0; const open = new Map<number, (v: any) => void>(); process.on("message", (m: any) => { open.get(m?.door)?.(m.answer); open.delete(m?.door); });
     const ask = (what: object) => new Promise<any>((yes, no) => { const door = ++n; open.set(door, yes); setTimeout(() => { if (open.delete(door)) no(new Error("The server doesn't answer.")); }, 5000).unref(); process.send?.({ door, ...what }); });
-    w.doorway = { open: code => ask({ do: "open", code }), close: () => { w.computers.forget(); return ask({ do: "close" }); }, list: () => ask({ do: "list" }) }; process.umask(0o077); process.on("disconnect", () => process.exit(0)); } else lockDown(w.dataDir);
+    w.doorway = { open: code => ask({ do: "open", code }), close: () => { w.computers.forget(); return ask({ do: "close" }); }, list: () => ask({ do: "list" }) }; process.umask(0o077); process.on("disconnect", () => process.exit(0)); w.learning.wire(process); } else lockDown(w.dataDir);
   const srv = startServer(w, undefined, people); people?.wake();
   // Said on its own line to the server that started it. Whatever else answers on that port is not this process.
   if (guest) { const up = () => { process.send?.({ up: true }); }; if (srv.listening) up(); else srv.once("listening", up); }

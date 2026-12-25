@@ -89,9 +89,9 @@
     "What an AI needs for an answer goes to the one you chose. What Wingman remembers about you in the long run is kept by Tact, a separate service you sign in to, so that your other AIs know it too. Whoever runs the server could get at what lies on it, so use your own or one of somebody you trust. [All of it, line by line](/privacy)"],
     "proof": [["web/privacy.html", "lie on the server your Wingman runs on"], ["docs/SETUP.md", "**Memory** is Tact's"]] },
   { "id": "training", "q": "Is what I write used to train AIs?", "a": [
-    "Not by Wingman.",
-    "The AI you connect follows its own company’s terms, so look there. The built-in free AI is the exception to know about: the companies behind it may train with what is written there, which is why nothing private goes to it. You can have your own corrections written into a training file for yourself, and Wingman starts no training with it."],
-    "proof": [["docs/AIS.md", "Wingman does not start a paid training by itself"], ["src/core/ais.ts", "train with it"], ["src/core/lessons.ts", "export"]], "until": ["src/core/training.ts"] },
+    "Wingman keeps feedback in your account unless you choose to share it with the server owner.",
+    "Review what you share or take it back in Settings. [How learning works](/data). The AI you connect follows its own company’s terms, so look there. The built-in free AI is the exception to know about: the companies behind it may train with what is written there, which is why nothing private goes to it. You can have your own corrections written into a training file for yourself, and Wingman starts no training with it."],
+    "proof": [["docs/AIS.md", "Wingman does not start a paid training by itself"], ["src/core/ais.ts", "train with it"], ["src/core/lessons.ts", "export"]] },
   { "id": "passwords", "q": "Does it see my passwords?", "a": [
     "No AI does.",
     "You sign in yourself in the agent’s browser, and the agent only reads that the field is “(filled)”. Or you keep a login for your agents: it lies encrypted on your server, and plain code types it in, only on exactly that site and after your yes. The server has to be able to open it for that, so don’t keep your bank or your main mailbox there. [How it works](/safety#logins)"],

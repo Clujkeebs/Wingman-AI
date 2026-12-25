@@ -19,6 +19,7 @@ import { requestFrom, type Kind } from "../core/review.js";
 import { DIRECTORY_SIZE, find, TACT_ROW } from "./catalog.js";
 import { guide } from "./mailbox.js";
 import { offers } from "./offers.js";
+import { learnRoutes } from "./learnroutes.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import type { Duplex } from "node:stream";
@@ -121,6 +122,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   /** Someone the owner invited: their key opens their own Wingman and nothing here. */
   const guest = (req: IncomingMessage, url: URL) => { const d = door(req); return d?.person ? people?.byId(d.person) ?? null : people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null; };
   const started = Date.now(), site = new Site(w, people, inner);
+  if (people) { people.hears = (id, m) => w.learning.from(id, m); people.left = id => w.learning.gone(id); }
   const connector = connectorPath(w);
 
   /** Where a request comes from. The host in front writes X-Real-IP itself; in a list of addresses only the last one isn't the caller's own word. */
@@ -176,6 +178,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       // The public pages, the early access list, friends' links and partners.
       if (await site.open(req, res, url, { place: place(req), tries })) return;
       if ((p === "/" || p === "/app") && req.method === "GET") { return webFile("index.html", req, res)!; }
+      if (p === "/admin" && req.method === "GET" && !inner && webFile("admin.html", req, res)) return;
       { const m = p.match(/^\/desk\/([a-z0-9-]+\.(?:js|css|woff2))$/); if (m && req.method === "GET" && webFile(m[1]!, req, res)) return; }
       { const m = p.match(/^\/helper\/([\w-]{20,60})(\.ps1)?$/); if (m && req.method === "GET") { const s = script(w.publicUrl, m[1]!, !!m[2]), there = w.doors.waits(m[1]!); res.writeHead(s ? 200 : 404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" }); return res.end(!s ? "" : there ? s : m[2] ? "Write-Host 'This line is over. Get a new one in Wingman, under Settings, Computers.'\n" : "echo 'This line is over. Get a new one in Wingman, under Settings, Computers.'\n"); } }
       // The program there trades the word in that line for a key, and gives the key back when it is taken off.
@@ -249,6 +252,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (!authed(req, url)) { if (site.lost(req, res, url)) return; return json(res, 401, { error: "owner token required" }); }
       if (await site.mine(req, res, url, 0)) return;
       if (p === "/v1/doors" || p.startsWith("/v1/doors/")) return doors(req, res, p, 0);
+      if (await learnRoutes(w, people, req, res, url, { body, json, inner })) return;
       if (people && p === "/v1/people") {
         if (req.method === "POST") { const b = z.object({ name: z.string().trim().min(1).max(40) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Who is it for?" }); try { const r = people.invite(b.data.name); w.audit.log("owner", "person.invite", b.data.name); return json(res, 200, { ...r, list: people.list() }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
         return json(res, 200, { list: people.list(), early: w.early.count() });

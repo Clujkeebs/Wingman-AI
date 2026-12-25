@@ -26,7 +26,7 @@ const mine = t => t.from === "you" || t.from === "elsewhere";
 /** What was asked and what became of it. A question without an answer that is not old is still being worked on. */
 function turnOf(r) {
   const had = S.turns.find(t => t.id === r.id), running = r.done_ms == null && !r.reply && Date.now() - r.ts < 20 * 60_000 && r.ok == null;
-  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, steps: had?.steps ?? S.steps.get(r.id) ?? [], told: r.told, voice: had?.voice, here: had?.here, pictures: had?.pictures };
+  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, lane: r.lane, steps: had?.steps ?? S.steps.get(r.id) ?? [], told: r.told, voice: had?.voice, here: had?.here, pictures: had?.pictures };
 }
 export async function loadTurns(n = 40) {
   const rows = await api(`/v1/tasks?n=${n}`), here = rows.filter(r => mine(r) && r.text && !(r.lane === "control" && !r.reply)).map(turnOf).reverse(), known = new Set(here.map(t => t.id));
