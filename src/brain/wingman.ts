@@ -93,6 +93,7 @@ import { Groups } from "./groups.js";
 import { Routines } from "./routines.js";
 import { Self } from "./self.js";
 import { Early } from "../core/early.js";
+import { Native } from "./native.js";
 import { Guard, Runs, type Outcome } from "../core/runs.js";
 import { Known, fromOf } from "../core/known.js";
 import { birdFor, isBird, type Bird } from "../core/birds.js";
@@ -183,9 +184,9 @@ export interface HandleOptions { ref?: string; source?: Source; onText?: (t: str
   pictures?: Buffer[] }
 
 /** What stays with the owner and can be taken back. Handing on, taking away and learning for good are not in it. */
-const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice|paper|around)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete|go|call)/.test(String(input?.do ?? "")) && !input?.cancel;
+const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice|paper|around|music|my_screen)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete|go|call)/.test(String(input?.do ?? "")) && !input?.cancel;
 const OWNER_SOURCES: Source[] = ["voice", "chat", "telegram", "slack", "mcp", "shortcut"];
-const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say|my_history|my_list|agent_routine|agent_memory|my_notes|my_routines|group|group_say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
+const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|my_screen|music|project_list|rule_list|say|my_history|my_list|agent_routine|agent_memory|my_notes|my_routines|group|group_say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
 
 export class Wingman {
   db: DB;
@@ -206,6 +207,8 @@ export class Wingman {
   readonly whens: Whens;
   /** What agents do by themselves, one line each. */
   readonly routines = new Routines(this);
+  /** What the app on their device does by itself: alarms, music, Shortcuts, their screen while they share it. */
+  readonly native: Native;
   /** Who left an address on the public page. */
   readonly early: Early;
   /** What each run came to, and what an agent is told about itself. */
@@ -404,7 +407,7 @@ export class Wingman {
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
     this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
-    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.early = new Early(this.db); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.early = new Early(this.db); this.native = new Native(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -746,7 +749,7 @@ export class Wingman {
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, timed: just && !this.mail.holding() ? this.timed() : undefined, door: this.doors.asked, desk: { here: this.computers.here, shown: newest?.lane === "desk" ? this.computers.shown : [], known: this.computers.knows }, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(newest?.id), minis: this.minis.list().map(m => ({ slug: m.slug, title: m.spec.title })), knownApp: n => !!h.knows(n),
-      dials: this.has("dial"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
+      dials: this.has("dial"), music: this.has("music"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
   private there = new Set<number>();
@@ -972,11 +975,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : lane.lane === "desk" && ok && /^(?:look|pasted|apps)$/.test(lane.ask.do) ? lane.ask.do === "pasted" ? "(told them what is on their clipboard)" : asData("their computer's screen", say ?? "").text : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish", "desk"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "music", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish", "desk"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     const open = this.pagesHere.get(task); this.pagesHere.delete(task); this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens, ...(open ? { open } : {}) });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish", "desk"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "music", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish", "desk"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1027,6 +1030,8 @@ export class Wingman {
   /** Their app shows a written text as a card with a button to copy it. When none is open, what it could do last counts. */
   get drawsText() { const all = [...this.apps_.values()]; return all.length ? all.some(a => a.can.includes("texts")) : kvGet(this.db, "app:texts") === "1"; }
   opens(name = this.device.name) { return this.has("open", name); }
+  /** A device whose app can do this, the iPad first. */
+  withCan(what: string): string | null { const all = [...this.apps_.values()].filter(a => a.can.includes(what)); return (all.find(a => a.device === "ipad") ?? all[0])?.device ?? null; }
   /** They let Wingman tap inside their other apps. Off until they say so: it needs a helper from Apple's developer tools, and while that runs
    *  Apple shows "Automation Running" and dims the screen. Everything else works without it. */
   get taps(): boolean { return kvGet(this.db, "screen:taps") === "1" || process.env.WINGMAN_TAPS === "1"; }
@@ -1070,7 +1075,7 @@ export class Wingman {
     const name = this.device.name === "iphone" ? "iPhone" : "iPad";
     if (this.device.relay.runner === true) return `[You can see and use their ${name}'s screen right now.]`;
     if (!this.opens()) return "";
-    if (!this.canTap) return `[You don't see or tap their ${name}'s screen, and don't offer to: they don't want Apple's notice there. You have everything else, so do it another way, and well: open_app and open_url at once, straight to the right page of an app or site by its link; their calendar, lists and contacts with my_day; their Shortcuts with run_shortcut, which reach into any app; their linked accounts; and browser on their ${name}, where sites know them. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open or done in a few words. Only when nothing of that can do it, say in one sentence the one thing they tap themselves.]`;
+    if (!this.canTap) return `[You don't tap on their ${name}'s screen, and don't offer to: they don't want Apple's notice there. You have everything else, so do it another way, and well: open_app and open_url at once, straight to the right page of an app or site by its link; their calendar, lists and contacts with my_day; their Shortcuts with run_shortcut, which reach into any app;${this.has("music") ? " their music with music;" : ""}${this.has("screen") ? " what is on their screen with my_screen, when they share it;" : ""} their linked accounts; and browser on their ${name}, where sites know them. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open or done in a few words. Only when nothing of that can do it, say in one sentence the one thing they tap themselves.]`;
     return `[You are not using their ${name}'s screen now. open_app and open_url work at once without it, so go straight to the right page of an app or site by its link. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open now in a few words, and nothing about tools or what you can't see. ${this.hands.paired ? "Only for what can't be done with a link, an account or your own tools, tap in the app with screen_task, without asking first." : "Tapping inside their apps isn't set up yet: only when nothing else can do it, say so and that it is in Settings, under More, Screen control."}]`;
   }
   /** How the app answered when it was just asked to start the helper. */
@@ -1156,7 +1161,7 @@ export class Wingman {
             if (r.instead) return this.onScreen(r.instead, task, onText);
             if (r.stop) return { ...none, ok: false, say: r.stop };
             if (r.waits) return { ...none, ok: true, say: `Tap the note at the top of your screen and it opens.` };
-            this.liveStep(task, words.done, "done");
+            this.liveStep(task, words.done, "done"); if (r.says && lane.steps.length === 1 && this.hands.runs?.()) return { ...none, ok: true, say: ranSay(String(step.args.name), r.says) };
           } catch (e) {
             // No app by that name: then it is something in the app he is in, or the model knows it by another name.
             if ((e instanceof NoSuchApp || e instanceof DeviceOffline && e.code === "TAPS_OFF" && OPENS.test(step.tool)) && lane.steps.length === 1) return this.onScreen(this.saidFor(task) ?? lane.say, task, onText);
@@ -1207,6 +1212,7 @@ export class Wingman {
         if (!this.meter.choose("reason").length && !this.ais.all().some(a => a.model)) return { ...none, ok: false, say: "There is no AI yet that an agent could think with. Choose one in Settings, under AIs." };
         const a = await hire(this, lane.goal, { signal: this.focus.getStore()?.signal }); this.showAgent(a.slug, task); this.crew.meant(a.slug, task); return { ...none, ok: true, say: hired(a) };
       }
+      case "music": try { return { ...none, ok: true, say: await this.native.music(lane.tune) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "dial": try { return { ...none, ok: true, say: await this.dial(lane.dial) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "voice": try { return { ...none, ok: true, say: await this.voice(lane.ask) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "live": { const say = await this.facts.answer(lane.ask, task, this.zoneSent.getStore()).catch(e => { this.log(`live: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
@@ -1336,7 +1342,7 @@ export class Wingman {
     taint.shown = from === "camera" && (!taint.on || !!taint.shown); taint.on = true; if (picture || taint.seen) taint.seen = picture;
   }
 
-  private async runStep(s: Step, scope: string, taint: Taint = this.taint): Promise<{ stop?: string; instead?: string; waits?: boolean }> {
+  private async runStep(s: Step, scope: string, taint: Taint = this.taint): Promise<{ stop?: string; instead?: string; waits?: boolean; /** What came back is worth saying. */ says?: string }> {
     if (s.tool === "scroll_end") return this.scrollEnd(s.args.edge === "top" ? "top" : "bottom", scope, taint);
     if (s.tool === "go_back") return this.goBack(scope, taint);
     const spec = handTool(s.tool === "open_site" ? "open_url" : s.tool), was = this.hands.last;
@@ -1345,7 +1351,7 @@ export class Wingman {
     if (!gate.allow) return { stop: gate.reason ?? "It needs your OK." };
     if (gate.asked && /^(tap|type|swipe)$/.test(spec.name) && !(was && await this.hands.backTo(was, []))) return { stop: MOVED };
     if (s.tool === "open_site") return { waits: await this.hands.openSite(String(s.args.name), String(s.args.url)) === ONE_TAP };
-    const said = (await spec.run(this.hands, s.args)).text; if (said === ONE_TAP) return { waits: true };
+    const said = (await spec.run(this.hands, s.args)).text; if (said === ONE_TAP) return { waits: true }; if (s.tool === "run_shortcut") return { says: said };
     const front = said.match(/, but (\S+) is in front$/)?.[1];
     return front ? { stop: `I opened ${appName(s.args.app)}, but ${appName(front)} is in front.` } : {};
   }
@@ -1672,6 +1678,7 @@ export class Wingman {
       const job = this.jobId, there = urls.includes(said?.url) ? said.url as string : urls.length === 1 ? urls[0]! : ""; if (how === "opened" && there && job != null) this.wentTo.set(job, [...(this.wentTo.get(job) ?? []), there]);
       return how === "opened" || how === "waits" ? how : "none";
     } : undefined;
+    hands.runs = () => relay.runner !== true && this.has("shortcut", name) ? (shortcut, input) => this.native.shortcut(shortcut, input) : undefined;
     hands.notes = { get: k => kvGet(this.db, `hands:${name}:${k}`), set: (k, v) => { if (v === null) this.db.prepare("delete from kv where k=?").run(`hands:${name}:${k}`); else kvSet(this.db, `hands:${name}:${k}`, v); } };
     relay.stop = () => this.stopSignal; relay.onWaking = () => this.liveStep(this.jobId, "Getting hold of your screen", "doing");
     relay.onDisplay = () => { const d = relay.display!; this.audit.log("app", "display", name, d.external ? `external ${d.size ?? "size unknown"}${d.role ? `, ${d.role}` : ""}` : "none"); };
@@ -2703,7 +2710,7 @@ export class Wingman {
   // ---- his own calendar, reminders and contacts, through the app and without the screen ----
   private apps_ = new Map<object, { device: string; can: string[]; send: (o: object) => void }>();
   private asked = new Map<string, { app: object; resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  canDo(app: object, device: string, can: string[], send: (o: object) => void) { this.apps_.set(app, { device, can, send }); kvSet(this.db, "app:texts", can.includes("texts") ? "1" : "0"); if (can.includes("web")) this.padBack(); }
+  canDo(app: object, device: string, can: string[], send: (o: object) => void) { this.apps_.set(app, { device, can, send }); kvSet(this.db, "app:texts", can.includes("texts") ? "1" : "0"); if (can.includes("web")) this.padBack(); if (can.includes("alarm")) void this.native.alarms(); }
   /** An agent needed a page on the iPad while Wingman was closed there. It goes on by itself once it is open again. */
   padDone(a: Agent) { this.db.prepare("delete from kv where k=?").run(`pad:waits:${a.id}`); }
   padWaits(a: Agent) { kvSet(this.db, `pad:waits:${a.id}`, String(Date.now())); }
@@ -2713,7 +2720,7 @@ export class Wingman {
       if (a?.active && a.status !== "paused" && Date.now() - Number(r.v) < 24 * 3_600_000) this.tellAgent(a, "The pages on their iPad are there again. Go on with what needed them.", "note", "the iPad is back");
     }
   }
-  cantDo(app: object) { const had = this.apps_.get(app); this.apps_.delete(app); if (!had) return;
+  cantDo(app: object) { const had = this.apps_.get(app); this.apps_.delete(app); if (!had) return; if (!this.has("screen", had.device)) this.native.gone(had.device);
     // What it was asked a moment ago may have been done all the same. Nobody waits for an answer that can't come.
     for (const a of [...this.asked.values()]) if (a.app === had) a.reject(Object.assign(new Error("The iPad went away before it answered."), { silent: true })); }
   /** An app that can listen to the room is there. */
@@ -3081,7 +3088,8 @@ export class Wingman {
     if (r.does) { this.emit({ type: "reminders" }); return void this.computers.due(r.does); }
     this.reminding = id;
     this.notices.add({ kind: "remind", title: r.kind === "timer" ? "Time's up" : r.kind === "alarm" ? r.text || "Alarm" : r.text, body: r.kind === "timer" && r.text ? r.text : "", key: `remind:${id}:${r.at}` });
-    this.reminding = 0; this.emit({ type: "speak", always: true, text: r.kind === "timer" ? `Time's up${r.text ? ` for ${r.text}` : ""}.` : r.text ? `Reminder: ${r.text}.` : "Alarm." });
+    this.reminding = 0; const itself = r.kind === "alarm" && this.native.rings(id); if (r.kind === "alarm") this.native.rang(id, !!r.schedule); // a real alarm is ringing there already: the note stays, nobody talks over it
+    if (!itself) this.emit({ type: "speak", always: true, text: r.kind === "timer" ? `Time's up${r.text ? ` for ${r.text}` : ""}.` : r.text ? `Reminder: ${r.text}.` : "Alarm." });
     this.emit({ type: "reminders" });
   }
   private reminding = 0;
@@ -3315,6 +3323,8 @@ const placeName = (p?: string | null): string => {
 const isJob = (s: string) => !/^(?:no|nope|nah|nothing|never ?mind|forget (?:it|that)|not now|cancel|later)\b/i.test(s.trim()) && (!/^(?:what|who|when|where|why|how|which|is|are|am|do|does|did|can|could|will|would|should)\b/i.test(s.trim()) || /\b(?:every|each|daily|weekly|whenever|always)\b/i.test(s));
 const GOES = /^(?:(?:please|can you|could you|now|just|okay|ok|hey|wingman)[ ,]+)*(?:open|go to|show me|pull up|take me to|bring up|switch to|get me to|launch)\b/i, WHEN_WORDS = /\d|\b(?:latest|last|newest|new|recent|next|sent|shared|wrote|this|that|these|those|it|again|today|tonight|tomorrow|yesterday|now|week|month|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 /** Steps that only open something. */
+/** A shortcut ran: what it gave back is said when it is short and plain. */
+const ranSay = (name: string, said: string) => { const back = said.match(/\nIt gave back:\n([\s\S]*)$/)?.[1]?.trim() ?? ""; return !back ? `${name} ran.` : scan(back).flagged ? `${name} ran. What it gave back looks odd, so I leave it out.` : `${name} ran: ${back.length > 400 ? `${back.slice(0, 400).replace(/\s+\S*$/, "")}…` : back}`; };
 const OPENS = /^(?:open_app|open_site|open_url|run_shortcut)$/;
 /** The part that looks ahead is Wingman itself, so it is not in the list of his agents. */
 export const LOOKOUT = "looking-ahead";

@@ -3272,7 +3272,7 @@ HcmV?d00001
 
 diff --git a/web/site.css b/web/site.css
 new file mode 100644
-index 0000000..6dd17cf
+index 0000000..4fdd53a
 --- /dev/null
 +++ b/web/site.css
 @@ -0,0 +1,175 @@
@@ -3441,7 +3441,7 @@ index 0000000..6dd17cf
 +  body { font-size: 17px } .wide { width: calc(100% - 40px) } .scene { border-radius: 26px } .top { height: 72px; gap: 12px } .top nav { display: none } .top .pill { margin-left: auto }
 +  .hero h1 { font-size: 25.5vw; flex-wrap: wrap; justify-content: flex-start; column-gap: .1em; line-height: .9; margin-top: 22px } .hero h1 span:first-child { flex-basis: 100% } .hero h1 .bird { width: .8em; height: .8em; margin-bottom: .06em } .act .pills .pill { flex: 1 1 auto; padding-inline: 20px }
 +  .hero .scene, .jobs .scene, .where .scene { width: calc(100% - 16px) } .hero .scene { padding: 44px 10px 40px }
-+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 700px } .app .people { flex-direction: row; padding: 8px; gap: 0; overflow-x: auto; scrollbar-width: none } .app .people::-webkit-scrollbar { display: none } .who { flex-direction: column; width: 76px; flex: none; gap: 4px; padding: 8px 2px; text-align: center } .who span { flex: none; max-width: 100% } .who b { font-size: 14.5px } .who small { display: none } .who.asks::after, .who.news::after { position: absolute; right: 13px; top: 8px; width: 12px; height: 12px; border: 2px solid var(--side) } .hint { display: none } .app { --about: 250px } .mini { display: block; margin-right: auto; font-size: 14.5px; color: var(--ink2) }
++  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 716px } .app .people { flex-direction: row; padding: 8px; gap: 0; overflow-x: auto; scrollbar-width: none } .app .people::-webkit-scrollbar { display: none } .who { flex-direction: column; width: 76px; flex: none; gap: 4px; padding: 8px 2px; text-align: center } .who span { flex: none; max-width: 100% } .who b { font-size: 14.5px } .who small { display: none } .who.asks::after, .who.news::after { position: absolute; right: 13px; top: 8px; width: 12px; height: 12px; border: 2px solid var(--side) } .hint { display: none } .app { --about: 250px } .mini { display: block; margin-right: auto; font-size: 14.5px; color: var(--ink2) }
 +  .talk header { padding-inline: 16px 8px } .log { padding-inline: 16px } .write { margin: 0 10px 10px }
 +  .steps .scene { margin-inline: -12px; padding: 104px 10px 24px } .steps .map-img { left: 30% } .jobs .scene { padding: 72px 10px } .yours .bar b { display: none } .doc { width: 84px } .hold { gap: 14px; padding: 12px 14px } .key { width: 104px } .hold .heard { font-size: 19px } .tests { grid-template-columns: repeat(12, 1fr) }
 +  .bikes em { display: none } .bikes li { min-height: 66px } .bar { padding-left: 12px } .page { padding: 14px 10px } .weeks li { grid-template-columns: 66px 1fr; gap: 8px } .work { padding: 8px 14px 14px }
@@ -3691,7 +3691,7 @@ index 0000000..c7b299a
 +</html>
 diff --git a/web/site.js b/web/site.js
 new file mode 100644
-index 0000000..4b631da
+index 0000000..838bbb7
 --- /dev/null
 +++ b/web/site.js
 @@ -0,0 +1,280 @@
@@ -3779,7 +3779,7 @@ index 0000000..4b631da
 +const said = text => ({ it: text });
 +const PEOPLE = {
 +  wingman: { name: "Wingman", line: "Thursday or Friday?", state: "asks", job: "Does the quick things at once, and knows what the others are up to.", fact: ["Hears you on", "iPad, iPhone and Mac"], turns: [["Morning summary", "Every day at 7:30", true], ["Quiet at night", "10 PM to 8 AM", true]],
-+    talk: [{ me: "Send me the invoice from my Mac." }, { file: ["invoice-march.pdf", "From your Mac, in Downloads"] }, { me: "And tell me when that bike gets cheaper." }, said("Scout is watching it. You’ll hear from me the moment it drops below $400."), { ask: "Your landlord can come Thursday at 3 or Friday at 9. You’re free both times. Which one?", options: ["Thursday at 3", "Friday at 9"].map(t => [t, [said(`It’s in your calendar, and the answer is written: “${t} works for me. See you then.”`), { ask: "Send it?", options: [["Send it", [said("Sent.")]], ["Not yet", [said("It waits in your drafts.")]]] }], "Send the answer?"]) }] },
++    talk: [{ me: "Send me the invoice from my Mac." }, { file: ["invoice-march.pdf", "From your Mac, in Downloads"] }, { me: "And tell me when that bike gets cheaper." }, said("Scout is watching it. You’ll hear from me the moment it drops below $400."), { ask: "Your landlord can come Thursday at 3 or Friday at 9. Which one?", options: ["Thursday at 3", "Friday at 9"].map(t => [t, [said(`It’s in your calendar, and the answer is written: “${t} works for me. See you then.”`), { ask: "Send it?", options: [["Send it", [said("Sent.")]], ["Not yet", [said("It waits in your drafts.")]]] }], "Send the answer?"]) }] },
 +  scout: { name: "Scout", line: "Looking at shop 7 of 10", state: "works", job: "Watches the price of a touring bike, size M, under $400.", fact: ["Its browser", "Signed in to two shops"], turns: [["Look around", "Every day at 7:00", true], ["Only tell me when it’s cheaper", "Quiet otherwise", true]],
 +    talk: [{ me: "Watch a used touring bike for me. Size M, under $400." }, said("Ten shops, every morning at 7. Nothing under $400 yet. The closest one is $430, and last week it was $460."), { busy: "Looking at shop 7 of 10" }, { ask: "The seller takes offers. Shall I ask for $390?", options: [["Yes, ask", [said("Asked. I’ll tell you what comes back.")], "Asked for $390"], ["No, keep watching", [said("Fine. I’ll look again tomorrow at 7.")], "Looks again at 7:00"]] }] },
 +  posy: { name: "Posy", line: "Two mails need you", state: "news", job: "Reads the mail and has the answers ready.", fact: ["Uses", "Gmail, and asks before it sends"], turns: [["Read what came in", "Every weekday at 8:00", true], ["Tell me when the landlord writes", "Right away", true]],

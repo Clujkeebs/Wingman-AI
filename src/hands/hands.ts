@@ -81,6 +81,8 @@ export class Hands {
   onLeaving?: () => void;
   /** The Wingman app opens an address by itself, without anything taking over the screen. Undefined while the screen is in use anyway, or when
    *  the app is not there or too old. "none": nothing on the device answers to any of them. */
+  /** The app runs a shortcut of theirs and hears what it gives back. */
+  runs?: () => ((name: string, input?: string) => Promise<{ how: "ran" | "waits"; result: string }>) | undefined;
   byApp?: () => ((urls: string[], name: string) => Promise<"opened" | "waits" | "none">) | undefined;
   /** Asks the app to hide (false) its floating window for the rest of the job. */
   onBubble?: (show: boolean) => void;
@@ -425,6 +427,7 @@ export class Hands {
   }
 
   async runShortcut(name: string, input?: string) {
+    const run = this.runs?.(); if (run) { this.onLeaving?.(); const r = await run(name, input); this.before = null; this.last = null; return r.how === "waits" ? ONE_TAP : `“${name}” ran.${r.result ? `\nIt gave back:\n${r.result}` : " It gave nothing back."}`; }
     const u = new URL("shortcuts://run-shortcut");
     u.searchParams.set("name", name);
     if (input) { u.searchParams.set("input", "text"); u.searchParams.set("text", input); }

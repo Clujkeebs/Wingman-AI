@@ -7,6 +7,7 @@ import { agenda, type Agenda } from "./agenda.js";
 import { around, pick, type Around } from "./around.js";
 import { clock, type Clock } from "./clock.js";
 import { dial, type Dial } from "./dials.js";
+import { tune, type Tune } from "./tunes.js";
 import { doingWords } from "./doing.js";
 import { finds, plain } from "./finds.js";
 import { live, type Live } from "./live.js";
@@ -32,6 +33,7 @@ export type Lane =
   | { lane: "back"; say: string }                              // what Wingman just did, turned around
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
+  | { lane: "music"; tune: Tune; goal: string; say: string } // their music, played by the app itself
   | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
   | { lane: "voice"; ask: Voicing; goal: string; say: string } // how Wingman itself speaks, no model
   | { lane: "clock"; ask: Clock; goal: string; say: string } // the time elsewhere, days until, the sun, a rate or a price
@@ -132,6 +134,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   sees?: boolean;
   /** The app can turn the volume and the brightness itself. */
   dials?: boolean;
+  /** The app there can play their music by itself. */
+  music?: boolean;
   /** The names of Wingman's voices, and whether it was changed a moment ago, so that "another one" is about it. */
   voices?: readonly string[]; voicing?: boolean;
   /** Their photos can be found on the device; shown: some were a moment ago. */
@@ -287,7 +291,7 @@ export function eyesWords(said: string, on: boolean, sees = false): { op: "open"
 export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const l = found(utterance, ctx);
   // What is to happen on their Mac or PC never happens on the iPad instead. What the quick way doesn't know, the model does, with that computer as a tool.
-  if (!ctx.teaching && /^(?:screen|direct|dial|flow|photos|voice|around|reach|local)$/.test(l.lane) && aboutPc(unwake(utterance))) return { lane: "quick", goal: utterance.trim(), say: "" };
+  if (!ctx.teaching && /^(?:screen|direct|dial|music|flow|photos|voice|around|reach|local)$/.test(l.lane) && aboutPc(unwake(utterance))) return { lane: "quick", goal: utterance.trim(), say: "" };
   // What is said about their agents or the small apps they made here is never something to do on the screen.
   return l.lane === "screen" && !ctx.teaching && (ctx.crew?.agents.length && ABOUT_AGENTS(ctx.crew).test(utterance) || ctx.minis?.length && ABOUT_MINIS(ctx.minis).test(utterance)) ? { lane: "quick", goal: l.goal, say: "" } : l;
 }
@@ -313,7 +317,7 @@ function found(utterance: string, ctx: RouteCtx): Lane {
   return whole;
 }
 /** What may start by itself in a sentence that was looked at again. */
-const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|amend|lock|hire|memory|offers|reach|crew|room|gone|wish|desk)$/;
+const AT_ONCE = /^(?:direct|control|local|dial|music|voice|clock|photos|live|around|day|remind|rings|amend|lock|hire|memory|offers|reach|crew|room|gone|wish|desk)$/;
 function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -330,7 +334,7 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   if (ctx.timed && ctx.lock && !ctx.teaching && ctx.question === undefined) { const at = amend(unwake(utterance), ctx.timed, ctx.lock.now, ctx.lock.tz); if (at) return { lane: "amend", at, goal: utterance.trim(), say: "" }; }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone" || l.lane === "wish" || l.lane === "desk") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "music" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone" || l.lane === "wish" || l.lane === "desk") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct" || l.lane === "crew") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
@@ -338,6 +342,7 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   if (ctx.minis && !ctx.teaching) { const r = room(unwake(utterance), ctx.minis); if (r) return { lane: "room", room: r, goal: utterance.trim(), say: "" }; const g = clearing(unwake(utterance), ctx.minis); if (g) return { lane: "gone", minis: g, goal: utterance.trim(), say: "" }; }
   if (ctx.desk && !ctx.teaching) { const ask = deskWords(unwake(utterance), ctx.desk); if (ask) return { lane: "desk", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
+  if (ctx.music && !ctx.teaching && ctx.question === undefined) { const t = tune(u, unwake(utterance)); if (t) return { lane: "music", tune: t, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const w = wish(unwake(utterance), ctx.lock?.now ?? Date.now(), ctx.lock?.tz ?? "America/New_York"); if (w && !(w.what === "unhush" && ctx.lock?.on) && !(w.what === "hush" && ctx.lock && lockWords(unwake(utterance).trim(), ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine))) return { lane: "wish", wish: w, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const c = clock(u, figures); if (c) return { lane: "clock", ask: c, goal: utterance.trim(), say: "" };

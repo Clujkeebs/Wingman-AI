@@ -51,7 +51,7 @@ finish it, then bring it over to the branch (`git diff --binary`, `git apply --3
 | What | Where | What is left |
 |---|---|---|
 | iPad app: new look, an agent's panel, groups, and everything it does without the helper (AlarmKit alarms, music, Shortcuts with results, seeing the screen by Apple's screen sharing, "What Wingman can use") | in `ios/`, merged, built by `ios.yml` | Read the build, look at the pictures, release. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs 16.4. The contract with the brain is `handover/contract-ipad-abilities.md` |
-| The brain's side of it: tools `music`, `my_screen`, `shortcut`, alarms mirrored to the device | `src/brain/native.ts`, `src/core/tunes.ts` | Being written |
+| The brain's side of it: tools `music`, `my_screen`, `shortcut`, alarms mirrored to the device | `src/brain/native.ts`, `src/core/tunes.ts` | Live, tested against a stand-in for the app (`test/native.test.ts`). Proven on a real iPad: nothing yet |
 | Computer and phone page in the same look, installable, Cmd/Ctrl+K | `handover/desk.patch`, contract in `handover/contract-brain.md` | Finish, take new files into the list in `src/brain/web.ts`, theme colours in its manifest |
 | Website | `handover/site.patch` | The brain serves `web/site.html` at `/` as soon as it is there, and has the early access list (`src/core/early.ts`), `/og.png`, `/code`, `/robots.txt`. Finish the page and bring it over |
 

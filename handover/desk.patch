@@ -1,5 +1,5 @@
 diff --git a/test/desk.test.ts b/test/desk.test.ts
-index 91025bd..36715b9 100644
+index 91025bd..f002057 100644
 --- a/test/desk.test.ts
 +++ b/test/desk.test.ts
 @@ -36,7 +36,7 @@ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, asyn
@@ -11,6 +11,23 @@ index 91025bd..36715b9 100644
    // One sentence, and there is a new one.
    await p.click(".who.new"); await p.fill("textarea", "Find flats in Boston"); await p.keyboard.press("Enter"); await sees(".head h1", /Flat Hunter/); assert.match(p.url(), /#agent=flat-hunter$/);
    // A file comes out, and one goes in.
+@@ -46,3 +46,16 @@ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, asyn
+   // Signed out from the iPad: this page closes by itself.
+   await w.handle("sign my computers out", { source: "voice" }); await p.waitForSelector(".door"); await sees(".digits", /\d{3} \d{3}/); assert.deepEqual(wrong, []);
+ });
++test("on a phone: the list, one talk, a sheet, and the back key goes one step back", { skip, timeout: 60_000 }, async () => {
++  const dir = mkdtempSync(join(tmpdir(), "wm-desk-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv = startServer(w, 0); await new Promise<void>(r => srv.listening ? r() : srv.once("listening", () => r())); const at = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
++  const a = w.agents.create({ name: "Scout", role: "Watch prices" }); w.agents.say(a.id, "agent", "It dropped to **$479**.");
++  const b = await chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}) }), p = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(), wrong: string[] = [];
++  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); }); p.setDefaultTimeout(8000); p.on("pageerror", e => wrong.push(e.message)); p.on("console", m => { if (m.type() === "error" && !/ 401 /.test(m.text())) wrong.push(m.text()); }); const gone = (s: string) => p.waitForFunction(s => !document.querySelector(s), s);
++  await p.goto(`${at}/app`); await p.waitForFunction(() => /\d{3} \d{3}/.test(document.querySelector(".digits")?.textContent ?? "")); await w.handle(`connect my computer ${(await p.textContent(".digits"))!}`, { source: "voice" }); await p.waitForSelector(".desk"); assert.equal(await p.isVisible(".talk"), true); assert.equal(await p.isVisible(".side"), false);
++  await p.tap(".head .back"); assert.equal(await p.isVisible(".side"), true); assert.equal(await p.isVisible(".talk"), false); await p.tap('.who:has-text("Scout")'); await p.waitForSelector('.head h1:has-text("Scout")'); await p.tap('.head [aria-label^="Details"]'); await p.waitForSelector(".room.in .person");
++  await p.goBack(); await gone(".page"); assert.equal(await p.isVisible(".talk"), true); await p.goBack(); await p.waitForSelector(".desk.listing");
++  // A long press opens the same small menu as a right click. The last step asks once more.
++  await p.click('.who:has-text("Scout")', { button: "right" }); await p.tap('.menu button:has-text("Remove")'); await p.tap('.asks-once .pill:has-text("Keep it")'); assert.ok(w.agents.get("scout"));
++  // The keyboard takes half of the page. The field stays in sight, and nothing is wider than the page.
++  await p.tap(".who.wingman"); await p.setViewportSize({ width: 360, height: 400 }); const f = (await p.locator(".field").boundingBox())!; assert.ok(f.y > 150 && f.y + f.height <= 400, JSON.stringify(f)); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.deepEqual(wrong, []);
++});
 diff --git a/test/doors.test.ts b/test/doors.test.ts
 index e9833d1..7013c44 100644
 --- a/test/doors.test.ts
@@ -131,7 +148,7 @@ index 748c581..86696d6 100644
    const step = nice((hi - lo) / 3), from = Math.floor(lo / step) * step, to = Math.ceil(hi / step) * step, y = v => T + (H - T - Bm) * (1 - (v - from) / (to - from || 1)), n = names.length, x = i => c.type === "bar" ? L + (W - L - R) * (i + .5) / n : L + (W - L - R) * (n < 2 ? .5 : i / (n - 1));
    const grid = []; for (let v = from; v <= to + step / 2; v += step) grid.push(s("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }), s("text", { x: W - R + 8, y: y(v) + 4, class: "tick" }, document.createTextNode(big(v))));
 diff --git a/web/desk.css b/web/desk.css
-index 7e32b6e..4ee5fb1 100644
+index 7e32b6e..61c9cde 100644
 --- a/web/desk.css
 +++ b/web/desk.css
 @@ -1,99 +1,148 @@
@@ -143,7 +160,7 @@ index 7e32b6e..4ee5fb1 100644
 -  --accent: #2742D0; --button: #2742D0; --signal: #2742D0; --hold: #7A5000; --bad: #C62348; --good: #0B7A50; --ink: #0F1538; --ink2: #545C84; --line: rgb(15 21 56 / .1); --page: #fff; --side: #F2F5FD; --card: #F2F5FD; --raised: #fff; --you: #E4E9FB; --room: #E6ECFC; --shade: rgb(15 21 56 / .16);
 -  --fast: 160ms cubic-bezier(.2, .8, .3, 1); --type: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif; --big: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, system-ui, sans-serif;
 +  --page: #fff; --side: #F7F7F5; --card: #F4F4F2; --raised: #fff; --ink: #131316; --ink2: #6B6B73; /* on the greys */ --ink3: #606068; --line: rgb(19 19 22 / .09); --you: #EFEFEC; --main: #131316; --onmain: #fff; --soft: #EFEFEC; --held: #E9E9E5;
-+  --accent: #2F5BFF; --asks: #B25A00; --askdot: #F08A00; --bad: #C62348; --good: #0B7A50; --shade: rgb(19 19 22 / .16); --veil: rgb(19 19 22 / .28); --mix: 10%;
++  /* chosen, on a raised sheet */ --on: #F4F4F2; --accent: #2F5BFF; --asks: #B25A00; --askdot: #F08A00; --bad: #C62348; --good: #0B7A50; --shade: rgb(19 19 22 / .16); --veil: rgb(19 19 22 / .28); --mix: 10%;
 +  --fast: 160ms cubic-bezier(.2, .8, .3, 1); --type: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif; --big: "Funnel Display", -apple-system, "Segoe UI", system-ui, sans-serif;
  }
 -[data-kin="wing"] { --c: #2742D0; --c3: #1E36B4; --t: #fff; --t2: #D3DCFF; --b: #fff; --bt: #1B2F9C; --tint: #DDE5FD; --rm: #2742D0; --rm2: #3654E4; --rm3: #1E36B4; --rt: #fff; --rt2: #D3DCFF; --rb: #fff; --rbt: #1B2F9C }
@@ -162,7 +179,7 @@ index 7e32b6e..4ee5fb1 100644
 -  [data-kin="rose"] { --tint: #41192A; --rm: #7B2740; --rm2: #8D344E; --rm3: #691D34; --rt: #FFE8EC; --rt2: #FFC4CF; --rb: #FF9DB0; --rbt: #47091B } [data-kin="sky"] { --tint: #0E3442; --rm: #0F5468; --rm2: #17667C; --rm3: #0A4557; --rt: #E2F8FD; --rt2: #AEE5F1; --rb: #80D1E6; --rbt: #042D38 }
 -  [data-kin="mint"] { --tint: #0E3A2C; --rm: #0D5B3D; --rm2: #146D4B; --rm3: #094A31; --rt: #E0FAEE; --rt2: #A6EACB; --rb: #66D2A3; --rbt: #042D1D } [data-kin="coral"] { --tint: #43200F; --rm: #84361A; --rm2: #964426; --rm3: #702B12; --rt: #FFE7DC; --rt2: #FFC3A8; --rb: #FF966B; --rbt: #401200 }
 -  [data-kin="lilac"] { --tint: #2C2057; --rm: #4A3391; --rm2: #5A42A5; --rm3: #3D297C; --rt: #F0E9FF; --rt2: #DACAFF; --rb: #C3A8FF; --rbt: #210F4F }
-+  :root { --page: #121214; --side: #18181B; --card: #1F1F23; --raised: #26262B; --ink: #F4F4F2; --ink2: #A0A0A8; --ink3: #A0A0A8; --line: rgb(255 255 255 / .1); --you: #2A2A30; --main: #F4F4F2; --onmain: #131316; --soft: #2A2A30; --held: #2A2A30; --accent: #7C97FF; --asks: #FFB454; --askdot: #F08A00; --bad: #FF7E97; --good: #66D2A3; --shade: rgb(0 0 0 / .55); --veil: rgb(0 0 0 / .55); --mix: 17%; --beak: #5C5C6E }
++  :root { --page: #121214; --side: #18181B; --card: #1F1F23; --raised: #26262B; --ink: #F4F4F2; --ink2: #A0A0A8; --ink3: #A0A0A8; --line: rgb(255 255 255 / .1); --you: #2A2A30; --main: #F4F4F2; --onmain: #131316; --soft: #2A2A30; --held: #2A2A30; --on: #36363D; --accent: #7C97FF; --asks: #FFB454; --askdot: #F08A00; --bad: #FF7E97; --good: #66D2A3; --shade: rgb(0 0 0 / .55); --veil: rgb(0 0 0 / .55); --mix: 17%; --beak: #5C5C6E }
 +  [data-kin="cobalt"], [data-kin="wing"] { --n: #B9C9FF } [data-kin="tangerine"] { --n: #FFC08A } [data-kin="raspberry"] { --n: #FFB0C5 } [data-kin="leaf"] { --n: #9DE3B8 } [data-kin="violet"] { --n: #D0BDFF } [data-kin="sun"] { --n: #FFDF85 } [data-kin="lagoon"] { --n: #96E4E9 } [data-kin="brick"] { --n: #F2B79F } [data-kin="you"] { --n: #A9BBFF }
  }
 +
@@ -232,8 +249,8 @@ index 7e32b6e..4ee5fb1 100644
 +.strip { padding-top: 14px; display: flex; flex-direction: column; gap: 8px } .strip .line { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 6px 0 16px; border-radius: 99px; background: var(--card) } .strip .side { all: unset; flex: 1; color: var(--ink2); font-variant-numeric: tabular-nums } .strip .round { background: none; color: var(--ink2) } .strip .pill { background: var(--raised) }
 +
 +/* a small sheet at the thing that was clicked */
-+.pop { margin: 0; border: 0; inset: auto; position: fixed; background: var(--raised); color: var(--ink); border-radius: 20px; box-shadow: 0 12px 44px var(--shade), 0 0 0 1px var(--line) } .menu { padding: 6px; min-width: 240px } .menu button { display: flex; align-items: center; gap: 13px; width: 100%; padding: 10px 14px 10px 12px; border-radius: 14px; font-weight: 600; font-size: 15px } .menu button:hover, .menu button:focus-visible { background: var(--card); outline: none } .menu small { font-weight: 400; color: var(--ink2) } .menu .bad > svg { color: inherit } .menu button > svg { color: var(--ink2) } .asks-once { padding: 16px 18px 18px; max-width: 300px } .asks-once p { margin-bottom: 14px }
-+.chooser { padding: 14px; width: 304px } .shapes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px } .shapes button { display: grid; place-items: center; height: 54px; border-radius: 14px } .shapes button:hover { background: var(--card) } .shapes [aria-pressed="true"] { background: var(--soft) } .colours { display: flex; justify-content: space-between; padding: 12px 4px 2px } .colours button { width: 26px; height: 26px; border-radius: 50%; background: var(--c) } .colours [aria-pressed="true"] { box-shadow: 0 0 0 2.5px var(--raised), 0 0 0 5px var(--ink) }
++.pop { margin: 0; border: 0; inset: auto; position: fixed; z-index: 20; background: var(--raised); color: var(--ink); border-radius: 20px; box-shadow: 0 12px 44px var(--shade), 0 0 0 1px var(--line) } .menu { padding: 6px; min-width: 240px } .menu button { display: flex; align-items: center; gap: 13px; width: 100%; padding: 10px 14px 10px 12px; border-radius: 14px; font-weight: 600; font-size: 15px } .menu button:hover, .menu button:focus-visible { background: var(--on); outline: none } .menu small { font-weight: 400; color: var(--ink2) } .menu .bad > svg { color: inherit } .menu button > svg { color: var(--ink2) } .asks-once { padding: 16px 18px 18px; max-width: 300px } .asks-once p { margin-bottom: 14px }
++.chooser { padding: 14px; width: 304px } .shapes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px } .shapes button { display: grid; place-items: center; height: 54px; border-radius: 14px } .shapes button:hover, .shapes [aria-pressed="true"] { background: var(--on) } .colours { display: flex; justify-content: space-between; padding: 12px 4px 2px } .colours button { width: 26px; height: 26px; border-radius: 50%; background: var(--c) } .colours [aria-pressed="true"] { box-shadow: 0 0 0 2.5px var(--raised), 0 0 0 5px var(--ink) }
  
  /* what was said */
 -.time { text-align: center; color: var(--ink2); font-size: 13px; margin: 6px 0 -4px } .turn { display: flex; flex-direction: column; gap: 14px } .you { align-self: flex-end; max-width: 82%; padding: 10px 16px; border-radius: 22px 22px 6px 22px; background: var(--you); white-space: pre-wrap; overflow-wrap: anywhere } .shots { display: flex; gap: 8px; justify-content: flex-end } .shots img { width: 116px; height: 84px; object-fit: cover; border-radius: 16px }
@@ -268,8 +285,8 @@ index 7e32b6e..4ee5fb1 100644
 +.composer { position: relative } .field { display: flex; align-items: flex-end; gap: 5px; padding: 6px; border-radius: 28px; background: var(--raised); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); transition: box-shadow var(--fast) } .field:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 42%, transparent) } .field textarea { flex: 1; min-width: 0; border: 0; background: none; resize: none; padding: 10px 6px 9px 0; line-height: 1.5; max-height: 220px; outline: none } .field textarea::placeholder { color: var(--ink2); opacity: 1; white-space: nowrap; overflow: hidden } .field .round, .field .pill { height: 42px; min-height: 42px } .field .round { width: 42px } .field .plusone { background: none; color: var(--ink2) } .field .plusone:hover, .field .plusone[aria-expanded="true"] { background: var(--soft); color: var(--ink) }
 +.talkkey { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 42px; min-width: 104px; padding: 0 18px; border-radius: 99px; background: var(--main); color: var(--onmain); font-weight: 600; font-size: 15px; transition: background var(--fast), transform var(--fast) } .talkkey:hover { background: color-mix(in srgb, var(--main) 86%, var(--page)) } .talkkey:active { transform: scale(.98) } .talkkey:disabled { opacity: .5 } .bars { display: inline-flex; align-items: center; gap: 3px; height: 18px } .bars i { width: 2.5px; height: 14px; border-radius: 2px; background: currentColor; transform: scaleY(.45); transition: transform 80ms linear } .bars i:nth-child(2), .bars i:nth-child(4) { transform: scaleY(.8) } .bars i:nth-child(3) { transform: scaleY(1.1) } .talkkey[data-do="send"] .bars { display: none } .composer.on .field { box-shadow: inset 0 0 0 2px var(--accent) }
 +.files { display: flex; flex-wrap: wrap; gap: 8px } .foot .files:not(:empty) { padding: 0 4px 10px } .chip { display: inline-flex; align-items: center; gap: 8px; max-width: 240px; padding: 5px 8px 5px 10px; border-radius: 14px; background: var(--card); font-size: 14px } .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .chip img { width: 34px; height: 34px; object-fit: cover; border-radius: 9px; margin-left: -4px } .chip button { padding: 5px; color: var(--ink2) } .over .field { box-shadow: inset 0 0 0 2.5px var(--accent) }
-+.names { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); max-width: 420px; padding: 6px; background: var(--raised); border-radius: 20px; box-shadow: 0 12px 44px var(--shade), 0 0 0 1px var(--line); z-index: 3 } .names li { display: flex; align-items: center; gap: 12px; padding: 7px 12px 7px 10px; border-radius: 14px; cursor: pointer } .names b { white-space: nowrap } .names small { color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 } .names [aria-selected="true"] { background: var(--card) }
-+.note { position: fixed; left: 50%; bottom: 100px; transform: translate(-50%, 12px); max-width: min(520px, calc(100vw - 32px)); padding: 11px 20px; border-radius: 22px; background: var(--main); color: var(--onmain); font-size: 14.5px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity var(--fast), transform var(--fast); z-index: 9 } .note.on { opacity: 1; transform: translate(-50%, 0) }
++.names { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); max-width: 420px; padding: 6px; background: var(--raised); border-radius: 20px; box-shadow: 0 12px 44px var(--shade), 0 0 0 1px var(--line); z-index: 3 } .names li { display: flex; align-items: center; gap: 12px; padding: 7px 12px 7px 10px; border-radius: 14px; cursor: pointer } .names b { white-space: nowrap } .names small { color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 } .names [aria-selected="true"] { background: var(--on) }
++.note { position: fixed; left: 50%; top: calc(76px + env(safe-area-inset-top)); transform: translate(-50%, -12px); max-width: min(520px, calc(100vw - 32px)); padding: 11px 20px; border-radius: 22px; background: var(--main); color: var(--onmain); font-size: 14.5px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity var(--fast), transform var(--fast); z-index: 9 } .note.on { opacity: 1; transform: translate(-50%, 0) }
 +
 +/* a group's talk */
 +.gm { display: flex; gap: 14px; align-items: flex-start } .gm.joined { padding-left: 48px; margin-top: -10px } .facekey { width: 34px; flex: none; border-radius: 10px } .by { display: flex; align-items: baseline; gap: 8px; line-height: 1.35; margin-bottom: 2px } .by small { color: var(--ink2); font-size: 12.5px } .between { margin: -2px 0; padding: 0 12% } .asked { padding-left: 48px } .gm .options { flex-direction: row; flex-wrap: wrap; margin-top: 10px } .gm .options .pill { min-height: 38px; padding-block: 7px; font-size: 14.5px } .doing { display: flex; align-items: center; gap: 12px; color: var(--ink2); font-size: 14.5px; min-height: 34px; padding-left: 3px } .doing > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -327,7 +344,7 @@ index 7e32b6e..4ee5fb1 100644
 +
 +/* find anything */
 +.finder { width: min(540px, calc(100vw - 28px)); max-height: 70vh; margin: 13vh auto auto; border: 0; padding: 0; border-radius: 22px; background: var(--raised); color: var(--ink); box-shadow: 0 24px 80px var(--shade), 0 0 0 1px var(--line); overflow: hidden } .finder[open] { display: flex; flex-direction: column } .finder::backdrop { background: var(--veil) } .finder .row { padding: 6px 18px; gap: 12px; border-bottom: 1px solid var(--line); flex: none } .finder .row svg { color: var(--ink2) } .finder input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 13px 0; font-size: 16.5px } .finder input::placeholder { color: var(--ink2); opacity: 1 } .finder kbd { padding: 5px 7px; border-radius: 7px; background: var(--soft) }
-+.finder ul { overflow-y: auto; padding: 8px; flex: 1; min-height: 0 } .finder li { display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 6px 14px 6px 10px; border-radius: 14px; cursor: pointer } .finder li[aria-selected="true"] { background: var(--card); --behind: var(--card) } .finder li b { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .finder small, .finder .none { color: var(--ink2) } .finder .none { padding-left: 14px; cursor: default } .pic { width: 40px; display: grid; place-items: center; flex: none } .pic > svg { color: var(--ink2) } .finder { --behind: var(--raised) }
++.finder ul { overflow-y: auto; padding: 8px; flex: 1; min-height: 0 } .finder li { display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 6px 14px 6px 10px; border-radius: 14px; cursor: pointer } .finder li[aria-selected="true"] { background: var(--on); --behind: var(--on) } .finder li b { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .finder small, .finder .none { color: var(--ink2) } .finder .none { padding-left: 14px; cursor: default } .pic { width: 40px; display: grid; place-items: center; flex: none } .pic > svg { color: var(--ink2) } .finder { --behind: var(--raised) }
  
  /* the way in */
 -.door { height: 100%; overflow-y: auto; display: grid; place-items: center; background: var(--button); color: #fff; padding: 32px } .door .in { max-width: 520px; width: 100% } .door .mark { margin: 0 0 22px -12px } .door .mark .face { background: none; border-radius: 0 } .door p { color: #D3DCFF; font-size: 17px } .door .tell { color: #fff; font-weight: 700; font-size: 30px; letter-spacing: -.02em; margin: 18px 0 6px } .door .digits { font: 700 clamp(58px, 12vw, 104px)/1 var(--big); letter-spacing: -.02em; color: #fff; font-variant-numeric: tabular-nums; min-height: 1em } .door .dim { margin-top: 12px } .door .bad { color: #FFD3DC; margin-top: 14px; min-height: 1.4em } .door details { margin-top: 34px; color: #D3DCFF } .door summary { cursor: pointer; width: fit-content } .door form { margin-top: 12px } .door .pill.main { background: #fff; color: #1B2F9C; min-height: 46px } .door :focus-visible { outline-color: #fff } @media (prefers-color-scheme: dark) { .door { background: #1B2F9E } }
@@ -342,7 +359,7 @@ index 7e32b6e..4ee5fb1 100644
 +}
 +/* a finger: nothing smaller than it, and nothing that zooms the page when it is written in */
 +@media (pointer: coarse) {
-+  .pill, .pill.quiet, .round, .round.small, .page :is(.todo, .rows, .box) .round, .side .pill, .side .round, .field .round, .field .pill, .talkkey, .ask.small .pill, .rows .pill, .find, .tabs button { min-height: 44px } .round, .round.small, .page :is(.todo, .rows, .box) .round, .side .round, .field .round { width: 44px; height: 44px } .round.small { margin-right: -10px } .person > .shut { margin-bottom: -40px } .tries button, .sources a, .acts button { min-height: 44px; min-width: 44px } .acts { margin-top: -10px } .sources a { display: flex; align-items: center } .find { height: 44px }
++  .pill, .pill.quiet, .round, .round.small, .page :is(.todo, .rows, .box) .round, .side .pill, .side .round, .field .round, .field .pill, .talkkey, .ask.small .pill, .rows .pill, .gm .options .pill, .find, .tabs button { min-height: 44px } .round, .round.small, .page :is(.todo, .rows, .box) .round, .side .round, .field .round { width: 44px; height: 44px } .round.small { margin-right: -10px } .person > .shut { margin-bottom: -40px } .tries button, .sources a, .acts button { min-height: 44px; min-width: 44px } .acts { margin-top: -10px } .sources a { display: flex; align-items: center } .find { height: 44px }
 +  input[role="switch"]::before, .ticks input::before, .pick input::before, button.tick::before { content: ""; position: absolute; inset: -11px } .ticks input, .pick input, button.tick { position: relative } .segment span { padding: 12px 11px } .names li { min-height: 46px } .page .line select { min-height: 44px } .name { position: relative } .name::before { content: ""; position: absolute; inset: -9px 0 } .segment { padding: 2px } .menu button { min-height: 50px } .colours { display: grid; grid-template-columns: repeat(4, 1fr); justify-items: center; gap: 14px 0; padding: 16px 0 6px } .colours button { position: relative; width: 32px; height: 32px } .colours button::before { content: ""; position: absolute; inset: -7px } .facekey { position: relative } .facekey::before { content: ""; position: absolute; inset: -5px } .always, .line button.w, .whole summary, .door summary { min-height: 44px } .find kbd, .finder kbd { display: none }
 +  input, textarea, select, .page .adder input { font-size: 16px !important }
 +}
@@ -361,7 +378,7 @@ index 7e32b6e..4ee5fb1 100644
 +@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 1ms !important } .spin { animation-duration: 6s } .mark svg * { animation: none !important } }
 +@media (forced-colors: active) { .pill, .round, .talkkey, .ask, .field, .box, .segment { border: 1px solid } }
 diff --git a/web/desk.js b/web/desk.js
-index 988fd27..8383fde 100644
+index 988fd27..c0d10ef 100644
 --- a/web/desk.js
 +++ b/web/desk.js
 @@ -1,24 +1,31 @@
@@ -455,7 +472,7 @@ index 988fd27..8383fde 100644
  /** Only what the server confirms is over: without its answer this computer is still in, and says so. */
  async function leave() {
    try { await api("/v1/doors/me", { method: "DELETE" }); } catch (e) { if (e.constructor.name !== "Out") return note("This computer is still signed in: Wingman didn’t answer. Try again in a moment."); }
-@@ -44,66 +82,78 @@ async function leave() {
+@@ -44,66 +82,80 @@ async function leave() {
  
  function build() {
    const side = h("nav", { class: "side", "aria-label": "Who is here" }), who = h("header", { class: "head" }), strip = h("div", { class: "strip" }), list = h("div", { class: "list", role: "log", "aria-label": "The talk" }), ask = h("div", { class: "asks" }), scroll = h("div", { class: "scroll" }, list), beside = h("aside", { class: "room" });
@@ -516,9 +533,11 @@ index 988fd27..8383fde 100644
  function drawRoom() {
 -  const a = at.agent && agentOf(at.agent), web = a?.browser?.url && !shut.has(a.slug) ? { kind: "browser", slug: a.slug } : null, r = at.room ?? web, key = r ? JSON.stringify(r) : ""; ui.app.classList.toggle("three", !!r);
 -  if (ui.open === key) return; ui.open = key; if (!r) return ui.beside.replaceChildren(); const close = x => { if (!x && r.kind === "browser") shut.add(r.slug); room(x); }; ui.beside.replaceChildren(ROOMS[r.kind]?.(r, { ...act, room: close }) ?? ""); ui.beside.scrollTop = 0;
++  // What they are writing in the details stays, also when its browser opens meanwhile.
++  const e = document.activeElement, now = ui.open ? JSON.parse(ui.open) : null; if (now?.kind === "agent" && now.slug === at.agent && !at.tabs.has(at.agent) && ui.beside.contains(e) && e.matches("input,textarea,select")) at.tabs.set(at.agent, now.tab);
 +  const r = at.room ?? (detailed() ? at.agent ? agentOf(at.agent) || S.agents.has(at.agent) ? { kind: "agent", slug: at.agent, tab: tabOf(at.agent), live: tabOf(at.agent) === "computer" && agentOf(at.agent)?.browser ? agentOf(at.agent).browser.pad ? "pad" : "here" : "" } : null : groupOf(at.group) ? { kind: "group", slug: at.group } : null : null), key = r ? JSON.stringify(r) : "";
 +  ui.app.classList.toggle("three", !!r); ui.app.classList.toggle("broad", !!r?.live); ui.app.classList.toggle("paged", !!at.room);
-+  if (ui.open === key) return ui.panel?.redraw?.(); const same = ui.open && r && JSON.parse(ui.open).slug === r.slug && r.kind === "agent"; ui.open = key; ui.panel = r ? ROOMS[r.kind]?.(r, act) ?? null : null; if (!same) ui.beside.classList.remove("in"); ui.beside.replaceChildren(...(ui.panel ? [ui.panel] : [])); ui.beside.scrollTop = 0; if (r && !same) requestAnimationFrame(() => ui.beside.classList.add("in"));
++  if (ui.open === key) return ui.panel?.redraw?.(); const same = now && r?.kind === "agent" && now.slug === r.slug; ui.open = key; ui.panel = r ? ROOMS[r.kind]?.(r, act) ?? null : null; if (!same) ui.beside.classList.remove("in"); ui.beside.replaceChildren(...(ui.panel ? [ui.panel] : [])); ui.beside.scrollTop = 0; if (r && !same) requestAnimationFrame(() => ui.beside.classList.add("in"));
  }
  function redraw() { ui.open = ""; }
  
@@ -544,7 +563,7 @@ index 988fd27..8383fde 100644
  
  async function start() {
 -  try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, h("div", { class: "in" }, mark(WING, { size: 84, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message), h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
-+  try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, scene(LAND, perch(CREW.slice(1, 3), 68), h("div", { class: "window in" }, mark(WING, { size: 56, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message), h("p", {}, h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
++  try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, scene(LAND, perch(CREW.slice(1, 3), 68), h("div", { class: "window in" }, mark(WING, { size: 56, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message.replace(/^Wingman can.t be reached\. /, "")), h("p", {}, h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
    knocking++; ui?.field.off(); ui = build(); connect(); const word = location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
 -  const linked = location.hash.match(/^#signedin=(.+)$/); go(hash()); void loadTurns().then(() => ui.bottom(true), () => {});
 +  const linked = location.hash.match(/^#signedin=(.+)$/); arrive(); void loadTurns().then(() => ui.bottom(true), () => {});
@@ -567,7 +586,7 @@ index 988fd27..8383fde 100644
  onVoice(what => { if (!ui) return; if (what === "level") ui.field.level(); else { ui.field.level(); ui.field.draw(); if (what === "speak") changed("speak"); } });
  // What was asked out loud is answered out loud. Reminders always are.
  onAnswer(t => { if (t.voice && V.aloud && t.reply) void speak(t.reply); });
-@@ -111,9 +161,15 @@ onSpeak(e => { if (e.always && (!document.hidden || Date.now() - keyed.at < 180_
+@@ -111,9 +163,15 @@ onSpeak(e => { if (e.always && (!document.hidden || Date.now() - keyed.at < 180_
  // The key for talking, held anywhere on this computer. The words go to Wingman, whatever is open here.
  const keyed = { n: 0, at: 0 };
  async function heard(quiet, n) {
@@ -586,7 +605,7 @@ index 988fd27..8383fde 100644
 +for (const m of [wide, narrow]) m.addEventListener("change", () => { if (!ui?.app.isConnected) return; if (!narrow.matches) ui.app.classList.remove("listing"); if (wide.matches) at.sheet = false; step(false); draw(); });
 +void start();
 diff --git a/web/dom.js b/web/dom.js
-index c3afc68..2257cd9 100644
+index c3afc68..59a34e8 100644
 --- a/web/dom.js
 +++ b/web/dom.js
 @@ -20,13 +20,19 @@ export function s(tag, props = {}, ...kids) {
@@ -598,8 +617,8 @@ index c3afc68..2257cd9 100644
 +
  const PATHS = {
 +  chat: "M6 5h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6l-4.5 4v-4H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z",
-+  photo: "M4 8.5a1.5 1.5 0 0 1 1.5-1.5H8l1.5-2.5h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", bulb: "M9.5 17.5a6.5 6.5 0 1 1 5 0V19h-5zM10 21.5h4", up: "M6 14.5l6-6 6 6", again: "M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5", enter: "M19 6v5a2 2 0 0 1-2 2H6M10 9l-4 4 4 4", erase: "M9 6h10v12H9l-5-6zM12 10l4 4M16 10l-4 4", at: "M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM15.5 8.5V13a2.5 2.5 0 0 0 5 0v-1a8.5 8.5 0 1 0-3.5 6.9", app: "M7 3h10a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 17 21H7a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 7 3ZM12 7v6M9.5 10.5L12 13l2.5-2.5M10 17.5h4",
-+  search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.3 15.3L20 20", panel: "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 5 5ZM14.5 5v14", pause: "M9 6v12M15 6v12", play: "M8 5.5v13l10.5-6.5z", pen: "M5 19l1-4L16 5l3 3L9 18zM14 7l3 3", code: "M8.5 8L4 12l4.5 4M15.5 8L20 12l-4.5 4", people: "M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11ZM3.5 19c.300-3.2 2.5-5 5.5-5s5.2 1.8 5.5 5M16 11a2.7 2.7 0 1 0-.800-5.3M17 14.2c2 .400 3.3 2 3.5 4.8", down: "M6 9.5l6 6 6-6", brain: "M12 4.5a7.5 7.5 0 0 0-4 13.8V21h8v-2.7a7.5 7.5 0 0 0-4-13.8ZM9.5 21h5", home: "M4 11l8-7 8 7v8.5H4z",
++  photo: "M4 8.5a1.5 1.5 0 0 1 1.5-1.5H8l1.5-2.5h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", bulb: "M9.5 17.5a6.5 6.5 0 1 1 5 0V19h-5zM10 21.5h4", up: "M6 14.5l6-6 6 6", enter: "M19 6v5a2 2 0 0 1-2 2H6M10 9l-4 4 4 4", erase: "M9 6h10v12H9l-5-6zM12 10l4 4M16 10l-4 4", at: "M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM15.5 8.5V13a2.5 2.5 0 0 0 5 0v-1a8.5 8.5 0 1 0-3.5 6.9", app: "M7 3h10a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 17 21H7a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 7 3ZM12 7v6M9.5 10.5L12 13l2.5-2.5M10 17.5h4",
++  search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.3 15.3L20 20", panel: "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 5 5ZM14.5 5v14", pause: "M9 6v12M15 6v12", play: "M8 5.5v13l10.5-6.5z", pen: "M5 19l1-4L16 5l3 3L9 18zM14 7l3 3", code: "M8.5 8L4 12l4.5 4M15.5 8L20 12l-4.5 4", people: "M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11ZM3.5 19c.300-3.2 2.5-5 5.5-5s5.2 1.8 5.5 5M16 11a2.7 2.7 0 1 0-.800-5.3M17 14.2c2 .400 3.3 2 3.5 4.8", down: "M6 9.5l6 6 6-6", brain: "M12 4.5a7.5 7.5 0 0 0-4 13.8V21h8v-2.7a7.5 7.5 0 0 0-4-13.8ZM9.5 21h5",
    plus: "M12 5v14M5 12h14", close: "M6 6l12 12M18 6L6 18", back: "M15 5l-7 7 7 7", more: "M5 12h.01M12 12h.01M19 12h.01", check: "M5 12.5l4.5 4.5L19 7.5", next: "M9 5l7 7-7 7",
 -  gear: "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4ZM19 12c0-.5 0-.9-.1-1.300l2-1.500-2-3.400-2.300 1a7 7 0 0 0-2.200-1.300L14 3h-4l-.400 2.500a7 7 0 0 0-2.200 1.300l-2.300-1-2 3.400 2 1.500a7 7 0 0 0 0 2.600l-2 1.500 2 3.400 2.300-1a7 7 0 0 0 2.200 1.300L10 21h4l.400-2.500a7 7 0 0 0 2.200-1.300l2.300 1 2-3.400-2-1.500c.100-.400.100-.800.100-1.300Z",
 -  grid: "M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z", send: "M12 19V5M6 11l6-6 6 6", clip: "M19 11.500l-7.500 7.500a4.600 4.600 0 0 1-6.500-6.500l8-8a3.100 3.100 0 0 1 4.400 4.400l-7.900 7.900a1.500 1.500 0 0 1-2.200-2.200l7.200-7.200",
@@ -609,7 +628,7 @@ index c3afc68..2257cd9 100644
 -  tact: "M6 4v5a4 4 0 0 0 4 4h2a4 4 0 0 1 4 4v3M18 4v5a4 4 0 0 1-4 4", load: "M12 4v11M7 11l5 5 5-5M5 20h14", bin: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", hand: "M8 12V6.500a1.500 1.500 0 0 1 3 0V11M11 10V5a1.500 1.500 0 0 1 3 0v6M14 10.500V7a1.500 1.500 0 0 1 3 0v7a6 6 0 0 1-6 6c-3 0-4.500-1.500-6-4.500L3.700 12.700a1.500 1.500 0 0 1 2.600-1.500L8 14",
 -  desk: "M4 5h16v11H4zM9 20h6M12 16v4", link: "M10 14a4 4 0 0 0 6 .300l3-3a4 4 0 0 0-5.700-5.700l-1.200 1.200M14 10a4 4 0 0 0-6-.300l-3 3a4 4 0 0 0 5.700 5.700l1.200-1.200", timer: "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 9v4l2.500 1.500M9 2h6", bell: "M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 20h4", undo: "M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2", stop: "M7 7h10v10H7z", say: "M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11", copy: "M9 9h10v11H9zM15 9V4H5v11h4",
 +  tact: "M6 4v5a4 4 0 0 0 4 4h2a4 4 0 0 1 4 4v3M18 4v5a4 4 0 0 1-4 4", load: "M12 4v11M7 11l5 5 5-5M5 20h14", bin: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", hand: "M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 10V5a1.5 1.5 0 0 1 3 0v6M14 10.5V7a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6c-3 0-4.5-1.5-6-4.5L3.7 12.7a1.5 1.5 0 0 1 2.6-1.5L8 14",
-+  desk: "M4 5h16v11H4zM9 20h6M12 16v4", link: "M10 14a4 4 0 0 0 6 .300l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-6-.300l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2", timer: "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 9v4l2.5 1.5M9 2h6", bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20h4", undo: "M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2", stop: "M7 7h10v10H7z", say: "M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11", copy: "M9 9h10v11H9zM15 9V4H5v11h4",
++  desk: "M4 5h16v11H4zM9 20h6M12 16v4", link: "M10 14a4 4 0 0 0 6 .300l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-6-.300l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2", timer: "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 9v4l2.5 1.5M9 2h6", bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20h4", stop: "M7 7h10v10H7z", say: "M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11", copy: "M9 9h10v11H9zM15 9V4H5v11h4",
  };
  export function icon(name, size = 22) {
    const p = s("path", { d: PATHS[name], fill: "none", stroke: "currentColor", "stroke-width": name === "more" ? 3 : 2, "stroke-linecap": "round", "stroke-linejoin": "round" });
@@ -634,7 +653,7 @@ index c3afc68..2257cd9 100644
 +  const me = popped = { by, shut: () => { if (popped !== me) return; popped = null; off.abort(); const inside = el.contains(document.activeElement); by.setAttribute("aria-expanded", "false"); el.remove(); if (inside) by.focus?.({ preventScroll: true }); } };
 +  el.setAttribute("popover", "manual"); el.classList.add("pop"); document.body.append(el); by.setAttribute("aria-expanded", "true");
 +  addEventListener("pointerdown", e => { if (!el.contains(e.target) && !by.contains(e.target)) me.shut(); }, o); addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); me.shut(); } }, o); addEventListener("resize", me.shut, o); addEventListener("popstate", me.shut, o);
-+  el.showPopover(); const a = by.getBoundingClientRect(), W = el.offsetWidth, H = el.offsetHeight, x = side === "right" ? a.right - W : side === "middle" ? a.left + (a.width - W) / 2 : a.left, below = side !== "top" && a.bottom + 8 + H < innerHeight;
++  el.showPopover?.(); const a = by.getBoundingClientRect(), W = el.offsetWidth, H = el.offsetHeight, x = side === "right" ? a.right - W : side === "middle" ? a.left + (a.width - W) / 2 : a.left, below = side !== "top" && a.bottom + 8 + H < innerHeight;
 +  el.style.left = `${Math.max(12, Math.min(x, innerWidth - W - 12))}px`; el.style.top = `${below ? a.bottom + 8 : Math.max(12, a.top - H - 8)}px`; return el;
 +}
 +/** [icon, words, what it does, a few words more] for each line. */
@@ -785,10 +804,10 @@ index b5d50c6..ca33bf0 100644
  }
 diff --git a/web/groups.js b/web/groups.js
 new file mode 100644
-index 0000000..f4a283d
+index 0000000..c4d0596
 --- /dev/null
 +++ b/web/groups.js
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +// Several agents in one talk, who hand work to each other. You read along, and step in when one of them needs a yes.
 +import { api, homeNow, loadGroup, S, shown, toGroup } from "./api.js";
 +import { clock, h, icon, menu, plain, rich, sure, sureAt, sync } from "./dom.js";
@@ -799,7 +818,7 @@ index 0000000..f4a283d
 +const all = () => S.home?.agents ?? [], agentOf = slug => all().find(a => a.slug === slug), tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
 +export const groupOf = slug => S.groups?.find(g => g.slug === slug) ?? S.talks.get(slug);
 +export const members = g => (g?.members ?? []).map(agentOf).filter(Boolean);
-+export const listed = l => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`;
++const listed = l => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`;
 +/** "Scout: Comparing three stores", without what is only plumbing. */
 +const doing = g => { const m = String(g.step ?? "").match(/^([^:]{1,40}): (.*)$/s), t = shown(m ? m[2] : g.step ?? ""); return [m ? all().find(a => a.name === m[1]) : members(g).find(a => a.status === "working"), m ? `${m[1]}: ${t ?? "Working on it"}` : t ?? "Working on it"]; };
 +/** One line for the list: who does what, or what was said last. */
@@ -829,7 +848,8 @@ index 0000000..f4a283d
 +    } };
 +  });
 +  const asks = questions().filter(q => (g.asks ?? []).includes(q.key)).map(q => ({ key: `q${q.key}`, sig: q.text, make: () => h("div", { class: "asked" }, block(q)) })), [who, what] = doing(v);
-+  sync(box, [...(said.length ? times(said, 3 * 3_600_000) : [{ key: "first", sig: v.name, make: () => h("div", { class: "hello" }, pair(v, all(), { size: 76, max: 5 }), h("h1", {}, v.name), h("p", { class: "dim" }, v.about || "Say what you want to get done. They share the work among themselves.")) }]), ...asks, ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify([what, who?.slug]), make: () => h("div", { class: "doing", role: "status" }, who ? mark(faceOf(who, all()), { size: 28, state: "working" }) : h("i", { class: "spin" }), h("span", {}, what)) }] : [])]);
++  const talked = msgs.some(m => m.who !== "note"), first = [{ key: "first", sig: v.name, make: () => h("div", { class: "hello" }, pair(v, all(), { size: 76, max: 5 }), h("h1", {}, v.name), h("p", { class: "dim" }, v.about || "Say what you want to get done. They share the work among themselves.")) }];
++  sync(box, [...(talked ? [] : first), ...(talked ? times(said, 3 * 3_600_000) : said), ...asks, ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify([what, who?.slug]), make: () => h("div", { class: "doing", role: "status" }, who ? mark(faceOf(who, all()), { size: 28, state: "working" }) : h("i", { class: "spin" }), h("span", {}, what)) }] : [])]);
 +}
 +export function groupHead(slug, act) {
 +  const g = groupOf(slug); if (!g) return null; const who = listed(members(g).map(a => a.name)), asks = groupAsks(g);
@@ -905,7 +925,7 @@ index 0000000..f39211a
 +export const HOW = "Tap Share, then “Add to Home Screen”.";
 diff --git a/web/panel.js b/web/panel.js
 new file mode 100644
-index 0000000..a01e062
+index 0000000..e7bf567
 --- /dev/null
 +++ b/web/panel.js
 @@ -0,0 +1,141 @@
@@ -921,7 +941,7 @@ index 0000000..a01e062
 +/** A part of a panel: its title, and a soft card with what is in it. */
 +export const part = (title, ...kids) => h("section", { class: "part" }, title ? h("h2", {}, title) : null, kids);
 +/** One field that adds something. What is wrong stands right under it. */
-+export function adder(hint, label, f, word = "Add") {
++function adder(hint, label, f, word = "Add") {
 +  const box = h("input", { placeholder: hint, "aria-label": label, autocomplete: "off", maxlength: 1000 }), go = h("button", { class: "pill main quiet", type: "submit", hidden: true }, word), bad = h("p", { class: "bad", role: "alert", hidden: true });
 +  box.addEventListener("input", () => { go.hidden = !box.value.trim(); bad.hidden = true; });
 +  return h("form", { class: "adder", onsubmit: async e => { e.preventDefault(); const t = box.value.trim(); if (!t || go.disabled) return; go.disabled = true; try { await f(t); box.value = ""; go.hidden = true; } catch (x) { bad.textContent = x.message; bad.hidden = false; } go.disabled = false; box.focus(); } }, h("div", { class: "row" }, icon("plus", 18), box, go), bad);
@@ -985,7 +1005,7 @@ index 0000000..a01e062
 +      return h("li", { class: "open" }, line, edit ? h("form", { class: "entry fold", onsubmit: e => { e.preventDefault(); const s = when?.value(); at.edit = null; void change(r, { title: title.value.trim() || r.title, task: task.value.trim() || r.task, ...(s && s !== r.schedule ? { schedule: s } : {}) }); } }, h("label", {}, h("span", {}, "Name"), title), h("label", {}, h("span", {}, "What it does"), task), when ? h("div", { class: "label" }, h("span", {}, "When"), when.el) : null, h("div", { class: "row" }, h("button", { class: "pill main quiet", type: "submit" }, "Save"), h("button", { class: "pill quiet", type: "button", onclick: () => { at.edit = null; draw(); } }, "Cancel")))
 +        : h("div", { class: "fold" }, r.task ? h("p", {}, r.task) : null, h("p", { class: "dim" }, [!r.on ? "It is off." : r.next ? `Next: ${moment(r.next)}.` : r.kind === "event" ? "It runs by itself when that happens." : "", r.last ? `Last: ${moment(r.last)}.` : ""].filter(Boolean).join(" ")), h("div", { class: "row wrap" },
 +          h("button", { class: "pill quiet", type: "button", onclick: e => { const b = e.currentTarget; b.disabled = true; void tryIt(async () => { await api(`${path}/routines/${r.id}/run`, { method: "POST" }); note(`${agentOf(slug)?.name ?? "It"} does it now.`); homeNow(); }).then(() => { b.disabled = false; }); } }, "Run now"), h("button", { class: "pill quiet", type: "button", onclick: () => { at.edit = r.id; draw(); routines.querySelector("form input")?.focus(); } }, "Change"),
-+          h("button", { class: "pill quiet bad", type: "button", onclick: () => tryIt(async () => { await api(`${path}/routines/${r.id}`, { method: "DELETE" }); const d = now(); d.routines = d.routines.filter(x => x !== r); at.routine = null; draw(); homeNow(); }) }, "Remove"))));
++          h("button", { class: "pill quiet bad", type: "button", onclick: () => tryIt(async () => { await api(`${path}/routines/${r.id}`, { method: "DELETE" }); const d = now(); d.routines = d.routines.filter(x => x.id !== r.id); at.routine = null; draw(); homeNow(); }) }, "Remove"))));
 +    };
 +    const memory = n => {
 +      const forget = () => tryIt(async () => { await api(`${path}/notes/${n.id}`, { method: "DELETE" }); const d = now(); d.notes = d.notes.filter(x => x.id !== n.id); at.note = null; draw(); }), from = `${n.from}, ${dayOf(n.at)}${n.until ? `. Kept until ${dayOf(n.until)}` : ""}`;
@@ -996,9 +1016,9 @@ index 0000000..a01e062
 +    };
 +    const app = x => h("li", {}, h("div", { class: "line" }, h("b", {}, x.name), segment(`May it use ${x.name}?`, [["all", "Yes"], ["read", "Only look"], ["off", "No"]], x.use, use => tryIt(async () => { const had = x.use; x.use = use; try { await api(path, { method: "PATCH", body: { apps: { [x.id]: use } } }); } catch (e) { x.use = had; draw(); throw e; } }))));
 +    const draw = () => {
-+      const d = now(); wait.hidden = !!d; one.hidden = !d?.routines; two.hidden = !d?.notes; three.hidden = !d?.apps?.length; if (!d) return; const l = (x, make, more = "") => ({ key: String(x.id), sig: JSON.stringify([x, more]), make: () => make(x) });
-+      sync(routines, d.routines?.length ? d.routines.map(r => l(r, routine, [at.routine === r.id, at.edit === r.id])) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It works when you ask.") }]);
-+      sync(notes, d.notes?.length ? d.notes.map(n => l(n, memory, at.note === n.id)) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It notes what you tell it and what it learns on the way.") }]);
++      const d = now(); wait.hidden = !!d; one.hidden = !d?.routines; two.hidden = !d?.notes; three.hidden = !d?.apps?.length; if (!d) return; /* What is being written in stays as it is, whatever comes in. */ const l = (x, make, open = false, edit = false) => ({ key: String(x.id), sig: edit ? "edit" : JSON.stringify([x, open]), make: () => make(x) });
++      sync(routines, d.routines?.length ? d.routines.map(r => l(r, routine, at.routine === r.id, at.edit === r.id)) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It works when you ask.") }]);
++      sync(notes, d.notes?.length ? d.notes.map(n => l(n, memory, false, at.note === n.id)) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It notes what you tell it and what it learns on the way.") }]);
 +      sync(apps, (d.apps ?? []).map(x => l(x, app)));
 +      hoursOnly.hidden = !!d.routines; const v = agentOf(slug), sig = JSON.stringify([v?.hours, v?.next]); if (!d.routines && hoursOnly.dataset.sig !== sig) { hoursOnly.dataset.sig = sig; hoursOnly.replaceChildren(part("When it works by itself", h("div", { class: "box" }, h("p", { class: "none" }, v?.hours ? `${v.hours[0].toUpperCase()}${v.hours.slice(1)}.${v.next ? ` Next: ${moment(v.next)}.` : ""}` : "Only when you ask."), h("button", { class: "line", type: "button", onclick: () => { act.side("more", "edit"); } }, icon("pen"), h("b", {}, "Change it"))))); }
 +    };
