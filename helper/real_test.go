@@ -259,7 +259,7 @@ func TestHandsForReal(t *testing.T) {
 	}
 	// The person takes the mouse: nothing more is done.
 	_ = s.Click(hand.x+40, hand.y+40, "", 1)
-	if err := keys("no", false); err != errTaken {
+	if err := keys("no", false); err != errTaken && err != errFront { // their click can bring another app to the front
 		t.Fatalf("their mouse: %v", err)
 	}
 	for _, x := range [][2]int{{-5, 10}, {99999, 10}} {

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deskLine, deskSystem, screenLoop, type LoopDeps } from "../src/core/screenloop.ts";
-import { effectsOf } from "../src/core/effects.ts";
+import { askedFor, effectsOf } from "../src/core/effects.ts";
 import type { ChatMsg } from "../src/core/models.ts";
 import { ComputerHands, type Pc } from "../src/hands/computer.ts";
 
@@ -68,6 +68,11 @@ test("Return in a chat or a mail is judged as sending, in a text it is a new lin
   const at = (app: string, field = "") => effectsOf({ op: "enter", field, screen: { app, elements: [{ n: 1, kind: "TextView", text: "Text = hello", x: 1, y: 1, w: 9, h: 9 }] } as any }).map(e => e.kind);
   for (const app of ["computer.slack", "computer.messages", "computer.microsoft-teams", "computer.discord"]) assert.deepEqual(at(app), ["send"], app); for (const app of ["computer.textedit", "computer.notepad", "computer.notes", "computer.microsoft-word"]) assert.deepEqual(at(app), [], app);
   assert.deepEqual(at("computer.google-chrome", "Address and search bar"), []); assert.deepEqual(at("computer.google-chrome", "Message Anna"), ["send"]);
+});
+test("posting in a channel they named is their yes for that channel and no other", () => {
+  const e = { kind: "send" as const, why: "Return sends what was written" }, on = (box: string) => ({ app: "computer.slack", elements: [{ n: 1, kind: "Button", text: "# random", x: 1, y: 1, w: 9, h: 9 }, { n: 2, kind: "Button", text: "# general", x: 1, y: 1, w: 9, h: 9 }, { n: 3, kind: "TextView", text: `Message #${box} = Order total: $18.40`, x: 1, y: 1, w: 9, h: 9 }] }) as any;
+  const said = "on my computer, look at the order total in Safari and post it in the random channel in Slack"; assert.equal(askedFor(e, [said], on("random")), true); assert.equal(askedFor(e, [said], on("general")), false); assert.equal(askedFor(e, ["put it into #general"], on("general")), false, "nobody said that it is a chat");
+  assert.equal(askedFor(e, ["post the total in Slack"], on("general")), true); assert.equal(askedFor(e, ["look at the order total in Safari"], on("random")), false); assert.equal(askedFor(e, ["tell the shipping channel that I'm late"], on("random")), false); assert.equal(askedFor({ kind: "post", why: "x" }, [said], on("random")), false, "in public it still asks");
 });
 test("where nothing may be done, and what they stop, ends in one clear sentence", async () => {
   const { pc, run, hands } = rig(); pc.away = "you are using the mouse yourself, so I stopped"; await assert.rejects(run(['tap $general "general"']), (e: any) => e.message === "You are using the mouse yourself, so I stopped."); assert.deepEqual(pc.did, []);

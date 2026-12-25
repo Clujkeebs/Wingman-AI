@@ -396,7 +396,7 @@ function commands(said: string): string[] {
   return out.filter(c => !/^(?:don't|do not|never|not|without)\b/.test(c));
 }
 const ASKS_FOR: Partial<Record<EffectKind, RegExp>> = {
-  send: /^(?:send|text (?!me\b|size)|tell (?!me\b)|reply\b|respond\b|answer (?!my\b|the question|this question)|message |dm |email |mail |write (?:back|to|him|her|them|\w+ (?:back|a|an|that|and|saying))|invite |forward |ask (?!me\b)|call (?!me an?\b|it\b|this\b)|facetime |ring |dial |thank |wish |rsvp|accept|decline|apply\b|submit|turn (?:it |this |that |in|my)|hand (?:it |this |in)|shoot |ping |remind (?!me\b)|say .*\bto\b|let (?!me\b)\w+(?: \w+)? know|unsend|share .*\bwith\b|get back to)/,
+  send: /^(?:send|text (?!me\b|size)|tell (?!me\b)|reply\b|respond\b|answer (?!my\b|the question|this question)|message |dm |email |mail |write (?:back|to|him|her|them|\w+ (?:back|a|an|that|and|saying))|invite |forward |ask (?!me\b)|call (?!me an?\b|it\b|this\b)|facetime |ring |dial |thank |wish |rsvp|accept|decline|apply\b|submit|turn (?:it |this |that |in|my)|hand (?:it |this |in)|shoot |ping |remind (?!me\b)|say .*\bto\b|let (?!me\b)\w+(?: \w+)? know|unsend|share .*\bwith\b|get back to|(?:post|put|drop|write|leave|paste) .*\b(?:in|into|on|to) .*\b(?:channel|slack|discord|teams|group chat|chat|thread)\b)/,
   delete: /^(?:delete|remove|erase|trash|bin |throw .*\b(?:away|out)|toss|get rid|clear|discard|cancel|unsend|kill|dump|lose |take (?:it|that|this|them|me|the .*|my .*) (?:off|out|down|away)|leave (?:the|this|that) (?:group|chat|channel|conversation|server))/,
   post: /^(?:like|love|heart|upvote|downvote|follow|unfollow|react|favou?rite|vote|join|friend|unfriend|block|mute|report|subscribe|connect)\b/,
 };
@@ -421,6 +421,9 @@ export function askedFor(e: Effect, said: string[], screen?: OnScreen | null, co
   if (!cmd) return false;
   if (e.kind === "delete") return !/\b(?:all|every|everything|both|these|those|them|account|empty|forever|permanently|whole|entire|history|app)\b/.test(cmd);
   if (e.kind !== "send") return true;
+  // "Post it in the random channel" is a yes for that channel. The box that is written in says which one it is.
+  const channel = (cmd.match(/#([\p{L}\d_-]{2,60})/u) ?? cmd.match(/\b(?:the |my |our )?([\p{L}\d_-]{2,60}) channel\b/u))?.[1]?.toLowerCase(), boxes = (screen?.elements ?? []).filter(x => isField(x.kind) && /^message\b/i.test(x.text)).map(x => x.text.split(" = ")[0]!.toLowerCase());
+  if (channel && !/^(?:the|a|this|that|same|right|other)$/.test(channel) && boxes.length && !boxes.some(b => b.includes(channel))) return false;
   const to = whom(cmd);
   // The name he said must be on the page (its title, the To line, the button), and not only in what is being written.
   return !to || [control, ...(screen?.elements ?? []).filter(x => !isField(x.kind) || /^(?:to|recipients?|cc)\b/i.test(x.text)).map(x => x.text)].some(t => (clean(t).toLowerCase().match(/[\p{L}']+/gu) ?? []).some(w => w.slice(0, Math.min(4, to.length)) === to.slice(0, 4)));

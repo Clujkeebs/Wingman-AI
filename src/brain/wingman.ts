@@ -1542,7 +1542,7 @@ export class Wingman {
     const before = this.hands.acts;
     try {
       const r = await screenLoop(goal, {
-        hands: this.hands, ...(this.device.name === "computer" ? { desk: this.computers.word() } : {}), chat, signal: sig, onStatus, already, isTainted: () => taint.on, fresh, back: () => this.backStep(),
+        hands: this.hands, ...(this.device.name === "computer" ? { desk: this.computers.word() } : {}), chat, signal: sig, onStatus, already, isTainted: () => taint.on && !(taint.seen && this.device.name === "computer"), fresh, back: () => this.backStep(),
         // They had it look at their computer before: that picture is no reason to ask about each click there. What lasts still asks.
         gate: (a, target, tainted, at) => this.gateLoop(a, target, scope, tainted || taint.on, at, !tainted && !!taint.seen && this.device.name === "computer"),
       }, context);

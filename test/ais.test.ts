@@ -98,6 +98,7 @@ test("an agent runs on his AI with only that AI's key, and keeps what was said",
 test("what he teaches is followed on every run and comes out as a training file", () => {
   const { w } = rig(service([])), a = w.agents.create({ name: "Scout", role: "watch prices" }), l = w.lessons;
   l.add(a.id, "Only show ones under 30 dollars"); l.add(a.id, "Short, price first.", "find me a mouse"); l.add(a.id, "GMK Olivia, 95 dollars.", "find me keycaps for my keyboard"); l.add(a.id, "GMK Olivia, 90 dollars.", "find me keycaps for my keyboard"); l.add(0, "Never say certainly");
+  assert.match(persona(w, { ...a, schedule: "daily 18:00" }), /You run by yourself every day at 6 PM\. That is set, so never ask/); assert.match(persona(w, { ...a, schedule: null }), /Nothing runs you by itself/);
   const p = persona(w, a, "any new keycaps today?"); assert.match(p, /always follow these\):\n- Only show ones under 30/); assert.ok(p.indexOf("GMK Olivia, 90") < p.indexOf("Short, price first"), "the closest first"); assert.doesNotMatch(p, /95 dollars/, "corrected once more");
   assert.match(w.aboutMe(), /Never say certainly/); const rows = l.jsonl(a.id, "You are Scout.").trim().split("\n").map(x => JSON.parse(x)); assert.equal(rows.length, 2); assert.deepEqual(rows[0].messages.map((m: any) => m.role), ["system", "user", "assistant"]); assert.match(rows[0].messages[0].content, /under 30/);
   assert.equal(new Lessons(openDb(":memory:")).jsonl(1, "x"), ""); assert.throws(() => l.add(0, "  "), /nothing to learn/);
