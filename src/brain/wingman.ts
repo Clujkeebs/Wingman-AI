@@ -176,7 +176,7 @@ export interface HandleOptions { ref?: string; source?: Source; onText?: (t: str
   pictures?: Buffer[] }
 
 /** What stays with the owner and can be taken back. Handing on, taking away and learning for good are not in it. */
-const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice|paper)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete)/.test(String(input?.do ?? "")) && !input?.cancel;
+const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice|paper|around)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete|go|call)/.test(String(input?.do ?? "")) && !input?.cancel;
 const OWNER_SOURCES: Source[] = ["voice", "chat", "telegram", "slack", "mcp", "shortcut"];
 const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
 
@@ -623,7 +623,7 @@ export class Wingman {
     // After a warning the owner answered with "go on", work that stays on the server goes on. Everything that leaves it asks, whatever rights the agent has.
     // They showed the picture and said what to do with it. What lands in their own files, calendar or lists can be taken back.
     const soft = this.onlySaw(scope, taint), net = soft && name === "Bash" && !leaves(name, input) && !this.staysHere(scope, String(input?.command ?? "")), out = leaves(name, input) || net || (soft && mutates && /^mcp__(?!wingman__|hands__|tact__)/.test(name));
-    const doubt = taint.on && !theirs && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || out || !(this.trusts(scope) || soft));
+    const doubt = taint.on && !theirs && !((taint.shown || taint.seen) && scope === "me" && atHome(name, input)) && (does.length > 0 || out || !(this.trusts(scope) || soft));
     const r = mutates || (taint.on && out) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || out, tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: out, key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, net ? { ...toolCard(name, input), text: "Run a program that may use the internet" } : toolCard(name, input)) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
@@ -1013,7 +1013,13 @@ export class Wingman {
   /** "No, not that one": the way it went a moment ago was the wrong one. */
   private wrongWay() { if (this.lastWay.key && Date.now() - this.lastWay.at < 2 * 60_000) this.db.prepare("delete from kv where k=?").run(this.lastWay.key); this.lastWay = { key: "", at: 0 }; }
   /** What the model has to know about the screen before it picks a way. */
-  screenLine(): string {
+  screenLine(): string { return [this.padLine(), this.pcLine()].filter(Boolean).join("\n"); }
+  /** An app or a page they speak of can be open on their computer as well. */
+  private pcLine(): string {
+    if (!this.computers.there) return ""; const word = this.computers.word();
+    return `[Their ${word} is connected too, with the computer tool${this.computers.usable ? " (use works inside its apps, look sees its screens)" : ""}. When they speak of something open in an app or a browser and it isn't on the iPad, or the iPad's screen can't be used, it is on the ${word}: look there before you say that you can't see it.]`;
+  }
+  private padLine(): string {
     const name = this.device.name === "iphone" ? "iPhone" : "iPad";
     if (this.device.relay.runner === true) return `[You can see and use their ${name}'s screen right now.]`;
     if (!this.opens()) return "";

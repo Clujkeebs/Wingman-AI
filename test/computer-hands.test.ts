@@ -72,6 +72,7 @@ test("keys that take something away need a text they are in, and after an odd sc
 });
 test("closing without saving loses something, so it asks", () => {
   const tap = (text: string) => effectsOf({ op: "tap", control: { kind: "Button", text }, screen: { app: "computer.microsoft-word", elements: [{ n: 1, kind: "StaticText", text: "Want to save your changes to Contract.docx?", x: 1, y: 1, w: 9, h: 9 }] } as any }); for (const t of ["Don't Save", "Don’t Save", "Discard", "Close without saving", "Move to Recycle Bin", "Move to the Bin", "Move to Trash"]) assert.deepEqual(tap(t).map(e => e.kind), ["delete"], t); for (const t of ["Cancel", "Save", "Don't allow", "Not now"]) assert.deepEqual(tap(t).filter(e => e.kind === "delete"), [], t);
+  for (const t of ["empty space, to close the File menu", "empty area of the desktop"]) assert.deepEqual(tap(t), [], t); assert.deepEqual(tap("Empty Trash").map(e => e.kind), ["delete"]);
   const e = tap("Don't Save")[0]!; assert.equal(askedFor(e, ["close this window in Word on my mac"]), false); assert.equal(askedFor(e, ["close Word without saving"]), true); assert.equal(askedFor(e, ["close it and don't save"]), true);
 });
 test("Return in a chat or a mail is judged as sending, in a text it is a new line", () => {
