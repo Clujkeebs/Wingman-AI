@@ -172,9 +172,14 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
         // Something suspicious was read: it stays here, and never reaches the memory his other AIs work from.
         if (taint.on) { await w.memory.add(a.layer ?? "semantic", a.text, { scope }); return txt("stored for this job only"); }
         await w.core.remember(a.text, { layer: a.layer, said: mine, project: agent ? w.core.projectOf(agent) : undefined }); return txt("stored"); }),
-      tool("show", "Put a card under your answer, drawn by their device. kinds: choices (title, note, value, picture or link as https addresses you really saw; they tap one and you hear which), checklist (items to tick), table (columns, rows), facts (label, value, trend), chart (line or bar; points as [label, number]). Real data only, never made-up numbers or pictures.", { card: Card }, async a => tryIt(() => {
+      tool("show", "Put a card under your answer, drawn by their device. kinds: choices (title, note, value, picture or link as https addresses you really saw; they tap one and you hear which), checklist (items to tick), table (columns, rows), facts (label, value, trend), chart (line or bar; points as [label, number]), text (title, text: something you wrote for them to use, whole and ready to copy, in plain text without Markdown). Real data only, never made-up numbers or pictures.", { card: Card }, async a => tryIt(() => {
         const c = a.card as z.infer<typeof Card>; if (c.kind === "mini" && !w.minis.get(c.slug)) throw new Error("there is no such app"); if (c.kind === "file" && !w.shelf.file(c.id)) throw new Error("there is no such file");
-        w.show(c, { task: mine ? w.warmTask : null, agent }); return "shown. Do not repeat what is on it."; })),
+        if (c.kind === "text") {
+          c.text = c.text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^#{1,4} +/gm, "").replace(/^\* /gm, "- ");
+          // An app from before this card gets it as a file.
+          if (!w.drawsText) { const f = w.shelf.take(`${(c.title ?? "").replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/\s+/g, " ").trim() || "Text"}.txt`, Buffer.from(c.text), true); w.show({ kind: "file", id: f.id }, { task: mine ? w.warmTask : null, agent }); return "handed over as a file. Do not repeat what is in it."; }
+        }
+        w.show(c, { task: mine ? w.warmTask : null, agent }); return c.kind === "text" ? "shown, with a button to copy it. Do not repeat it, and do not copy it for them." : "shown. Do not repeat what is on it."; })),
       tool("give_file", "Hand the owner a file from your own folder: a PDF, a picture, a table, a recording. It appears in the conversation, to open, save and send on.", { path: z.string(), title: z.string().optional().describe("the file name they see") }, async a => tryIt(() => { const f = w.shelf.give(a.path, w.workdir(scope), agent?.id ?? null, a.title); w.show({ kind: "file", id: f.id }, { task: mine ? w.warmTask : null, agent }); return `handed over: ${f.name}`; })),
       tool("make_app", MAKE_APP, { app: MiniSpec, changes: z.string().optional().describe("the title of the app this replaces, when it is a change") }, async a => tryIt(() => {
         const was = a.changes ? w.minis.find(a.changes) : null; if (a.changes && !was) throw new Error(`there is no app called ${a.changes}`); const m = w.minis.save(a.app, was?.slug);

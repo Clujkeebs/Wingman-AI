@@ -192,6 +192,8 @@ enum Fixture {
             [cards(1, ["kind": "facts", "items": [["label": "Sold in December", "value": "$1,284", "trend": "up", "note": "$310 more than November"], ["label": "Still to ship", "value": "3"]]]),
              cards(2, ["kind": "table", "title": "Best sellers", "columns": ["Card", "Sold", "Profit"], "rows": [["Charizard", "4", "$212"], ["Blastoise", "6", "$148"], ["Mew", "3", "$96"]]]),
              cards(3, ["kind": "checklist", "title": "Boston, 3 days", "items": ["Waterproof boots", "Hat, gloves, scarf", "2 sweaters", "Phone charger", "ID and tickets"]], ["ticked": [0, 3]])].forEach { Cards.shared.take($0) }
+        case "written": brain.requests = [done("e", "Write an eBay listing for my Charizard", "It’s below. The condition and the price are blank, because I don’t know them yet.", 40, task: 91)]
+            Cards.shared.take(["id": 77, "task": 91, "card": ["kind": "text", "title": "Your listing", "text": "Charizard 4/102, Base Set, Holo\n\nCondition: [condition]\nPrice: [price]\n\nFrom my own collection, kept in a sleeve and a top loader since the day it was pulled. The pictures show the exact card you get.\n\nShips in a sleeve, a top loader and a bubble mailer, with tracking."]])
         case "photos": brain.requests = [done("e", "Show me my photos from last weekend", "26 photos from last weekend.", 40, task: 90)]
             Cards.shared.take(cards(1, ["kind": "photos", "ids": (0..<26).map { "p\($0)" }, "count": 26]))
         case "eyes": brain.requests = [done("e", "What is this and what is it worth?", "That’s a first edition Charizard from the 1999 Base Set. In this shape they sell for around 900 dollars; have it graded before you sell.", 40)]

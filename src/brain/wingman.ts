@@ -52,7 +52,7 @@ import { Day } from "./day.js";
 import { reachOut } from "./reach.js";
 import { onThisScreen, namesApp, route, certainApp, Lane, Step, CORRECTS } from "../core/router.js";
 import { screenLoop, LoopResult, Action, describe, FIELD, SCREEN_SYSTEM, type At } from "../core/screenloop.js";
-import { buildContext, NO_FAKES, Turn, estTokens } from "../core/context.js";
+import { buildContext, NO_FAKES, WRITTEN, Turn, estTokens } from "../core/context.js";
 import { redactPrivate, redact } from "../core/redact.js";
 import { asData, scan } from "../core/firewall.js";
 import { nextRun } from "../core/schedule.js";
@@ -917,6 +917,8 @@ export class Wingman {
 
   /** The app on the device they use now can do this itself. */
   has(what: string, name = this.device.name) { return [...this.apps_.values()].some(a => a.device === name && a.can.includes(what)); }
+  /** Their app shows a written text as a card with a button to copy it. When none is open, what it could do last counts. */
+  get drawsText() { const all = [...this.apps_.values()]; return all.length ? all.some(a => a.can.includes("texts")) : kvGet(this.db, "app:texts") === "1"; }
   opens(name = this.device.name) { return this.has("open", name); }
   /** Nothing uses the screen now, and most things don't need it to. */
   private get screenFree() { return this.device.relay.runner !== true && this.opens(); }
@@ -2474,7 +2476,7 @@ export class Wingman {
   // ---- his own calendar, reminders and contacts, through the app and without the screen ----
   private apps_ = new Map<object, { device: string; can: string[]; send: (o: object) => void }>();
   private asked = new Map<string, { app: object; resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  canDo(app: object, device: string, can: string[], send: (o: object) => void) { this.apps_.set(app, { device, can, send }); if (can.includes("web")) this.padBack(); }
+  canDo(app: object, device: string, can: string[], send: (o: object) => void) { this.apps_.set(app, { device, can, send }); kvSet(this.db, "app:texts", can.includes("texts") ? "1" : "0"); if (can.includes("web")) this.padBack(); }
   /** An agent needed a page on the iPad while Wingman was closed there. It goes on by itself once it is open again. */
   padDone(a: Agent) { this.db.prepare("delete from kv where k=?").run(`pad:waits:${a.id}`); }
   padWaits(a: Agent) { kvSet(this.db, `pad:waits:${a.id}`, String(Date.now())); }
@@ -3029,6 +3031,7 @@ export function buildSystem(w: Wingman) {
     "Fastest way first: a linked service or your own tools; then browser, which reads and uses any website as them, out of sight, and is how you answer what only their account knows; then, when they want to see it themselves, the right page of their app or site, opened with open_url (you know most addresses, like https://www.ebay.com/sh/ovw for an eBay seller's own store page, or https://www.ebay.com/mye/myebay/purchase for what they bought); then screen_task, which taps and types in their apps. While that runs Apple shows an \"Automation Running\" label on their screen that they don't like, so use it for what truly needs tapping, and then without asking.",
     "About that label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on." + (w.helperOld ? " Their second app, the one for screen control, is an old one: it can't end the label when Wingman is closed. The new one can, and Settings, Screen control has a button that installs it over the old one." : ""),
     "Show, don't recite: when the answer is three or more things to choose from, a list to tick, numbers to compare or a course over time, call show with a card and say only the one sentence that matters. The card is drawn under your answer, so never repeat what is on it.",
+    WRITTEN,
     "When they want to keep track of something (inventory, orders, money, habits, clients, anything with entries), make them a small app with make_app. It is there in seconds, with their numbers on the first screen. When the things lie in front of them, offer nothing and call camera list: they hold them up and it fills itself. After that, what they say about it (\"sold the Charizard for 80\") goes in with app_data.",
     w.world.line(),
     w.sites.length ? `They are signed in on browser's pages at: ${w.sites.slice(0, 20).join(", ")}.` : "",

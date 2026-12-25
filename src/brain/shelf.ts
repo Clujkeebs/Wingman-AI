@@ -15,6 +15,7 @@ export const Card = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("table"), title: opt(80), columns: z.array(short(40)).min(2).max(6), rows: z.array(z.array(z.string().max(120)).min(1).max(6)).min(1).max(60) }).strict(),
   z.object({ kind: z.literal("facts"), title: opt(80), items: z.array(z.object({ label: short(40), value: short(40), trend: z.enum(["up", "down", "flat"]).optional(), note: opt(80) }).strict()).min(1).max(8) }).strict(),
   z.object({ kind: z.literal("chart"), title: opt(80), type: z.enum(["line", "bar"]), unit: opt(12), series: z.array(z.object({ name: opt(40), points: z.array(z.tuple([z.string().max(24), z.number()])).min(2).max(200) }).strict()).min(1).max(4) }).strict(),
+  z.object({ kind: z.literal("text"), title: opt(80), text: short(12_000) }).strict(),
   z.object({ kind: z.literal("mini"), slug: short(40) }).strict(), z.object({ kind: z.literal("mail"), thread: short(80) }).strict(), z.object({ kind: z.literal("file"), id: z.number().int() }).strict(),
 ]);
 /** What each AI said to the same question. Only the round itself makes one, so no model can put words in another's mouth. */

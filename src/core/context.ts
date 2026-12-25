@@ -3,6 +3,8 @@
 // "already handled" digest. Tokens per task are measured, not guessed.
 import { Memory, Mem } from "./memory.js";
 
+/** What is written for them is used somewhere else, so it stands there whole and is not read out. */
+export const WRITTEN = "What you write for them to use elsewhere (a caption, a listing, a mail or message they send themselves, a post, a letter, an essay, a script, a poem or story they asked for) goes whole on a card with show, kind text, ready to copy. Your reply is then one sentence about it and never the text itself, unless they ask you to read it to them.";
 /** They were shown invented tasks and opening hours once. Never again. */
 export const NO_FAKES = "Never make up a fact about the owner, their things or anybody else: no opening hours, price, address, phone number, review, name, condition, shipping term or date you were not given or didn't look up, not as a sample either. In something you write, design or put online for them, a missing fact is left out or stands as a short [blank], and you say in a few words which ones.";
 

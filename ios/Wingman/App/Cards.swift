@@ -14,7 +14,7 @@ struct ShownCard: Identifiable, Equatable {
     struct Said: Equatable { let name: String, model: String, text: String, why: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String), photos([String], count: Int)
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String), photos([String], count: Int), text(String)
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -56,6 +56,7 @@ struct ShownCard: Identifiable, Equatable {
             return list.isEmpty ? nil : .voices(list)
         case "looks": return words(c["id"]).isEmpty ? nil : .looks(words(c["id"]))
         case "agent": return words(c["slug"]).isEmpty ? nil : .agent(words(c["slug"]))
+        case "text": return words(c["text"]).isEmpty ? nil : .text(words(c["text"]))
         case "mini": return words(c["slug"]).isEmpty ? nil : .mini(words(c["slug"]))
         case "mail": return words(c["thread"]).isEmpty ? nil : .mail(words(c["thread"]))
         case "file": return (c["id"] as? Int).map { .file($0) }
@@ -160,6 +161,7 @@ struct CardView: View {
             case .looks(let id): LooksCard(id: id)
             case .agent(let slug): AgentLine(slug: slug)
             case .photos(let ids, let count): PhotosCard(ids: ids, count: count)
+            case .text(let text): TextCard(text: text)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -276,6 +278,33 @@ struct TickMark: View {
             if on { Circle().fill(color); Image(systemName: "checkmark").font(.caption.weight(.heavy)).foregroundStyle(Palette.page) }
         }
         .frame(width: 24, height: 24).alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 6 }.accessibilityHidden(true)
+    }
+}
+
+/// Something written for you to use elsewhere: whole, to copy or send on. A long one starts folded.
+private struct TextCard: View {
+    let text: String
+    @State private var whole = false
+    @State private var copied = false
+    private var long: Bool { text.count > 900 || text.filter(\.isNewline).count > 14 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(text).font(.body).lineSpacing(3).textSelection(.enabled).lineLimit(long && !whole ? 12 : nil)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) {
+                Button { copy() } label: { QuietLabel(text: copied ? "Copied" : "Copy", filled: true) }
+                ShareLink(item: text) { QuietLabel(text: "Send") }
+                if long { Button { withAnimation(Spring.answer) { whole.toggle() } } label: { QuietLabel(text: whole ? "Less" : "All of it") } }
+            }
+            .buttonStyle(Pressed())
+        }
+        .padding(20).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+    }
+    private func copy() {
+        Haptics.tick()
+        UIPasteboard.general.string = text
+        copied = true
+        Task { try? await Task.sleep(for: .seconds(2)); copied = false }
     }
 }
 

@@ -129,10 +129,10 @@ jobs:
         include:
           - part: phone
             device: iPhone 16 Pro
-            scenes: home asks empty agent quiet code new making full listen answer long locked settings more ais screen things today strip bubble door mail mini cards photos looksroom eyes undo try pick connections signpage agentpage noting notes
+            scenes: home asks empty agent quiet code new making full listen answer long locked settings more ais screen things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes
           - part: ipad   # 820x1180
             device: iPad Air 11-inch (M3)
-            scenes: home asks empty agent quiet code new making full listen lock locked settings ais things today strip hud door mail mini cards photos looksroom eyes noting notes
+            scenes: home asks empty agent quiet code new making full listen lock locked settings ais things today strip hud door mail mini cards written photos looksroom eyes noting notes
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820

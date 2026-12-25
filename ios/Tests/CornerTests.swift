@@ -11,6 +11,7 @@ final class CornerTests: XCTestCase {
         XCTAssertEqual(pick.picked, 1)
         let table = try XCTUnwrap(ShownCard(["id": 5, "card": ["kind": "table", "columns": ["A", "B", "C"], "rows": [["1"], ["1", "2", "3", "4"]]]]))
         XCTAssertEqual(table.what, .table(["A", "B", "C"], [["1", "", ""], ["1", "2", "3"]]), "every row is as wide as the head")
+        XCTAssertEqual(ShownCard(["id": 5, "card": ["kind": "text", "title": "Caption", "text": "Pulled it!"]])?.what, .text("Pulled it!")); XCTAssertNil(ShownCard(["id": 5, "card": ["kind": "text", "text": ""]]))
         XCTAssertNil(ShownCard(["id": 6, "card": ["kind": "hologram"]]), "a kind this version cannot draw is left out")
         let line = try XCTUnwrap(ShownCard(["id": 7, "card": ["kind": "chart", "type": "line", "series": [["name": "a", "points": [["x", 1], ["y", 2.5]]], ["name": "one point", "points": [["x", 1]]]]]]))
         guard case .chart(let bars, _, let series) = line.what else { return XCTFail("not a chart") }
