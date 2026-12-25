@@ -1,12 +1,12 @@
 // Wingman on a computer: who is there and what each one is doing on the left, the talk in the middle, and beside it only what there is to
 // look at. The same as on the iPad.
-import { api, changed, connect, hangUp, homeNow, loadAgent, loadHome, loadTurns, onAnswer, onChange, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
+import { api, changed, connect, hangUp, homeNow, loadAgent, loadHome, loadTurns, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
 import { cardsDo } from "./cards.js";
 import { clock, h, icon, moment, plain, span, sync } from "./dom.js";
 import { face, faceOf, mark } from "./faces.js";
 import { ROOMS } from "./rooms.js";
 import { agentHead, block, composer, drawAgent, drawTalk, note, questions } from "./talk.js";
-import { hush, onVoice, speak, V } from "./voice.js";
+import { hush, listen, onVoice, sign, speak, stop, V } from "./voice.js";
 
 const at = { agent: null, fresh: false, room: null, making: "" }, WING = { art: "wings", kin: "wing" };
 const agents = () => S.home?.agents ?? [], agentOf = slug => agents().find(a => a.slug === slug);
@@ -95,7 +95,8 @@ function draw() {
 
 async function start() {
   try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, h("div", { class: "in" }, mark(WING, { size: 84, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message), h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
-  knocking++; ui?.field.off(); ui = build(); connect(); const linked = location.hash.match(/^#signedin=(.+)$/); go(hash()); void loadTurns().then(() => ui.bottom(true), () => {});
+  knocking++; ui?.field.off(); ui = build(); connect(); const word = location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
+  const linked = location.hash.match(/^#signedin=(.+)$/); go(hash()); void loadTurns().then(() => ui.bottom(true), () => {});
   if (linked) note(`${decodeURIComponent(linked[1])} is connected.`);
 }
 const hash = () => { const m = location.hash.match(/^#agent=([a-z0-9-]+)$/); return m ? { agent: m[1] } : location.hash === "#new" ? { fresh: true } : {}; };
@@ -106,6 +107,13 @@ onChange(what => { if (!ui?.app.isConnected) return; if (what === "sent") ui.bot
 onVoice(what => { if (!ui) return; if (what === "level") ui.field.level(); else { ui.field.level(); ui.field.draw(); if (what === "speak") changed("speak"); } });
 // What was asked out loud is answered out loud. Reminders always are.
 onAnswer(t => { if (t.voice && V.aloud && t.reply) void speak(t.reply); });
-onSpeak(e => { if (e.always && !document.hidden) void speak(e.text); });
+onSpeak(e => { if (e.always && (!document.hidden || Date.now() - keyed.at < 180_000)) void speak(e.text); });
+// The key for talking, held anywhere on this computer. The words go to Wingman, whatever is open here.
+const keyed = { n: 0, at: 0 };
+async function heard(quiet, n) {
+  let on = false; try { const words = await listen({ quiet, began: () => { on = true; keyed.at = Date.now(); if (n) send({ type: "talking", n, ok: true }); sign(true); } }); if (on) sign(false); if (words) { keyed.at = Date.now(); if (at.agent || at.fresh) go({}); await say(words, { voice: true }); } }
+  catch (e) { if (n && !on) send({ type: "talking", n, ok: false }); else note(e.message); }
+}
+onHeld(e => { if (e.on) { keyed.n = e.n; void heard(false, e.n); } else if (keyed.n === e.n) stop(!e.drop); });
 setInterval(() => { tick(); }, 1000); setInterval(() => { if (ui?.app.isConnected && !document.hidden) drawSide(); }, 30_000);
 void start(); void send;

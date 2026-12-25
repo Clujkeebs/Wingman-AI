@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -302,3 +303,42 @@ func TestHandsForReal(t *testing.T) {
 }
 
 func abs(n int) int { return max(n, -n) }
+
+// The key for talking, pressed as a keyboard does it.
+func TestTalkKeyForReal(t *testing.T) {
+	if os.Getenv("WINGMAN_REAL") == "" {
+		t.Skip("only where it may")
+	}
+	k, ok := sys.(keyed)
+	if !ok {
+		t.Skip("not here")
+	}
+	said := make(chan string, 9)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go watchKey(ctx, k, 25*time.Millisecond, func(s string) { said <- s })
+	next := func(d time.Duration) string {
+		select {
+		case s := <-said:
+			return s
+		case <-time.After(d):
+			return ""
+		}
+	}
+	holdKey(false, true)
+	if s := next(2 * time.Second); s != "down" {
+		t.Fatalf("held: %q", s)
+	}
+	holdKey(false, false)
+	if s := next(2 * time.Second); s != "up" {
+		t.Fatalf("let go: %q", s)
+	}
+	holdKey(false, true)
+	time.Sleep(100 * time.Millisecond)
+	holdKey(true, true)
+	holdKey(true, false)
+	if s := next(900 * time.Millisecond); s != "" {
+		t.Errorf("a shortcut: %q", s)
+	}
+	holdKey(false, false)
+}

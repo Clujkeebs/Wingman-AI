@@ -9,7 +9,7 @@ let told = () => {}; export const onVoice = f => { told = f; };
 const TYPE = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"].find(t => globalThis.MediaRecorder?.isTypeSupported(t));
 
 /** `quiet`: it ends by itself when nothing more is said. Resolves with the words, or null when it was thrown away. */
-export async function listen({ quiet = true } = {}) {
+export async function listen({ quiet = true, began = () => {} } = {}) {
   if (V.on || V.busy) return null; hush();
   if (!navigator.mediaDevices || !TYPE) throw new Error("This browser can't record. Type instead.");
   const mine = ++at; let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
@@ -23,13 +23,20 @@ export async function listen({ quiet = true } = {}) {
     if (quiet && heard > 250 && now - quietFrom > 1300 || now - from > 120_000 || quiet && !heard && now - from > 9000) return void stop(heard > 250);
     raf = requestAnimationFrame(look);
   }; let quietFrom = from;
-  rec.start(250); told("on"); raf = requestAnimationFrame(look);
-  const keep = await new Promise(r => { rec.onstop = () => r(rec.keep); }); const type = rec.mimeType || TYPE; end(); if (!keep || !parts.length) { told("off"); return null; }
+  rec.start(250); told("on"); began(); raf = requestAnimationFrame(look); const longest = setTimeout(() => stop(true), 125_000); // a page behind others draws nothing, so its own clock ends it
+  const keep = await new Promise(r => { rec.onstop = () => r(rec.keep); }); clearTimeout(longest); const type = rec.mimeType || TYPE; end(); if (!keep || !parts.length) { told("off"); return null; }
   V.busy = true; told("busy"); try { const r = await api("/v1/transcribe", { raw: new Blob(parts, { type }), headers: { "content-type": type.split(";")[0] } }); return (r.text ?? "").trim() || null; } finally { V.busy = false; told("off"); }
 }
 /** `keep`: what was said counts. */
 export function stop(keep = true) { at++; if (rec?.state === "recording") { rec.keep = keep; rec.stop(); } }
 function end() { cancelAnimationFrame(raf); stream?.getTracks().forEach(t => t.stop()); ctx?.close().catch(() => {}); stream = ctx = null; V.on = false; V.level = 0; }
+
+/** A short sign that it listens now, or that it has heard. Behind other windows nothing else shows it. */
+export function sign(up) {
+  try { const c = new AudioContext(), g = c.createGain(); g.connect(c.destination); g.gain.setValueAtTime(.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(.06, c.currentTime + .015); g.gain.exponentialRampToValueAtTime(.0001, c.currentTime + .16); for (const [i, f] of (up ? [520, 780] : [780, 520]).entries()) { const o = c.createOscillator(); o.frequency.value = f; o.connect(g); o.start(c.currentTime + i * .06); o.stop(c.currentTime + .16); } setTimeout(() => c.close().catch(() => {}), 400); } catch { /* no sound, no sign */ }
+}
+/** The browser asks for the microphone once, here, where they see it. */
+export async function allowMic() { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach(t => t.stop()); }
 
 // ---------- its voice ----------
 let line = [], playing = null, turn = 0;

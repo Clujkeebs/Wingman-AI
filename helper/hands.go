@@ -214,9 +214,6 @@ func key(name string, with []string) error {
 	}
 	hand.Lock()
 	defer hand.Unlock()
-	if err := ready(s); err != nil {
-		return err
-	}
 	if !pressable.MatchString(name) || len(with) > 2 || len(name) == 1 && len(with) == 0 || name == "space" && len(with) > 0 || name == "tab" && len(with) > 0 && with[0] != "shift" { // the search that starts programs, and other apps
 		return errArgs
 	}
@@ -224,6 +221,9 @@ func key(name string, with []string) error {
 		if !held.MatchString(m) {
 			return errArgs
 		}
+	}
+	if err := ready(s); err != nil {
+		return err
 	}
 	defer left(s)
 	return s.Key(name, with)

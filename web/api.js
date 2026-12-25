@@ -48,6 +48,7 @@ function finish(e) {
 /** A page that was asked for here, and only here. */
 function openHere(t, url) { if (!t.here || Date.now() - t.ts > 15_000 || !/^https:\/\//.test(url)) return; t.here = false; const x = window.open(url, "_blank"); if (x) x.opener = null; }
 const answered = new Set(); /** An answer is whole. */ export const onAnswer = f => { answered.add(f); };
+const held = new Set(); /** The key for talking is held on this computer, or let go. */ export const onHeld = f => { held.add(f); };
 const spoken = new Set(); /** Something has to be said out loud. */ export const onSpeak = f => { spoken.add(f); };
 
 // What is only plumbing is no news to anybody. The same list as in the app (Job.swift).
@@ -72,6 +73,7 @@ function hear(e) {
     case "rule-proposed": S.rules = [...S.rules.filter(r => r.id !== e.id), e]; soon("rules"); break;
     case "back": { const t = S.turns.find(x => x.id === e.task); if (t) t.back = e.id; soon("talk"); break; }
     case "speak": for (const f of spoken) f(e); break;
+    case "talk": for (const f of held) f(e); break;
     case "notes": case "looks": case "doors": case "whens": case "ais": case "tact": case "linked": soon(e.type); break;
   }
 }

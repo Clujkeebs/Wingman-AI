@@ -552,13 +552,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { const id = Number(m[1]), r = w.reminders().find(x => x.id === id); w.cancelReminder(id); if (r && r.kind !== "lock") w.back.note({ on: "job", id, active: true }, r.text ? `I remind you of “${r.text.slice(0, 80)}” again.` : "It is set again.", null); return json(res, 200, { ok: true }); } }
       if (p === "/v1/prefs") {
         if (req.method === "POST") {
-          const b = z.object({ proactive: z.boolean().optional(), ask: z.enum(["big", "everything"]).optional(), quiet: z.string().regex(/^(?:off|\d{1,2}-\d{1,2})$/).optional(), computer: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
+          const b = z.object({ proactive: z.boolean().optional(), ask: z.enum(["big", "everything"]).optional(), quiet: z.string().regex(/^(?:off|\d{1,2}-\d{1,2})$/).optional(), computer: z.boolean().optional(), talk: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Unknown setting." });
           if (b.data.proactive !== undefined) w.setProactive(b.data.proactive);
           if (b.data.ask) w.setAskLevel(b.data.ask);
-          if (b.data.quiet) w.notices.setQuiet(b.data.quiet); if (b.data.computer !== undefined) w.computers.rings = b.data.computer;
+          if (b.data.quiet) w.notices.setQuiet(b.data.quiet); if (b.data.computer !== undefined) w.computers.rings = b.data.computer; if (b.data.talk !== undefined) w.computers.talks = b.data.talk;
         }
-        return json(res, 200, { proactive: w.proactive, ask: w.lenient ? "big" : "everything", quiet: w.notices.quiet, push: pushCount(w), computer: w.computers.rings });
+        return json(res, 200, { proactive: w.proactive, ask: w.lenient ? "big" : "everything", quiet: w.notices.quiet, push: pushCount(w), computer: w.computers.rings, ...(w.computers.canTalk ? { talk: w.computers.talks } : {}) });
       }
       if (p === "/v1/push/key" && req.method === "GET") return json(res, 200, { key: pushKey(w) });
       if (p === "/v1/push/subscribe" && req.method === "POST") return subscribe(w, JSON.parse(await body(req)), door(req)?.id) ? json(res, 200, { ok: true }) : json(res, 400, { error: "This browser's push service is not known." });
@@ -706,7 +706,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
     if (!authed(req, url) || !["/v1/dot", "/v1/relay"].includes(url.pathname)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
     const device = devName(url.searchParams.get("device") ?? "ipad");
     if (!device) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
-    wss.handleUpgrade(req, socket, head, ws => { ws.on("error", e => w.log(`${device} socket: ${e.message}`)); if (url.pathname === "/v1/relay") onRelay(w, ws, device); else onDot(w, ws, device, /CFNetwork|Darwin/i.test(String(req.headers["user-agent"] ?? ""))); });
+    wss.handleUpgrade(req, socket, head, ws => { ws.on("error", e => w.log(`${device} socket: ${e.message}`)); if (url.pathname === "/v1/relay") onRelay(w, ws, device); else onDot(w, ws, device, /CFNetwork|Darwin/i.test(String(req.headers["user-agent"] ?? "")), doorOf(req)); });
   };
 
   server.once("close", () => { w.chatgpt.close(); people?.stopAll(); });
@@ -723,7 +723,8 @@ function onRelay(w: Wingman, ws: WebSocket, device: string) {
   ws.on("close", () => w.audit.log(device, "relay.close", `socket ${id}`));
 }
 
-function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
+function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean, door?: number) {
+  const page = door === undefined ? null : w.computers.pageOn(door, o => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); });
   const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
   // An iPad that fell asleep leaves its socket open, and everything asked of it would wait for nothing.
   let missed = 0; const beat = setInterval(() => { if (missed >= 2) return ws.terminate(); missed++; if (ws.readyState === ws.OPEN) ws.ping(); }, 15_000); beat.unref(); ws.on("pong", () => { missed = 0; });
@@ -733,6 +734,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
   ws.send(JSON.stringify({ type: "approvals", items: w.pendingApprovals() }));
   ws.on("message", async raw => {
     missed = 0; let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
+    if (m.type === "talking" || m.type === "here") return page?.heard(m);
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
     if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } if (Array.isArray(m.can)) w.canDo(ws, from, m.can.filter((x: unknown) => typeof x === "string").slice(0, 20), o => ws.send(JSON.stringify(o)));
       if (Array.isArray(m.pages)) w.pad.keep(from, m.pages.filter((x: unknown) => typeof x === "string")); return; }
@@ -752,7 +754,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));
   });
-  ws.on("close", () => { clearInterval(beat); off(); if (hears) w.audience--; if (knows) w.knowing--; if (app) w.apps--; w.cantDo(ws); });
+  ws.on("close", () => { clearInterval(beat); off(); page?.off(); if (hears) w.audience--; if (knows) w.knowing--; if (app) w.apps--; w.cantDo(ws); });
 }
 
 // ---------- Slack (owner-only) ----------

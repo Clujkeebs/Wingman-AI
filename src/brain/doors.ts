@@ -67,6 +67,8 @@ export class Doors {
     if (Date.now() - d.last > 3_600_000) this.db.prepare("update doors set last=? where id=?").run(Date.now(), d.id); return d;
   }
   list(person = 0): Door[] { return this.db.prepare("select id,person,name,made,last,kind,beside from doors where person=? order by last desc, id desc").all(person) as unknown as Door[]; }
+  /** The program and the page on the same computer found each other anew. */
+  pair(id: number, beside: number) { this.db.prepare("update doors set beside=? where id=? and kind='helper' and person=(select person from doors where id=? and kind='')").run(beside, id, beside); }
   has(id: number): boolean { return !!this.db.prepare("select 1 from doors where id=?").get(id); }
   /** Without an id: all of them. */
   close(person: number, id?: number): number { return Number((id === undefined ? this.db.prepare("delete from doors where person=?").run(person) : this.db.prepare("delete from doors where person=? and id=?").run(person, id)).changes); }

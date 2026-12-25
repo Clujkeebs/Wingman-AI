@@ -32,3 +32,16 @@ func diagnose() string {
 	now, _ := sys.Pasted()
 	return out + fmt.Sprintf("System Events (%s) copies: %q", s, line(now, 80))
 }
+
+// holdKey presses the key for talking the way a keyboard does, or another one.
+func holdKey(other, down bool) {
+	code := uint16(54)
+	if other {
+		code = 3
+	}
+	e := mc.keyEvent(0, code, down)
+	if down && !other {
+		mc.setFlags(e, 1<<20|0x10)
+	}
+	send(e)
+}

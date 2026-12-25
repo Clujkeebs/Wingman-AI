@@ -239,6 +239,11 @@ on the iPad is shown on the computer too ("don't ring on my computer"). Sitting 
 ("make an agent that watches the downloads folder on my computer"): find, read, take a copy, put one into Downloads. It moves
 files when you told it to keep a folder tidy. When you didn't speak of that to it, it asks once.
 
+Hold the right Command key (on a PC the right Ctrl key) in any app, talk, and let go: Wingman does it and says the answer. Switch it on under
+Settings, Computers, on that computer, where the browser asks for the microphone once. The page stays open somewhere and listens only while
+the key is held; when it is closed, the key opens it. Any other key pressed meanwhile means it was a shortcut, and nothing is heard. The
+program looks at this one key and at no other.
+
 It connects outward to your server and to nothing else, with a key that opens only this. It runs no commands. It sees your own folders
 without what is hidden, without what programs keep for themselves, and without anything that looks like a key, a password or a wallet, by its
 name or by what is in it; what is thrown away goes to the bin, one file at a time and after a yes. It opens documents, pictures, films, music
