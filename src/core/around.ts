@@ -6,6 +6,7 @@ export interface When { day: Day; part?: Part }
 export type Around = ({ what: "weather"; about: "sky" | "rain" | "snow" | "temp" | "wear"; /** Empty: where they are. */ place: string } & When)
   | { what: "near"; of: string; /** Only the closest one counts. */ nearest: boolean; /** And the way there. */ go?: boolean }
   | { what: "device"; of: "battery" | "storage" | "system" }
+  | { what: "way"; /** Where to. Empty: the place that was shown last. */ to: string; walk: boolean }
   | { what: "pick"; /** Which one of those that were shown, from 0. */ i: number; call: boolean };
 
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -56,8 +57,15 @@ function device(u: string): Around | null {
   if (/^(?:what|which) (?:version of )?(?:ios|ipados|ios version|ipados version)(?: version)?(?: (?:am i on|is this|do i have|am i running|is on this))?$/.test(u)) return { what: "device", of: "system" };
   return null;
 }
+/** "How long does it take to get to the airport", "how far is Quincy". Not between two other places, and not the moon. */
+function way(u: string): Around | null {
+  const s = u.replace(/,/g, "").replace(/ (?:please|right now|now|from here|by car|with traffic|in this traffic)(?= |$)/g, ""), walk = /\b(?:walk|walking|on foot|by foot)\b/.test(s), t = s.replace(/ (?:on foot|by foot|walking)$/, "");
+  const m = t.match(/^how long (?:does it take|will it take|would it take|is it|is the (?:drive|walk|way|trip)|do i need)(?: me)?(?: to (?:get|drive|walk|go))?(?: over)? (?:to )?(.{2,60})$/) ?? t.match(/^how far (?:away )?(?:is|to|is it to)(?: it)?(?: to)? (.{2,60}?)(?: away)?$/) ?? t.match(/^how (?:long|far) (?:does it take|is it)(?: me)?(?: to (?:get|drive|walk|go))? (there)$/); if (!m) return null;
+  const to = m[1]!.replace(/^(?:to )?(?:get|drive|walk|go) (?:to )?/, "").replace(/^to /, "").trim(); if (/^how long (?:is it|do i need)/.test(t) && !/ (?:to get|to drive|to walk|to go|there)/.test(t)) return null; // "how long is it" has other meanings
+  return !to || /\b(?:from|until|till|before|for|moon|sun|mars|venus|jupiter|saturn|planet|space|star|galaxy|done|finished|ready|passport|visa|sleep|learn|cook|bake|heal|recover|download|deliver\w*|ship\w*|out|down|up|back pain)\b|^(?:a|an|it|this|that|be|become|make|build|read|write|grow|charge|get|too|along|apart)\b/.test(to) ? null : { what: "way", to: /^(?:there|it)$/.test(to) ? "" : to, walk };
+}
 /** `u`: lower case, without the full stop. Null: it is not only about one of these. */
-export const around = (u: string): Around | null => device(u) ?? weather(u) ?? near(u);
+export const around = (u: string): Around | null => device(u) ?? weather(u) ?? near(u) ?? way(u);
 
 const NTH = ["first", "second", "third", "fourth", "fifth", "sixth"];
 /** "Take me to the second one", "call them": said when places were shown a moment ago. */

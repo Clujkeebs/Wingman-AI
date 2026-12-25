@@ -35,6 +35,11 @@ export class Around {
     if (!hours.length) hours = fromMet(await this.get(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${s.lat}&lon=${s.lon}`)); if (!hours.length) throw new Error("The weather service doesn't answer right now.");
     this.sky.set(key, { at: Date.now(), hours }); if (this.sky.size > 40) this.sky.delete(this.sky.keys().next().value!); return hours;
   }
+  /** Under the day in the app: "58°, rain until about 11 AM". From what is known, and it looks again for the next time. */
+  short(): string {
+    const s = this.here, had = s && this.sky.get(`${s.lat},${s.lon}`); if (!s || Date.now() - s.at > 3 * 24 * HOUR) return ""; if (!had || Date.now() - had.at > 20 * 60_000) void this.hours(s).catch(() => {}); if (!had || Date.now() - had.at > 3 * HOUR) return "";
+    return tellWeather({ what: "weather", about: "sky", place: "", day: "today" }, had.hours, s)?.say.replace(/^It's (-?\d+) degrees(?:,| and)?/, "$1°,").replace(/\.$/, "") ?? "";
+  }
   /** For the morning: only what one has to know before going out. Nothing is asked of the device for it. */
   async warn(): Promise<string> {
     const s = this.here; if (!s) return ""; try { const h = await this.hours(s), t = tellWeather({ what: "weather", about: "rain", place: "", day: "today" }, h, s)?.say ?? "", yes = t.match(/^Yes, (.+)\.$/)?.[1] ?? t.match(/^No rain today, but (.+)\.$/)?.[1]; return yes ? yes[0]!.toUpperCase() + yes.slice(1) : ""; } catch { return ""; }
@@ -56,10 +61,15 @@ export class Around {
     const r: any = await this.w.onDeviceApp("open", { urls: [url].flat(), name }, 8000, this.w.device.name); this.w.audit.log("owner", "app.open", name); return r?.how === "opened" ? done : r?.how === "waits" ? "Tap the note at the top of your screen and it opens." : not;
   }
   /** The whole answer. `task`: where a card goes. */
-  async answer(ask: Ask, task: number | null): Promise<string> {
+  async answer(ask: Ask, task: number | null): Promise<string | null> {
     if (ask.what === "pick") {
       const p = this.shown?.list[ask.i]; if (!p) throw new Error("Which place?"); if (ask.call && !p.phone) return `The map has no number for ${p.name}.`; const url = ask.call ? `tel:${p.phone!.replace(/[^\d+]/g, "")}` : p.go; if (!url) return `The map doesn't know the way to ${p.name}.`;
       this.shown!.at = Date.now(); return this.open(url, ask.call ? p.name : "the way there", ask.call ? `Tap Call to ring ${p.name}.` : `The way to ${p.name}.`, ask.call ? `This device can't make calls. The number is ${p.phone}.` : "Maps didn't open.");
+    }
+    if (ask.what === "way") {
+      const last = this.shown && Date.now() - this.shown.at < 15 * 60_000 ? this.shown.list[0] : null; if (!ask.to && !last) return null;
+      const v: any = await this.w.onDeviceApp("around", { do: "way", to: ask.to || `${last!.name}, ${last!.address}`, walking: ask.walk }, 15_000, this.w.device.name), min = Math.round(Number(v?.minutes)), name = one(v?.name, 60); if (!(min >= 0)) return null; const h = Math.floor(min / 60), time = h ? `${h} hour${h > 1 ? "s" : ""}${min % 60 ? ` ${min % 60} minutes` : ""}` : `${Math.max(1, min)} minute${min > 1 ? "s" : ""}`;
+      return `${time} ${ask.walk ? "on foot" : "by car right now"}${Number(v.meters) > 0 ? `, ${far(Number(v.meters), this.here?.country || "US")}` : ""}.${name && !scan(name).flagged && !name.toLowerCase().includes((ask.to || name).toLowerCase()) ? ` That is ${name}${v.address ? ` on ${street(one(v.address, 100))}` : ""}.` : ""}`;
     }
     if (ask.what === "device") return tellDevice(ask.of, await this.device());
     if (ask.what === "weather") {
@@ -72,8 +82,9 @@ export class Around {
     return ask.nearest || list.length === 1 ? `The nearest is ${top.name}${top.address ? ` on ${street(top.address)}` : ""}${top.meters == null ? "" : `, ${far(top.meters, c)} away`}.` : `${list.length} near you. The first is ${top.name}${top.meters == null ? "" : `, ${far(top.meters, c)} away`}.`;
   }
   /** The same for a model, with what it needs to go on. */
-  async tool(a: { do: "weather" | "near" | "device" | "where"; when?: string; place?: string; what?: string }): Promise<string> {
+  async tool(a: { do: "weather" | "near" | "device" | "where" | "way"; when?: string; place?: string; what?: string }): Promise<string> {
     if (a.do === "device") { const d = await this.device(); return JSON.stringify(d); } if (a.do === "where") { const s = await this.where(a.place ?? ""); return `${[s.town, s.region, s.country].filter(Boolean).join(", ")}; time zone ${s.tz}`; }
+    if (a.do === "way") { const v: any = await this.w.onDeviceApp("around", { do: "way", to: one(a.what ?? a.place, 120) }, 15_000, this.w.device.name); return asData("map", `${Math.round(Number(v?.minutes))} minutes by car, ${far(Number(v?.meters), this.here?.country || "US")}, to ${one(v?.name)}, ${one(v?.address, 120)}`).text; }
     if (a.do === "near") { if (!a.what) throw new Error("near needs what"); const l = await this.near(a.what); return l.length ? asData("map", this.lines(l)).text : "nothing like that near them"; }
     const s = await this.where(a.place ?? ""), h = await this.hours(s), at = when((a.when ?? "").toLowerCase()) ?? { day: "today" as const }, t = tellWeather({ what: "weather", about: "sky", place: a.place ?? "", ...at }, h, s), week = tellWeather({ what: "weather", about: "sky", place: a.place ?? "", day: "week" }, h, s);
     return [t?.say ?? "The forecast doesn't reach that far.", ...(week?.days ?? []).map(d => `${d.name}: ${d.low} to ${d.high}, ${d.sky.toLowerCase()}`)].join("\n");

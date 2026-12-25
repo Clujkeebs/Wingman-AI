@@ -34,6 +34,8 @@ final class HomeFeed: ObservableObject {
     private var shownOutside = ""
     /// How many answers in your mail are waiting for you.
     @Published var mail = 0
+    /// The weather where you are, in a few words. Empty when nobody knows.
+    @Published var sky = ""
     /// iOS shows no notifications of Wingman.
     @Published var muted = false
     /// You said stop: agents and everything else in the background wait until you say resume.
@@ -80,6 +82,8 @@ final class HomeFeed: ObservableObject {
                 asked = want; wants = want == "tact" ? "" : want
                 if !want.isEmpty, want != "tact" { linking = want }
             }
+            let above = home["sky"] as? String ?? ""
+            if sky != above { sky = above }
             let held = home["paused"] as? Bool ?? false
             if paused != held { paused = held }
             if let now = LockState(home["lock"] as? [String: Any]), now != lock { lock = now }

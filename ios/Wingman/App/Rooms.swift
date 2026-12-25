@@ -114,6 +114,7 @@ struct TodayRoom: View {
     var body: some View {
         CornerPage(title: now.formatted(.dateTime.weekday(.wide)), page: page) { EmptyView() } content: {
             VStack(alignment: .leading, spacing: 10) {
+                if !feed.sky.isEmpty { Text(feed.sky).font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8) }
                 ForEach(today.items) { i in DayRow(item: i, open: false) }
                 ForEach(rings) { RemindRow(item: $0) }
                 if !today.on { ask } else if today.blocked { blocked } else if today.items.isEmpty, rings.isEmpty { Text("Nothing today. Say “remind me to…” and it stands here.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }

@@ -101,7 +101,7 @@ enum Fixture {
         case "making": stage.at = .new; NewAgent.shared.making = "Find apartments in Boston under $2,000 and tell me when a new one shows up"
         case "quiet": stage.at = .agent("inbox")
         case "things": stage.corner = .things
-        case "today": stage.corner = .today
+        case "today": stage.corner = .today; HomeFeed.shared.sky = "41°, cloudy. Up to 45 today, with rain from about 3 PM"
         case "lock", "locked": stage.at = .lock
         case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings

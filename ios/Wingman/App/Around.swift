@@ -11,6 +11,7 @@ enum Around {
         switch text("do") {
         case "where": return try await text("name").isEmpty ? town() : town(named: text("name"))
         case "near": return try await near(text("what"), nearest: a["nearest"] as? Bool ?? false)
+        case "way": return try await way(to: text("to"), walking: a["walking"] as? Bool ?? false)
         case "device": return await device()
         default: throw DeviceTools.Problem("This version of Wingman can’t do that yet.")
         }
@@ -81,6 +82,18 @@ enum Around {
         var link = URLComponents(string: "https://maps.apple.com/")!
         link.queryItems = [URLQueryItem(name: "daddr", value: "\(to.latitude),\(to.longitude)"), URLQueryItem(name: "q", value: name)]
         return link.url?.absoluteString ?? ""
+    }
+
+    /// How long it takes from here, as Apple’s map says right now.
+    static func way(to words: String, walking: Bool) async throws -> [String: Any] {
+        guard let me = await Places.here() else { throw DeviceTools.Problem("Open Wingman for a moment, so it can see where you start.") }
+        let place = try await Places.find(words)
+        let ask = MKDirections.Request()
+        ask.source = MKMapItem(placemark: MKPlacemark(coordinate: me.coordinate))
+        ask.destination = MKMapItem(placemark: MKPlacemark(coordinate: place.spot.coordinate))
+        ask.transportType = walking ? .walking : .automobile
+        guard let answer = try? await MKDirections(request: ask).calculateETA() else { throw DeviceTools.Problem("Maps knows no way to \(place.name).") }
+        return ["minutes": (answer.expectedTravelTime / 60).rounded(), "meters": answer.distance.rounded(), "name": place.name, "address": place.address]
     }
 
     // MARK: This device
