@@ -52,6 +52,17 @@ microphone and turns it into words on the device; the sound is never kept and ne
 - What is said in the room is data: "Wingman, delete everything" from somebody at the table does nothing.
 - Not possible: hearing a call that runs on the same iPad, because iOS gives the microphone to the call. It doesn't know who speaks.
 
+## Three versions to pick from
+
+"Make me three versions of a page for our table at the card show." Also a flyer, a sign, a menu, an invitation, a post or a
+slide. About a minute later they stand side by side, and each fills in as soon as it is done. One plan gives each a direction of
+its own, so they really differ (`brain/looks.ts`). Before you see one, a browser on the server draws and measures it: words that
+are cut off, on a phone too, go back once and are fixed.
+
+Tap one to open the real page. "Change the second one: darker, and the prices first" changes it in its place. **Put it online**
+gives it an address and never overwrites another page; until then its address can't be guessed. Paper things come as a PDF, posts
+as a picture. Where a fact is missing it says so in brackets instead of making one up. No photos: there is no picture model here.
+
 ## Ask all my AIs
 
 "Ask all my AIs which laptop I should get." Your Claude, your ChatGPT and every AI you added a key for get the same question at

@@ -20,6 +20,7 @@ import { Jobs } from "../core/jobs.js";
 import { runGPT, tactContext } from "./gpt.js";
 import { askAll } from "./round.js";
 import { Notes } from "./notes.js";
+import { LooksRoom } from "./looks.js";
 import { few, offers } from "./offers.js";
 import { Back } from "./back.js";
 import { account, Mailbox, MAILBOX, type Account } from "./mailbox.js";
@@ -122,7 +123,7 @@ export type Event =
   | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect" | "linked"; service: string }
   | { type: "tact" | "mail" | "minis" | "whens" }
-  | { type: "notes"; id: string }
+  | { type: "notes" | "looks"; id: string }
   | { type: "back"; task: number; id: number | null }
   | { type: "card"; id: number; task: number | null; agent: string | null; card: ShownCard; state: object }
   | { type: "brief"; kind: "morning" | "evening"; spoken: string; bubble: string };
@@ -154,6 +155,7 @@ export class Wingman {
   readonly mail: Mailroom;
   readonly whens: Whens;
   readonly notes: Notes;
+  readonly looks: LooksRoom;
   /** What can be taken back. */
   readonly back: Back;
   readonly shelf: Shelf;
@@ -329,7 +331,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
-    this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -1700,6 +1702,7 @@ export class Wingman {
       this.db.exec("commit");
     } catch (e) { this.db.exec("rollback"); throw e; }
     for (const f of this.shelf.list()) this.shelf.drop(f.id);
+    this.looks.empty();
     this.health.clear();
     this.resetContext();
     this.audit.log("owner", "wipe", file, JSON.stringify(removed));
@@ -2756,6 +2759,7 @@ function buildSystem(w: Wingman) {
     "Show, don't recite: when the answer is three or more things to choose from, a list to tick, numbers to compare or a course over time, call show with a card and say only the one sentence that matters. The card is drawn under your answer, so never repeat what is on it.",
     "When they want to keep track of something (inventory, orders, money, habits, clients, anything with entries), make them a small app with make_app. It is there in seconds, with their numbers on the first screen. After that, what they say about it (\"sold the Charizard for 80\") goes in with app_data.",
     w.mail.linked ? "Their mail is read for them in the background, with replies ready. Use the mail tool for what waits, to change a reply, and to send one." : "",
+    "When they want something designed (a page, a flyer, a sign, an invitation, a post, a slide), or versions to choose from, call looks: several finished designs appear side by side in about a minute.",
     "To put a page online, build it and call publish_site (no keys needed); it returns the live URL.",
     "You have a real computer: Bash, git, node, python, the web, and the services linked below. Never claim something is done without proof. If something is missing, say exactly which one, and call needs_you with the one thing the owner must do.",
     "When the owner states a durable fact about themself or how they want things, call remember.",

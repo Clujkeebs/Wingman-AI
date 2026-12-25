@@ -233,8 +233,39 @@ export class Browsers {
   /** Its sign-ins stay for next time. */
   private async keep(scope: string, t: Tab) { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); await within(t.ctx.storageState({ path: this.file(scope) }), 3000, STUCK).catch(() => {}); }
   async close(scope: string): Promise<void> {
-    const t = this.tabs.get(scope); if (!t) return; this.tabs.delete(scope); await this.keep(scope, t); await within(t.ctx.close(), 8000, STUCK).catch(() => {}); this.onChange(scope);
+    const t = this.tabs.get(scope); if (!t) return; this.tabs.delete(scope); await this.keep(scope, t); await within(t.ctx.close(), 8000, STUCK).catch(() => {}); this.onChange(scope); await this.rest();
+  }
+  /** Nobody uses it: the whole browser goes. */
+  private async rest(): Promise<void> {
     if (!this.tabs.size && !this.starting) { clearInterval(this.timer); this.timer = undefined; const c = this.chrome; this.chrome = null; await c?.then(b => within(b.close(), 8000, STUCK)).catch(() => {}); if (!this.chrome) this.gate.stop(); }
+  }
+  /** Something Wingman wrote itself, as a picture or a PDF: in a window of its own that keeps nothing, and no script in it runs. */
+  async render(html: string, size: { width: number; height: number }, as: "jpeg" | "pdf" = "jpeg", /** How high its window is, when it goes on below. */ window = size.height): Promise<Buffer> {
+    this.starting++;
+    try {
+      const ctx = await (await this.launch()).newContext({ viewport: { width: size.width, height: window }, javaScriptEnabled: false, acceptDownloads: false, serviceWorkers: "block" });
+      try {
+        const page = await ctx.newPage(); page.setDefaultTimeout(15_000); await page.setContent(html, { waitUntil: "load", timeout: 15_000 }).catch(() => {}); await sleep(250);
+        return as === "pdf" ? await within(page.pdf({ width: `${size.width}px`, height: `${size.height}px`, printBackground: true, pageRanges: "1" }), 20_000, STUCK) : await within(page.screenshot({ type: "jpeg", quality: 78, ...(window < size.height ? { fullPage: true, clip: { x: 0, y: 0, ...size } } : {}) }), 15_000, STUCK);
+      } finally { await within(ctx.close(), 8000, STUCK).catch(() => {}); }
+    } finally { this.starting--; await this.rest(); }
+  }
+  /** Words of such a page that are cut off, by the edge of the paper or by a box around them. `tall`: the bottom is an edge too. */
+  async cutOff(html: string, size: { width: number; height: number }, tall: boolean): Promise<string[]> {
+    this.starting++;
+    try {
+      const ctx = await (await this.launch()).newContext({ viewport: size, javaScriptEnabled: false, acceptDownloads: false, serviceWorkers: "block" });
+      try {
+        const page = await ctx.newPage(); page.setDefaultTimeout(15_000); await page.setContent(html, { waitUntil: "load", timeout: 15_000 }).catch(() => {}); await sleep(250);
+        return await within(page.evaluate(`(() => { const W = ${size.width}, H = ${tall ? size.height : 1e9}, out = [], walk = document.createTreeWalker(document.body, 4);
+          for (let n; (n = walk.nextNode()) && out.length < 12;) { const say = n.textContent.replace(/\\s+/g, " ").trim(), e = n.parentElement; if (say.length < 2 || !e || e.closest("[aria-hidden=true],script,style,title,desc,noscript")) continue;
+            const s = getComputedStyle(e); if (s.visibility === "hidden" || +s.opacity < 0.05) continue; const g = document.createRange(); g.selectNodeContents(n); const r = (e.closest("text") || g).getBoundingClientRect(); if (r.width < 3 || r.height < 3 || r.right <= 0 || r.bottom <= 0 || r.left >= W) continue; // out of sight on purpose
+            const slack = e.closest("svg") ? Math.max(12, r.height * 0.15) : 4 + Math.max(0, parseFloat(s.letterSpacing) || 0); // letters on a curve stand in a wider box, and spacing goes on after the last one
+            let l = 0, t = 0, rr = W, b = H, small = false; for (let a = e; a && a !== document.documentElement; a = a.parentElement) { const c = getComputedStyle(a); if (/hidden|clip/.test(c.overflowX + c.overflowY) && a !== document.body) { const x = a.getBoundingClientRect(); if (x.width < 4 || x.height < 4) small = true; l = Math.max(l, x.left); rr = Math.min(rr, x.right); t = Math.max(t, x.top); b = Math.min(b, x.bottom); } else if (/auto|scroll/.test(c.overflowX)) small = true; }
+            if (!small && (r.left < l - slack || r.right > rr + slack || r.bottom > b + r.height * 0.3 || r.top < t - r.height * 0.3)) out.push(say.slice(0, 80)); }
+          return out; })()`) as Promise<string[]>, 10_000, STUCK);
+      } finally { await within(ctx.close(), 8000, STUCK).catch(() => {}); }
+    } finally { this.starting--; await this.rest(); }
   }
   /** The agent is gone: so are its sign-ins. */
   async forget(scope: string): Promise<void> { await this.close(scope); rmSync(this.file(scope), { force: true }); this.last.set(scope, null); }

@@ -429,7 +429,8 @@ struct SpokenWords: View {
 /// Nothing was said yet: three things to say, and what each does.
 struct Hello: View {
     @ObservedObject private var stage = Stage.shared
-    private let ideas = [("Open my texts with Matt and say I’m running late", "I do it on this screen while you watch"),
+    /// Until the server has said what works for you.
+    @State private var ideas = [("Open my texts with Matt and say I’m running late", "I do it on this screen while you watch"),
                          ("Tell me when an iPad Air gets cheaper", "A helper keeps looking, for days"),
                          ("Make me an app for my card sales, with the profit", "It’s on your first screen a moment later")]
     var body: some View {
@@ -453,7 +454,13 @@ struct Hello: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 32)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, 8).task { await fit() }
+    }
+    /// One of each kind, and only what needs no sign-in first.
+    private func fit() async {
+        guard !Fixture.on, let rows = try? await SharedConfig.get("/v1/offers") as? [[String: Any]] else { return }
+        let parts = TriesPage.sorted(rows).compactMap(\.list.first)
+        if parts.count >= 3 { withAnimation(Spring.answer) { ideas = parts.prefix(4).map { ($0.say, $0.what) } } }
     }
 }
 

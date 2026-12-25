@@ -116,6 +116,11 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         res.writeHead(200, { "content-type": f.type, "content-security-policy": SITE_CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-cache" });
         return res.end(readSite(f.file));
       }
+      // A design being picked. The address can't be guessed, and like every page of the owner's it runs in a sandbox.
+      { const m = p.match(/^\/l\/([\w-]{20,30})\/(\d)$/); if (m && req.method === "GET") {
+        const html = w.looks.html(m[1]!, Number(m[2])); if (!html) { res.writeHead(404, { "content-type": "text/plain" }); return res.end("Not found"); }
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": SITE_CSP, "x-content-type-options": "nosniff", "x-robots-tag": "noindex", "referrer-policy": "no-referrer", "cache-control": "no-cache" }); return res.end(html);
+      } }
       if (p.startsWith("/hooks/") && req.method === "POST") {
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
@@ -334,6 +339,18 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/notes\/([\w-]{8,40})\/tasks\/(\d{1,2})\/(added|done|open|hand)$/); if (m && req.method === "POST") try {
         const to = m[3] === "hand" ? w.notes.hand(m[1]!, Number(m[2])) : (w.notes.mark(m[1]!, Number(m[2]), m[3] as "added"), {}); return json(res, 200, { ...to, note: w.notes.view(w.notes.get(m[1]!)!, true) });
       } catch (e: any) { return json(res, 409, { error: e.message }); } }
+      // ---------- several designs of one thing ----------
+      { const m = p.match(/^\/v1\/looks\/([\w-]{20,30})(?:\/(\d)(?:\/(change|online|paper))?)?$/); if (m) try {
+        const id = m[1]!, i = Number(m[2]), l = w.looks.get(id); if (!l) return json(res, 404, { error: "Those designs are gone." });
+        if (req.method === "GET" && !m[2]) return json(res, 200, w.looks.view(l));
+        if (req.method === "GET" && !m[3]) { const jpg = w.looks.picture(id, i); if (!jpg) return json(res, 404, { error: "no picture" }); res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" }); return void res.end(jpg); }
+        if (req.method === "POST" && m[3]) {
+          const b = z.object({ say: z.string().trim().min(1).max(2000).optional(), name: z.string().max(48).optional() }).strict().parse(JSON.parse((await body(req)) || "{}"));
+          if (m[3] === "paper") { const f = await w.looks.paper(id, i); return json(res, 200, { ...w.looks.view(w.looks.get(id)!), file: f.id }); }
+          if (m[3] === "online") return json(res, 200, w.looks.view((await w.looks.online(id, i, b.name)).looks));
+          if (!b.say) return json(res, 400, { error: "Say what should be different." }); return json(res, 200, w.looks.view(await w.looks.change(id, i, b.say)));
+        }
+      } catch (e: any) { return json(res, 409, { error: e instanceof z.ZodError || e instanceof SyntaxError ? "That text is too long." : e.message }); } }
       // ---------- when this happens, do that ----------
       if (p === "/v1/whens" && req.method === "GET") return json(res, 200, w.whens.view());
       { const m = p.match(/^\/v1\/whens\/(\d+)$/); if (m) try {

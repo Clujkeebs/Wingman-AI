@@ -21,7 +21,9 @@ export const Card = z.discriminatedUnion("kind", [
 export interface Voices { kind: "voices"; title: string; items: { name: string; model: string; text: string; why?: string }[] }
 /** Things to say, each a tap away from the field. */
 export interface Tries { kind: "try"; title: string; items: { say: string; what: string }[] }
-export type Card = z.infer<typeof Card> | Voices | Tries;
+/** Several finished designs of one thing. They are filled in while they are being made, so the card only names them. */
+export interface LooksCard { kind: "looks"; id: string }
+export type Card = z.infer<typeof Card> | Voices | Tries | LooksCard;
 export interface Shown { id: number; card: Card; state: any }
 export interface Kept { id: number; name: string; type: string; size: number; from: string | null; ts: number }
 
@@ -62,7 +64,7 @@ export class Shelf {
     return this.add(name ? (extname(name) ? name : name + extname(real)) : basename(real), s.size, agent, "agent", to => copyFileSync(real, to));
   }
   /** Something the owner sent in. */
-  take(name: string, data: Buffer): Kept { return this.add(name, data.length, null, "owner", to => writeFileSync(to, data, { mode: 0o600 })); }
+  take(name: string, data: Buffer, /** Wingman made it for them, so it lies with their files. */ made = false): Kept { return this.add(name, data.length, null, made ? "agent" : "owner", to => writeFileSync(to, data, { mode: 0o600 })); }
   file(id: number): Kept | null { const r = this.db.prepare("select f.id, f.name, f.type, f.size, f.ts, a.name agent from files f left join agents a on a.id=f.agent where f.id=? and f.path<>''").get(id) as any; return r ? { id: r.id, name: r.name, type: r.type, size: r.size, ts: r.ts, from: r.agent ?? null } : null; }
   list(): Kept[] { return (this.db.prepare("select f.id from files f where f.src='agent' and f.path<>'' order by f.id desc limit 100").all() as any[]).map(r => this.file(r.id)!).filter(Boolean); }
   open(id: number) { const r = this.db.prepare("select path, name, type, size from files where id=?").get(id) as any; return r && existsSync(r.path) ? { ...r, stream: () => createReadStream(r.path) } as { path: string; name: string; type: string; size: number; stream: () => ReturnType<typeof createReadStream> } : null; }

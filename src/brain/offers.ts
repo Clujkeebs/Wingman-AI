@@ -1,5 +1,6 @@
 // "What can you do?" Things to say that work right now for this owner: what is linked, which helpers and small apps there
 // are, and nothing that would only end in "connect this first". Every sentence is one that Wingman really understands.
+import { LooksRoom } from "./looks.js";
 import type { Wingman } from "./wingman.js";
 
 export interface Offer { say: string; what: string; group: "Right now" | "Your day" | "Mail" | "Lists and small apps" | "Helpers" | "Building" | "Your AIs" }
@@ -21,6 +22,7 @@ export function offers(w: Wingman): Offer[] {
   if (helpers[0]) add("Helpers", `What did ${helpers[0].name} find?`, "Ask any of your helpers by name");
   add("Helpers", "Every morning, tell me what's new in trading cards", "A helper looks, also while your iPad is off");
   add("Helpers", "Find ten shops that could sell my pottery, in a table", "It works in its own browser and hands you the file");
+  if (LooksRoom.here) add("Building", "Make me three versions of a flyer for my shop", "Three finished designs side by side, you pick one");
   add("Building", linked.has("github") || w.github.token ? "Build me a page for my shop, and show me before it goes live" : "Connect my GitHub", linked.has("github") || w.github.token ? "It writes, tests and shows it to you" : "Then it can build and fix things for days");
   add("Building", "Your answers are too long, change that", "You can change Wingman itself by saying what bothers you");
   if (w.ais.all().filter(a => a.model && a.preset !== "elevenlabs").length + (w.smallProvider() ? 1 : 0) + (w.chatgptThere ? 1 : 0) > 1) add("Your AIs", "Ask all my AIs which laptop I should get", "Every AI you connected answers, side by side");

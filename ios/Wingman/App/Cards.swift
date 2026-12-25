@@ -14,7 +14,7 @@ struct ShownCard: Identifiable, Equatable {
     struct Said: Equatable { let name: String, model: String, text: String, why: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try])
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String)
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -54,6 +54,7 @@ struct ShownCard: Identifiable, Equatable {
         case "voices":
             let list = items.map { Said(name: words($0["name"]), model: words($0["model"]), text: words($0["text"]), why: words($0["why"])) }
             return list.isEmpty ? nil : .voices(list)
+        case "looks": return words(c["id"]).isEmpty ? nil : .looks(words(c["id"]))
         case "mini": return words(c["slug"]).isEmpty ? nil : .mini(words(c["slug"]))
         case "mail": return words(c["thread"]).isEmpty ? nil : .mail(words(c["thread"]))
         case "file": return (c["id"] as? Int).map { .file($0) }
@@ -152,6 +153,7 @@ struct CardView: View {
             case .file(let id): FileCard(id: id)
             case .voices(let list): RoundCard(list: list)
             case .tries(let list): TryCard(list: list)
+            case .looks(let id): LooksCard(id: id)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

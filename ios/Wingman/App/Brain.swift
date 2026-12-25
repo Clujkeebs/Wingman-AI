@@ -429,6 +429,7 @@ final class Brain: ObservableObject {
         case "card": Cards.shared.take(e)
         case "back": if let task = e["task"] as? Int { Cards.shared.undo(task: task, e["id"] as? Int) }
         case "mail": HomeFeed.shared.soon(); Task { await Post.shared.load() }
+        case "looks": if let id = e["id"] as? String { LooksDesk.shared.changed(id) }
         case "notes": if let id = e["id"] as? String { Notes.shared.changed(id) }
         case "whens": Task { await WhenList.shared.load() }
         case "minis": HomeFeed.shared.soon(); Task { await MiniApps.shared.refresh() }
