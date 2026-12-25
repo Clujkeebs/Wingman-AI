@@ -103,6 +103,7 @@ struct DayPage: View {
 struct DayList: View {
     let kin: Kin
     @ObservedObject private var notes = Notes.shared
+    @ObservedObject private var eyes = Eyes.shared
     @ObservedObject private var today = TodayFeed.shared
     @ObservedObject private var feed = HomeFeed.shared
     private var now: Date { Fixture.now ?? Date() }
@@ -114,6 +115,7 @@ struct DayList: View {
         let first = today.items.first { !$0.event }
         VStack(alignment: .leading, spacing: 6) {
             if let l = notes.live { LiveLine(live: l).padding(.horizontal, -12) }
+            if let e = eyes.watching { EyeLine(eye: e).padding(.horizontal, -12) }
             if feed.lock.on { session }
             ForEach(today.items) { i in DayRow(item: i, open: i.id == first?.id) }
             ForEach(soon) { r in reminder(r) }

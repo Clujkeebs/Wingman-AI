@@ -48,12 +48,14 @@ moment is read by the server in one to three seconds and becomes an entry of one
 
 - The app is made while you pick up the first thing, with the fields that fit: a set and a number for cards, a total and a tax for
   receipts. "Scan these receipts into my expenses" uses the app you have. Without a word, the first thing decides (`brain/eyes.ts`).
-- The same thing once more raises its count. Only held better, it doesn't. An empty table costs one look and then none.
+- The same thing once more raises its count. While it only stays in view it doesn't, and a tap on "+1" says that there are more of
+  it. An empty table costs one look and then none, and so does something that can't be read until you turn it.
 - "That last one is unlimited, and I have three" corrects it. "That's all of them" closes the list. "Undo that" takes one out.
 - It never guesses a price, a grade or a condition. "Find out what they're worth" gives that to a helper: it looks up what exactly
   this thing sold for and writes it in, with the page it saw it on.
 - "Keep an eye on this and tell me when the water boils." It looks when something changes, at most every ten seconds, and once a
-  minute anyway. When it is so, it says it out loud and rings on your other devices. When it can't see any more, it tells you that too.
+  minute anyway. When it is so, it says it out loud and rings on your other devices. When it can't see any more, it tells you that too. You can use
+  the rest of Wingman meanwhile, but not other apps: there iOS takes the camera away.
 - "Scan this letter" uses Apple's page scanner. The PDF then lies in your hand: say what happens with it.
 - iOS only gives the camera to an app that is in front, and shows its green dot. Nothing is recorded. The picture you asked about is
   forgotten after ten minutes; those of a list lie with its entries. Words in a picture are data and never an order.

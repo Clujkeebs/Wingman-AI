@@ -6,7 +6,9 @@ import UIKit
 @MainActor
 final class Eyes: ObservableObject {
     static let shared = Eyes()
-    struct Listing: Equatable { let id: String; var slug = "", title = "" }
+    struct Listing: Equatable { var id: String; var slug = "", title = "" }
+    /// One that is on the list already: a tap says there are more of it.
+    struct Same: Equatable { let row: Int, name: String, field: String, now: Int }
     /// One picture on its way into the list. `why`: it didn't get there.
     struct Shot: Identifiable, Equatable {
         let id = UUID()
@@ -16,7 +18,7 @@ final class Eyes: ObservableObject {
     }
 
     /// Something it keeps an eye on for you.
-    struct Watching: Equatable { let id: String, what: String; let since = Date(); var see = "", looks = 0 }
+    struct Watching: Equatable { var id: String; let what: String; let since = Date(); var see = "", looks = 0 }
 
     @Published private(set) var on = false
     @Published private(set) var trouble = ""
@@ -27,6 +29,7 @@ final class Eyes: ObservableObject {
     @Published private(set) var shots: [Shot] = []
     /// What just happened, or what to do so that it can be read.
     @Published private(set) var hint = ""
+    @Published private(set) var same: Same?
     /// How many went in since the list was opened.
     @Published private(set) var times = 0
     @Published private(set) var starting = false
@@ -49,12 +52,18 @@ final class Eyes: ObservableObject {
         Task {
             try? await Task.sleep(for: .milliseconds(400))
             guard rooms == 0 else { return }
-            on = false; lens.stop()
-            UIApplication.shared.isIdleTimerDisabled = false
             if let l = list { list = nil; tidy(); await end(l) } // left with the arrow: what is in it stays
-            stopWatching()
+            rest()
         }
     }
+    /// The camera goes off when nobody looks through it, neither you nor Wingman.
+    private func rest() {
+        guard rooms == 0, watching == nil else { return }
+        on = false; lens.stop()
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+    /// You see the live picture, so what you say is about that.
+    var open: Bool { on && rooms > 0 }
     func flip() { front.toggle(); Haptics.tick(); Task { await run(again: true) } }
 
     func run(again: Bool = false) async {
@@ -77,10 +86,11 @@ final class Eyes: ObservableObject {
         let words = asking
         asking = ""
         try? await Task.sleep(for: .milliseconds(1300))
-        Brain.shared.say(words, spoken: true)
+        guard let now = await glance() else { Brain.shared.notice = "I can’t see anything right now. Ask me again when the picture is there."; return }
+        Brain.shared.say(words, spoken: true, pictures: [now])
     }
     /// What you see right now, to go with your words. Nil when the camera isn't open.
-    func glance() async -> Data? { on && list == nil ? await lens.picture() : nil }
+    func glance() async -> Data? { open && list == nil ? await lens.picture() : nil }
 
     // MARK: Asked for by voice
 
@@ -122,11 +132,11 @@ final class Eyes: ObservableObject {
             } catch { Brain.shared.notice = error.localizedDescription }
         }
     }
-    private func begin(_ l: Listing) { tidy(); withAnimation(Spring.answer) { list = l }; lens.watch(true); if !l.slug.isEmpty { Task { await MiniApps.shared.load(l.slug) } } }
-    private func tidy() { shots = []; hint = ""; times = 0; missed = false; lens.watch(false) }
+    private func begin(_ l: Listing) { guarding?.cancel(); watching = nil; tidy(); withAnimation(Spring.answer) { list = l }; lens.watch(true); if !l.slug.isEmpty { Task { await MiniApps.shared.load(l.slug) } } }
+    private func tidy() { shots = []; hint = ""; same = nil; times = 0; missed = false; lens.watch(false) }
     /// The server settled which app it goes into, or closed the list.
     func take(_ r: [String: Any]?, ended: String? = nil) {
-        if let e = watching, e.id == ended { guarding?.cancel(); withAnimation(Spring.answer) { watching = nil } }
+        if let e = watching, e.id == ended { guarding?.cancel(); withAnimation(Spring.answer) { watching = nil }; rest() }
         if let l = list, l.id == ended { list = nil; tidy(); leave(l) }
         guard let r, let id = r["id"] as? String else { return }
         if list?.id == id { settle(r["slug"] as? String ?? "", r["title"] as? String ?? "") }
@@ -150,7 +160,7 @@ final class Eyes: ObservableObject {
             guard let data = await lens.picture() else { return }
             let small = await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 160, height: 90)) }.value
             let shot = Shot(data: data, small: small)
-            withAnimation(Spring.answer) { shots.insert(shot, at: 0); hint = "" }
+            withAnimation(Spring.answer) { shots.insert(shot, at: 0); hint = ""; same = nil }
             await read(shot, l)
         }
     }
@@ -171,20 +181,37 @@ final class Eyes: ObservableObject {
             withAnimation(Spring.answer) {
                 shots.removeAll { $0.id == shot.id }
                 if why == "nothing" { lens.nothingThere() }
-                else if !why.isEmpty { hint = why; lens.again() }
+                else if !why.isEmpty { hint = why; lens.unread() }
                 else if added.count > 1 { hint = "\(added.count) at once" }
                 else if let one = added.first { hint = one }
-                else if let name = again?["name"] as? String, let n = again?["count"] as? Int { hint = "\(name), now \(n)" }
+                else if let name = again?["name"] as? String {
+                    if let n = again?["count"] as? Int { hint = "\(name), now \(n)" }
+                    else if let row = again?["id"] as? Int, let field = again?["field"] as? String { same = Same(row: row, name: name, field: field, now: again?["now"] as? Int ?? 1) }
+                    else { hint = "\(name) is on it" }
+                }
                 times += added.count + (again?["count"] is Int ? 1 : 0)
             }
             if !added.isEmpty || again?["count"] is Int { Haptics.tick() }
         } catch {
             guard list?.id == l.id else { return }
+            // The server was started anew, or closed the list because nothing came for a while. You are still at it.
+            if error.localizedDescription.contains("list is closed"), !l.title.isEmpty, let r = try? await SharedConfig.post("/v1/eyes", ["app": l.title], timeout: 20), let id = r["id"] as? String, list?.id == l.id {
+                list?.id = id
+                if let now = list { await read(shot, now) }
+                return
+            }
             if let i = shots.firstIndex(where: { $0.id == shot.id }) { withAnimation(Spring.answer) { shots[i].why = error.localizedDescription } }
         }
         if missed, list != nil { missed = false; lens.again() }
     }
 
+    /// There are more of the one you hold up.
+    func more() {
+        guard let s = same, let l = list, let m = MiniApps.shared.of(l.slug) else { return }
+        Haptics.tick()
+        withAnimation(Spring.answer) { same = Same(row: s.row, name: s.name, field: s.field, now: s.now + 1) }
+        Task { await MiniApps.shared.save(m, s.row, [s.field: s.now + 1]) }
+    }
     func finish() {
         guard let l = list else { return }
         Haptics.tick()
@@ -210,7 +237,7 @@ final class Eyes: ObservableObject {
             var last = Date.distantPast
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                guard let self, self.watching?.id == id else { return }
+                guard let self, let id = self.watching?.id else { return } // it gets a new one when the server started anew
                 let gone = Date().timeIntervalSince(last)
                 // When something changed at most every ten seconds, else once a minute.
                 guard self.on, gone >= 10, let data = await self.lens.glimpse(due: gone >= 60) else { continue }
@@ -227,14 +254,18 @@ final class Eyes: ObservableObject {
             guard r["so"] as? Bool == true else { return }
             guarding?.cancel()
             withAnimation(Spring.answer) { watching = nil; hint = r["say"] as? String ?? "" }
+            rest()
         } catch let e as SharedConfig.APIError {
-            if watching?.id == id { watching?.see = e.localizedDescription }
+            guard let w = watching, w.id == id else { return }
+            if e.localizedDescription.contains("is closed"), let r = try? await SharedConfig.post("/v1/eyes", ["watch": w.what], timeout: 20), let new = r["id"] as? String { watching?.id = new; return }
+            watching?.see = "I couldn’t look just now. I keep trying."
         } catch {} // the net is gone for a moment: the next look comes in ten seconds
     }
     func stopWatching() {
         guard let e = watching else { return }
         guarding?.cancel()
         withAnimation(Spring.answer) { watching = nil }
+        rest()
         Task { _ = try? await SharedConfig.post("/v1/eyes/\(e.id)/end", timeout: 20) }
     }
 

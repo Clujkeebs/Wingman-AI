@@ -250,7 +250,7 @@ struct ShellView: View {
 
     private var atRest: Bool {
         UIApplication.shared.applicationState == .active && control.busy.isEmpty && services.busy.isEmpty && !busy && voice.mode != .command && !voice.speaking
-            && Notes.shared.live == nil && brain.pressing.isEmpty && !services.mailForm && !stage.cornerTyping && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
+            && Notes.shared.live == nil && !Eyes.shared.on && brain.pressing.isEmpty && !services.mailForm && !stage.cornerTyping && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
     }
     /// A sign-in you asked for by voice. iOS shows its page only with Wingman in front, so it waits for that.
     private func openLink() {

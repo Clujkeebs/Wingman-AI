@@ -43,6 +43,14 @@ final class EyesTests: XCTestCase {
         s.again()
         XCTAssertEqual(watch(&s, &t, 1) { _ in self.view(200) }, 1, "unless it is asked to look again")
     }
+    func testSomethingUnreadableIsNotTakenWithoutEnd() {
+        var s = Stillness(), t = 0.0
+        XCTAssertEqual(watch(&s, &t, 1) { _ in self.view(200) }, 1)
+        s.unread()
+        XCTAssertEqual(watch(&s, &t, 60) { _ in self.view(200) }, 0, "it only lies there")
+        XCTAssertEqual(watch(&s, &t, 0.4) { i in self.view(200, at: (i * 7) % 20) }, 0)
+        XCTAssertEqual(watch(&s, &t, 1) { _ in self.view(200) }, 1, "turned, it may be readable now")
+    }
 
     func testThePictureIsCutToTheThing() throws {
         let format = UIGraphicsImageRendererFormat()

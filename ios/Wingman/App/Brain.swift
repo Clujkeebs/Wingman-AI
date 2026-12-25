@@ -477,7 +477,7 @@ final class Brain: ObservableObject {
         if !spoken, Notes.shared.takes(t) { return } // spoken ones were looked at before
         let was = heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, rest = others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t }
         // The camera is open: what you say is about what it sees.
-        if !codex, pictures.isEmpty, Eyes.shared.on, !Fixture.on {
+        if !codex, pictures.isEmpty, Eyes.shared.open, !Fixture.on {
             Task { let now = await Eyes.shared.glance(); deliver(t, spoken: spoken, heard: was, others: rest, pictures: now.map { [$0] } ?? []) }
             return
         }

@@ -44,11 +44,18 @@ struct EyesRoom: View {
             if Fixture.on { FixtureTable() } else { LensView(lens: eyes.lens, on: eyes.on, round: eyes.round).opacity(eyes.on ? 1 : 0) }
             if !eyes.trouble.isEmpty { trouble } else if !eyes.on { Spinner(color: .white, size: 34) }
         }
-        .overlay(alignment: .top) { if !line.isEmpty { Text(line).font(.headline).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10).background(.black.opacity(0.55), in: Capsule()).padding(14).transition(.opacity).id(line) } }
-        .overlay(alignment: .bottom) { if eyes.on { shutter.padding(.bottom, 16) } }
+        .overlay(alignment: .top) { if let s = eyes.same, eyes.list != nil { more(s) } else if !line.isEmpty { Text(line).font(.headline).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10).background(.black.opacity(0.55), in: Capsule()).padding(14).transition(.opacity).id(line) } }
+        .overlay(alignment: .bottom) { if eyes.on, eyes.watching == nil { shutter.padding(.bottom, 16) } }
         .clipShape(shape).contentShape(shape)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain).accessibilityLabel("The camera")
+    }
+    private func more(_ s: Eyes.Same) -> some View {
+        HStack(spacing: 14) {
+            Text("\(s.name) is on it, \(s.now) so far").font(.headline).lineLimit(2).foregroundStyle(.white)
+            Button { eyes.more() } label: { Text("+1").font(.headline.monospacedDigit()).foregroundStyle(.black).padding(.horizontal, 16).frame(minHeight: 40).background(.white, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed()).accessibilityLabel("One more of it")
+        }
+        .padding(.leading, 18).padding(.trailing, 7).padding(.vertical, 7).background(.black.opacity(0.55), in: Capsule()).padding(14).transition(.opacity)
     }
     private var line: String {
         guard eyes.on, eyes.list != nil else { return eyes.on && eyes.watching == nil ? eyes.hint : "" }
@@ -93,7 +100,7 @@ struct EyesRoom: View {
             Text("I’ll tell you when \(e.what)").font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if !e.see.isEmpty { Text("Now: \(e.see)").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).contentTransition(.opacity) }
             Button { Haptics.tick(); eyes.stopWatching() } label: { QuietLabel(text: "Stop watching", filled: true) }.buttonStyle(Pressed())
-            Text("Leave Wingman open and the iPad where it stands. iOS takes the camera away behind other apps.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+            Text("Leave Wingman open and the iPad where it stands. Behind other apps iOS takes the camera away.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -122,6 +129,25 @@ struct EyesRoom: View {
             }
         }
         .lineLimit(1).minimumScaleFactor(0.7).padding(.bottom, 8)
+    }
+}
+
+/// On your day: it still keeps an eye on something, also while you are somewhere else in Wingman.
+struct EyeLine: View {
+    let eye: Eyes.Watching
+    var body: some View {
+        Button { Stage.shared.show(.eyes) } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "eye.fill").font(.title3.weight(.semibold)).foregroundStyle(Palette.signal).frame(width: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Watching").font(.title3.weight(.semibold))
+                    Text("Until \(eye.what)").font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

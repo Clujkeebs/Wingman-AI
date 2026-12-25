@@ -320,7 +320,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/eyes" && req.method === "GET") return json(res, 200, { list: w.eyes.view() });
       if (p === "/v1/eyes" && req.method === "POST") { const b = z.object({ about: z.string().max(400).default(""), app: z.string().max(60).default(""), watch: z.string().trim().max(300).optional() }).parse(JSON.parse(await body(req))); if (b.watch) { const s = w.eyes.watch(b.watch); return json(res, 200, { id: s.id, what: s.what }); } return json(res, 200, w.eyes.view(w.eyes.start(b.about, b.app))); }
       { const m = p.match(/^\/v1\/eyes\/([0-9a-f-]{36})\/(show|check|end)$/); if (m && req.method === "POST") {
-        if (m[2] === "end") return json(res, 200, { say: w.eyes.unwatch(m[1]!) ? "" : w.eyes.end(m[1]!) });
+        if (m[2] === "end") return json(res, 200, { say: w.eyes.unwatch(m[1]!) ? "" : await w.eyes.end(m[1]!) });
         const jpg = await rawBody(req, 2_500_001).catch(() => null); if (!jpg || !isJpeg(jpg)) return json(res, 400, { error: "I can't read that picture." });
         try { return json(res, 200, m[2] === "check" ? await w.eyes.check(m[1]!, jpg) : await w.eyes.show(m[1]!, jpg)); } catch (e: any) { return json(res, /closed|gone/.test(e.message) ? 410 : 503, { error: e.message }); }
       } }

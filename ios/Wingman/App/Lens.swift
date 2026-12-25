@@ -31,6 +31,8 @@ struct Stillness {
     }
     /// The last one showed nothing that belongs on the list, so the same view isn't worth another picture.
     mutating func nothingThere() { blank = taken }
+    /// It couldn't be read. Turned or held closer, it counts again; just lying there, it doesn't.
+    mutating func unread() { taken = [] }
     /// Look again, also at the same thing.
     mutating func again() { moved = true; calm = nil; taken = [] }
 
@@ -100,6 +102,7 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
     func watch(_ on: Bool) { queue.async { self.watching = on; self.still.again() } }
     func nothingThere() { queue.async { self.still.nothingThere() } }
     func again() { queue.async { self.still.again() } }
+    func unread() { queue.async { self.still.unread() } }
 
     /// Upright, however the device is held.
     @MainActor func follow(_ layer: AVCaptureVideoPreviewLayer) {

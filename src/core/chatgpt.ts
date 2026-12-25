@@ -149,25 +149,25 @@ export class ChatGPT {
     return isolatedTurn(this.launch(["app-server"]), job, combined);
   }
 
-  async ask(prompt: string, signal: AbortSignal, onText: (text: string) => void, image?: Buffer): Promise<string> {
+  async ask(prompt: string, signal: AbortSignal, onText: (text: string) => void, image?: Buffer | Buffer[]): Promise<string> {
     const cancelled = AbortSignal.any([signal, this.active.signal, AbortSignal.timeout(150_000)]);
     if (!(await this.account()).connected) throw new Error("Connect ChatGPT in Settings first.");
     if (cancelled.aborted) throw new Error("Cancelled.");
-    if (!image) return this.run(prompt, cancelled, onText);
-    const path = resolve(tmpdir(), "wingman-" + randomUUID() + ".jpg");
+    const images = image ? Array.isArray(image) ? image : [image] : []; if (!images.length) return this.run(prompt, cancelled, onText);
+    const paths = images.map(() => resolve(tmpdir(), "wingman-" + randomUUID() + ".jpg"));
     try {
-      await writeFile(path, image, { mode: 0o600, flag: "wx" });
-      return await this.run(prompt, cancelled, onText, path);
+      for (const [i, p] of paths.entries()) await writeFile(p, images[i]!, { mode: 0o600, flag: "wx" });
+      return await this.run(prompt, cancelled, onText, paths);
     } finally {
-      await unlink(path).catch(() => {});
+      for (const p of paths) await unlink(p).catch(() => {});
     }
   }
 
-  private run(prompt: string, cancelled: AbortSignal, onText: (text: string) => void, imagePath?: string): Promise<string> {
+  private run(prompt: string, cancelled: AbortSignal, onText: (text: string) => void, imagePaths: string[] = []): Promise<string> {
     if (cancelled.aborted) throw new Error("Cancelled.");
     // Explicit advice only. No Wingman tools, device commands or shell execution.
     const child = this.launch(["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
-      "--no-subagents", "--disable", "shell_tool", "--disable", "plugins", "-c", 'web_search="disabled"', "--json", ...(imagePath ? ["--image", imagePath] : []), "-"]);
+      "--no-subagents", "--disable", "shell_tool", "--disable", "plugins", "-c", 'web_search="disabled"', "--json", ...imagePaths.flatMap(p => ["--image", p]), "-"]);
     return new Promise((resolve, reject) => {
       const interrupt = () => { child.kill("SIGTERM"); };
       cancelled.addEventListener("abort", interrupt, { once: true });
