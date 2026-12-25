@@ -5,11 +5,11 @@ on:
     paths: ["helper/**", "src/brain/helper.ts", ".github/workflows/computers.yml"]
   workflow_dispatch:
 permissions: { contents: read }
-concurrency: { group: computers-${{ github.ref }}, cancel-in-progress: true }
+concurrency: { group: "computers-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   try:
     strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
-    runs-on: ${{ matrix.os }}
+    runs-on: "${{ matrix.os }}"
     timeout-minutes: 20
     env: { CGO_ENABLED: "0" }
     steps:
