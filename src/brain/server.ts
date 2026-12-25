@@ -168,6 +168,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       } }
       // An app that an agent built, for the program on their iPad that installs it.
       { const m = p.match(/^\/i\/(\d{1,12})\/([\w-]{32})\/[^/]{1,300}$/); if (m && req.method === "GET") { const f = w.ipadApps.open(Number(m[1]), m[2]!); if (!f) { res.writeHead(404, { "content-type": "text/plain" }); return res.end("Not found"); } res.writeHead(200, { "content-type": "application/octet-stream", "content-length": f.size, "cache-control": "private, no-store", "x-robots-tag": "noindex" }); return void f.stream().pipe(res); } }
+      if (p.startsWith("/hooks/f/") && await w.flows.hook(req, res, p, () => body(req, 200_000), n => tries(`flow ${place(req)}`, n))) return;
       if (p.startsWith("/hooks/") && req.method === "POST") {
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
@@ -450,6 +451,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (!b.say) return json(res, 400, { error: "Say what should be different." }); return json(res, 200, w.looks.view(await w.looks.change(id, i, b.say)));
         }
       } catch (e: any) { return json(res, 409, { error: e instanceof z.ZodError || e instanceof SyntaxError ? "That text is too long." : e.message }); } }
+      if ((p === "/v1/flows" || p.startsWith("/v1/flows/")) && await w.flows.serve(req, res, url, () => body(req, 400_000))) return;
       // ---------- when this happens, do that ----------
       if (p === "/v1/whens" && req.method === "GET") return json(res, 200, w.whens.view());
       { const m = p.match(/^\/v1\/whens\/(\d+)$/); if (m) try {

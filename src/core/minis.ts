@@ -69,6 +69,9 @@ export function formula(src: string, known: Set<string>, inTotal: boolean): Node
       case "days": return s => { const a = Date.parse(String(n(0, "")(s)).slice(0, 10)), b = Date.parse(String(n(1, "")(s)).slice(0, 10)); return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / DAY) : 0; };
       /** The month of a date, as 2026-12: month(day) == month(today()). */
       case "month": return s => String(n(0, "")(s)).slice(0, 7);
+      // About words, for automations (flows.ts) and for fields alike. Small and capital letters are the same.
+      case "contains": return s => String(n(0, "")(s)).toLowerCase().includes(String(n(1, "")(s)).toLowerCase()); case "starts": return s => String(n(0, "")(s)).trim().toLowerCase().startsWith(String(n(1, "")(s)).toLowerCase());
+      case "empty": return s => String(n(0, "")(s)).trim() === ""; case "length": return s => String(n(0, "")(s)).trim().length;
       default: throw new Error(`"${src}": there is no ${x}()`);
     }
   };

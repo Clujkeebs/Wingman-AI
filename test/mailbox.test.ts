@@ -120,3 +120,14 @@ test("each provider's own page is named; Microsoft is not promised; gaps in an a
   for (const s of ["AOL", "my yahoo mail", "icloud mail"]) assert.match(s, MAILBOX); assert.doesNotMatch("gmail", MAILBOX);
   assert.equal(wordsOf("a &lt;b&gt; &#8364;5 &amp;lt;<br>c<!-- x --><script>evil()</script>d"), "a <b> €5 &lt;\ncd"); const t0 = Date.now(); wordsOf("<div>".repeat(200_000)); wordsOf("<".repeat(300_000)); assert.ok(Date.now() - t0 < 2000);
 });
+
+test("a new mail of an automation: a draft lies there once, however often the step runs, and a sent one goes to each of them", async () => {
+  const { a, sent, box } = await servers(), m = new Mailbox(a, true); closers.push(() => m.close()); const one = { to: "maria@shop.example, lee@shop.example", subject: "The order", text: "It leaves on Monday.", id: "flow-3-8-2" };
+  await m.draft(one); await m.draft(one); const l = box.getMailbox("Drafts").messages; assert.equal(l.length, 1); const raw = String(l[0].raw).replace(/\r\n\s+/g, " "); assert.match(raw, /To: maria@shop\.example, lee@shop\.example/); assert.match(raw, /Subject: The order/); assert.match(raw, /It leaves on Monday\./); assert.equal(sent.length, 0);
+  await m.draft({ ...one, id: "flow-3-9-2" }); assert.equal(box.getMailbox("Drafts").messages.length, 2, "the next run writes its own"); await m.send(one); assert.equal(sent.length, 1); assert.deepEqual(sent[0].to, ["maria@shop.example", "lee@shop.example"]); assert.match(sent[0].raw, /Subject: The order/);
+});
+
+test("Gmail: a draft is made there and nothing is sent; sending is a call of its own", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-gm-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), ran: [string, any][] = []; w.linkedApps = () => ["gmail"]; w.composio.run = async (tool: string, args: any) => { ran.push([tool, args]); return {}; };
+  const box = w.mail.box(), m = { to: "maria@shop.example, lee@shop.example", subject: "Hi", text: "Hello", id: "flow-1-1-1" }; assert.equal(box.name, "Gmail"); await box.draft(m); assert.deepEqual(ran, [["GMAIL_CREATE_EMAIL_DRAFT", { recipient_email: "maria@shop.example", extra_recipients: ["lee@shop.example"], subject: "Hi", body: "Hello" }]]); await box.send(m); assert.equal(ran[1]![0], "GMAIL_SEND_EMAIL");
+});

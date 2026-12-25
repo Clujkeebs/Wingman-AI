@@ -159,18 +159,29 @@ export class Mailbox implements Box {
   }
   /** Sends the answer into its conversation. When this server may not send mail, it goes into the owner's drafts and says so. */
   async reply(thread: string, to: string, body: string, subject: string): Promise<void> {
-    const last = (await this.talk(thread).catch(() => [] as Head[])).filter(h => h.box === "in").at(-1), m = this.mail({ to, text: body, subject: /^\s*(?:re|aw|sv|antw):/i.test(subject) ? subject : `Re: ${subject}`, answers: last }), usual = this.a.smtp.port;
+    const last = (await this.talk(thread).catch(() => [] as Head[])).filter(h => h.box === "in").at(-1); await this.go(this.mail({ to, text: body, subject: /^\s*(?:re|aw|sv|antw):/i.test(subject) ? subject : `Re: ${subject}`, answers: last }));
+  }
+  /** A new mail of its own. The same `id` twice is the same mail. */
+  async send(m: { to: string; subject: string; text: string; id: string }): Promise<void> { await this.go({ ...this.mail(m), messageId: this.idOf(m.id) }); }
+  /** Into their own Drafts, once: a try that was cut off may have put it there already. */
+  async draft(m: { to: string; subject: string; text: string; id: string }): Promise<void> {
+    const { drafts } = await this.folders(), messageId = this.idOf(m.id); if (!drafts) throw new MailTrouble("Your mailbox has no folder for drafts."); const there = await this.use(drafts, async c => (await c.search({ header: { "message-id": messageId } }, { uid: true })) || []);
+    if (!there.length && !await this.lay({ ...this.mail(m), messageId })) throw new MailTrouble("Your mailbox didn't take the draft.");
+  }
+  private idOf(id: string) { return `<${createHash("sha256").update(`${this.a.address} ${id}`).digest("hex").slice(0, 32)}@${domain(this.a.address)}>`; }
+  private async go(m: object): Promise<void> {
+    const usual = this.a.smtp.port;
     let why: any; for (const port of this.local ? [usual] : [usual, usual === 465 ? 587 : 465]) {
       try { const r: any = await this.post(m, port); void this.file(r.messageId, m).catch(() => {}); return; }
       catch (e: any) { why = e; if (!e?.before || !UNREACHED.test(e?.code ?? "")) break; }
     }
     if (why?.code === "EAUTH") throw new MailTrouble("Your mail didn't accept the app password for sending. Make a new one and connect again.");
     if (!why?.before && !why?.responseCode) throw new MailTrouble("The line broke while it was going out, so it may have arrived. Look under Sent before you send it again.");
-    if (UNREACHED.test(why?.code ?? "") && await this.draft(m)) throw new MailTrouble("This server isn't allowed to send mail itself, so the finished reply lies in the Drafts of your mail app. Send it from there.");
+    if (UNREACHED.test(why?.code ?? "") && await this.lay(m)) throw new MailTrouble("This server isn't allowed to send mail itself, so the finished reply lies in the Drafts of your mail app. Send it from there.");
     throw new MailTrouble(`Your mail didn't take it${why?.responseCode ? ` (${why.responseCode})` : ""}.`);
   }
   private async raw(m: object): Promise<Buffer> { const r: any = await nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" } as any).sendMail(m); return r.message as Buffer; }
-  private async draft(m: object): Promise<boolean> { const { drafts } = await this.folders(); if (!drafts) return false; const raw = await this.raw(m); return !!(await this.use(null, c => c.append(drafts, raw, ["\\Draft", "\\Seen"]))); }
+  private async lay(m: object): Promise<boolean> { const { drafts } = await this.folders(); if (!drafts) return false; const raw = await this.raw(m); return !!(await this.use(null, c => c.append(drafts, raw, ["\\Draft", "\\Seen"]))); }
   /** Some providers keep a copy of what was sent, others leave that to the program. */
   private async file(mid: string, m: object) {
     await new Promise(r => setTimeout(r, this.local ? 50 : 6000)); const { out } = await this.folders(); if (!out) return;

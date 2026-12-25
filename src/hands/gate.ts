@@ -56,7 +56,8 @@ export class Gate {
 }
 /** A machine that itself has to go through a proxy. Nothing on this machine goes that way. */
 const upstream = (to: string): URL | null => process.env.HTTPS_PROXY && isPublic(to) ? new URL(process.env.HTTPS_PROXY) : null;
-async function dial(to: string, host: string, port: number): Promise<Socket> {
+/** A line to an address that was looked up and checked before. */
+export async function dial(to: string, host: string, port: number): Promise<Socket> {
   const via = upstream(to), s = connect(via ? Number(via.port || 80) : port, via?.hostname ?? to);
   await new Promise<void>((ok, no) => { s.setTimeout(15_000, () => s.destroy(new Error("no answer"))); s.once("connect", ok); s.once("error", no); }); s.setTimeout(0); if (!via) return s;
   s.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`);

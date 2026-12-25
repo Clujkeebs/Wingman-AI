@@ -6,6 +6,7 @@ import { boardPanel } from "./board.js";
 import { copy, total } from "./cards.js";
 import { h, icon, link, moment, size, span, sure, sync } from "./dom.js";
 import { PALS } from "./friends.js";
+import { FLOWS } from "./flows.js";
 import { groupPanel } from "./groups.js";
 import { HOW, install, way } from "./install.js";
 import { learnRoom } from "./learn.js";
@@ -19,10 +20,10 @@ import { allowMic, setAloud, setVoice, speak, V } from "./voice.js";
 const THIS = /Android|iPhone|iPod/.test(navigator.userAgent) && /Mobi/.test(navigator.userAgent) ? "phone" : matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches ? "tablet" : "computer";
 
 export const ROOMS = {
-  agent: agentPanel, group: groupPanel, board: boardPanel, table: tableRoom, learn: learnRoom, ...ACCOUNTS, ...PALS,
+  agent: agentPanel, group: groupPanel, board: boardPanel, table: tableRoom, learn: learnRoom, ...ACCOUNTS, ...PALS, ...FLOWS,
   things(_r, act) {
     const open = k => () => act.room({ kind: k }), mail = S.home?.mail, own = (S.home?.reminders ?? []).filter(r => r.kind !== "lock");
-    return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), maybe("/v1/hosted", row("globe", "Online", "", open("hosted"))), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
+    return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), maybe("/v1/flows/stats", row("play", "Automations", "", open("flows"))), maybe("/v1/hosted", row("globe", "Online", "", open("hosted"))), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
       S.minis.length ? [h("h2", {}, "Small apps"), h("div", { class: "minis" }, S.minis.map(m => h("button", { class: "mini", type: "button", onclick: () => act.room({ kind: "mini", slug: m.slug }) }, h("b", {}, m.title), m.totals[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : h("span", { class: "n" }, String(m.count)), h("small", {}, m.totals[0]?.label ?? "entries"))))] : null);
   },
   /** What they and their agents have put on the internet. */

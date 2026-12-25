@@ -2,6 +2,7 @@
 // a small description, never from code or a page. Files: what an agent made or fetched, there to open and send on, and
 // what the owner shares into Wingman from any app. Pictures on a card are loaded through here, so none can follow them.
 import { chownSync, createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { DB } from "../core/db.js";
@@ -77,6 +78,11 @@ export class Shelf {
   made(name: string, data: Buffer, agent: number): Kept { return this.add(name, data.length, agent, "agent", to => writeFileSync(to, data, { mode: 0o600 })); }
   /** Something the owner sent in. */
   take(name: string, data: Buffer, /** Wingman made it for them, so it lies with their files. */ made = false): Kept { return this.add(name, data.length, null, made ? "agent" : "owner", to => writeFileSync(to, data, { mode: 0o600 })); }
+  /** The same file with something else in it. The new one is whole before the old one goes. */
+  write(id: number, data: Buffer): Kept {
+    const f = this.open(id); if (!f) throw new Error("That file is gone."); if (data.length > MAX) throw new Error("That file is larger than 40 MB."); if (!data.length) throw new Error("There is nothing in it.");
+    const path = join(this.dir, `${id}-${randomBytes(4).toString("hex")}${extname(f.name).toLowerCase().replace(/[^.a-z0-9]/g, "")}`); writeFileSync(path, data, { mode: 0o600 }); this.db.prepare("update files set path=?, size=?, ts=? where id=?").run(path, data.length, Date.now(), id); rmSync(f.path, { force: true }); return this.file(id)!;
+  }
   file(id: number): Kept | null { const r = this.db.prepare("select f.id, f.name, f.type, f.size, f.ts, a.name agent from files f left join agents a on a.id=f.agent where f.id=? and f.path<>''").get(id) as any; return r ? { id: r.id, name: r.name, type: r.type, size: r.size, ts: r.ts, from: r.agent ?? null } : null; }
   /** What came last, whoever it is from. */
   newest(): Kept | null { const r = this.db.prepare("select id from files where path<>'' order by id desc limit 1").get() as any; return r ? this.file(r.id) : null; }

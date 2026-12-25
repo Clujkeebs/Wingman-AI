@@ -57,6 +57,7 @@ function finish(e) {
 /** A page that was asked for here, and only here. */
 function openHere(t, url) { if (!t.here || Date.now() - t.ts > 15_000 || !/^https:\/\//.test(url)) return; t.here = false; const x = window.open(url, "_blank"); if (x) x.opener = null; }
 const answered = new Set(); /** An answer is whole. */ export const onAnswer = f => { answered.add(f); };
+const flowed = new Set(); /** Something moved in the automations. */ export const onFlows = f => { flowed.add(f); return () => flowed.delete(f); };
 const held = new Set(); /** The key for talking is held on this computer, or let go. */ export const onHeld = f => { held.add(f); };
 const spoken = new Set(); /** Something has to be said out loud. */ export const onSpeak = f => { spoken.add(f); };
 
@@ -78,6 +79,7 @@ function hear(e) {
     }
     case "card": if (e.agent && watching.agent === e.agent) agentSoon(e.agent); else if (e.task) { const t = S.turns.find(x => x.id === e.task); if (t && !t.cards.some(c => c.id === e.id)) t.cards = [...t.cards, { id: e.id, card: e.card, state: e.state ?? {} }]; soon("talk"); } break;
     case "confirm": case "confirm-closed": case "agents": case "reminders": case "lock": case "notice": case "mail": case "groups": homeSoon(); watchedSoon(); boardSoon(); if (e.type === "mail") soon("mail"); break;
+    case "flows": for (const f of [...flowed]) f(); break;
     case "minis": homeSoon(); soon("minis"); break;
     case "rule-proposed": S.rules = [...S.rules.filter(r => r.id !== e.id), e]; soon("rules"); break;
     case "back": { const t = S.turns.find(x => x.id === e.task); if (t) t.back = e.id; soon("talk"); break; }

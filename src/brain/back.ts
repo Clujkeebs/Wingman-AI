@@ -15,6 +15,8 @@ export type Act =
   /** An entry of a small app as it was, and as it was left. Null: there was none. */
   | { on: "row"; app: string; id: number; was: string | null; now: string | null }
   | { on: "when"; id: number }
+  /** An automation: away again, back again, or as it was in that version. */
+  | { on: "flow"; id: number; to: "away" | "back" | number }
   /** Settings as they were: what is kept under a name (null: nothing), and rule cards that were on or off. */
   | { on: "set"; kv: [string, string | null][]; rules: [number, boolean][] }
   /** A small app with all that is in it. */
@@ -64,7 +66,7 @@ export class Back {
   private async turn(a: Act): Promise<string | void> {
     const w = this.w;
     if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
-    if (a.on === "files") return w.computers.putBack(a); if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "set") { for (const [k, v] of a.kv) if (v === null) w.db.prepare("delete from kv where k=?").run(k); else kvSet(w.db, k, v); for (const [id, on] of a.rules) w.rules.setActive(id, on); return; } if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }
+    if (a.on === "files") return w.computers.putBack(a); if (a.on === "when") return w.whens.remove(a.id); if (a.on === "flow") { if (a.to === "away") w.flows.flows.remove(a.id); else if (a.to === "back") w.flows.flows.revive(a.id); else w.flows.restore(a.id, a.to); return; } if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "set") { for (const [k, v] of a.kv) if (v === null) w.db.prepare("delete from kv where k=?").run(k); else kvSet(w.db, k, v); for (const [id, on] of a.rules) w.rules.setActive(id, on); return; } if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }
     if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was, a.now); w.emit({ type: "minis" }); return; }
     if (a.on === "time") { if (!w.reschedule(a.id, a.at, a.schedule, a.long)) throw new Error("Its time has passed."); return; }
     if (!a.active) return w.cancelReminder(a.id);

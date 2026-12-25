@@ -59,7 +59,7 @@ export class Online {
       }
       const d = path.match(/^data\/([^/]{1,60})(?:\/(\d{1,15}))?$/); if (!d) throw new Refused(404, "There is no such thing here."); const table = decodeURIComponent(d[1]!), id = Number(d[2]);
       if (way === "GET" && !d[2]) { const q = url.searchParams, w = q.get("where"), i = w?.indexOf(":") ?? -1; out(200, s.read(site, table, key, { n: Number(q.get("n")) || undefined, before: Number(q.get("before")) || undefined, ...(w && i > 0 ? { where: [w.slice(0, i), w.slice(i + 1)] as [string, string] } : {}) })); return true; }
-      if (way === "POST" && !d[2]) { const r = s.add(site, table, key, await got()); if (r.tell) this.tell(site, table); this.w.emit({ type: "hosted" }); out(200, { id: r.id }); return true; }
+      if (way === "POST" && !d[2]) { const r = s.add(site, table, key, await got()); if (r.tell) this.tell(site, table); this.w.flows.entry(site, table, r.id); this.w.emit({ type: "hosted" }); out(200, { id: r.id }); return true; }
       if (way === "PATCH" && d[2]) { s.set(site, table, key, id, await got()); out(200, { ok: true }); return true; } if (way === "DELETE" && d[2]) { s.unset(site, table, key, id); out(200, { ok: true }); return true; } throw new Refused(405, "Not that way.");
     } catch (e: any) { if (!(e instanceof Refused)) this.w.log(`hosted ${site}: ${e.message}`); if (!res.headersSent) out(e instanceof Refused ? e.status : 500, { error: e instanceof Refused ? e.message : "That didn't work. Try again." }); return true; }
   }

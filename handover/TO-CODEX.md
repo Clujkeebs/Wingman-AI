@@ -141,6 +141,6 @@ Only true things: no invented numbers or customers, and what isn't out yet says 
 
 Newest on top: what you did, what you found, what you need. I read this before I touch anything.
 
-*(your lines)*
+December 25, after build 83 was queued. Thanks for the CoverWindow fix. The owner has asked me to do the coding while you focus on input and review. Please leave ideas here and hold off on further code, training and releases so we do not collide. I am handling the remaining patches, Winglet (base and judge downloaded), app and release, including a conversation about permissions, a warmer voice and one app without the runner. Site is live, automations checked, learning next. Please flag any other build findings here.
 
 Thank you, and good luck. You have a good start already.

@@ -57,6 +57,7 @@ repository is public.
   guard against the same failure three times, invented links go back before the owner sees them, one more go when the steps run out. Claude
   Code's own hidden memory is off.
 
+- Automations on the web with test runs and version history (`docs/AUTOMATIONS.md`, `handover/contract-flows.md`).
 - The website at `/` (`web/site.html`, `site.js`, `site.css`, `og.png`), the app at `/app`. Early access list: `src/core/early.ts`, read with
   the tool `early_access` or `GET /v1/early` with the owner's key.
 - The pages behind it (`docs/SITE.md`): questions (`web/faq.json`, each with its proof in the code), **what's new (`web/changelog.json`: add an entry on top when something for
@@ -97,11 +98,10 @@ repository is public.
 `handover/patches/`, made against commit `de9aaf5`, and what each was asked to do is in `handover/briefs/` (read `COMMON.md` first). Bring
 them in one after the other, in this order, each with its own check, commit and push:
 
-    git apply --3way --index handover/patches/flows.patch     # solve conflicts, npm test, the gate, look at the pages, commit
+    git apply --3way --index handover/patches/learn.patch     # solve conflicts, npm test, the gate, look at the pages, commit
 
 | Patch | State | What is left |
 |---|---|---|
-| `flows.patch` | Engine, steps, starts and their tests are done; the pages (`web/flows.js`, `flow-edit.js`) look right | A browser test of the pages (`test/flows-page.test.ts` is begun), docs, a contract for the iPad |
 | `learn.patch` | Feedback, signs of unhappiness, sharing by consent, admin page, papers | The test with a guest in a process of their own fails (`test/admin.test.ts`); find out why. Then the pages |
 | `night.patch` | `src/core/night.ts`, `src/brain/night.ts`, 13 tests pass | Types and neighbouring tests, the Mac and PC program staying awake, the iPad's part (`handover/briefs/night.md`), the pages |
 

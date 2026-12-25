@@ -91,6 +91,7 @@ import { Core } from "./core.js";
 import { makeBrief } from "./brief.js";
 import { Mailroom } from "./mail.js";
 import { Whens } from "./whens.js";
+import { Automations } from "./flows.js";
 import { Groups } from "./groups.js";
 import { Routines } from "./routines.js";
 import { Self } from "./self.js";
@@ -178,6 +179,7 @@ export type Event =
   | { type: "connect" | "linked"; service: string }
   | { type: "tact" | "mail" | "minis" | "whens" | "groups" | "hire" | "doors" }
   | { type: "notes" | "looks"; id: string }
+  | { type: "flows" }
   | { type: "eyes"; list: ReturnType<Eyes["view"]>; ended?: string }
   | { type: "back"; task: number; id: number | null }
   | { type: "card"; id: number; task: number | null; agent: string | null; card: ShownCard; state: object }
@@ -217,6 +219,8 @@ export class Wingman {
   readonly core = new Core(this);
   readonly mail: Mailroom;
   readonly whens: Whens;
+  /** Automations: something starts them, and steps are done one after the other. */
+  readonly flows: Automations;
   /** What agents do by themselves, one line each. */
   readonly routines = new Routines(this);
   /** What the app on their device does by itself: alarms, music, Shortcuts, their screen while they share it. */
@@ -449,6 +453,7 @@ export class Wingman {
     this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
     this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.tables = new Tables(this.db); this.vault = new Vault(this.db, process.env.WINGMAN_VAULT_KEY_FILE || join(this.dataDir, "vault.key")); this.early = new Early(this.db); this.native = new Native(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.referrals = new Referrals(this.db, this.early);
+    this.flows = new Automations(this);
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -2046,7 +2051,7 @@ export class Wingman {
     const removed: Record<string, number> = {};
     this.db.exec("begin immediate");
     try {
-      for (const t of ["groups", "group_members", "group_msgs", "group_turns", "back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "agent_notes", "agent_runs", "agent_items", "agent_rows", "agent_tables", "lockins", "mails", "promises", "cards", "files", "minis", "mini_rows", "mini_pics", "whens", "notes", "looks"])
+      for (const t of ["groups", "group_members", "group_msgs", "group_turns", "back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "agent_notes", "agent_runs", "agent_items", "agent_rows", "agent_tables", "lockins", "mails", "promises", "cards", "files", "minis", "mini_rows", "mini_pics", "whens", "notes", "looks", "flows", "flow_versions", "flow_runs", "flow_steps", "flow_inbox"])
         removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
       // Settings, sign-ins, pairing and what was set up once stay; what was learned or collected goes.
       removed.kv = Number(this.db.prepare(`delete from kv where not (${KEEP_KV.map(() => "k like ?").join(" or ")})`).run(...KEEP_KV).changes);
@@ -2715,6 +2720,7 @@ export class Wingman {
     let also = 0; const free = ok && always && this.canAlways(id), ask = this.agents.answer(id, ok); if (!ask) return false;
     this.notices.settle(`a${id}`); this.emit({ type: "confirm-closed", id: `a${id}` });
     this.audit.log("owner", `ask.${ok ? "yes" : "no"}`, `a${id}`);
+    if (ask.key.startsWith("flow:")) { this.flows.flows.answered(id, ok); return true; }
     const a = ask.agent == null ? null : this.agents.byId(ask.agent);
     if (!a?.active) return true;
     /** Where it asked, there it hears the answer. */
@@ -3403,7 +3409,7 @@ export class Wingman {
     if (!this.audience) this.pushOut?.({ title: n.title, body: n.body, url: n.group ? `/app#group=${n.group}` : n.agent ? `/app#agent=${n.agent}` : "/app", tag: `n${n.id}` });
   }
   /** How a piece of news is called when it is spoken of. */
-  private ringName(about: string) { return this.agents.get(about)?.name ?? (about === "mail" ? "Your mail" : about === "notes" ? "News of your notes" : about === "offers" ? "The offer to take notes" : about === "looks" ? "News of your designs" : about.startsWith("when:") ? this.whens.get(Number(about.slice(5)))?.spec.title ?? "That" : about); }
+  private ringName(about: string) { return this.agents.get(about)?.name ?? (about === "mail" ? "Your mail" : about === "notes" ? "News of your notes" : about === "offers" ? "The offer to take notes" : about === "looks" ? "News of your designs" : about.startsWith("flow:") ? this.flows.flows.get(Number(about.slice(5)))?.title ?? "That" : about.startsWith("when:") ? this.whens.get(Number(about.slice(5)))?.spec.title ?? "That" : about); }
   /** Opened or put away unread, on any device. */
   noticeDid(id: number, how: "opened" | "dismissed") {
     const about = this.notices.did(id, how); if (!about) return; const name = this.ringName(about); this.audit.log("wingman", "notify.hush", about);
@@ -3412,7 +3418,7 @@ export class Wingman {
   /** "Don't ring for Scout", "ring for my mail". */
   ringFor(said: string, on: boolean): string {
     if (/^(?:on |at )?(?:my |the )?(?:computer|mac(?:book)?|pc|laptop)$/i.test(said.trim())) { this.computers.rings = on; return on ? "your computer rings too" : "your computer stays silent; the iPad rings as before"; }
-    const s = said.trim().toLowerCase(), a = this.agents.find(said), w = this.whens.list().find(x => x.spec.title.toLowerCase().includes(s)), about = /\bmail|replies\b/.test(s) ? "mail" : a ? a.slug : w ? `when:${w.id}` : /\boffers?\b/.test(s) ? "offers" : /\bnotes?\b/.test(s) ? "notes" : /\bdesigns?\b/.test(s) ? "looks" : null;
+    const s = said.trim().toLowerCase(), a = this.agents.find(said), w = this.whens.list().find(x => x.spec.title.toLowerCase().includes(s)), fl = a || w ? null : this.flows.flows.find(said), about = /\bmail|replies\b/.test(s) ? "mail" : a ? a.slug : w ? `when:${w.id}` : /\boffers?\b/.test(s) ? "offers" : /\bnotes?\b/.test(s) ? "notes" : /\bdesigns?\b/.test(s) ? "looks" : fl ? `flow:${fl.id}` : null;
     if (!about) throw new Error(`there is no agent, rule or mail called ${said}`); this.notices.setRings(about, on); return on ? `${this.ringName(about)} rings again` : `${this.ringName(about)} stays silent; questions and trouble still ring`;
   }
   /** When he last said something else to it, or got an answer. */

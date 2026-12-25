@@ -1,4 +1,5 @@
 [
+ { "id": "automation-steps", "date": "2026-12-25", "title": "Try an automation before switching it on", "from": [], "what": ["In My things, open Automations. Start with a template or describe the work, try it with sample data, and see each step when it runs."] },
  { "id": "questions-pictures-links", "date": "2026-12-25", "title": "More to read, and a link to share", "from": [], "what": [
   "[Thirty questions](/faq) with short answers, [a look inside](/look), and this page.",
   "Everybody on the early access list and everybody with an account has a link. A friend who comes through it moves you both up the list. [How that works](/friends)",

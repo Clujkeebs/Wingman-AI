@@ -72,7 +72,7 @@
     "proof": [["src/brain/apps.ts", "GitHub's Macs build them"], ["src/core/hosted.ts", "accounts for the people who use it"], ["src/core/minis.ts", "formula"], ["src/brain/apps.ts", "sidestore://install"]] },
   { "id": "automations", "q": "Can it do things by itself, at a time or when something happens?", "a": [
     "Yes, you say it once and it repeats.",
-    "At a time: “check the prices every Monday at 9.” When something happens: a mail that fits your words, a meeting that is about to start, a number in one of your small apps, or an agent that is done. Other programs can start one through a web address of its own. Each has a switch, and one that goes off twenty times in a day pauses itself. [Sentences that work](/ai-automations)"],
+    "At a time: “check the prices every Monday at 9.” When something happens: a mail that fits your words, a meeting that is about to start, a number in one of your small apps, or an agent that is done. Other programs can start one through a web address of its own. Open Automations to edit steps, test them or switch them off. [Sentences that work](/ai-automations)"],
     "proof": [["src/brain/whens.ts", "z.literal(\"meeting\")"], ["src/brain/whens.ts", "const DAILY = 20"], ["src/brain/routines.ts", "one line each with a switch"], ["src/brain/wingman.ts", "async fireHook"]] },
   { "id": "connect", "q": "Which apps can I connect?", "a": [
     "About 90 by name, among them Gmail, Google Calendar, Slack, Notion and GitHub.",

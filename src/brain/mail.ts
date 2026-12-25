@@ -12,7 +12,8 @@ import type { Wingman } from "./wingman.js";
 
 export interface Msg { id: string; thread: string; from: string; to: string; subject: string; text: string; at: number; labels: string[]; /** Where an answer should go, when that is not the sender. */ answer?: string; /** It lay under Sent, so the owner wrote it. */ mine?: boolean }
 /** A mailbox, whichever way it is linked. */
-export interface Box { name: string; me(): Promise<string>; list(query: string, max: number): Promise<Msg[]>; thread(id: string): Promise<Msg[]>; reply(thread: string, to: string, body: string, subject: string): Promise<void>; search(words: string, max?: number): Promise<Msg[]> }
+export interface Box { name: string; me(): Promise<string>; list(query: string, max: number): Promise<Msg[]>; thread(id: string): Promise<Msg[]>; reply(thread: string, to: string, body: string, subject: string): Promise<void>; search(words: string, max?: number): Promise<Msg[]>;
+  /** A new mail that waits in their own Drafts, and one that goes out. `id` is the same each time the same one is tried. */ draft?(m: { to: string; subject: string; text: string; id: string }): Promise<void>; send?(m: { to: string; subject: string; text: string; id: string }): Promise<void> }
 export interface Owed { owes: "me" | "them"; what: string; due: string | null; quote: string }
 export interface Mail { thread: string; subject: string; who: string; to: string; summary: string; draft: string; ask: string; state: "reply" | "waiting" | "fyi" | "done" | "sending" | "sent"; sure: "high" | "fair" | "low"; at: number; owed: Owed[]; last: string }
 
@@ -140,6 +141,11 @@ export class Mailroom {
     const t = setTimeout(() => { this.holds.delete(thread); void this.out(box, m, body); }, this.hold); this.holds.set(thread, t);
     return { until: Date.now() + this.hold };
   }
+  /** One that they said yes to somewhere else already: it goes out now, and this waits until it is gone. */
+  async now(thread: string, text: string): Promise<void> {
+    const m = this.get(thread), box = this.box(); if (!box) throw new Error("Your mail is not linked."); if (!m || !m.to) throw new Error("That mail is not here any more."); if (m.state === "sending" || m.state === "sent") throw new Error("That one is answered already.");
+    await box.reply(thread, m.to, text, m.subject); this.db.prepare("update mails set state='sent', draft=? where thread=?").run(text, thread); this.w.audit.log("owner", "mail.sent", m.who, m.subject.slice(0, 80)); this.w.emit({ type: "mail" });
+  }
   hold = HOLD;
   back(thread: string): boolean { const t = this.holds.get(thread); if (!t) return false; clearTimeout(t); this.holds.delete(thread); this.db.prepare("update mails set state='reply' where thread=?").run(thread); this.w.emit({ type: "mail" }); return true; }
   private async out(box: Box, m: Mail, body: string) {
@@ -181,7 +187,7 @@ export function boxOf(w: Wingman): Box | null {
   if (w.linkedApps().includes("gmail")) {
     const run = (tool: string, args: object) => w.composio.run(tool, args), list = async (tool: string, args: object) => (messagesIn(await run(tool, args)) ?? []).map(toMsg).filter(m => m.id && m.thread);
     return { name: "Gmail", me: async () => { const r = JSON.stringify(await run("GMAIL_GET_PROFILE", { user_id: "me" })); return addr(r.match(/"emailAddress"\s*:\s*"([^"]+)"/)?.[1] ?? r); },
-      list: (query, max) => list("GMAIL_FETCH_EMAILS", { query, max_results: max, include_payload: false, verbose: true }), thread: id => list("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: id }), reply: async (thread_id, recipient_email, message_body) => { await run("GMAIL_REPLY_TO_THREAD", { thread_id, recipient_email, message_body }); }, search: (words, max = 15) => list("GMAIL_FETCH_EMAILS", { query: words, max_results: max, include_payload: false, verbose: true }) };
+      list: (query, max) => list("GMAIL_FETCH_EMAILS", { query, max_results: max, include_payload: false, verbose: true }), thread: id => list("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: id }), reply: async (thread_id, recipient_email, message_body) => { await run("GMAIL_REPLY_TO_THREAD", { thread_id, recipient_email, message_body }); }, draft: async m => { await run("GMAIL_CREATE_EMAIL_DRAFT", { recipient_email: m.to.split(", ")[0], extra_recipients: m.to.split(", ").slice(1), subject: m.subject, body: m.text }); }, send: async m => { await run("GMAIL_SEND_EMAIL", { recipient_email: m.to.split(", ")[0], extra_recipients: m.to.split(", ").slice(1), subject: m.subject, body: m.text }); }, search: (words, max = 15) => list("GMAIL_FETCH_EMAILS", { query: words, max_results: max, include_payload: false, verbose: true }) };
   }
   return null;
 }
