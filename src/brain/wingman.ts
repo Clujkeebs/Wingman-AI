@@ -1262,7 +1262,7 @@ export class Wingman {
     }
     const pre = this.prefetched && this.prefetched.key === intentKey(goal) && Date.now() - this.prefetched.at < 20_000 ? this.prefetched : null;
     if (pre) await pre.mem.catch(() => {});
-    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: ["me"], about: this.aboutMe(), lane: "quick" }); { const near = shown ? "" : this.eyes.recent() || this.notes.recent(); if (near) ctx.prompt = `${near}\n\n${ctx.prompt}`; if (shown) ctx.prompt = ctx.prompt.includes(goal) ? ctx.prompt.slice(0, ctx.prompt.lastIndexOf(goal)) + said + ctx.prompt.slice(ctx.prompt.lastIndexOf(goal)) : `${said}${goal}\n\n${ctx.prompt}`; }
+    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: this.core.scopes(goal), about: this.aboutMe(), lane: "quick" }); { const near = shown ? "" : this.eyes.recent() || this.notes.recent(); if (near) ctx.prompt = `${near}\n\n${ctx.prompt}`; if (shown) ctx.prompt = ctx.prompt.includes(goal) ? ctx.prompt.slice(0, ctx.prompt.lastIndexOf(goal)) + said + ctx.prompt.slice(ctx.prompt.lastIndexOf(goal)) : `${said}${goal}\n\n${ctx.prompt}`; }
     const emit = (t: string) => { this.emit({ type: "delta", task, text: t }); onText?.(t); };
     let lastErr = "";
     const tried: string[] = [], own = this.ownAi("answers");
@@ -1341,7 +1341,7 @@ export class Wingman {
     // What is remembered is looked up beside the first read, and a slow lookup is left out.
     const t0 = performance.now(), talk = scope === "me" ? this.conversation(goal) : "";
     let recallMs = -1;
-    const context = Promise.race([this.memory.recall(goal, ["me", scope], 3, ["procedural"]).then(m => { recallMs = performance.now() - t0; return m.map(x => x.body).join(" | "); }).catch(() => ""),
+    const context = Promise.race([this.memory.recall(goal, ["me", scope], 3, ["procedural"]).then(found => { const m = this.memory.about(goal, found); recallMs = performance.now() - t0; return m.map(x => x.body).join(" | "); }).catch(() => ""),
       new Promise<string>(res => { setTimeout(() => res(""), 300).unref(); })]).then(m => [m ? `What Wingman learned before: ${m.replace(/\s+/g, " ")}` : "", talk].filter(Boolean).join("\n"));
     const chat = (messages: ChatMsg[], onDelta: (t: string) => void, stop?: AbortSignal) => this.fastChat ? this.fastChat(messages, onDelta, sig)
       : driver === "own" ? this.ais.chat(this.ownAi("screen")!, messages, { onDelta, stop, signal: sig, maxTokens: 200, firstMs: 8000, totalMs: 20_000, quick: true }).then(o => { this.meter.record("own", o.model, o.input, o.output); return o; })
@@ -1962,7 +1962,7 @@ export class Wingman {
     for (const [kind, at] of [["morning", process.env.WINGMAN_MORNING ?? "daily 07:00"], ["evening", process.env.WINGMAN_EVENING ?? "daily 21:00"]] as const) {
       const next = Number(kvGet(this.db, `brief:${kind}`) ?? 0);
       if (!next) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now, this.ownerZone() ?? undefined))); continue; }
-      if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000, this.ownerZone() ?? undefined))); if (on) void this.sendBrief(kind).catch(e => this.log("brief: " + e.message)); }
+      if (next <= now) { kvSet(this.db, `brief:${kind}`, String(nextRun(at, now + 60_000, this.ownerZone() ?? undefined))); if (on && this.proactive) void this.sendBrief(kind).catch(e => this.log("brief: " + e.message)); }
     }
     const day = new Date(now).toISOString().slice(0, 10);
     if (kvGet(this.db, "backup_day") !== day) { kvSet(this.db, "backup_day", day); expireCleared(this.src, now); try { this.log(`backup: ${this.backup(day)}`); } catch (e: any) { this.log("backup failed: " + e.message); } }
@@ -2512,7 +2512,8 @@ export class Wingman {
   }
 
   // ---------- looking ahead ----------
-  get proactive() { return kvGet(this.db, "proactive") !== "0"; }
+  /** Off until they turn it on: nothing shows up here that nobody asked for. */
+  get proactive() { return kvGet(this.db, "proactive") === "1"; }
   setProactive(on: boolean) { kvSet(this.db, "proactive", on ? "1" : "0"); }
   /** Twice a day: is there something he would be glad to hear now? Only with something to look at, and never for nothing. */
   lookAhead(why = "It is time to look ahead."): boolean {

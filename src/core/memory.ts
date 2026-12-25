@@ -44,6 +44,9 @@ export class RemoteEmbedder implements Embedder {
 const cos = (a: Float32Array, b: Float32Array) => { let s = 0; const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) s += a[i] * b[i]; return s; };
 const ftsQuery = (q: string) => (q.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []).map(w => `"${w}"*`).join(" OR ");
 
+/** Words that say nothing about what somebody means. */
+const COMMON = new Set("the and for you your are was what when where who how why can could would should will please just not now this that these those with from into about have has had get got give make made open opening show tell say said want need like use using app apps ipad new all any some one two it's its does did done doing don't dont let lets there here then than them they him her his out off over under more most much many very really also too see look find take put set start stop close back next last first time today tomorrow okay hey hello wingman".split(" "));
+
 export class Memory {
   /** Set by Wingman: labels what a test run stores, so it never passes for the owner's. */
   origin: () => string | null = () => null;
@@ -85,6 +88,13 @@ export class Memory {
     const out = [...fused.values()].sort((a, b) => b.score - a.score).slice(0, k);
     if (out.length) this.db.prepare(`update memory set uses=uses+1 where id in (${out.map(() => "?").join(",")})`).run(...out.map(m => m.id));
     return out;
+  }
+
+  /** Is this memory about what was said? The six nearest of hundreds are always found, and mostly have nothing to do with it. With only words
+   *  to go by, they share one that means something; a real embedding finds what is said differently, so its nearest three stay. */
+  about(said: string, found: Mem[]): Mem[] {
+    const words = (t: string) => new Set((t.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !COMMON.has(w)).map(w => w.slice(0, 5))), mine = words(said);
+    return found.filter((m, i) => (i < 3 && !(this.embedder instanceof HashEmbedder)) || [...words(m.body)].some(w => mine.has(w)));
   }
 
   forget(id: number) { this.db.prepare("delete from memory where id=?").run(id); }

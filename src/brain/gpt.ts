@@ -62,7 +62,7 @@ export async function runGPT(w: Wingman, job: Job) {
     return { name, description, inputSchema };
   });
   const scopes = [...new Set(["me",scope])];
-  const memories = await w.memory.recall(goal, scopes, 5, ["semantic","procedural"]).catch(() => []);
+  const memories = w.memory.about(goal, await w.memory.recall(goal, [...new Set([...scopes, ...w.core.scopes(goal)])], 5, ["semantic","procedural"]).catch(() => []));
   const history = background ? [] : w.db.prepare("select text,reply from tasks where ok=1 and coalesce(origin,'')<>'test' and lane in ('quick','screen','direct') and ts>=? order by id desc limit 5").all(w.contextSince).reverse();
   const drafts = w.db.prepare("select id,title,scope from drafts where scope=? or ?=1 order by id desc limit 10").all(scope,Number(!background));
   const previousRuns = () => {
@@ -125,7 +125,7 @@ export async function runGPT(w: Wingman, job: Job) {
       return output(wrapped.text);
     }
     if (name === "recall") {
-      const matches = await w.memory.recall(args.query, scopes, 6, ["semantic","procedural"]);
+      const matches = await w.memory.recall(args.query, [...new Set([...scopes, ...w.core.scopes(args.query)])], 6, ["semantic","procedural"]);
       const wrapped = asData("Memory", redact(matches.map(m => m.body).join("\n").slice(0, 4000)));
       tainted ||= wrapped.flagged;
       return output(wrapped.text);

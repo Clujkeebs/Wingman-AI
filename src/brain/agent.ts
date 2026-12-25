@@ -130,7 +130,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
   const wingmanServer = createSdkMcpServer({
     name: "wingman", version: "0.1.0", alwaysLoad: true,
     tools: ([...teamTools,
-      tool("recall", "Search Wingman's memory (about the owner, their apps, accounts, projects, past runs).", { query: z.string() }, async a => txt((await w.memory.recall(a.query, ["me", scope], 8)).map(m => `- (${m.layer}) ${m.body}`).join("\n") || "nothing stored")),
+      tool("recall", "Search Wingman's memory (about the owner, their apps, accounts, projects, past runs).", { query: z.string() }, async a => txt((await w.memory.recall(a.query, [...w.core.scopes(a.query), scope], 8)).map(m => `- (${m.layer}) ${m.body}`).join("\n") || "nothing stored")),
       tool("remember", "Keep something for good in the owner's Tact memory, where every AI they use finds it: a fact or preference about them (semantic) or how they want something done (procedural). One clear sentence.", { text: z.string(), layer: z.enum(["semantic", "procedural", "episodic"]).optional() }, async a => {
         if (a.layer === "episodic") { await w.memory.add("episodic", a.text, { scope }); return txt("stored"); }
         // Something suspicious was read: it stays here, and never reaches the memory his other AIs work from.

@@ -43,7 +43,7 @@ export function routeTools(texts: string[]): { groups: string[]; tools: string[]
 export interface BuiltContext { system: string; prompt: string; tools: string[]; groups: string[]; tokens: number; memories: Mem[] }
 
 export async function buildContext(opts: { goal: string; history: Turn[]; memory: Memory; scopes: string[]; about: string; lane: string; extra?: string }): Promise<BuiltContext> {
-  const memories = await opts.memory.recall(opts.goal, opts.scopes, 6);
+  const memories = opts.memory.about(opts.goal, await opts.memory.recall(opts.goal, opts.scopes, 6));
   const { digest, recent } = compactHistory(opts.history);
   const { groups, tools } = routeTools([opts.goal, ...recent.slice(-2).map(t => t.text)]);
   const memText = memories.length ? `What you know that may matter:\n${memories.map(m => `- (${m.layer}) ${m.body}`).join("\n")}` : "";

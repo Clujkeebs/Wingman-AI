@@ -84,7 +84,7 @@ test("the calendar gives it a name, and the owner's own name for it stays", asyn
 });
 
 test("when a meeting they took notes of starts again it offers to write along, once, and a yes reaches the device", async () => {
-  const { w, say } = make(), sent: any[] = []; say(good); const t = Date.now(), iso = (m: number) => new Date(t + m * 60_000).toISOString(); let day: any[] = [{ title: "Standup with Lena", start: iso(-5), end: iso(25) }];
+  const { w, say } = make(), sent: any[] = []; say(good); w.setProactive(true); const t = Date.now(), iso = (m: number) => new Date(t + m * 60_000).toISOString(); let day: any[] = [{ title: "Standup with Lena", start: iso(-5), end: iso(25) }];
   w.notes.events = async () => day; w.notes.put(id, { at: t, from: 0, lines: talk, secs: 40, on: true }); await new Promise(r => setTimeout(r, 10)); w.notes.put(id, { at: t, from: 4, lines: [], secs: 50, on: false }); await settled(w, id);
   const next = t + 7 * 86_400_000, at = (m: number) => new Date(next + m * 60_000).toISOString(); day = [{ title: "Dentist", start: at(1), end: at(30) }, { title: "Standup with Lena", start: at(2), end: at(30) }];
   assert.equal(await w.notes.offer(next), false, "no app here that could listen"); w.canDo({}, "ipad", ["notes"], (o: any) => { sent.push(o); setImmediate(() => w.answered(o.id, true, "started")); });

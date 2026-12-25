@@ -27,17 +27,21 @@ const safe = (j: string | null): any[] => { try { return JSON.parse(j ?? "[]") ?
 
 interface Remembered { text: string; scope?: string; created_at?: string }
 /** Tact's memories as one page about him. Machine notes ("Key number: …") and anything that reads like an attack stay out. */
-export function profileText(p: { rules: Remembered[]; likes: Remembered[]; brand: Remembered[]; facts: Remembered[]; open: { ask: string; project?: string; asked?: number }[]; waiting: { ask: string; needs?: string; project?: string }[] }): string {
+export function profileText(p: { rules: Remembered[]; likes: Remembered[]; brand: Remembered[]; facts: Remembered[]; projects?: string[] }): string {
   const one = (s: unknown, n: number) => redactPrivate(String(s ?? ""), false).replace(/\s+/g, " ").trim().slice(0, n), fine = (s: string) => !!s && !/^Key number:/i.test(s) && !scan(s).flagged;
-  const everywhere = (m: Remembered) => !m.scope || /^(?:global|wingman|wingman-ai)$/.test(m.scope), newest = (a: Remembered, b: Remembered) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
-  const lines = (list: Remembered[], n: number) => { const seen = new Set<string>(); return list.sort((a, b) => Number(everywhere(b)) - Number(everywhere(a)) || newest(a, b)).map(m => ({ t: one(m.text, 220), s: everywhere(m) ? "" : ` (${m.scope})` })).filter(x => fine(x.t) && !seen.has(x.t.toLowerCase()) && !!seen.add(x.t.toLowerCase())).slice(0, n).map(x => `- ${x.t}${x.s}`); };
-  const count = new Map<string, number>(); for (const x of [...p.open, ...p.waiting, ...p.rules.map(r => ({ project: r.scope })), ...p.likes.map(r => ({ project: r.scope }))]) if (x.project && !/^(?:global)$/.test(x.project)) count.set(x.project, (count.get(x.project) ?? 0) + 1);
+  const newest = (a: Remembered, b: Remembered) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+  // Only what holds everywhere. What was noted for one project is a rule for the AI that works there, and would only confuse one that opens an app.
+  const lines = (list: Remembered[], n: number) => { const seen = new Set<string>(); return list.filter(m => theirs(m.scope)).sort(newest).map(m => one(m.text, 220)).filter(t => fine(t) && !seen.has(t.toLowerCase()) && !!seen.add(t.toLowerCase())).slice(0, n).map(t => `- ${t}`); };
+  const count = new Map<string, number>(); for (const x of [...(p.projects ?? []), ...[...p.rules, ...p.likes, ...p.facts].map(r => r.scope ?? "")]) if (x && !theirs(x)) count.set(x, (count.get(x) ?? 0) + 1);
   const projects = [...count].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k]) => k);
   const part = (h: string, l: string[]) => l.length ? `${h}\n${l.join("\n")}` : "";
-  return [projects.length ? `What they work on: ${projects.join(", ")}.` : "", part("About them:", [...lines(p.facts, 8), ...lines(p.brand, 4)]), part("Their rules:", lines(p.rules, 12)), part("How they like things:", lines(p.likes, 14)),
-    part("Still open for them (most asked first):", [...p.open].sort((a, b) => (b.asked ?? 1) - (a.asked ?? 1)).map(a => one(a.ask, 160) + (a.project ? ` (${a.project})` : "")).filter(fine).slice(0, 8).map(t => `- ${t}`)),
-    part("Waiting for something from them:", p.waiting.map(a => `${one(a.needs || a.ask, 160)}${a.project ? ` (${a.project})` : ""}`).filter(fine).slice(0, 5).map(t => `- ${t}`))].filter(Boolean).join("\n").slice(0, 6000);
+  return [part("About them:", [...lines(p.facts, 8), ...lines(p.brand, 4)]), part("Their rules:", lines(p.rules, 10)), part("How they like things:", lines(p.likes, 10)),
+    projects.length ? `They also work on: ${projects.join(", ")}. Only say something about these when they bring it up.` : ""].filter(Boolean).join("\n").slice(0, 5000);
 }
+/** Where Wingman keeps what the owner taught it. Not "wingman": under that name coding AIs keep how to build this very app. */
+export const TAUGHT = "wingman-assistant";
+/** Is this about the owner themself, everywhere, and not about one of their projects? */
+export const theirs = (scope?: string) => !scope || scope === "global" || scope === TAUGHT;
 
 /** The same name every AI uses for it, so rules and unfinished work meet: a repository goes by its own name. */
 export const projectName = (s = "wingman") => s.split("/").at(-1)!.toLowerCase().replace(/[^a-z0-9-_.]/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 59) || "wingman";
