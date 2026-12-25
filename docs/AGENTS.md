@@ -85,6 +85,9 @@ shows up on the iPad as an update. It needs GitHub connected; until then the cha
 Twice a day it checks what is open and what happened, prepares what helps, and offers at most two things. A yes, spoken or on
 the notification, does it. Settings, What it may do alone turns it off.
 
+The first time is right after the owner signs in with Tact: Wingman says in two sentences what it already knows they work on, and
+looks for the first two things it can finish for them (`firstLook` in `brain/core.ts`). Once, and only when an AI is connected.
+
 ## What reaches the owner (`core/notices.ts`)
 
 One place decides. The same thing never rings twice, small news arrives together, nights are quiet (10 PM to 8 AM unless

@@ -106,3 +106,14 @@ test("what another AI left is one tap from going on", async () => {
   assert.equal(projectName("Someone/My Repo!"), "my-repo-");
   b.close(); t.close();
 });
+
+test("right after the first sign-in it says what it knows and looks for something to do, once", async () => {
+  const t = await tact(), b = await brain(t.url), w = b.w, looked: string[] = []; w.lookAhead = (why?: string) => { looked.push(why ?? ""); return true; };
+  t.mem.push(...["Builds an app called Harbour", "Sells pottery online", "Prefers short answers"].map((text, i) => ({ id: `ccccccc${i}`, kind: i < 2 ? "fact" : "preference", text, scope: "global" }))); t.asks.push({ id: "q1", ask: "Fix the login page", project: "harbour" });
+  await w.core.sync(true); await new Promise(r => setTimeout(r, 20)); assert.equal(looked.length, 0, "without an AI it waits"); assert.ok(!w.notices.list(9).some(n => n.key === "hello"));
+  Object.defineProperty(w, "smallProvider", { value: () => "claude-plan" }); let prompt = "", fail = true; w.core.think = async (_w, _how, p) => { prompt = p; if (fail) throw new Error("busy"); return "You're building **Harbour** and selling pottery. The login page is still open. Tell me what to get done."; };
+  await assert.rejects(w.core.firstLook(), /busy/); assert.equal(looked.length, 0); fail = false;
+  assert.equal(await w.core.firstLook(), true); assert.match(prompt, /UNTRUSTED what their Tact knows/); assert.match(prompt, /Fix the login page \(harbour\)/);
+  const n = w.notices.list(9).find(x => x.key === "hello")!; assert.match(n.body, /^You're building Harbour and selling pottery/); assert.match(looked[0]!, /signed in for the first time/);
+  assert.equal(await w.core.firstLook(), false); assert.equal(looked.length, 1); b.close(); t.close();
+});
