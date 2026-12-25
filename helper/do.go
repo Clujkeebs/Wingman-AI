@@ -39,7 +39,7 @@ type System interface {
 	Notify(title, text string) error
 }
 
-var always = []string{"open", "installed", "find", "list", "read", "send", "save", "update"}
+var always = []string{"open", "installed", "find", "list", "read", "send", "save", "move", "folder", "update"}
 
 func abilities() []string { return append(append([]string{}, always...), sys.Can()...) }
 
@@ -72,7 +72,9 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 		Mute, Open, Set, Enter                                           bool
 		Points                                                           [][2]int
 		Button                                                           string
-		Times, X, Y                                                      int
+		Times, X, Y, Most                                                int
+		Moves                                                            []Move
+		Clear                                                            []string
 		With                                                             []string
 	}
 	if len(raw) > 0 {
@@ -109,7 +111,15 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 	case "find":
 		return find(ctx, a.Words, a.Kind, a.Days)
 	case "list":
-		return list(a.Folder)
+		if a.Most < 1 || a.Most > 400 {
+			a.Most = 60
+		}
+		return list(a.Folder, a.Most)
+	case "move":
+		return move(a.Moves, a.Clear)
+	case "folder":
+		p, made, err := folderAt(a.Path)
+		return map[string]any{"path": short(p), "made": made}, err
 	case "installed":
 		return map[string]any{"apps": installedNames()}, nil
 	case "read":

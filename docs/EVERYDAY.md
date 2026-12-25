@@ -230,12 +230,14 @@ program lies in your own folder and starts when you sign in. From then on: "open
 Mac", "what did I download today on my computer", "put that on my computer", "what does the error on my computer screen say", "turn it down
 on my Mac", "lock my computer". It works inside the apps there too, with the mouse and keys: "tell the shipping channel in Slack on my
 computer that I bring paper tomorrow", "make a new folder called Receipts in Finder on my Mac", "click Export as CSV in Sheets on my PC".
+"Tidy up my downloads folder on my computer" moves and names files: never over another one, never private ones, and "undo that" puts all
+of it back.
 Sending, buying and deleting ask as they do on the iPad, and nothing is typed when another app came to the front. With a time in it, it
 happens by itself: "open Slack on my computer every weekday at 9", "lock my computer in ten minutes", "put my Mac to sleep at midnight".
 That stands among your reminders and moves or goes like one; when the computer is off, what should open waits two hours for it. What rings
 on the iPad is shown on the computer too ("don't ring on my computer"). Sitting at the page on that computer, leave "on my computer" out. An agent can look at files there too
-("make an agent that watches the downloads folder on my computer"): find, read, take a copy and put one into Downloads, nothing else. When
-you didn't speak of your computer to it, it asks once.
+("make an agent that watches the downloads folder on my computer"): find, read, take a copy, put one into Downloads. It moves
+files when you told it to keep a folder tidy. When you didn't speak of that to it, it asks once.
 
 It connects outward to your server and to nothing else, with a key that opens only this. It runs no commands. It sees your own folders
 without what is hidden, without what programs keep for themselves, and without anything that looks like a key, a password or a wallet, by its

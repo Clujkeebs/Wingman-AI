@@ -190,6 +190,79 @@ func names(m map[string]any) string {
 	return filepath.ToSlash(strings.Join(out, ", "))
 }
 
+func TestFilesAreMovedNamedAndPutBack(t *testing.T) {
+	_, h := setup(t)
+	at := func(p string) string { return filepath.Join(h, filepath.FromSlash(p)) }
+	there := func(p, want string) {
+		t.Helper()
+		if b, err := os.ReadFile(at(p)); err != nil || string(b) != want {
+			t.Errorf("%s: %q %v", p, b, err)
+		}
+	}
+	go1 := func(l ...string) (map[string]any, string) {
+		m := []args{}
+		for i := 0; i < len(l); i += 2 {
+			m = append(m, args{"from": l[i], "to": l[i+1]})
+		}
+		return ask(t, "move", args{"moves": m})
+	}
+	// Into a folder that isn't there yet, and a new name that keeps its ending.
+	r, bad := go1("~/Documents/Invoice March.pdf", "~/Documents/Invoices/2026/", "~/Documents/plan.txt", "~/Documents/Shopping list")
+	if bad != "" || len(r["moved"].([]any)) != 2 || len(r["left"].([]any)) != 0 {
+		t.Fatal(r, bad)
+	}
+	there("Documents/Invoices/2026/Invoice March.pdf", "%PDF")
+	there("Documents/Shopping list.txt", "buy cards")
+	if m := r["made"].([]any); len(m) != 2 || filepath.ToSlash(m[0].(string)) != "~/Documents/Invoices" {
+		t.Error(m)
+	}
+	// Nothing is written over: the second one of a name gets a number. Another ending doesn't make it something else.
+	_ = os.WriteFile(at("Downloads/Invoice March.pdf"), []byte("%PDF new"), 0o644)
+	if r, bad = go1("~/Downloads/Invoice March.pdf", "~/Documents/Invoices/2026", "~/Documents/Shopping list.txt", "~/Desktop/run.command"); bad != "" || len(r["moved"].([]any)) != 2 {
+		t.Fatal(r, bad)
+	}
+	there("Documents/Invoices/2026/Invoice March.pdf", "%PDF")
+	there("Documents/Invoices/2026/Invoice March 2.pdf", "%PDF new")
+	there("Desktop/run.command.txt", "buy cards")
+	// Private things don't move, nothing moves to where programs live, and the folders everybody has stay.
+	link := at("Documents/way out")
+	_ = os.Symlink(at(".ssh"), link)
+	outside := t.TempDir()
+	for _, m := range [][2]string{{"~/Documents/passwords.txt", "~/Desktop/"}, {"~/.ssh/id_ed25519", "~/Desktop/"}, {"~/Desktop/run.command.txt", "~/.ssh/"}, {"~/Desktop/run.command.txt", "~/Library/LaunchAgents/"}, {"~/Desktop/run.command.txt", "~/AppData/Roaming/x/"}, {"~/Desktop/run.command.txt", outside + "/"}, {"~/Desktop/run.command.txt", "~/Desktop/.hidden"}, {"~/Desktop/run.command.txt", "~/Desktop/../../x"},
+		{"~/Documents", "~/Desktop/"}, {"~", "~/Desktop/"}, {"~/Documents/way out", "~/Desktop/"}, {"~/Documents/way out/id_ed25519", "~/Desktop/"}, {"~/Desktop/run.command.txt", "~/Documents/way out/"}, {"~/Documents/Invoices", "~/Documents/Invoices/2026/"}, {"~/nothing.txt", "~/Desktop/"}, {"~/Desktop/run.command.txt", "~/Desktop/"}} {
+		if r, bad := go1(m[0], m[1]); bad == "" && len(r["moved"].([]any)) != 0 {
+			t.Errorf("%v moved: %v", m, r)
+		}
+	}
+	there("Desktop/run.command.txt", "buy cards")
+	there(".ssh/id_ed25519", "KEY")
+	if e, _ := os.ReadDir(outside); len(e) != 0 {
+		t.Error("something is outside")
+	}
+	// And back: the folders that were made for it go when they are empty, never one with something in it.
+	if r, bad = ask(t, "move", args{"moves": []args{{"from": "~/Documents/Invoices/2026/Invoice March.pdf", "to": "~/Documents/Invoice March.pdf"}}, "clear": []string{"~/Documents/Invoices", "~/Documents/Invoices/2026", "~/Documents/Taxes", "~/Documents"}}); bad != "" {
+		t.Fatal(bad)
+	}
+	there("Documents/Invoice March.pdf", "%PDF")
+	there("Documents/Invoices/2026/Invoice March 2.pdf", "%PDF new")
+	there("Documents/Taxes/invoice march old.pdf", "%PDF 1")
+	if _, bad = go1("~/Documents/Invoices/2026/Invoice March 2.pdf", "~/Downloads/"); bad != "" {
+		t.Fatal(bad)
+	}
+	_, _ = ask(t, "move", args{"clear": []string{"~/Documents/Invoices", "~/Documents/Invoices/2026"}})
+	if _, err := os.Stat(at("Documents/Invoices")); err == nil {
+		t.Error("the empty folders are still there")
+	}
+	if r, bad := ask(t, "folder", args{"path": "~/Desktop/Receipts 2026"}); bad != "" || filepath.ToSlash(r["path"].(string)) != "~/Desktop/Receipts 2026" {
+		t.Error(r, bad)
+	}
+	for _, p := range []string{"~/.config/x", "~/Library/x", outside + "/x", "~/Desktop/my passwords", ""} {
+		if _, bad := ask(t, "folder", args{"path": p}); bad == "" {
+			t.Errorf("folder %q", p)
+		}
+	}
+}
+
 func TestFilesAreFoundReadAndOpened(t *testing.T) {
 	f, h := setup(t)
 	if m, bad := ask(t, "find", args{"words": "invoice march"}); bad != "" || names(m) != "~/Documents/Invoice March.pdf, ~/Documents/Taxes/invoice march old.pdf" {

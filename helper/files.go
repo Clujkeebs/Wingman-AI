@@ -150,8 +150,8 @@ func plainly(p string) bool {
 	return true
 }
 
-// mine turns what was said into the real place, or refuses.
-func mine(p string) (string, error) {
+// absolute is the place that is written as "~/Downloads/x", or whole.
+func absolute(p string) (string, error) {
 	if p == "" || len(p) > 2000 || strings.ContainsRune(p, 0) || strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//") {
 		return "", errArgs
 	}
@@ -168,6 +168,15 @@ func mine(p string) (string, error) {
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(home(), p)
+	}
+	return filepath.Clean(p), nil
+}
+
+// mine turns what was said into the real place, or refuses.
+func mine(p string) (string, error) {
+	p, err := absolute(p)
+	if err != nil {
+		return "", err
 	}
 	r, err := real(p)
 	if err != nil {
@@ -337,7 +346,7 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 }
 
 // list says what is in a folder, the newest first.
-func list(folder string) (any, error) {
+func list(folder string, most int) (any, error) {
 	if folder == "" {
 		folder = "~"
 	}
@@ -361,7 +370,7 @@ func list(folder string) (any, error) {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Changed > out[j].Changed })
 	n := len(out)
-	return map[string]any{"folder": short(p), "files": out[:min(n, 60)], "found": n, "all": n <= 60}, nil
+	return map[string]any{"folder": short(p), "files": out[:min(n, most)], "found": n, "all": n <= most}, nil
 }
 
 func read(p string) (any, error) {

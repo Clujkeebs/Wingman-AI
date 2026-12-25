@@ -18,7 +18,7 @@ export function offers(w: Wingman): Offer[] {
   if (!w.doors.list().length) add("Right now", "Connect my computer", "The same Wingman on your Mac or PC, in the browser");
   if (w.computers.there) {
     add("Your computer", "What's on my computer screen, and what should I do?", "It looks at it and tells you"); if (w.computers.usable) add("Your computer", "Make a new folder called Receipts on my computer", "It uses the mouse and keys there, in any app, and asks before it sends, buys or deletes");
-    add("Your computer", "Send me the newest PDF from my computer", "It lands here, ready to mail or to hand to an agent"); add("Your computer", "Open Slack on my computer every weekday at 9", "Once or again and again, also when nobody is there");
+    add("Your computer", "Tidy up my downloads folder on my computer", "It sorts everything into folders. \"Undo that\" puts it all back"); add("Your computer", "Send me the newest PDF from my computer", "It lands here, ready to mail or to hand to an agent"); add("Your computer", "Open Slack on my computer every weekday at 9", "Once or again and again, also when nobody is there");
     add("Your computer", "Make an agent that watches the downloads folder on my computer", "It tells you what is new, or sorts it into a list");
   } else if (w.doors.list().length) add("Your computer", "Let Wingman use my computer", "One line to paste there. Then it opens apps, finds files, clicks and types for you");
   if (w.has("voice")) add("Right now", "Change your voice", "You hear the next one at once, and \"go back\" brings this one back");

@@ -20,7 +20,9 @@ export type Act =
   /** A small app with all that is in it. */
   | { on: "mini"; id: number }
   /** An agent as it was: its name, its hours, its pause, or that it was there. */
-  | { on: "agent"; id: number; was: Was };
+  | { on: "agent"; id: number; was: Was }
+  /** Files on their Mac or PC that were moved or renamed, the way back. */
+  | { on: "files"; door: number; moves: { from: string; to: string }[]; clear: string[] };
 interface Row { id: number; ts: number; task: number | null; acts: string }
 interface Part { act: Act; say: string }
 const DAY = 24 * 3_600_000;
@@ -61,7 +63,7 @@ export class Back {
   private async turn(a: Act): Promise<void> {
     const w = this.w;
     if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
-    if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "set") { for (const [k, v] of a.kv) if (v === null) w.db.prepare("delete from kv where k=?").run(k); else kvSet(w.db, k, v); for (const [id, on] of a.rules) w.rules.setActive(id, on); return; } if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }
+    if (a.on === "files") return w.computers.putBack(a); if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "set") { for (const [k, v] of a.kv) if (v === null) w.db.prepare("delete from kv where k=?").run(k); else kvSet(w.db, k, v); for (const [id, on] of a.rules) w.rules.setActive(id, on); return; } if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }
     if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was, a.now); w.emit({ type: "minis" }); return; }
     if (a.on === "time") { if (!w.reschedule(a.id, a.at, a.schedule, a.long)) throw new Error("Its time has passed."); return; }
     if (!a.active) return w.cancelReminder(a.id);

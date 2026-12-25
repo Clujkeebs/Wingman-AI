@@ -91,6 +91,20 @@ export class Computers {
   give(token: string, door: number): Kept | null { const h = this.hands.get(token); if (!h?.file || h.door !== door) return null; this.hands.delete(token); return h.file; }
   /** A file of the computer comes here, among their files. */
   async fetch(path: string, listed = true): Promise<Kept> { const l = this.line; if (!l) throw new Error(this.away()); let got: Kept | null = null; const to = this.hand({ got: f => { got = f; }, listed, door: l.door }); await this.ask("send", { path, to }, 240_000); if (!got) throw new Error("The file didn't arrive."); return got; }
+  async folder(path: string, task: number | null): Promise<{ path: string; made: boolean }> {
+    const l = this.line; if (!l) throw new Error(this.away()); const r = await this.ask("folder", { path }), at = String(r?.path ?? ""), made = (Array.isArray(r?.made) ? r.made : []).filter((x: unknown): x is string => typeof x === "string");
+    if (made.length) this.w.back.note({ on: "files", door: l.door, moves: [], clear: made }, `The folder ${text(at.split(/[\\/]/).at(-1), 80)} is gone again.`, task); return { path: at, made: made.length > 0 };
+  }
+  /** Puts files somewhere else or gives them another name. Nothing is written over, and "undo that" brings all of it back. */
+  async move(moves: { from: string; to: string }[], task: number | null): Promise<{ moved: { from: string; to: string }[]; left: { path: string; why: string }[] }> {
+    const l = this.line; if (!l) throw new Error(this.away()); const r = await this.ask("move", { moves: moves.slice(0, 500) }, 120_000), pairs = (v: unknown, a: string, b: string): any[] => (Array.isArray(v) ? v : []).filter(x => typeof x?.[a] === "string" && typeof x?.[b] === "string").slice(0, 500), moved = pairs(r?.moved, "from", "to"), left = pairs(r?.left, "path", "why");
+    const made = (Array.isArray(r?.made) ? r.made : []).filter((x: unknown): x is string => typeof x === "string"); if (moved.length) this.w.back.note({ on: "files", door: l.door, moves: moved.map(m => ({ from: m.to, to: m.from })), clear: made }, `${moved.length === 1 ? `${text(moved[0].from.split(/[\\/]/).at(-1), 80)} is` : `The ${moved.length} files are`} back where ${moved.length === 1 ? "it was" : "they were"}.`, task);
+    this.w.audit.log("wingman", "computer.move", `${moved.length} moved, ${left.length} left`, moved.slice(0, 3).map(m => m.from.split(/[\\/]/).at(-1)).join(", ").slice(0, 120)); return { moved, left };
+  }
+  /** The last step of it turned around, on the computer it was done on. */
+  async putBack(a: { door: number; moves: { from: string; to: string }[]; clear: string[] }): Promise<void> {
+    const l = this.lines.get(a.door); if (!l) throw new Error(`Your ${this.word(this.known?.os)} isn't there right now.`); const r = await this.send(l, "move", { moves: [...a.moves].reverse(), clear: a.clear }, 120_000), left = Array.isArray(r?.left) ? r.left.length : 0; if (left) throw new Error(`${left === 1 ? "One file" : `${left} files`} couldn't go back: moved or renamed since.`);
+  }
   async put(f: Kept, open = false): Promise<string> { const l = this.line; if (!l) throw new Error(this.away()); const r = await this.ask("save", { to: this.hand({ file: f, door: l.door }), name: f.name, open }, 240_000); return String(r?.path ?? ""); }
 
   // ---------- what they say ----------
@@ -160,6 +174,7 @@ export class Computers {
         const s = sought(a.what), l = s ? await this.find(s) : []; if (l.length === 1) return open(l[0]!); if (l.length > 1) { this.look(l, task, "Open"); return yes(`There is no app called ${a.what} there, but these files. Which one?`); } return no(`There is no app or file called ${a.what} on your ${this.word()}.`);
       }
       case "use": return this.w.useComputer(a.goal, task);
+      case "make": { const f = await this.folder(`${a.folder}/${a.name.replace(/[\\/]+/g, " ")}`, task), name = text(f.path.split(/[\\/]/).at(-1), 80); if (!f.made) return yes(`A folder called ${name} is there already.`); return yes(`The folder ${name} is ${a.folder === "~/Desktop" ? "on the desktop" : `in ${a.folder.slice(2)}`}${at}.`); }
       case "folder": await this.ask("open", { path: a.folder }); return yes(`Opened ${a.folder.slice(2)}${at}.`);
       case "send": { const f = file(a) ?? await this.one(a.file, a.what, task, "Send me"); if (typeof f === "string") return f.startsWith("Which") ? yes(f) : no(f); if (f.folder) return no("That is a whole folder. Say which file in it you want."); const k = await this.fetch(f.path); log("send", f.name); this.w.show({ kind: "file", id: k.id }, { task }); return yes(`Here is ${text(f.name, 80)}, changed ${this.when(f.changed)}.`); }
       case "find": case "list": {

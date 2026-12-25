@@ -320,23 +320,33 @@ func (m mac) front() (App, int32, error) {
 }
 
 // Front asks the system itself, which takes a moment only. Looking at a scene is much slower.
-func (mac) Front() string {
+func (m mac) Front() string {
 	if macs() != nil {
 		return ""
 	}
+	if pid := focused(); pid != 0 {
+		return fmt.Sprint(pid)
+	}
+	// An app that is busy doesn't answer that. The system itself knows it too, only slower.
+	if _, pid, err := m.front(); err == nil {
+		return fmt.Sprint(pid)
+	}
+	return ""
+}
+func focused() int32 {
 	all := mc.wide()
 	defer mc.release(all)
 	mc.timeout(all, 1)
 	app := attr(all, "AXFocusedApplication")
 	if app == 0 {
-		return ""
+		return 0
 	}
 	defer mc.release(app)
 	var pid int32
 	if mc.pidOf(app, &pid) != 0 {
-		return ""
+		return 0
 	}
-	return fmt.Sprint(pid)
+	return pid
 }
 
 var asked = map[int32]bool{}
