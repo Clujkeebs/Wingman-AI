@@ -5,8 +5,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/core/db.ts";
-import { around, far, fromMet, fromNws, tellDevice, tellWeather, type Hour } from "../src/core/around.ts";
-import { route } from "../src/core/router.ts";
+import { around, far, fromMet, fromNws, pick, tellDevice, tellWeather, type Hour } from "../src/core/around.ts";
+import { onThisScreen, route } from "../src/core/router.ts";
 import { makeBrief } from "../src/brain/brief.ts";
 import { buildSystem, Wingman } from "../src/brain/wingman.ts";
 
@@ -24,6 +24,12 @@ test("what is about the weather, the map or the device, and what is not", () => 
   for (const no of ["how is it going", "how is it", "what's near me", "best pizza near me", "things to do near me", "weather the storm", "open the weather app", "what's the weather like on mars and why", "how much battery does an iphone 15 have", "is it cold brew", "remind me to check the weather", "nearest neighbor algorithm explained in detail please now", "search for coffee near me and call them", "how much space does fortnite need", "write a poem about rain", "the closest first", "what's the closest star", "will it work tomorrow", "what's the forecast for my shop"]) assert.equal(around(no), null, no);
   assert.equal(route("Um, what's the weather like tomorrow?", { around: true }).lane, "around"); assert.notEqual(route("what's the weather like tomorrow?", {}).lane, "around", "an app that can't tell where it is");
   assert.deepEqual(route("take a note that Lena wants the Luka for 200", {}), { lane: "memory", op: "remember", text: "Lena wants the Luka for 200", say: "Noted." }); assert.notEqual(route("take a note in Apple Notes about the meeting", {}).lane, "memory"); assert.equal(route("take notes", {}).lane, "notes");
+});
+
+test("one of the places that were shown; what is around here is not on the screen", () => {
+  for (const [q, i, call] of [["take me to the first one", 0, false], ["actually, take me to the second one", 1, false], ["take me there", 0, false], ["call them", 0, true], ["call the last one", 2, true], ["go to the nearest one", 0, false]] as [string, number, boolean][]) assert.deepEqual(pick(q, 3), { what: "pick", i, call }, q);
+  for (const q of ["call the fifth one", "call mom", "go", "take me to work", "open the first one", "call it a day", "get me one", "go to the store and buy milk"]) assert.equal(pick(q, 3), null, q);
+  assert.equal(onThisScreen("what's the best sushi around here"), false); assert.equal(onThisScreen("what's this here"), true); assert.equal(route("take me to the second one", { around: true, places: 0 }).lane === "around", false, "nothing was shown");
 });
 
 test("the forecast is said the way people ask for it", () => {
@@ -46,6 +52,7 @@ test("asked aloud: at once, without a model, with a card when there is more to s
   await w.handle("do I need an umbrella"); assert.equal(urls.length, 2, "the same forecast for a while"); assert.equal(asked.filter(a => a[1].do === "where").length, 1); assert.match(buildSystem(w), /They are in or near Boston, MA, US\./);
   assert.equal((await w.handle("where's the nearest post office?")).say, "The nearest is USPS on New Chardon St, 0.4 miles away."); assert.equal(cards.at(-1).kind, "choices"); assert.deepEqual(cards.at(-1).items[1], { title: "Post Office Two", note: "1 Main St, Boston", value: "1.5 mi" }); assert.match(w.world.recent(), /617 555 0100/, "call them, a moment later");
   assert.equal((await w.handle("how do I get to the nearest post office")).say, "The way to USPS, 0.4 miles."); assert.deepEqual(asked.at(-1), ["open", { urls: [spots[0]!.go], name: "the way there" }]);
+  assert.equal((await w.handle("actually, take me to the second one")).say, "The way to Post Office Two."); assert.equal(asked.at(-1)[1].urls[0], spots[1]!.go); assert.equal((await w.handle("call the first one")).say, "Tap Call to ring USPS."); assert.deepEqual(asked.at(-1)[1].urls, ["tel:+16175550100"]); assert.equal((await w.handle("call the second one")).say, "The map has no number for Post Office Two.");
   assert.match((await makeBrief(w, "morning")).items.at(-1)!.text, /^Rain/); assert.match(await w.world.tool({ do: "near", what: "post office" }), /1\. USPS/); assert.match(await w.world.tool({ do: "weather" }), /rain/);
   off = "You don’t let Wingman know where you are."; w.db.prepare("delete from kv where k='place:here'").run(); assert.equal((await w.handle("what's the weather tomorrow")).say, off, "it says why");
 });

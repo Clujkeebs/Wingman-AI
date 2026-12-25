@@ -4,8 +4,9 @@
 // and only real reasoning reaches a big model. A lane that turns out wrong hands over to the next one; it never ends
 // the request.
 import { agenda, type Agenda } from "./agenda.js";
-import { around, type Around } from "./around.js";
+import { around, pick, type Around } from "./around.js";
 import { dial, type Dial } from "./dials.js";
+import { reach, type Reach } from "./reach.js";
 import { sums } from "./sums.js";
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
@@ -19,6 +20,7 @@ export type Lane =
   | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
   | { lane: "around"; ask: Around; goal: string; say: string } // the weather, what is near, the battery: facts, no model
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
+  | { lane: "reach"; ask: Reach; goal: string; say: string } // a call or a text to somebody in their contacts, ready to go
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
@@ -92,6 +94,10 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   dials?: boolean;
   /** It can tell the town, look on the map and read its battery. */
   around?: boolean;
+  /** How many places were shown a moment ago, for "take me to the second one". */
+  places?: number;
+  /** People can be looked up in their contacts, and a call or a message opened. */
+  reach?: boolean;
   /** Their calendar or their list can be read. */
   day?: boolean;
   /** For times in what he says, and whether he is locked in now. */
@@ -108,7 +114,7 @@ export function onThisScreen(said: string, /** Something was done on the screen 
     || (active && /^(?:select|pick|choose|open|like|unlike|follow|unfollow|share|reply|close|dismiss|play|pause|skip|mute|unmute|turn|send|save|read|delete|check|fill|answer) (?:(?:this|that|it|these|those)\b.*|(?:\w+ ){1,3}?(?:this|that|it|these|those|here)(?: (?:one|on|off|in|up|out|please|now|again|to|with)\b.*)?)$/.test(all))
     || (active && /\b(?:the )?(?:first|second|third|last|top|bottom) (?:one|result|item|post|video|message|link|button|row)\b/.test(u)) // else it is one of a list in the talk
     || /^(?:like|unlike|follow|unfollow|share|save|skip|close) (?:this|that)\b/.test(all)
-    || /\b(?:on|in|at|from) (?:my|the|this) (?:screen|page|window|tab)\b|\b(?:this|that|the) (?:button|page|screen|window|tab|menu|field|box|popup)\b|\bwhat(?:'s| is| am i)\b.*\b(?:here|looking at)\b|\bin front of (?:me|you)\b/.test(u);
+    || /\b(?:on|in|at|from) (?:my|the|this) (?:screen|page|window|tab)\b|\b(?:this|that|the) (?:button|page|screen|window|tab|menu|field|box|popup)\b|\bwhat(?:'s| is| am i)\b.*\b(?:(?<!\b(?:around|round|near|from|by) )here|looking at)\b|\bin front of (?:me|you)\b/.test(u);
 }
 /** The first app or site a sentence names: "in eBay go to my orders", "open Spotify and play jazz". */
 export const namesApp = (said: string, known?: (name: string) => boolean): boolean => {
@@ -241,8 +247,9 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
-  if (ctx.around && !ctx.teaching) { const ask = around(u); if (ask) return { lane: "around", ask, goal: utterance.trim(), say: "" }; }
+  if (ctx.around && !ctx.teaching) { const ask = around(u) ?? (ctx.places ? pick(u, ctx.places) : null); if (ask) return { lane: "around", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.day && !ctx.teaching && !ctx.eyes) { const ask = agenda(u, unwake(utterance).trim()); if (ask) return { lane: "day", ask, goal: utterance.trim(), say: "" }; }
+  if (ctx.reach && !ctx.teaching) { const ask = reach(unwake(utterance)); if (ask && !ctx.agents?.some(a => a.name.toLowerCase() === ask.who.toLowerCase())) return { lane: "reach", ask, goal: utterance.trim(), say: "" }; }
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
   // In a break, "resume" and "I'm back" are about the session.

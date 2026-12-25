@@ -183,12 +183,13 @@ function onReturn(d: Doing): Effect[] {
   return [];
 }
 
+const CALLS = "it calls someone";
 /** Links that only show something. Any other scheme may do something, so it says what. */
 const SHOWS_LINK = /^(?:https?|maps|mailto|sms|imessage|message|calshow|webcal|music|photos-redirect|prefs|app-prefs|mobilenotes|shareddocuments|x-apple-[\w-]*|youtube|spotify|twitter|instagram|reddit|comgooglemaps|googlechrome|itms-apps?|podcasts?|ibooks|videos|weather|stocks|findmy):/i;
 function onLink(url = "", asked?: string): Effect[] {
   const u = clean(url);
   if (/^shortcuts:/i.test(u)) { let n = ""; try { n = new URL(u).searchParams.get("name") ?? ""; } catch { /* no name */ } return onShortcut(n, asked); }
-  if (/^(?:tel|telprompt|facetime|facetime-audio|sip|skype):/i.test(u)) return [{ kind: "send", why: "it calls someone" }];
+  if (/^(?:tel|telprompt|facetime|facetime-audio|sip|skype):/i.test(u)) return [{ kind: "send", why: CALLS }];
   if (/^(?:venmo|cashapp|paypal|squarecash|zelle|robinhood|coinbase):/i.test(u) && /(?:pay|send|amount|transfer|request|buy|sell)/i.test(u)) return [{ kind: "buy", why: "it starts a payment" }];
   if (/^itms-services:/i.test(u)) return [{ kind: "grant", why: "it installs something" }];
   if (!SHOWS_LINK.test(u) && /^[a-z][\w.+-]*:/i.test(u) && /(?:pay|send|transfer|buy|unlock|delete|run|x-callback|authorize|oauth|token)/i.test(u)) return [{ kind: "unclear", why: "a link that does something" }];
@@ -315,6 +316,8 @@ const POINTED = /^(?:(?:please|now|then|and|okay|ok|just|hey|wingman|can you|cou
 export function askedFor(e: Effect, said: string[], screen?: OnScreen | null, control = ""): boolean {
   // "Click Subscribe", "press Send": he pointed at the very button. For a small thing any words for it will do ("the heart").
   if (e.size !== "big" && POINTED.test(clean(said.at(-1))) && (e.size === "small" || /^(?:post|send|delete)$/.test(e.kind) && ownerNamed(said.at(-1), control))) return true;
+  // iOS asks before every call by itself, and shows who is called. A second question from here would only be in the way.
+  if (e.why === CALLS) { const l = clean(said.at(-1)), use = FOLLOWS.test(l) ? said.at(-2) ?? "" : l; return /\b(?:call|phone|ring|dial|face ?time)\b/i.test(use) && !/\b(?:don't|do not|never|stop)\b/i.test(use); }
   if (e.size === "big" || !ASKS_FOR[e.kind] || (e.kind === "post" && e.size !== "small")) return false;
   const last = clean(said.at(-1)), use = FOLLOWS.test(last) && !/^submit/i.test(last) ? said.at(-2) ?? "" : last;
   const cmd = commands(use).find(c => ASKS_FOR[e.kind]!.test(c));

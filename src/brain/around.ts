@@ -46,18 +46,28 @@ export class Around {
   }
   async device(): Promise<Facts> { return await this.w.onDeviceApp("around", { do: "device" }, 5000, this.w.device.name) as Facts; }
   private lines(list: Near[]) { const c = this.here?.country || "US"; return list.map((p, i) => `${i + 1}. ${[p.name, p.address, p.phone, p.meters == null ? "" : `${far(p.meters, c)} away`, p.url, p.go ? `way there: ${p.go}` : ""].filter(Boolean).join(" | ")}`).join("\n"); }
+  /** Something on the screen since then is what "the first one" is about. */
+  places(touched = 0): number { return this.shown && this.shown.at > touched && Date.now() - this.shown.at < 15 * 60_000 ? this.shown.list.length : 0; }
   /** "Call them", "take me to the second one": what was on the card a moment ago. */
   recent(): string { return this.shown && Date.now() - this.shown.at < 15 * 60_000 ? `A moment ago they were shown these places for "${this.shown.of}":\n${asData("map", this.lines(this.shown.list)).text}` : ""; }
 
+  /** Behind another app iOS wants one tap from them, on a note at the top. */
+  async open(url: string | string[], name: string, done: string, not: string): Promise<string> {
+    const r: any = await this.w.onDeviceApp("open", { urls: [url].flat(), name }, 8000, this.w.device.name); this.w.audit.log("owner", "app.open", name); return r?.how === "opened" ? done : r?.how === "waits" ? "Tap the note at the top of your screen and it opens." : not;
+  }
   /** The whole answer. `task`: where a card goes. */
   async answer(ask: Ask, task: number | null): Promise<string> {
+    if (ask.what === "pick") {
+      const p = this.shown?.list[ask.i]; if (!p) throw new Error("Which place?"); if (ask.call && !p.phone) return `The map has no number for ${p.name}.`; const url = ask.call ? `tel:${p.phone!.replace(/[^\d+]/g, "")}` : p.go; if (!url) return `The map doesn't know the way to ${p.name}.`;
+      this.shown!.at = Date.now(); return this.open(url, ask.call ? p.name : "the way there", ask.call ? `Tap Call to ring ${p.name}.` : `The way to ${p.name}.`, ask.call ? `This device can't make calls. The number is ${p.phone}.` : "Maps didn't open.");
+    }
     if (ask.what === "device") return tellDevice(ask.of, await this.device());
     if (ask.what === "weather") {
       const s = await this.where(ask.place), t = tellWeather(ask, await this.hours(s), s); if (!t) return "The forecast doesn't reach that far yet.";
       if (t.days && t.days.length > 2) this.w.show({ kind: "table", title: `${s.town} this week`, columns: ["Day", "High", "Low", "Sky"], rows: t.days.map(d => [d.name, d.high, d.low, d.sky]) }, { task }); return t.say;
     }
     const list = await this.near(ask.of, ask.nearest), c = this.here?.country || "US", top = list[0]; if (!top) return `The map finds no ${ask.of} near you.`;
-    if (ask.go && top.go) { await this.w.onDeviceApp("open", { urls: [top.go], name: "the way there" }, 8000, this.w.device.name); return `The way to ${top.name}${top.meters == null ? "" : `, ${far(top.meters, c)}`}.`; }
+    if (ask.go && top.go) return this.open(top.go, "the way there", `The way to ${top.name}${top.meters == null ? "" : `, ${far(top.meters, c)}`}.`, "Maps didn't open.");
     if (list.length > 1) this.w.show({ kind: "choices", title: "", button: "Take me there", items: list.slice(0, 6).map(p => ({ title: p.name, note: p.address || undefined, value: p.meters == null ? undefined : far(p.meters, c).replace(/ miles?$/, " mi").replace(/ kilometers?$/, " km").replace(/ meters$/, " m").replace(/ feet$/, " ft"), ...(p.url ? { link: p.url } : {}) })) }, { task });
     return ask.nearest || list.length === 1 ? `The nearest is ${top.name}${top.address ? ` on ${street(top.address)}` : ""}${top.meters == null ? "" : `, ${far(top.meters, c)} away`}.` : `${list.length} near you. The first is ${top.name}${top.meters == null ? "" : `, ${far(top.meters, c)} away`}.`;
   }

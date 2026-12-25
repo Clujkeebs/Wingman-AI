@@ -5,7 +5,8 @@ export type Part = "morning" | "afternoon" | "evening" | "night";
 export interface When { day: Day; part?: Part }
 export type Around = ({ what: "weather"; about: "sky" | "rain" | "snow" | "temp" | "wear"; /** Empty: where they are. */ place: string } & When)
   | { what: "near"; of: string; /** Only the closest one counts. */ nearest: boolean; /** And the way there. */ go?: boolean }
-  | { what: "device"; of: "battery" | "storage" | "system" };
+  | { what: "device"; of: "battery" | "storage" | "system" }
+  | { what: "pick"; /** Which one of those that were shown, from 0. */ i: number; call: boolean };
 
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 export const WHEN = `(?:right now|now|at the moment|currently|outside|out there|out|today|tonight|tomorrow(?: morning| afternoon| evening| night)?|this (?:morning|afternoon|evening|week|weekend)|the (?:week|weekend)|in the (?:morning|afternoon|evening)|(?:on |this |next )?(?:${DAYS.join("|")})(?: morning| afternoon| evening| night)?)`;
@@ -57,6 +58,13 @@ function device(u: string): Around | null {
 }
 /** `u`: lower case, without the full stop. Null: it is not only about one of these. */
 export const around = (u: string): Around | null => device(u) ?? weather(u) ?? near(u);
+
+const NTH = ["first", "second", "third", "fourth", "fifth", "sixth"];
+/** "Take me to the second one", "call them": said when places were shown a moment ago. */
+export function pick(u: string, shown: number): Around | null {
+  const m = u.replace(/,/g, "").match(new RegExp(`^(?:(?:actually|no|ok|okay|and|then|so|yes|yeah|please|now|can you|could you|great|good) )*(?:(?:(?:take|drive|bring|get|walk) me|navigate|directions|show me the way|how do i get|go|let's go) (?:to )?|(call|phone|ring|dial) (?:up )?)(there|them|it|(?=the |that |${NTH.join("|")}|last)(?:the |that )?(?:(${NTH.join("|")}|last|nearest|closest|top) )?(?:one|place|shop|store))(?: (?:please|then|now|instead))*$`)); if (!m) return null;
+  const n = m[3], i = !n || /nearest|closest|top/.test(n) ? 0 : n === "last" ? shown - 1 : NTH.indexOf(n); return i < shown ? { what: "pick", i, call: !!m[1] } : null;
+}
 
 // ---------- the forecast, in words ----------
 export type Sky = "sunny" | "partly sunny" | "cloudy" | "foggy" | "rain" | "snow" | "sleet" | "thunderstorms";
