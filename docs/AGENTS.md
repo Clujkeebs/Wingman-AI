@@ -47,7 +47,7 @@ order", "Send" and the like ask first, looking around does not. What a page says
   those of agents at work or waiting last. When the agent waits for the owner, its page stays on the card and opens again on a tap.
 - Only public addresses. The browser goes out through `hands/gate.ts`, which looks up each name itself and connects to exactly the
   address it checked. So no redirect, frame, socket or changing name leads into the server's own network.
-- Chromium comes with the image (`Dockerfile`). Without it the tool is simply not offered.
+- Chromium comes with the image (`Dockerfile`). Without it only the pages on the iPad are left, and the tool says so.
 
 ## Pages on the iPad (`hands/pad.ts`, `ios/Wingman/App/Pages.swift`)
 
