@@ -75,7 +75,8 @@ repository is public.
 |---|---|---|
 | iPad app: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing, "What Wingman can use" | in `ios/`, built by `ios.yml` since commit `63d65dd` | Read the build, fix what Xcode refuses, look at the pictures (`Wingman-screens-*`), put the green run's id into `release/ipad-run`, push. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs the machine's own |
 | The apps for all of it: board, goal, tables, tips, waiting messages, AIs with Auto, usage, logins and cards, hosted things | contract in `handover/contract-more.md`; two helpers build it (web and iPad), patches `handover/desk2.patch`, `ipad2.patch` | Take over, check, build |
-| Logins (encrypted, tied to their site, typed in by code), cards only in the iPad's Keychain, `/privacy` and `/terms`, hosting with a database and accounts, "Install" for .ipa files | contract in `handover/contract-more.md` | The brain's side is next |
+| Logins for the agents' own browser: `src/core/vault.ts`, `Browsers.signIn`, `Wingman.login`, routes `/v1/vault` | done on the brain, `test/vault.test.ts`; the pages for it come with the two helpers | The apps |
+| Cards only in the iPad's Keychain, `/privacy` and `/terms`, hosting with a database and accounts, "Install" for .ipa files | contract in `handover/contract-more.md` | The brain's side is next |
 | Lessons from failed runs of agents | `src/brain/ship.ts` (`weekly`, `evidence`) can read `agent_runs` | Not begun |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 

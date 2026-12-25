@@ -100,6 +100,7 @@ import { board, tellRow, weigh } from "./board.js";
 import { both, sharpen } from "./sharpen.js";
 import { Tips, whichOnes } from "./tips.js";
 import { Tables } from "../core/tables.js";
+import { siteOf, Vault } from "../core/vault.js";
 import { gauge } from "../core/gauge.js";
 import { corrects, Guard, Runs, type Outcome } from "../core/runs.js";
 import { Known, fromOf } from "../core/known.js";
@@ -169,7 +170,7 @@ export type Event =
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   /** Something worth a buzz. `more`: how many others it stands for. `job`: the reminder it belongs to, which the app may have shown already. */
   | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; /** Answers to a question, to pick from. */ options?: string[]; job?: number; more?: number; /** The notes it is about. */ notes?: string }
-  | { type: "agents" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
+  | { type: "agents" } | { type: "vault" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect" | "linked"; service: string }
   | { type: "tact" | "mail" | "minis" | "whens" | "groups" | "hire" | "doors" }
   | { type: "notes" | "looks"; id: string }
@@ -223,6 +224,8 @@ export class Wingman {
   /** Set in tests. */
   sharpener?: typeof import("./think.js").think;
   /** What an agent keeps in tables, what it is locked in on, and what they learn from posts the owner sends. */
+  /** Logins they keep for their agents. */
+  readonly vault: Vault;
   readonly tables: Tables; readonly goals = new Goals(this); readonly tips = new Tips(this);
   /** What each run came to, and what an agent is told about itself. */
   readonly runs: Runs;
@@ -427,7 +430,7 @@ export class Wingman {
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
     this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
-    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.tables = new Tables(this.db); this.early = new Early(this.db); this.native = new Native(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.tables = new Tables(this.db); this.vault = new Vault(this.db, process.env.WINGMAN_VAULT_KEY_FILE || join(this.dataDir, "vault.key")); this.early = new Early(this.db); this.native = new Native(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -518,7 +521,7 @@ export class Wingman {
   }
   /** One question of an agent, the same words wherever it is shown. */
   /** Sending and posting can be allowed for good, for this agent. Money, deleting and giving access are asked for each time. */
-  private canAlways(id: number): boolean { const k = this.agents.asked(id), a = k?.agent == null ? null : this.agents.byId(k.agent); return !!k && !!a && !!placeName(k.place) && !this.agentTaint(a).on && !/^(?:ship:|trust$|device$)/.test(k.key) && k.does.length > 0 && k.does.every(d => d === "send" || d === "post"); }
+  private canAlways(id: number): boolean { const k = this.agents.asked(id), a = k?.agent == null ? null : this.agents.byId(k.agent); return !!k && !!a && !!placeName(k.place) && !this.agentTaint(a).on && !/^(?:ship:|trust$|device$)/.test(k.key) && k.does.length > 0 && (k.key.startsWith("login:") || k.does.every(d => d === "send" || d === "post")); }
   private askCard(a: { id: number; text: string; ts: number; agent: number | null }) {
     const who = a.agent == null ? null : this.agents.byId(a.agent);
     const [text, ...detail] = a.text.split("\n"); return { id: `a${a.id}`, text: text!, because: detail, expiresAt: a.ts + 7 * 86_400_000, ...(who ? { agent: who.slug, from: who.name } : {}), ...(who && this.canAlways(a.id) ? { always: placeName(this.agents.asked(a.id)?.place) } : {}) };
@@ -2664,7 +2667,9 @@ export class Wingman {
     if (!a?.active) return true;
     /** Where it asked, there it hears the answer. */
     const hears = (text: string) => { if (ask.grp == null || !this.groups.heard(ask.grp, a, text)) this.tellAgent(a, text, "note"); };
-    if (free) { this.agents.setFree(a.id, [...this.agents.free(a.id), ...ask.does.map(kind => ({ kind, place: ask.place! }))]); this.audit.log("owner", "agent.may", a.slug, `${ask.does.join(", ")} ${ask.place}`);
+    // A yes for good to a login belongs to that login: they see it in Settings and can take it back there.
+    if (ok && always && ask.key.startsWith("login:")) this.vault.set(Number(ask.key.split(":")[1]), { allow: "always" });
+    else if (free) { this.agents.setFree(a.id, [...this.agents.free(a.id), ...ask.does.map(kind => ({ kind, place: ask.place! }))]); this.audit.log("owner", "agent.may", a.slug, `${ask.does.join(", ")} ${ask.place}`);
       // The others of its kind are answered with it, and don't stay on the screen.
       for (const o of this.agents.openAsks()) if (o.agent === a.id && o.place === ask.place && o.does.length && o.does.every(k => ask.does.includes(k))) { this.agents.answer(o.id, true); this.notices.settle(`a${o.id}`); this.emit({ type: "confirm-closed", id: `a${o.id}` }); also++; } }
     if (ask.key.startsWith("ship:")) {
@@ -2697,6 +2702,21 @@ export class Wingman {
   async signIn(scope: string, why: string): Promise<string> {
     const a = this.agents.get(scope.replace(/^agent-/, "")), host = await this.pad.hand(scope, a?.slug ?? "", why.replace(/\s+/g, " ").trim().slice(0, 160)); this.audit.log(a ? `autopilot:${scope}` : "claude", "page.signin", host);
     return `They see ${host} on their iPad and do it themselves; passwords never reach you. ${a ? `End your run with QUESTION: asking them to sign in at ${host} in your room in Wingman.` : "Say in one sentence that the page is open for them to sign in."} You hear when they are done, and go on then.`;
+  }
+  /** Signs an agent in with a login they keep for exactly this site. The model hears whether it worked, never what was typed. */
+  async login(scope: string, which: string | undefined, taint: Taint): Promise<{ seen: Seen; say: string }> {
+    const seen = this.web.seen(scope); let at: URL; try { at = new URL(seen!.url); } catch { throw new Error("Open the sign-in page of the site first."); }
+    const all = this.vault.for(at.hostname), w = (which ?? "").trim().toLowerCase(), fit = w ? all.filter(l => l.label.toLowerCase() === w || l.user.toLowerCase() === w || String(l.id) === w) : all;
+    if (!all.length) throw new Error(`They keep no login for ${siteOf(at.hostname) || at.hostname}. They can add one in Settings, Logins and cards, or sign in themselves in your browser: say so with QUESTION.`);
+    if (fit.length !== 1) throw new Error(`Which one? Say it in text: ${all.map(l => l.label || l.user).join(", ")}.`); const l = fit[0]!, key = `login:${l.id}:${l.site}`;
+    if (l.allow !== "always" || taint.on) { const d = await this.decide({ action: "login", app: "browser", text: l.site, mutates: true, tainted: taint.on, effects: ["grant"], source: scope === "me" ? this.currentSource : "agent", leaves: taint.on, key, place: `login:${l.site}` }, scope, { text: `Sign in on ${l.site}${l.label ? ` with ${l.label}` : ""} (${l.user})?`, doing: "signing in" }); if (!d.allow) throw new Error(d.reason ?? "The owner has to say yes to that first."); }
+    const by = this.agents.get(scope.replace(/^agent-/, ""))?.name ?? "Wingman", r = await this.web.signIn(scope, (host, said) => {
+      // Sites also ask for the password before something that can't be taken back. That is no sign-in, and stays theirs.
+      if (/\b(?:delete|close|deactivate|remove) (?:my |your |the |this )?account\b|\b(?:confirm|authori[sz]e|complete) (?:my |your |the |this )?(?:purchase|order|payment|transfer|deletion)\b|\bchange (?:my |your )?password\b/i.test(`${said.head} ${said.push.join(" ")}`) || said.push.some(text => effectsOf({ op: "tap", control: { kind: "Button", text }, screen: null as any }).some(e => /^(?:buy|delete|send|post)$/.test(e.kind)))) throw new Error("That button does more than signing in, so they do it themselves.");
+      return this.vault.open(l.id, host, by);
+    });
+    this.audit.log(`autopilot:${scope}`, "page.login", l.site, r.how); this.emit({ type: "vault" });
+    return { seen: r.seen, say: r.how === "in" ? `Signed in on ${l.site}.` : r.how === "code" ? "The password went through, and now it wants a code that isn't kept here. Only they get it: end your run with QUESTION asking them to open your browser in Wingman and type it." : "It still shows its sign-in. Read what it says. Don't try again and again: sites lock an account after a few tries. If the password is wrong, tell them to change it in Settings, Logins and cards." };
   }
   /** One step in it. It is judged as the same step on the iPad would be, with the page as the screen. */
   async browse(scope: string, a: { do: "open" | "read" | "click" | "type" | "press" | "scroll" | "back" | "close" | "attach"; url?: string; n?: number; text?: string; /** attach: which of their files or pictures. */ file?: string; key?: string; up?: boolean; /** ipad: the pages in the app. */ on?: "here" | "ipad" }, taint: Taint): Promise<Seen | null> {
@@ -3367,7 +3387,7 @@ export const namesSite = (words: string, host: string): boolean => { const p = h
 const pageOf = (u: URL) => { const q = [...u.searchParams].filter(([k, v]) => v.length <= 60 && !/^(?:_|utm|ref|src|source|trk|sid|session|token|nonce|csrf|state|ts|t|time|cb|rand|click|fbclid|gclid)/i.test(k)).sort().map(([k, v]) => `${k}=${v}`).join("&"); return `${u.pathname}?${q}${u.hash.length > 1 && u.hash.length < 200 ? u.hash : ""}`; };
 /** Where a yes for good holds, in words: "on ebay.com", "in Messages", "with Gmail". Empty where one name stands for everything at once. */
 const placeName = (p?: string | null): string => {
-  if (!p) return ""; if (/^https?:/.test(p)) try { return `on ${new URL(p).hostname.replace(/^www\./, "")}`; } catch { return ""; }
+  if (!p) return ""; if (p.startsWith("login:")) return `on ${p.slice(6)}`; if (/^https?:/.test(p)) try { return `on ${new URL(p).hostname.replace(/^www\./, "")}`; } catch { return ""; }
   const app = p.match(/^app:(.+)$/)?.[1]; if (app) return /^browser$|safari|chrome|firefox|edgemac|msedge|brave|duckduckgo|opera/i.test(app) ? "" : `in ${appName(app)}`;
   const tool = p.match(/^tool:([a-z0-9-]+?)__/i)?.[1]; return !tool || /^(?:composio|rube|zapier|make|n8n|pipedream|ifttt|wingman|hands)$/i.test(tool) ? "" : `with ${entry(tool)?.name ?? tool[0]!.toUpperCase() + tool.slice(1)}`;
 };

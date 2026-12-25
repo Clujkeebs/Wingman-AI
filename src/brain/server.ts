@@ -11,6 +11,7 @@
 //   /mcp/wingman/<secret>                     remote MCP connector so any Claude chat can dispatch to Wingman
 import { TACT_ENDPOINT } from "../core/tact.js";
 import { redactPrivate } from "../core/redact.js";
+import { siteOf } from "../core/vault.js";
 import { transcribe, SttError } from "./transcribe.js";
 import { DEFAULT_VOICE, VOICES, speak } from "./speech.js";
 import { clientDocument, CLIENT_PATH, startedInApp } from "../core/oauth.js";
@@ -554,6 +555,10 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         return json(res, 200, w.web.where(scope));
       } }
+      // Logins for their agents. Nothing here gives a password back.
+      if (p === "/v1/vault" && req.method === "GET") return json(res, 200, { items: w.vault.list() });
+      if (p === "/v1/vault" && req.method === "POST") { const b = z.object({ site: z.string().max(300), user: z.string().max(200), password: z.string().max(500), label: z.string().max(60).optional(), code: z.string().max(500).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Site, name and password, please." }); try { const id = w.vault.add({ ...b.data, code: b.data.code?.trim() || undefined }); w.audit.log("owner", "login.kept", siteOf(b.data.site)); w.emit({ type: "vault" }); return json(res, 200, { id }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
+      { const m = p.match(/^\/v1\/vault\/(\d+)$/); if (m) { const id = Number(m[1]); if (req.method === "DELETE") { if (!w.vault.remove(id)) return json(res, 404, { error: "That login is gone." }); w.audit.log("owner", "login.removed", String(id)); w.emit({ type: "vault" }); return json(res, 200, { ok: true }); } if (req.method !== "PATCH") return json(res, 405, { error: "not that way" }); const b = z.object({ allow: z.enum(["ask", "always"]).optional(), label: z.string().max(60).optional(), password: z.string().min(1).max(500).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Check what you changed." }); try { w.vault.set(id, b.data); w.emit({ type: "vault" }); return json(res, 200, { ok: true }); } catch (e: any) { return json(res, 404, { error: e.message }); } } }
       if (p === "/v1/board" && req.method === "GET") return json(res, 200, { at: Date.now(), rows: board(w) });
       if (p === "/v1/usage" && req.method === "GET") return json(res, 200, await w.usageView());
       if (p === "/v1/ais/auto" && req.method === "POST") { const b = z.object({ on: z.boolean() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "On or off?" }); w.auto.set(b.data.on); return json(res, 200, { ...w.ais.view(), auto: w.auto.view() }); }

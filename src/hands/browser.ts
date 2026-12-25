@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser as Chrome, type BrowserContext, type Frame, type Page, type Request } from "playwright-core";
 import { SECRET_FIELD } from "../core/effects.js";
+import { siteOf } from "../core/vault.js";
 import type { Element } from "../ictrl/pagesource.js";
 import { Gate, publicAddress } from "./gate.js";
 
@@ -26,7 +27,7 @@ export interface Told { kind: string; names: string[]; /** It has no words, so i
 /** What has the cursor. `button`: the one that Return presses then, whatever has the cursor; null when there is none. */
 export interface Focus { on: "control" | "field" | "nothing"; told?: Told; button?: Told | null; search?: boolean }
 interface Spot { frame: Frame; i: number; kind: string; names: string[] }
-interface Tab { ctx: BrowserContext; page: Page; at: number; seen: Seen | null; spots: Spot[]; field?: string; /** What the owner typed here, never shown to a model. */ typed: string[]; stuck?: boolean }
+interface Tab { ctx: BrowserContext; page: Page; at: number; seen: Seen | null; spots: Spot[]; field?: string; /** What the owner typed here, never shown to a model. */ typed: string[]; /** Passwords and codes that code typed here, from the logins they keep. */ kept: string[]; stuck?: boolean }
 /** Where an agent's window was last, so that the owner can open it again. */
 export interface Last { get(scope: string): { url: string; title: string } | null; set(scope: string, v: { url: string; title: string } | null): void }
 const inMemory = (): Last => { const m = new Map<string, { url: string; title: string }>(); return { get: s => m.get(s) ?? null, set: (s, v) => { if (v) m.set(s, v); else m.delete(s); } }; };
@@ -92,6 +93,20 @@ export const FOCUS = run(`${DEEP}
   const t = tell(a), p = pushes(a), f = a.form || a.closest("form"), search = t.kind === "SearchField" || !!f && finds(f) || !!a.closest("[role=search]");
   const button = !p || p === a ? null : p !== f ? tell(p) : search ? null : { kind: "Button", names: ["Submit"], guessed: false, submits: true, secret: false };
   return { on: !t.kind ? "nothing" : /Field|TextView|PopUpButton/.test(t.kind) ? "field" : "control", told: t, search, button };`);
+/** The fields of a sign-in on this page: the name, the password, the code. Only what can be seen and filled. */
+const SIGNIN = run(`
+  const open = e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return b.width > 20 && b.height > 8 && s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0.05 && !e.disabled && !e.readOnly && b.right > 0 && b.left < innerWidth + 50 };
+  const all = [], into = r => { for (const e of r.querySelectorAll("*")) { if (e.tagName === "INPUT") all.push(e); if (e.shadowRoot) into(e.shadowRoot) } }; into(document);
+  const on = all.filter(e => /^(?:text|email|tel|password|number|)$/.test(e.getAttribute("type") || "") && open(e)), word = e => [e.autocomplete, e.name, e.id, ...names(e), e.placeholder].join(" ").toLowerCase();
+  const pass = on.filter(e => e.type === "password"), code = on.filter(e => e.type !== "password" && !/search/.test(word(e)) && (/one-time-code/.test(e.autocomplete) || /\\b(?:otp|totp|2fa|mfa|verification|one[- ]?time|authenticator|security code|6[- ]digit)\\b|(?:^|[ _-])code(?:$|[ _-])/.test(word(e)) && !/zip|post|promo|coupon|country|area|discount|gift/.test(word(e))));
+  const user = on.filter(e => e.type !== "password" && !code.includes(e) && !/search|\\bq\\b/.test(word(e)) && (/username|email/.test(e.autocomplete) || e.type === "email" || /user|e-?mail|log-?in|account|phone|member|identifier|\\bid\\b/.test(word(e)) || pass[0] && e.form && e.form === pass[0].form));
+  const at = pass[0] || code[0] || user[0], f = at && (at.form || at.closest("form"));
+  // Without a form, the button that belongs to it is the nearest one around it that isn't for something else.
+  const near = e => { for (let p = e.parentElement, i = 0; p && i < 8; p = p.parentElement, i++) { const b = [...p.querySelectorAll("button,[role=button],input[type=submit],input[type=button]")].filter(x => open(x) && letters(names(x).join(" ")) && !/forgot|show|hide|reveal|google|apple|facebook|microsoft|github|passkey|sign ?up|create|register|back|cancel/i.test(names(x).join(" "))); if (b.length) return b.find(x => /log|sign|continue|next|submit|verify/i.test(names(x).join(" "))) || b[0] } return null };
+  const push = at && (f ? pushes(at) : near(at)); window.__wmIn = { user: user[0], pass: pass[0], code: code[0], push: push && push !== f && push !== at ? push : null };
+  return { user: !!user[0], has: !!(user[0] && user[0].value), pass: pass.length, fresh: pass.some(e => /new-password/.test(e.autocomplete)) || pass.length > 1, code: !!code[0], to: f && f.getAttribute("action") ? f.action : "", push: push && push !== f && push !== at ? names(push) : [], head: tidy([document.title, ...[...document.querySelectorAll("h1,h2,legend")].slice(0, 6).map(e => e.innerText)].join(" ")).slice(0, 400) };`);
+/** A page that asks only for a name or an address: is that a sign-in, or their newsletter? */
+const SIGNS = /\b(?:sign[ -]?in|log[ -]?in|log[ -]?on|signin|login|logon|auth|sso|welcome back|anmeld\w*|einloggen|connexion|connecter|identifi\w*|iniciar sesi[oó]n|acceder|accedi|entrar|inloggen|logga in|zaloguj\w*|account)\b/i;
 /** While the owner types, whatever takes the words is his, also when the cursor jumps from box to box. */
 const HIS = (on: boolean) => run(`window.__wmOn = ${on}; if (!window.__wmEar) { window.__wmEar = true; document.addEventListener("input", e => { if (window.__wmOn) his.add(e.composedPath()[0] || e.target) }, true); }`);
 
@@ -145,7 +160,7 @@ export class Browsers {
   private async fresh(scope: string): Promise<Tab> {
     const chrome = await this.launch(), saved = this.file(scope);
     const ctx = await chrome.newContext({ viewport: SIZE, acceptDownloads: false, serviceWorkers: "block", locale: "en-US", ...(this.zone() ? { timezoneId: this.zone()! } : {}), ...(existsSync(saved) ? { storageState: saved } : {}) });
-    const page = await ctx.newPage(), t: Tab = { ctx, page, at: Date.now(), seen: null, spots: [], typed: [] };
+    const page = await ctx.newPage(), t: Tab = { ctx, page, at: Date.now(), seen: null, spots: [], typed: [], kept: [] };
     page.setDefaultTimeout(10_000); page.on("dialog", d => void d.dismiss().catch(() => {}));
     // A link that opens a new window goes on in the same one.
     ctx.on("page", p => { if (p !== page) void p.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {}).then(async () => { const u = p.url(); await p.close().catch(() => {}); if (/^https?:/.test(u)) await page.goto(u, { waitUntil: "domcontentloaded" }).catch(() => {}); }); });
@@ -174,7 +189,7 @@ export class Browsers {
     await this.settle(t.page); this.onChange(scope); return this.read(scope);
   }
   async read(scope: string): Promise<Seen> {
-    const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open one first.");
+    const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open one first."); const hide = (s: string) => t.kept.reduce((x, k) => k.length > 3 ? x.split(k).join("(hidden)") : x, s);
     t.at = Date.now(); const elements: Element[] = [], lines: string[] = [], main = t.page.mainFrame(); t.spots = []; let more = false, size = 0;
     const look = (f: Frame) => within(f.evaluate(COLLECT) as Promise<any>, 5000, STUCK).catch(e => e.message === STUCK ? "stuck" : null), frames = t.page.frames().slice(0, 8);
     const got = await Promise.all(frames.map(async f => await look(f) ?? (f === main ? (await sleep(300), await look(f)) : null))), top = got[frames.indexOf(main)];
@@ -183,6 +198,7 @@ export class Browsers {
       const g = got[k]; if (!g || g === "stuck") continue;
       if (frame === main) more = g.more; else if (g.items.length) lines.push("(inside a frame)");
       for (const x of g.items) {
+        if (t.kept.length) { x.t = hide(x.t ?? ""); x.v = hide(String(x.v ?? "")); x.names = (x.names ?? []).map(hide); }
         const words = x.k === "StaticText" ? x.t : /Field|TextView|PopUpButton/.test(x.k) ? x.names[0] ?? "" : x.names.join(" / "), v = x.v && x.v !== "(filled)" && /Field|TextView/.test(x.k) && (SECRET_FIELD.test(x.names.join(" ")) || this.his(t, x.v)) ? "(filled)" : cut(String(x.v ?? ""));
         const n = elements.length + 1, text = `${words}${v ? ` = ${v}` : ""}`; if (!text.trim() && x.k === "StaticText") continue;
         if ((size += text.length) > 14_000) { more = true; break; }
@@ -190,7 +206,7 @@ export class Browsers {
         lines.push(x.k === "StaticText" ? text : `[${n}] ${x.k} ${x.guessed ? `(an icon, probably ${words})` : text || "(no name)"}${x.off ? " (off)" : ""}`);
       }
     }
-    const url = t.page.url(), title = String(top?.title ?? "").slice(0, 160); if (/^https?:/.test(url)) this.last.set(scope, { url, title });
+    const url = hide(t.page.url()), title = hide(String(top?.title ?? "")).slice(0, 160); if (/^https?:/.test(url)) this.last.set(scope, { url, title });
     return t.seen = { url, title, elements, text: lines.join("\n"), more, filled: filled(got.flatMap(g => g && g !== "stuck" ? g.items : [])) };
   }
   /** Is this value something he typed himself? Pages often put a new field in place of the one he used. */
@@ -243,6 +259,7 @@ export class Browsers {
   /** How the page looks, for the agent: what is on it now, or all of it from the top. Not where the owner typed something, because that is theirs. */
   async picture(scope: string, whole = false): Promise<Buffer> {
     const t = this.tabs.get(scope); if (!t || t.page.url() === "about:blank") throw new Error("Open a page first."); t.at = Date.now(); if (t.typed.length) throw new Error("The owner typed something on this page, so there are no pictures of it.");
+    if (t.kept.length) for (const f of t.page.frames().slice(0, 8)) { const on = await within(f.evaluate(`[...document.querySelectorAll("input,textarea")].map(e => [e.type === "password" && !!e.value, e.value]).concat([[false, document.body ? document.body.innerText : ""]])`) as Promise<[boolean, string][]>, 5000, STUCK).catch(() => [] as [boolean, string][]); if (on.some(([p, v]) => p || t.kept.some(k => k.length > 3 && String(v).includes(k)))) throw new Error("There is a password on this page, so there are no pictures of it."); }
     if (!whole) return within(t.page.screenshot({ type: "jpeg", quality: 72, timeout: 12_000 }), 14_000, STUCK);
     // Pictures further down are loaded only once somebody gets there.
     const high = Math.min(5000, await within(t.page.evaluate(() => (globalThis as any).document.documentElement.scrollHeight as number), 5000, STUCK)), size = t.page.viewportSize() ?? { width: 1180, height: 820 }, was = await within(t.page.evaluate(() => (globalThis as any).scrollY as number), 5000, STUCK);
@@ -262,6 +279,28 @@ export class Browsers {
     if (o.text) { t.typed.push(o.text); if (t.typed.length > 60) t.typed.shift(); await his(true); try { await within(t.page.keyboard.type(o.text), 20_000, STUCK); } finally { await his(false); } }
     if (o.key) await within(t.page.keyboard.press(o.key), 8000, STUCK); if (o.scroll) await within(t.page.mouse.wheel(0, o.scroll * SIZE.height), 5000, STUCK);
     await this.settle(t.page); t.seen = null; await this.keep(scope, t);
+  }
+  /** Is this a page where a login may go: encrypted on its way. */
+  secure = (u: URL): boolean => u.protocol === "https:";
+  /** Types a login the owner keeps into the page that is open. `open` gives it out only for the site this page is really on, and is asked
+   *  again at every step, because a sign-in can lead somewhere else. What is typed is never shown to a model, in no text and no picture. */
+  async signIn(scope: string, open: (host: string, said: { head: string; push: string[] }) => { user: string; password: string; code?: () => string }): Promise<{ seen: Seen; how: "in" | "code" | "refused" }> {
+    const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open its sign-in page first."); t.at = Date.now(); let typed = false, coded = false;
+    for (let step = 0; step < 5; step++) {
+      const main = t.page.mainFrame(), at = new URL(main.url()); if (!this.secure(at)) throw new Error("This page isn't encrypted, so no password goes in there.");
+      const f = await within(main.evaluate(SIGNIN) as Promise<{ user: boolean; has: boolean; pass: number; fresh: boolean; code: boolean; to: string; push: string[]; head: string }>, 6000, STUCK).catch(e => { if (e.message === STUCK) throw e; return null; }); if (!f) { await this.settle(t.page); continue; }
+      const what = f.pass ? "pass" : f.code ? "code" : f.user ? "user" : null; if (!what || what === "user" && typed) { if (!typed && !coded) throw new Error("There is no sign-in on this page. Open its sign-in page first."); return { seen: await this.after(scope, t, false), how: "in" }; }
+      if (f.fresh) throw new Error("This page wants a new password, it is no sign-in."); if (what === "pass" && typed) return { seen: await this.after(scope, t, false), how: "refused" }; if (what === "code" && coded) return { seen: await this.after(scope, t, false), how: "refused" };
+      if (what === "user" && !SIGNS.test(`${f.head} ${f.push.join(" ")} ${at.pathname.replace(/[^a-z]+/gi, " ")} ${at.hostname.split(".")[0]}`)) throw new Error("There is no sign-in on this page. Open its sign-in page first.");
+      const k = open(at.hostname, { head: f.head, push: f.push }); if (f.to) { const to = new URL(f.to, at); if (!this.secure(to) || siteOf(to.hostname) !== siteOf(at.hostname)) throw new Error("This page would send the password to another site, so it isn't typed."); }
+      if (what === "code" && !k.code) return { seen: await this.after(scope, t, false), how: "code" };
+      const field = async (n: "user" | "pass" | "code") => { const h = (await within(main.evaluateHandle(`window.__wmIn && window.__wmIn.${n}`), 5000, STUCK)).asElement(); if (!h) throw new Error(CHANGED); return h as any; }, put = async (n: "user" | "pass" | "code", v: string) => { const h = await field(n); if (n !== "user") { const own = String(await within(h.getAttribute("type"), 5000, STUCK) ?? ""); if (n === "pass" && own !== "password") throw new Error(CHANGED); t.kept.push(v); if (t.kept.length > 12) t.kept.shift(); } await h.fill(v, { noWaitAfter: true, timeout: 6000 }).catch(() => { throw new Error("The sign-in can't be filled in."); }); return h; };
+      let last: any; if (f.user && what !== "code") last = await put("user", k.user); if (what === "pass") { last = await put("pass", k.password); typed = true; } if (what === "code") { last = await put("code", k.code!()); coded = true; }
+      const was = main.url(); await this.moving(t, async () => { await sleep(120); await within(last.press("Enter", { noWaitAfter: true, timeout: 6000 }), 8000, STUCK).catch((e: any) => { if (e.message === STUCK) throw e; }); }); this.onChange(scope); await this.settle(t.page);
+      // Many pages do it with their own code: the next field comes a moment later, and some want the button instead of Return.
+      for (let i = 0; i < 12 && main.url() === was; i++) { const n = await within(main.evaluate(SIGNIN) as Promise<any>, 5000, STUCK).catch(() => null); if (!n || (what === "user" ? n.pass || n.code : what === "pass" ? !n.pass : !n.code)) break; if (i === 3) { const b = (await main.evaluateHandle("window.__wmIn && window.__wmIn.push").catch(() => null))?.asElement() as any; await b?.click({ timeout: 3000, noWaitAfter: true }).catch(() => {}); } await sleep(350); }
+    }
+    return { seen: await this.after(scope, t, false), how: "refused" };
   }
   /** Its sign-ins stay for next time. */
   private async keep(scope: string, t: Tab) { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); await within(t.ctx.storageState({ path: this.file(scope) }), 3000, STUCK).catch(() => {}); }
