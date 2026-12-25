@@ -293,7 +293,7 @@ struct NewsBlock: View {
     var body: some View {
         let kin = agent.map { Faces.of($0).kin } ?? .wing
         let trouble = notice.kind == "problem"
-        Button { if let agent { Stage.shared.go(.agent(agent.slug)) } else if !notice.notes.isEmpty { Stage.shared.show(.note(notice.notes)) } } label: {
+        Button { if let agent { Stage.shared.go(.agent(agent.slug)) } else if !notice.notes.isEmpty { Notes.shared.follow(notice.notes) } } label: {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {

@@ -217,7 +217,7 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
                 _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
             case "no": _ = try await SharedConfig.post("/v1/notices/\(id)/dismissed")
             case UNNotificationDefaultActionIdentifier:
-                if !notes.isEmpty { Stage.shared.show(.note(notes)); break }
+                if !notes.isEmpty { Notes.shared.follow(notes); break }
                 // An offer, or several at once, are on Home. An agent opens only when you have it.
                 if !agent.isEmpty, !HomeFeed.shared.has(agent) { await HomeFeed.shared.load() }
                 HomeFeed.shared.wanted = HomeFeed.shared.has(agent) ? agent : ""

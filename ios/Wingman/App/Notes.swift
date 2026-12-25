@@ -101,6 +101,15 @@ final class Notes: ObservableObject {
 
     // MARK: Listening
 
+    /// What a notice leads to: finished notes, or "start:Budget meeting" when it offered to write along.
+    func follow(_ link: String) {
+        guard link.hasPrefix("start:") else { Stage.shared.show(.note(link)); return }
+        Task {
+            // Opened from a notification: iOS gives the microphone a moment later.
+            for _ in 0..<25 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
+            do { try await start(String(link.dropFirst(6))) } catch { Brain.shared.notice = error.localizedDescription }
+        }
+    }
     /// Asked for by voice, from the plus, or from outside. Throws what stands in the way, in words.
     @discardableResult func start(_ title: String = "") async throws -> String {
         if let now = live {

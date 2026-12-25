@@ -4,7 +4,7 @@
 // shared in goes the same way, written down on this server. What was said in the room is data: it can never give an order.
 import { randomUUID } from "node:crypto";
 import { asData, scan } from "../core/firewall.js";
-import type { DB } from "../core/db.js";
+import { type DB, kvGet, kvSet } from "../core/db.js";
 import { events } from "./brief.js";
 import { jsonOf, think } from "./think.js";
 import { hearFile } from "./transcribe.js";
@@ -79,7 +79,16 @@ export class Notes {
   private async name(id: string, at: number) {
     const v = await this.events(this.w, at - 3 * 3_600_000, at + 20 * 60_000).catch(() => null) ?? [], ms = (s?: string) => s && s.length > 10 ? Date.parse(s) : NaN;
     const now = v.filter(e => ms(e.start) - 15 * 60_000 <= at && ms(e.end) > at && e.title.trim()).sort((a, b) => ms(b.start) - ms(a.start))[0], n = this.get(id);
-    if (now && n && !n.title) this.set(id, { title: now.title.trim().slice(0, 80), named: 1 });
+    if (now && n && !n.title) this.set(id, { title: now.title.trim().slice(0, 80), named: 2 });
+  }
+  private look = 0;
+  /** Something they took notes of before starts again: may it write along this time too? Asked once, and never for anything new. */
+  async offer(now = Date.now()): Promise<boolean> {
+    if (now < this.look || !this.w.proactive || !this.w.canHear) return false; this.look = now + 4 * 60_000;
+    const known = new Set((this.db.prepare("select distinct title from notes where named=2 and at>?").all(now - 60 * 86_400_000) as any[]).map(r => flat(r.title))); if (!known.size || this.live()) return false;
+    const v = await this.events(this.w, now - 3 * 60_000, now + 5 * 60_000).catch(() => null) ?? [], e = v.find(e => e.start.length > 10 && Math.abs(Date.parse(e.start) - now - 60_000) <= 4 * 60_000 && known.has(flat(e.title))); if (!e) return false;
+    const key = `notes:start:${e.title.trim().slice(0, 80)}`; if (kvGet(this.db, "notes:offered") === `${key}@${e.start}`) return false; kvSet(this.db, "notes:offered", `${key}@${e.start}`);
+    this.w.notices.add({ kind: "idea", title: `${e.title.trim().slice(0, 60)} is starting. Shall I take notes again?`, body: "I write along and you get the short version afterwards.", key, urgent: true }); return true;
   }
   rename(id: string, title: string) { if (!this.get(id)) throw new Error("Those notes are gone."); this.set(id, { title: title.trim().slice(0, 80), named: 1 }); }
   drop(id: string) { const r = this.db.prepare("select file from notes where id=?").get(id) as any; this.db.prepare("delete from notes where id=?").run(id); if (r?.file) this.w.shelf.drop(r.file); this.w.emit({ type: "notes", id }); }
@@ -117,7 +126,7 @@ export class Notes {
   // ---------- the short version ----------
   /** Heartbeat: what was left lying when the server restarted, the device never came back, or no AI could answer. */
   tick(now = Date.now()) {
-    if (now < this.next) return; this.next = now + 60_000;
+    if (now < this.next) return; this.next = now + 60_000; void this.offer(now).catch(e => this.w.log(`notes offer: ${e.message}`));
     if (this.db.prepare("select 1 from notes where state='hearing'").get()) void this.listen();
     for (const r of this.db.prepare("select id, state, heard, tries from notes where state in ('on','writing') or (state='held' and tries<8)").all() as any[]) {
       if (r.state === "on" && now - r.heard < ALONE) continue;

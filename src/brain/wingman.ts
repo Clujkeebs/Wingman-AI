@@ -2488,6 +2488,10 @@ export class Wingman {
   /** "Do it" on something it suggested: the one that suggested it knows what it meant. */
   acceptIdea(id: number): boolean {
     const n = this.notices.get(id), a = n?.agent ? this.agents.get(n.agent) : this.agents.get(LOOKOUT);
+    if (n?.kind === "idea" && n.key?.startsWith("notes:start:")) {
+      this.emit({ type: "confirm-closed", id: `n${id}` }); if (!this.notices.take(id)) return true;
+      void this.noting("start", n.key.slice(12)).then(r => { if (!r.ok) this.notices.add({ kind: "needs", title: "Tap here and I start the notes", body: r.say, key: n.key!, urgent: true }); }); return true;
+    }
     if (!n || n.kind !== "idea" || !a) return false;
     this.emit({ type: "confirm-closed", id: `n${id}` });
     if (!this.notices.take(id)) return true; // said on another device already: once is enough

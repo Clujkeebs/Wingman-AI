@@ -82,6 +82,16 @@ test("the calendar gives it a name, and the owner's own name for it stays", asyn
   w.notes.rename(id, "Booth talk"); w.notes.put(id, { at: t, from: 4, lines: [], secs: 50, on: false }); assert.equal((await settled(w, id)).title, "Booth talk");
 });
 
+test("when a meeting they took notes of starts again it offers to write along, once, and a yes reaches the device", async () => {
+  const { w, say } = make(), sent: any[] = []; say(good); const t = Date.now(), iso = (m: number) => new Date(t + m * 60_000).toISOString(); let day: any[] = [{ title: "Standup with Lena", start: iso(-5), end: iso(25) }];
+  w.notes.events = async () => day; w.notes.put(id, { at: t, from: 0, lines: talk, secs: 40, on: true }); await new Promise(r => setTimeout(r, 10)); w.notes.put(id, { at: t, from: 4, lines: [], secs: 50, on: false }); await settled(w, id);
+  const next = t + 7 * 86_400_000, at = (m: number) => new Date(next + m * 60_000).toISOString(); day = [{ title: "Dentist", start: at(1), end: at(30) }, { title: "Standup with Lena", start: at(2), end: at(30) }];
+  assert.equal(await w.notes.offer(next), false, "no app here that could listen"); w.canDo({}, "ipad", ["notes"], (o: any) => { sent.push(o); setImmediate(() => w.answered(o.id, true, "started")); });
+  assert.equal(await w.notes.offer(next), true); assert.equal(await w.notes.offer(next + 5 * 60_000), false, "asked once"); const n = w.notices.list(5).find(x => x.kind === "idea")!; assert.match(n.title, /^Standup with Lena is starting/); assert.equal(n.key, "notes:start:Standup with Lena");
+  day = [{ title: "Dentist", start: new Date(next + 3_600_000).toISOString(), end: new Date(next + 7_200_000).toISOString() }]; assert.equal(await w.notes.offer(next + 3_600_000), false, "never for something new");
+  assert.equal(w.acceptIdea(n.id), true); await new Promise(r => setTimeout(r, 10)); assert.deepEqual(sent[0].args, { do: "start", title: "Standup with Lena" }); assert.equal(w.agents.get("looking-ahead"), null, "nobody else has to do it");
+});
+
 test("handed to a helper: the order is the owner's, what was said is only data, and a second writing keeps it", async () => {
   const { w, say } = make(); say(good); const told: any[] = []; (w as any).tellAgent = (a: any, text: string) => told.push([a.slug, text]);
   w.notes.put(id, { at, from: 0, lines: talk, secs: 40, on: false }); await settled(w, id); const h = w.notes.hand(id, 0); assert.equal(w.notes.hand(id, 0).agent, h.agent, "one tap, one helper");

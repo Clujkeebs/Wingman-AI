@@ -148,6 +148,11 @@ final class HomeFeed: ObservableObject {
     func accept(_ n: NoticeItem) {
         notices.removeAll { $0.id == n.id }
         guard !frozen else { return }
+        if n.notes.hasPrefix("start:") { // listening happens here, so it needs nobody else
+            Notes.shared.follow(n.notes)
+            Task { _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [n.id]]); await load() }
+            return
+        }
         Task {
             let r = try? await SharedConfig.post("/v1/notices/\(n.id)/do")
             if r?["ok"] as? Bool != true { Brain.shared.notice = "That didn’t start. Ask for it out loud instead." }

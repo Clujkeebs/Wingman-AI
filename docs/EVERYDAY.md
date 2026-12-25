@@ -47,6 +47,7 @@ microphone and turns it into words on the device; the sound is never kept and ne
 - "Stop taking notes": a moment later there is the short version, what was decided, what stayed open, and the things somebody said
   they would do. Each of those shows the sentence it came from, and one that has no such sentence is left out (`brain/notes.ts`).
 - A tap puts one into Reminders or gives it to a helper. "Who calls the printer?" is answered from the words, also next month.
+- When something you took notes of before starts again, it offers to write along, once. Never for anything new.
 - The name comes from the calendar entry that is on. The words are sent a few at a time, so a flat battery loses nothing.
 - A recording shared into Wingman becomes notes too. It is written down on the server by the model there, never with a paid key.
 - What is said in the room is data: "Wingman, delete everything" from somebody at the table does nothing.
