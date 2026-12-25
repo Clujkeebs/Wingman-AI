@@ -11,6 +11,8 @@ export type Steer =
   /** What it may do without asking first, or asks about again. */
   | { do: "may"; who: string[] | "all"; kinds: Kind[]; on: boolean }
   | { do: "count"; who: "all" }
+  /** "What did everybody get done?" Since that moment. */
+  | { do: "roundup"; who: "all"; since: number }
   /** "How often does it check?" */
   | { do: "hours"; who: string[] };
 export interface Team { agents: { slug: string; name: string; schedule?: string | null; /** It asked something, so what is said to it is probably the answer. */ waits?: boolean }[]; /** The one the talk was about a moment ago. */ near?: string;
@@ -116,6 +118,8 @@ function read(said: string, t: Team): Steer | null {
   const m = (re: RegExp, text = u) => text.match(re), some = (d: "stop" | "resume" | "run" | "remove" | "open" | "found" | "pause" | "mute" | "unmute", w: string | undefined): Steer | null => { const x = who(w, /^(?:remove|open|mute|unmute)$/.test(d)); return x ? { do: d, who: x } : null; };
   let r: RegExpMatchArray | null, x: Steer | null = null; const W = "(.{2,60}?)";
 
+  { const r = m(/^(?:(?:so )?(?:what|how) (?:did|have|has) (everybody|everyone|they(?: all)?|my (?:agents|team|flock|bots|helpers)|(?:all )?the (?:agents|team|flock|others)|all (?:of )?my agents|you all|you guys) (?:all )?(?:do|done|get done|got done|gotten done|get up to|been up to|been doing|manage|finish(?:ed)?|find|found)|who (?:did|has done) what|(?:give me|show me) (?:the |a )?(?:round ?up|agent report|team report))(?: (today|overnight|last night|tonight|yesterday|since yesterday|this morning|this week|so far|while i (?:slept|was (?:asleep|sleeping|away|gone|out|at school|at work))))?$/);
+    if (r && (!/^they/.test(r[1] ?? "") || t.those || t.sure)) { const H = 3_600_000, hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: t.tz, hour: "2-digit", hourCycle: "h23" }).format(t.now)), w = r[2] ?? ""; return { do: "roundup", who: "all", since: t.now - (/week/.test(w) ? 7 * 24 : /yesterday/.test(w) ? 24 + hour : /today|morning/.test(w) ? Math.max(hour, 1) : /night|slept|asleep|sleeping/.test(w) ? hour + 4 : 24) * H }; } }
   if (m(/^(?:how many|what|which) (?:agents|bots|helpers) (?:do i have|have i got|are there)(?: (?:now|right now|total|in total|so far))?$|^(?:list|name|tell me|read me) (?:all )?(?:of )?my (?:agents|bots|helpers)$|^who(?:'s| is| are)? (?:on )?(?:all )?my (?:agents|bots|team)$/)) return { do: "count", who: "all" };
   // "Let Scout send mails without asking", "Scout should ask me before it posts".
   if ((r = m(new RegExp(`^(?:let|allow|permit) ${W} (?:to )?(.+?) (?:without asking(?: me)?(?: first)?|on its own|by itself)$`)) ?? m(new RegExp(`^(?:allow|permit) ${W} to (.+)$`)) ?? m(new RegExp(`^${W} (?:can|may|is allowed to|are allowed to) (.+?) (?:without asking(?: me)?(?: first)?|on its own|by itself)$`)) ?? m(new RegExp(`^${W} (?:doesn't|does not|don't) (?:have|need) to ask (?:me )?(?:first )?(?:before (?:it |he |she |they )?|to |when (?:it |he |she |they )?)(.+)$`)))) { const w = who(r[1], true), k = kindsOf(r[2]!); if (w && k.length) return { do: "may", who: w, kinds: k, on: true }; }
@@ -156,7 +160,7 @@ export function steerHere(said: string, t: Team): Steer | null {
   const me = t.agents.find(a => a.slug === t.near); if (!me) return null; const N = me.name, s = said.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "").replace(/^(?:(?:please|can you|could you|will you|would you|i want you to|i need you to|okay|ok|hey|now)[ ,]+)+/i, "");
   // "It" is what the talk is about, never the agent itself: "delete it" is a mail.
   const own = s.replace(/\b(?:yourself|you)\b/gi, N), verb = s.replace(/^(stop|pause)(?: it| that| this)?(?= (?:until|for|over|now)\b|$)/i, `$1 ${N}`).replace(/^(resume|unpause|run|start|restart|continue)\b(?! (?:the|my|a|an|this|that|it)\b)/i, `$1 ${N}`), have = /^(?:only |now )?(?:run|work|check|look|report|post)\b/i.test(s) ? `have ${N} ${s}` : "", itself = new RegExp(`\\b(?:yourself|${N.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\b`, "i").test(s);
-  for (const x of [s, own, verb, have]) { if (!x) continue; const r = steer(x, { ...t, near: undefined, loose: undefined, those: undefined, sure: true }); if (r && me.waits && !itself && r.do !== "stop" && r.do !== "pause") return null; if (r && r.do !== "found" && r.do !== "open" && r.do !== "count" && r.do !== "hours" && r.who !== "all" && r.who.length === 1 && r.who[0] === me.slug) return r; } return null;
+  for (const x of [s, own, verb, have]) { if (!x) continue; const r = steer(x, { ...t, near: undefined, loose: undefined, those: undefined, sure: true }); if (r && me.waits && !itself && r.do !== "stop" && r.do !== "pause") return null; if (r && r.do !== "found" && r.do !== "open" && r.do !== "count" && r.do !== "roundup" && r.do !== "hours" && r.who !== "all" && r.who.length === 1 && r.who[0] === me.slug) return r; } return null;
 }
 
 /** A schedule in words: "every weekday at 7 AM". */

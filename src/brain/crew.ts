@@ -12,6 +12,7 @@ import { SELF } from "./ship.js";
 export interface Was { slug: string; /** It was there. */ here?: boolean; name?: string; hours?: { schedule: string | null; task: string | null }; pause?: { on: boolean; until: string | null; /** It was in the middle of something, or waited for an answer. */ busy: boolean }; quiet?: boolean; may?: { may: EffectKind[]; free: { kind: EffectKind; place: string }[] }; once?: number[] }
 const and = (l: string[]) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`, DAY = 86_400_000;
 
+const COUNTS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"], safe = (s: string | null | undefined): any => { try { return JSON.parse(s ?? "null"); } catch { return null; } };
 export class Crew {
   constructor(private w: Wingman) {}
   /** The one the last answer was about, for "pause it until Monday". */
@@ -59,12 +60,24 @@ export class Crew {
   private when(at: number): string { return this.w.sayMoment(at).replace(/^(?=[A-Z][a-z]+day\b)/, "on "); }
   private pick(who: string[] | "all"): Agent[] { return who === "all" ? this.mine() : who.map(s => this.w.agents.get(s)).filter((a): a is Agent => !!a); }
 
+  /** Who did what since then, and what needs them: from what the runs really came to, so nothing in it is made up. */
+  roundup(since: number): { rows: { slug: string; did: string; needs: string | null }[]; say: string } {
+    const w = this.w, cut = (s: string, n: number) => { const t = s.replace(/\*\*|^#+ /gm, "").replace(/\s+/g, " ").trim(), one = t.match(/^.{12,}?[.!?](?= |$)/)?.[0] ?? t, k = one.length <= n ? one : t; return (k.length > n ? `${k.slice(0, n).replace(/\s+\S*$/, "")}…` : k).replace(/[.;,]$/, ""); };
+    const rows = this.mine().flatMap(a => {
+      const runs = w.runs.list(a.id, 60).filter(r => (r.end ?? r.start) >= since), last = runs.find(r => r.result && (r.outcome === "done" || r.outcome === "partial")), bad = runs[0] && (runs[0].outcome === "failed" || runs[0].outcome === "limit") ? runs[0] : null, asks = w.agents.openAsks().filter(x => x.agent === a.id), q = asks[0]?.text ?? (a.status === "waiting" ? safe(kvGet(w.db, `agent:options:${a.id}`))?.q : null) ?? null, busy = w.agentBusy(a.id);
+      if (!runs.length && !q && !busy) return []; const did = last ? cut(last.result, 110) : busy ? `Working: ${cut(w.agentView(a).step ?? "just started", 80)}` : bad ? "Didn't get it done" : runs.length ? "Looked, nothing new" : "Nothing yet";
+      return [{ slug: a.slug, name: a.name, did, needs: q ? cut(String(q), 110) : bad ? `It stopped: ${cut(bad.error || "no reason given", 80)}` : null }];
+    }).sort((x, y) => Number(!!y.needs) - Number(!!x.needs)), needs = rows.filter(r => r.needs), idle = this.mine().length - rows.length;
+    const say = !rows.length ? "Nobody ran since then." : rows.length === 1 ? `${rows[0]!.name}: ${rows[0]!.did}.${rows[0]!.needs ? ` It needs you: ${rows[0]!.needs}${/[?!.…]$/.test(rows[0]!.needs) ? "" : "."}` : ""}` : `${COUNTS[rows.length] ?? rows.length} of them were busy${idle ? "" : ", that is everybody"}. ${needs.length ? `${needs.length === 1 ? `${needs[0]!.name} needs you: ${needs[0]!.needs}${/[?!.…]$/.test(needs[0]!.needs!) ? "" : "."}` : `${COUNTS[needs.length] ?? needs.length} things need you, ${and(needs.slice(0, 3).map(r => r.name))} first.`}` : "Nothing needs you."}`;
+    return { rows: rows.map(({ slug, did, needs }) => ({ slug, did, needs })), say };
+  }
   /** Does it and says what is so now. */
   async do(ask: Steer, task: number | null): Promise<{ ok: boolean; say: string }> {
     const w = this.w, all = this.pick(ask.who), names = and(all.map(a => a.name)), one = all.length === 1 ? all[0]! : null, every = ask.who === "all" && all.length > 2, them = every ? `All ${all.length}` : names, are = (n: number) => n > 1 ? "are" : "is", yes = (say: string) => ({ ok: true, say });
     if (!all.length) return ask.who === "all" ? yes("You have no agents yet. Say what one should do, and it starts.") : { ok: false, say: "That agent is gone." };
     if (one && ask.do !== "remove") this.meant(one.slug, task, ask.do === "found" || ask.do === "open"); else if (!one && ask.do !== "remove") this.meantAll(task);
     switch (ask.do) {
+      case "roundup": { const r = this.roundup(ask.since); if (r.rows.length > 1) w.show({ kind: "crew", rows: r.rows }, { task }); return yes(r.say); }
       case "count": return yes(`You have ${all.length === 1 ? "one agent" : `${all.length} agents`}: ${names}.`);
       case "stop": {
         const busy = all.filter(a => w.agentBusy(a.id) || a.status === "waiting"); for (const a of busy) w.stopAgent(a);

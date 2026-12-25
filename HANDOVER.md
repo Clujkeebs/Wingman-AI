@@ -42,24 +42,25 @@ repository is public.
   guard against the same failure three times, invented links go back before the owner sees them, one more go when the steps run out. Claude
   Code's own hidden memory is off.
 
+- The website at `/` (`web/site.html`, `site.js`, `site.css`, `og.png`), the app at `/app`. Early access list: `src/core/early.ts`, read with
+  the tool `early_access` or `GET /v1/early` with the owner's key.
+- The computer and phone page in the new look (`web/desk.js` and beside it `panel.js`, `groups.js`, `finder.js`, `scene.js`, `touch.js`,
+  `install.js`), installable, with Cmd/Ctrl+K.
+- "What did everybody get done?" from the run log (`Crew.roundup`), as a table under the answer (card `crew`).
+- Looking ahead is on again for the owner (`aheadAgain` in `main.ts`): an offer has to copy words that were read in that run, else `suggest`
+  refuses it, and there are two a day at most. "Stop suggesting things" ends it.
+- What the iPad app does without the helper, seen from the brain: `src/brain/native.ts`, `src/core/tunes.ts`.
+
 ## Being built
 
-**Nothing of this is only on somebody's machine.** What is not finished lies as patches in `handover/`, made against commit `4132945` and
-refreshed with every push. To go on with one: `git worktree add ../desk 4132945 && cd ../desk && git apply ../Wingman-AI/handover/desk.patch`,
-finish it, then bring it over to the branch (`git diff --binary`, `git apply --3way`) and delete the patch.
+**Nothing of this is only on somebody's machine.** Unfinished work of helpers lies as patches in `handover/` when there is any (now: none);
+`handover/contract-*.md` say what the apps and the brain promise each other.
 
 | What | Where | What is left |
 |---|---|---|
-| iPad app: new look, an agent's panel, groups, and everything it does without the helper (AlarmKit alarms, music, Shortcuts with results, seeing the screen by Apple's screen sharing, "What Wingman can use") | in `ios/`, merged, built by `ios.yml` | Read the build, look at the pictures, release. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs 16.4. The contract with the brain is `handover/contract-ipad-abilities.md` |
-| The brain's side of it: tools `music`, `my_screen`, `shortcut`, alarms mirrored to the device | `src/brain/native.ts`, `src/core/tunes.ts` | Live, tested against a stand-in for the app (`test/native.test.ts`). Proven on a real iPad: nothing yet |
-| Computer and phone page in the same look, installable, Cmd/Ctrl+K | `handover/desk.patch`, contract in `handover/contract-brain.md` | Finish, take new files into the list in `src/brain/web.ts`, theme colours in its manifest |
-| Website | `handover/site.patch` | The brain serves `web/site.html` at `/` as soon as it is there, and has the early access list (`src/core/early.ts`), `/og.png`, `/code`, `/robots.txt`. Finish the page and bring it over |
-
-After that: the morning card "who did what" (`crew`), lessons from an agent's failed runs (`weekly`/`evidence` in `ship.ts` can read `agent_runs`),
-looking ahead for the owner again, carefully (it was switched off after it offered made-up things).
-
-Two releases wait: an iPad build of the old look (run 51821228701, put it in `release/ipad-run` when it is fully green), and the computer
-program, which is out (`computers-latest`, passed on a real Mac and Windows machine).
+| iPad app: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing, "What Wingman can use" | in `ios/`, built by `ios.yml` since commit `63d65dd` | Read the build, fix what Xcode refuses, look at the pictures (`Wingman-screens-*`), put the green run's id into `release/ipad-run`, push. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs the machine's own |
+| Lessons from failed runs of agents | `src/brain/ship.ts` (`weekly`, `evidence`) can read `agent_runs` | Not begun |
+| Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 
 ## Known gaps
 

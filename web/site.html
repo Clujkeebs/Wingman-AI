@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Wingman: say it, and it’s done</title>
+<meta name="description" content="The helper you talk to on your iPad, iPhone, Mac and PC. It finds the file, writes the reply and watches the price while you sleep, and it asks before it matters.">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#FFFFFF">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wingman">
+<meta property="og:title" content="Say it. Done.">
+<meta property="og:description" content="Wingman finds the file, writes the reply and watches the price while you sleep. You just tell it, the way you’d tell a friend.">
+<meta property="og:image" content="/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Say it. Done. A small round bird stands between the words, above bright fields seen from the air.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/desk/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/desk/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/desk/site.css">
+<link rel="modulepreload" href="/desk/dom.js">
+<link rel="modulepreload" href="/desk/flock.js">
+<link rel="modulepreload" href="/desk/land.js">
+<script type="module" src="/desk/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="wide top">
+  <a class="home" href="/" aria-label="Wingman, home">
+    <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#2742D0"/><path d="M15.6 54.3C15.6 33.7 33.7 21.6 82.7 21.6C82.700 43.900 63.900 54.300 39.700 54.300Z" fill="#fff"/><path d="M34.500 79.200C34.500 63.700 47.500 57.700 82.700 57.700C82.700 71.500 69.200 79.200 50.900 79.200Z" fill="#9DB1FF"/></svg>
+    <span>Wingman</span>
+  </a>
+  <nav aria-label="On this page"><a href="#three">How it works</a><a href="#where">Where it runs</a><a href="#questions">Questions</a></nav>
+  <a class="pill dark small" href="/app">Open Wingman</a>
+</header>
+
+<main id="main">
+
+<!-- morning -->
+<section class="hero">
+  <div class="wide">
+    <h1><span>Say it.</span> <i class="bird lands" data-who="pip"></i> <span>Done.</span></h1>
+    <div class="under">
+      <p class="lead">Wingman finds the file, writes the reply and watches the price while you sleep. You just tell it, the way you’d tell a friend.</p>
+      <div class="act">
+        <div class="pills"><a class="pill dark" href="#early">Ask for early access</a><a class="pill" href="/app">Open Wingman</a></div>
+        <p class="fine">For iPad, iPhone, Mac and PC</p>
+      </div>
+    </div>
+  </div>
+  <div class="scene day" data-land="day" data-sky="hero">
+    <div class="window app" id="demo" role="group" aria-label="Wingman, a sample to click through"></div>
+  </div>
+</section>
+
+<section class="wide flow">
+  <h2 class="huge">Hold a <span class="tie">key <i class="art" data-art="key"></i></span> on your computer, or just talk to your <span class="tie">iPad <i class="art" data-art="ipad"></i>.</span> Small things happen at once. Long ones go to an <span class="tie">agent <i class="bird" data-who="scout"></i>,</span> a helper with its own <span class="tie">browser <i class="art" data-art="browser"></i>,</span> its own <span class="tie">notebook <i class="art" data-art="notebook"></i></span> and the manners to ask <span class="tie">first <i class="art" data-art="ask"></i>.</span></h2>
+</section>
+
+<!-- noon: the same land from close by, from higher up, and from far above -->
+<section class="wide three" id="three" aria-labelledby="three-h">
+  <div class="intro">
+    <h2 id="three-h">A minute, a night or a month.</h2>
+    <p class="lead">Some things are quick. Some take all night, some take weeks. You ask for all of them the same way: you say so.</p>
+  </div>
+  <div class="climb">
+    <div class="steps">
+      <article data-level="1">
+        <h3>Right now</h3>
+        <p>On your Mac or PC, hold one key, say it and let go. Wingman opens the app, finds the file, clicks and types for you, whatever you have in front of you.</p>
+        <p>On your iPad it opens the right page, fills in your calendar, sets a real alarm, starts your music and gets the text ready to send.</p>
+        <ul class="quotes"><li>“Send me the invoice from my Mac.”</li><li>“Wake me at six, and play something.”</li></ul>
+        <div class="scene at-1" data-slot></div>
+      </article>
+      <article data-level="2">
+        <h3>In the background</h3>
+        <p>What takes longer goes to an agent. That’s a helper with a name and one job, and you make one by saying what it should do.</p>
+        <p>It works in its own browser, on your server, so your screen stays yours. Close the laptop, go to bed. It tells you when it’s done.</p>
+        <ul class="quotes"><li>“Tell me when that bike gets cheaper.”</li><li>“Answer what came in overnight.”</li></ul>
+        <div class="scene at-2" data-slot></div>
+      </article>
+      <article data-level="3">
+        <h3>For weeks</h3>
+        <p>Some agents build things. Hand one your code and it stays with it: it works on its own branch, runs your tests, fixes what fails and carries on tomorrow.</p>
+        <p>Nothing goes live before you say yes.</p>
+        <ul class="quotes"><li>“Build my shop a new checkout.”</li><li>“Find out why it’s slow, and fix it.”</li></ul>
+        <div class="scene at-3" data-slot></div>
+      </article>
+    </div>
+    <div class="stage scene at-1" id="stage"></div>
+  </div>
+</section>
+
+<!-- afternoon -->
+<section class="jobs" aria-labelledby="jobs-h">
+  <div class="scene gold" data-land="gold" data-sky="jobs">
+    <div class="window sheet">
+      <h2 id="jobs-h">Give each one a job.</h2>
+      <p class="lead">One agent, one job, one chat. Start with the thing you keep putting off.</p>
+      <ul class="cast">
+        <li><i class="bird" data-who="posy"></i><h3>Posy, the mail</h3><p>Reads what came in overnight, writes the answers the way you write, and leaves the two that need you on top.</p></li>
+        <li><i class="bird" data-who="scout"></i><h3>Scout, the price</h3><p>Looks at the same shops every morning and stays quiet until something gets cheaper.</p></li>
+        <li><i class="bird" data-who="olive"></i><h3>Olive, the reading</h3><p>Gets through the long chapter, gives you the short one, and asks you questions about it.</p></li>
+        <li><i class="bird" data-who="bill"></i><h3>Bill, the receipts</h3><p>Turns the pile into one table and tells you what is due on Friday.</p></li>
+        <li><i class="bird" data-who="rosa"></i><h3>Rosa, the trip</h3><p>Compares trains, flights and rooms. Books nothing until you say yes.</p></li>
+        <li><i class="bird" data-who="knox"></i><h3>Knox, the code</h3><p>Takes the job nobody wants, works on its own branch, and runs the tests until they pass.</p></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="wide own" aria-labelledby="own-h">
+  <div class="intro">
+    <h2 id="own-h">Everyone gets a browser, a clock, a notebook and colleagues.</h2>
+    <p class="lead">All four work here, so try them. The names and chats are samples.</p>
+  </div>
+  <div class="panels">
+    <article class="panel a"><h3>Its own browser</h3><p>Watch it live and take over whenever you like. Where it needs a password you type it yourself, and the agent only learns that the field is full.</p><div class="mock" id="mock-browser"></div></article>
+    <article class="panel b"><h3>A clock</h3><p>Say it once and it repeats: at a time, or whenever something happens.</p><div class="mock" id="mock-routines"></div></article>
+    <article class="panel c"><h3>A notebook</h3><p>What it remembers about you, and how it knows. Change a line, or make it forget.</p><div class="mock" id="mock-notes"></div></article>
+    <article class="panel d"><h3>Colleagues</h3><p>Put several in one chat. They hand work to each other by name and call you when they need a yes.</p><div class="mock" id="mock-group"></div></article>
+  </div>
+</section>
+
+<section class="wide say" aria-labelledby="say-h">
+  <h2 id="say-h">Things you might not think to ask for.</h2>
+  <ul class="odd" id="odd"></ul>
+  <p class="lead also">It also works with what you already have: Gmail, Google Calendar, Slack, Notion, GitHub and many more, through Composio or any MCP server.</p>
+</section>
+
+<section class="wide first" aria-labelledby="first-h">
+  <div>
+    <h2 id="first-h">It asks before it matters.</h2>
+    <p class="lead">Spending money, sending, posting, deleting: there it stops and asks. You say yes out loud, or tap. Tired of a question? Allow that one kind of thing at that one place, for good.</p>
+    <h3>Some things always stay with you</h3>
+    <ul class="keeps">
+      <li>Passwords and codes. Only you ever type them.</li>
+      <li>The mouse. Move it yourself, and Wingman lets go of it.</li>
+      <li>The way back. “Undo that” returns what it moved on your computer or changed in your calendar.</li>
+    </ul>
+  </div>
+  <div class="mock ask-one" id="mock-ask"></div>
+</section>
+
+<!-- dusk -->
+<section class="where" id="where" aria-labelledby="where-h">
+  <div class="wide intro">
+    <h2 id="where-h">One Wingman, on everything you own.</h2>
+    <p class="lead">Start on the iPad, finish on the laptop. It’s the same chat, the same agents, and the same memory of you.</p>
+  </div>
+  <div class="scene dusk" data-land="dusk" data-sky="where">
+    <div class="map">
+      <svg class="routes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <g class="far"><path d="M19 27C32 27 36 40 50 48"/><path d="M19 74C32 74 38 62 50 52"/><path d="M50 48C64 38 68 20 82 20"/><path d="M50 50H82"/><path d="M50 52C64 62 68 80 82 80"/></g>
+        <g class="near"><path d="M26 14C26 26 50 24 50 42"/><path d="M74 14C74 26 50 24 50 42"/><path d="M50 50C50 62 24 60 24 72"/><path d="M50 50C50 62 76 60 76 72"/><path d="M50 50V90"/></g>
+      </svg>
+      <div class="spot ipad"><i class="art" data-art="ipad"></i><b>iPad and iPhone</b></div>
+      <div class="spot mac"><i class="art" data-art="laptop"></i><b>Mac or PC</b></div>
+      <div class="spot server"><span class="roost"><i class="bird" data-who="olive"></i><i class="bird" data-who="scout" data-state="working"></i><i class="bird" data-who="bill"></i></span><i class="art" data-art="house"></i><b>Your own server</b><small>Your agents live here</small></div>
+      <div class="spot ai"><i class="art" data-art="spark"></i><b>The AI you choose</b></div>
+      <div class="spot tact"><i class="art" data-art="notebook"></i><b>Tact, your memory</b></div>
+      <div class="spot apps"><i class="art" data-art="plug"></i><b>The apps you connect</b></div>
+    </div>
+  </div>
+  <div class="wide places">
+    <article><h3>iPad and iPhone</h3><p>An app you talk to. It opens pages, keeps your calendar and reminders, finds your photos, looks through the camera, runs your Shortcuts, and sees your screen while you share it. There is no App Store version yet, so it’s installed by hand.</p></article>
+    <article><h3>Mac and PC</h3><p>Open Wingman in your browser. To let it click, type and move files there, add a small program: one line that you paste, once.</p></article>
+    <article><h3>Your own server</h3><p>Wingman runs on a server that belongs to you. That’s why an agent keeps going when your iPad is off and your laptop is shut.</p></article>
+  </div>
+</section>
+
+<section class="wide brain" aria-labelledby="brain-h">
+  <div>
+    <h2 id="brain-h">Bring your own AI.</h2>
+    <p class="lead">Wingman does the work, and you pick who does the thinking. Each agent can have a different one.</p>
+    <p class="lead">What it knows about you stays the same. That’s in Tact, a separate service that all your AIs can read from. Wingman needs it, and you sign in once.</p>
+  </div>
+  <ul class="ways">
+    <li><i class="art" data-art="secret"></i><div><h3>Your own key</h3><p>From the AI company you like. It lies on your server, and no agent gets to see it.</p></div></li>
+    <li><i class="art" data-art="plug"></i><div><h3>Any server that speaks the OpenAI way</h3><p>Type in its address and pick a model.</p></div></li>
+    <li><i class="art" data-art="laptop"></i><div><h3>A model on your own computer</h3><p>With Ollama or LM Studio, over your network at home.</p></div></li>
+    <li><i class="art" data-art="ipad"></i><div><h3>A model on the iPad itself</h3><p>Works without internet. It talks, explains and writes, but it can’t open or look up things for you.</p></div></li>
+  </ul>
+</section>
+
+<section class="wide questions" id="questions" aria-labelledby="questions-h">
+  <h2 id="questions-h">Questions</h2>
+  <div class="list">
+    <details><summary>What can’t it do yet?</summary><p>There is no App Store version, so the iPad app is installed by hand, and you need a server of your own. It can’t listen to a call that runs on the same iPad, and it doesn’t make pictures. It’s early, so some things will go wrong. When one does, tell it: it can change its own code, test the change, and ask you before it goes live.</p></details>
+    <details><summary>Is it free?</summary><p>The code is free and open, under the Apache 2.0 licence. You pay for the server it runs on and for the AI you connect. A model on your own computer or iPad costs nothing per question.</p></details>
+    <details><summary>Where does my data live?</summary><p>On your own server: your chats, your agents, their files and notes. What an AI needs for an answer goes to the one you chose. What Wingman remembers about you in the long run is kept by Tact, a separate service you sign in to.</p></details>
+    <details><summary>Does it see my passwords?</summary><p>No. You always type passwords and codes yourself. In an agent’s browser, a field you filled in shows up for the agent only as “filled”. On your computer it stays out of the apps that keep passwords.</p></details>
+    <details><summary>Can it break something on my computer?</summary><p>It runs no commands there and never writes over a file. What it moved goes back when you say “undo that”. What it throws away goes to the bin, one file at a time and after a yes. And it lets go as soon as you move the mouse.</p></details>
+    <details><summary>Do my agents stop when I close everything?</summary><p>No. They work on your server, day and night, and leave you alone while you sleep unless you want it otherwise. When one is done or needs a yes, you see it on whatever you open next.</p></details>
+    <details><summary>What is the notice “Automation Running” on the iPad?</summary><p>You only see it if you switch on an optional extra that taps inside other apps for you. It’s Apple’s own safety notice, so it can’t be hidden. The extra is off to begin with, and everything on this page works without it.</p></details>
+    <details><summary>Do I need to know how to code?</summary><p>Not to use it. To set it up today, a little: a server of your own, and an app that you install by hand.</p></details>
+  </div>
+</section>
+
+<!-- night: the land of the first picture, hours later -->
+<section class="night" id="early" aria-labelledby="early-h">
+  <div class="sky" id="night-land"></div>
+  <div class="bank" id="bank"></div>
+  <div class="late">
+    <div class="perch" id="perch"></div>
+    <div class="window ticket">
+      <h2 id="early-h">It’s late. They’re still working.</h2>
+      <p class="lead">Wingman itself is early. Leave your email and you’ll hear when there is one for you.</p>
+      <form id="early-form" novalidate>
+        <label class="off" for="early-mail">Your email address</label>
+        <input id="early-mail" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+        <button class="pill dark" type="submit">Ask for early access</button>
+      </form>
+      <p class="fine" id="early-say" aria-live="polite">Your address is used to tell you about early access, and for nothing else.</p>
+    </div>
+    <p class="off" aria-live="polite" id="perch-say"></p>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wide">
+    <nav aria-label="More"><a href="/app">Open Wingman</a><a href="#questions">Questions</a><a href="/code" data-code>The code</a></nav>
+    <p>Open source, Apache 2.0. The names, chats and numbers on this page are samples.</p>
+  </div>
+</footer>
+</body>
+</html>

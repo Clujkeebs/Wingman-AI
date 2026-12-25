@@ -89,3 +89,18 @@ test("the real engine: a stuck agent is told, and an invented link goes back bef
   assert.equal(r.ok, true, r.error); assert.deepEqual(said, ["I couldn't check it, so there is no link."], "only what is left after the check"); assert.equal(guard.fails, 3); assert.ok(sizes[0]! > 1000);
   assert.match(JSON.stringify(asked[3].messages), /failed three times the same way/); assert.match(JSON.stringify(asked[4].messages), /made-up\.example\/guide is in your answer/); assert.ok(!JSON.stringify(asked[0].system).includes("MEMORY.md"), "no second memory that nobody checks");
 });
+
+test("an offer stands on words that were really read, and there are two a day at most", async t => {
+  const told: string[] = []; const { w, idle, tool } = rig(t, async (_n, run) => { const a = w.agents.get("scout"), offer = (title: string, quote: string) => tool(a, "suggest", { title, why: "Renew it today.", action: "renew it", where: "a mail from the registrar", quote }).then((x: string) => told.push(x));
+    run.guard.ok("mcp__mail__read", { id: 1 }, [{ type: "text", text: "Hello,\nyour domain keycaps.example runs out on Friday. Renew it for $12." }]);
+    await offer("Your keyboard order is late", "the order has not shipped yet"); await offer("Domain", "domain"); await offer("Your domain runs out Friday", "Your domain keycaps.example runs out on Friday"); run.guard.ok("Write", { content: "the price dropped to nine dollars" }, "ok"); await offer("Price dropped", "the price dropped to nine dollars"); await offer("Renew for $12", "Renew it for $12"); await offer("One more", "runs out on Friday"); return { say: "Done." }; });
+  w.makeAgent({ name: "Scout", role: "reads the mail" }, "look at the mail"); await idle();
+  assert.deepEqual(told.map(x => x === "offered"), [false, false, true, false, true, false], told.join(" | ")); assert.match(told[0]!, /in nothing you read/); assert.match(told[5]!, /two offers a day/); const ideas = w.notices.list().filter((n: any) => n.kind === "idea"); assert.equal(ideas.length, 2); assert.match(ideas.at(-1).body, /From: a mail from the registrar/);
+});
+
+test("who did what: from the runs themselves, the ones that need something first", async t => {
+  const { w, idle } = rig(t, (_n, run) => /flat/.test(run.first) ? { say: "Three flats in Queens fit. The best is on 31st Ave.\n\nMore below." } : /post/.test(run.first) ? { say: "QUESTION: Which picture should I take?\nOPTIONS: The red one | The blue one" } : { error: "the shop did not answer" }), cards: any[] = []; w.on((e: any) => { if (e.type === "card") cards.push(e); });
+  assert.match((await w.handle("what did everybody get done?")).say, /no agents yet|Nobody/); w.makeAgent({ name: "Scout", role: "finds a home" }, "find a flat"); await idle(); assert.match((await w.handle("what did my agents do today?")).say, /^Scout: Three flats in Queens fit\.$/);
+  w.makeAgent({ name: "Echo", role: "writes" }, "write the post"); w.makeAgent({ name: "Bill", role: "watches the shop" }, "check the shop"); w.makeAgent({ name: "Olive", role: "reads" }); await idle(); const r = await w.handle("who did what overnight"); assert.equal(r.lane, "crew"); assert.match(r.say, /^Three of them were busy\. Two things need you, /);
+  const rows = w.shelf.for?.(r.task)?.[0]?.card?.rows ?? JSON.parse(w.db.prepare("select card from cards order by id desc limit 1").get().card).rows; assert.deepEqual(rows.map((x: any) => x.slug).sort(), ["bill", "echo", "scout"], "one that never ran isn't in it"); assert.ok(rows[0].needs && rows[1].needs && !rows[2].needs); assert.match(rows.find((x: any) => x.slug === "bill").needs, /shop did not answer/); assert.equal(rows.find((x: any) => x.slug === "echo").needs, "Which picture should I take?");
+});

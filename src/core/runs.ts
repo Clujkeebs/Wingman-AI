@@ -58,19 +58,23 @@ export class Guard {
   /** Everything a tool gave back or was given, for checking what it claims at the end. */
   private links = new Set<string>(); did = new Set<string>();
   constructor(private most: number) {}
+  /** What it read in this run, as plain words. */
+  private read = ""; private static words = (s: string) => ` ${s.replace(/\\[nrt"]/g, " ").toLowerCase().replace(/[’']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  /** Did it really read that? A few words in a row, as they stand there. */
+  saw(quote: string): boolean { const q = Guard.words(quote); return q.trim().split(" ").length >= 3 && q.trim().length >= 10 && this.read.includes(q); }
   /** A step that worked. */
   ok(tool: string, input: unknown, output: unknown): string | null {
-    this.steps++; this.did.add(tool); this.keep(input); this.keep(output); this.seen.clear();
+    this.steps++; this.did.add(tool); for (const m of JSON.stringify(input ?? "").matchAll(LINK)) this.links.add(flat(m[0])); this.keep(output); /* what it wrote itself proves nothing */ this.seen.clear();
     if (!this.told && this.steps >= this.most * .8) { this.told = true; return `About ${Math.max(1, this.most - this.steps)} steps are left in this run. Finish what you have, check it, and put what stays open on your list or in your note.`; } return null;
   }
   failed(tool: string, input: unknown, error: string): string | null {
-    this.steps++; this.fails++; this.keep(input); this.keep(error); const k = `${tool} ${JSON.stringify(input ?? {}).slice(0, 2000)} ${error.replace(/\d+/g, "#").slice(0, 200)}`, n = (this.seen.get(k) ?? 0) + 1; this.seen.set(k, n);
+    this.steps++; this.fails++; for (const m of JSON.stringify(input ?? "").matchAll(LINK)) this.links.add(flat(m[0])); this.keep(error); const k = `${tool} ${JSON.stringify(input ?? {}).slice(0, 2000)} ${error.replace(/\d+/g, "#").slice(0, 200)}`, n = (this.seen.get(k) ?? 0) + 1; this.seen.set(k, n);
     if (/being asked|waiting for the owner/i.test(error)) return null; // that is no failure
     return n >= FAILS ? `That failed ${n === 3 ? "three" : n} times the same way. Don't repeat it. Say to yourself what the error means, then try another way, or finish the rest and say plainly what is missing and why.` : null;
   }
-  private keep(v: unknown) { const s = typeof v === "string" ? v : JSON.stringify(v ?? ""); for (const m of s.slice(0, 400_000).matchAll(LINK)) this.links.add(flat(m[0])); }
-  /** What it was told counts as known too. */
-  heard(text: string) { this.keep(text); }
+  private keep(v: unknown, proof = true) { const s = typeof v === "string" ? v : JSON.stringify(v ?? ""); if (proof) this.read = `${this.read}${Guard.words(s.slice(0, 120_000))}`.slice(-1_500_000); for (const m of s.slice(0, 400_000).matchAll(LINK)) this.links.add(flat(m[0])); }
+  /** What it was told: its links are known. `proof`: somebody else's words, so they can be quoted. */
+  heard(text: string, proof = false) { this.keep(text, proof); }
   /** Before it ends: a link in its answer that nothing in this run showed. */
   doubt(answer: string, known: (link: string) => boolean = () => false): string | null {
     const made = [...new Set([...answer.matchAll(LINK)].map(m => m[0].replace(/[).,;:!?'"\]]+$/, "")))].filter(l => { const f = flat(l), host = f.split("/")[0]!; return !this.links.has(f) && ![...this.links].some(k => k.startsWith(f) || f.startsWith(k) && k.includes("/") || f === host && k.startsWith(host)) && !known(l); });

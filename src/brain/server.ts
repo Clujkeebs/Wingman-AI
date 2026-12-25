@@ -165,7 +165,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
       }
-      if (p === "/" && req.method === "GET" && webFile(SITE, req, res)) return;
+      if (p === "/" && req.method === "GET" && webFile(SITE, req, res, w.publicUrl)) return;
       if ((p === "/" || p === "/app") && req.method === "GET") { return webFile("index.html", req, res)!; }
       if (p === "/og.png" && req.method === "GET" && webFile("og.png", req, res)) return;
       if (p === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); return res.end(ROBOTS); }

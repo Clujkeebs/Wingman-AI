@@ -43,6 +43,12 @@ export function cleanTestData(w: Wingman) {
   w.audit.log("wingman", "migration.clean-test-data", "queue, test project, test outcomes");
 }
 
+/** The owner asked for agents that think ahead. It was off since it offered things that weren't there; now an offer has to quote what was read. */
+export function aheadAgain(w: Wingman) {
+  if (process.env.WINGMAN_GUEST === "1" || w.db.prepare("select 1 from kv where k='migr:ahead-1225'").get()) return;
+  w.setProactive(true); w.db.prepare("insert into kv(k,v) values('migr:ahead-1225',?)").run(String(Date.now())); w.audit.log("owner", "look.ahead", "on");
+}
+
 /** Loud boot banner: what is on, what is off, and why. */
 export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
@@ -66,7 +72,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   process.on("unhandledRejection", (e: any) => w.log(`!! unhandled: ${String(e?.stack ?? e).slice(0, 600)}`));
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
-  cleanTestData(w);
+  cleanTestData(w); aheadAgain(w);
   await w.github.refresh();
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
   bootBanner(w);

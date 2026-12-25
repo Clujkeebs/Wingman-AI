@@ -1,13 +1,18 @@
-// What opens beside the talk: an agent's browser, live, everything that is yours, and the settings. One page at a time, each with a way back.
-import { api, homeNow, loadAgent, loadHome, S } from "./api.js";
+// What opens beside the talk: the details of an agent or a group, everything that is yours, and the settings. One page at a time, each with a
+// way back.
+import { api, homeNow, S } from "./api.js";
 import { copy, total } from "./cards.js";
-import { h, icon, link, moment, plain, rich, size, span } from "./dom.js";
-import { face, faceOf, roomArt } from "./faces.js";
+import { h, icon, link, moment, size, span } from "./dom.js";
+import { groupPanel } from "./groups.js";
+import { HOW, install, way } from "./install.js";
+import { agentPanel } from "./panel.js";
 import { note } from "./talk.js";
 import { allowMic, setAloud, setVoice, speak, V } from "./voice.js";
 
-const page = (title, act, back, ...kids) => h("section", { class: "page", "aria-label": title }, h("header", {}, back ? h("button", { class: "round", type: "button", "aria-label": "Back", onclick: () => act.room(back) }, icon("back")) : null, h("h1", {}, title), h("button", { class: "round shut", type: "button", "aria-label": "Close", onclick: () => act.room(null) }, icon("close"))), h("div", { class: "inside" }, kids));
+const page = (title, act, back, ...kids) => h("section", { class: "page", "aria-label": title }, h("header", {}, back ? h("button", { class: "round", type: "button", "aria-label": "Back", onclick: () => act.room(back) }, icon("back", 20)) : null, h("h1", {}, title), h("button", { class: "round shut", type: "button", "aria-label": "Close", onclick: () => act.room(null) }, icon("close", 18))), h("div", { class: "inside" }, kids));
 const dim = t => h("p", { class: "dim" }, t), rows = (...l) => h("ul", { class: "rows" }, l.flat().filter(Boolean)), row = (ic, title, side, go) => h("li", {}, h(go ? "button" : "div", { class: "line", ...(go ? { type: "button", onclick: go } : {}) }, ic ? icon(ic) : null, h("b", {}, title), side ? h("span", { class: "side" }, side) : null, go ? icon("next", 16) : null));
+/** What this is, in the words on the page. */
+const THIS = /Android|iPhone|iPod/.test(navigator.userAgent) && /Mobi/.test(navigator.userAgent) ? "phone" : matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches ? "tablet" : "computer";
 const THINGS = { kind: "things" }, SETTINGS = { kind: "settings" };
 /** Asks, and says in the page itself when that failed, with a way to try again. */
 function load(path, draw, box = h("div", { class: "loads" }, h("i", { class: "spin" }))) { const go = () => api(path).then(d => box.replaceChildren(...[draw(d, go)].flat(9).filter(Boolean)), e => box.replaceChildren(dim(e.message), h("button", { class: "pill", type: "button", onclick: go }, "Try again"))); void go(); return box; }
@@ -15,15 +20,20 @@ const tryIt = async f => { try { return await f(); } catch (e) { note(e.message)
 const toggle = (label, on, set, about) => h("label", { class: "line toggle" }, h("span", { class: "w" }, h("b", {}, label), about ? h("small", {}, about) : null), h("input", { type: "checkbox", role: "switch", checked: on, onchange: e => set(e.target.checked) }));
 
 export const ROOMS = {
+  agent: agentPanel, group: groupPanel,
   things(_r, act) {
     const open = k => () => act.room({ kind: k }), mail = S.home?.mail, own = (S.home?.reminders ?? []).filter(r => r.kind !== "lock");
     return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
-      S.minis.length ? [h("h2", {}, "Small apps"), h("div", { class: "minis" }, S.minis.map(m => h("button", { class: `mini ${m.color ?? "blue"}`, type: "button", onclick: () => act.room({ kind: "mini", slug: m.slug }) }, h("b", {}, m.title), m.totals[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : h("span", { class: "n" }, String(m.count)), h("small", {}, m.totals[0]?.label ?? "entries"))))] : null);
+      S.minis.length ? [h("h2", {}, "Small apps"), h("div", { class: "minis" }, S.minis.map(m => h("button", { class: "mini", type: "button", onclick: () => act.room({ kind: "mini", slug: m.slug }) }, h("b", {}, m.title), m.totals[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : h("span", { class: "n" }, String(m.count)), h("small", {}, m.totals[0]?.label ?? "entries"))))] : null);
+  },
+  /** Things to say that work right now, by what they are about. A tap puts one into the field. */
+  ideas(_r, act) {
+    return page("What you can ask", act, null, load("/v1/offers", l => [...new Set(l.map(o => o.group))].map(g => [h("h2", {}, g), h("ul", { class: "rows" }, l.filter(o => o.group === g).map(o => h("li", {}, h("button", { class: "line", type: "button", onclick: () => act.fill(o.say) }, h("span", { class: "w" }, h("b", {}, o.say), h("small", {}, o.what))))))])));
   },
   today(_r, act) {
     const l = (S.home?.reminders ?? []).filter(r => r.kind !== "lock").sort((a, b) => a.at - b.at), off = r => tryIt(async () => { await api(`/v1/reminders/${r.id}`, { method: "DELETE" }); homeNow(); });
     return page(new Date().toLocaleDateString(undefined, { weekday: "long" }), act, THINGS, S.home?.sky ? h("p", { class: "sky" }, S.home.sky) : null,
-      l.length ? h("ul", { class: "todo" }, l.map(r => { const once = r.kind === "reminder" && !r.schedule; return h("li", {}, once ? h("button", { class: "tick", type: "button", "aria-label": `Done: ${r.text}`, onclick: () => off(r) }) : icon(r.kind === "timer" ? "timer" : "bell"), h("span", { class: "w" }, h("b", {}, r.text || (r.kind === "timer" ? "Timer" : "Alarm")), h("small", {}, r.kind === "timer" ? `${span(r.at - Date.now())} left` : moment(r.at) + (r.schedule ? ", again and again" : ""))), once ? null : h("button", { class: "round", type: "button", "aria-label": "Turn it off", onclick: () => off(r) }, icon("close", 16))); })) : dim("Nothing is set. Say “remind me to…” and it stands here."),
+      l.length ? h("ul", { class: "todo" }, l.map(r => { const once = r.kind === "reminder" && !r.schedule; return h("li", {}, once ? h("button", { class: "tick", type: "button", "aria-label": `Done: ${r.text}`, onclick: () => off(r) }) : icon(r.kind === "timer" ? "timer" : "bell"), h("span", { class: "w" }, h("b", {}, r.text || (r.kind === "timer" ? "Timer" : "Alarm")), h("small", {}, r.kind === "timer" ? r.at - Date.now() < 60_000 ? "Less than a minute left" : `${span(r.at - Date.now())} left` : moment(r.at) + (r.schedule ? ", again and again" : ""))), once ? null : h("button", { class: "round", type: "button", "aria-label": "Turn it off", onclick: () => off(r) }, icon("close", 16))); })) : dim("Nothing is set. Say “remind me to…” and it stands here."),
       dim("Your calendar and Apple’s Reminders are on your iPad. Ask “what do I have today” and Wingman looks there."));
   },
   mail(_r, act) {
@@ -32,7 +42,7 @@ export const ROOMS = {
     function mail(m, again) {
       const text = h("textarea", { rows: Math.min(12, (m.draft || "").split("\n").length + 2), value: m.draft ?? "", "aria-label": `Reply to ${m.who}` }), how = h("input", { placeholder: "Make it warmer, say Thursday…", "aria-label": "What should be different" });
       const send = h("button", { class: "pill main", type: "button", onclick: () => tryIt(async () => { const r = await api(`/v1/mail/${m.thread}/send`, { body: { text: text.value } }); send.disabled = true; send.textContent = "Sending"; undo.hidden = false; note(r.say ?? "It goes out in a few seconds."); setTimeout(again, 9000); }) }, "Send"), undo = h("button", { class: "pill", type: "button", hidden: true, onclick: () => tryIt(async () => { await api(`/v1/mail/${m.thread}/back`, { method: "POST" }); again(); }) }, "Hold it back");
-      return h("article", { class: "mail" }, h("div", { class: "row" }, h("b", {}, m.who), h("small", {}, moment(m.at))), h("p", {}, m.summary || m.subject), m.draft ? text : null, m.ask ? h("p", { class: "blue" }, m.ask) : null, m.draft ? [h("small", { class: "dim" }, `Goes to ${m.to}`), h("form", { class: "row", onsubmit: e => { e.preventDefault(); if (how.value.trim()) tryIt(async () => { await api(`/v1/mail/${m.thread}/change`, { body: { say: how.value.trim() } }); again(); }); } }, send, undo, how)] : h("button", { class: "pill", type: "button", onclick: () => tryIt(async () => { await api(`/v1/mail/${m.thread}/done`, { method: "POST" }); again(); }) }, "Done"));
+      return h("article", { class: "mail" }, h("div", { class: "row" }, h("b", {}, m.who), h("small", {}, moment(m.at))), h("p", {}, m.summary || m.subject), m.draft ? text : null, m.ask ? h("p", { class: "asks" }, m.ask) : null, m.draft ? [h("small", { class: "dim" }, `Goes to ${m.to}`), h("form", { class: "row", onsubmit: e => { e.preventDefault(); if (how.value.trim()) tryIt(async () => { await api(`/v1/mail/${m.thread}/change`, { body: { say: how.value.trim() } }); again(); }); } }, send, undo, how)] : h("button", { class: "pill", type: "button", onclick: () => tryIt(async () => { await api(`/v1/mail/${m.thread}/done`, { method: "POST" }); again(); }) }, "Done"));
     }
   },
   files(_r, act) {
@@ -55,37 +65,17 @@ export const ROOMS = {
       const save = () => tryIt(async () => { const d = {}; for (const f of m.fields) { const el = form.elements[f.key]; if (!el) continue; const v = f.type === "check" ? el.checked : f.type === "number" || f.type === "money" ? el.value === "" ? null : Number(el.value) : el.value; if (v !== null && v !== "") d[f.key] = v; } await api(`/v1/minis/${m.slug}/rows`, { body: d }); again(); }), g = m.show.group, of = k => m.fields.find(f => f.key === k), say = (f, v) => v === undefined || v === "" ? "" : f?.type === "money" ? total({ type: "money", value: Number(v) }, m.currency) : f?.type === "check" ? v ? f.label : "" : String(v);
       const form = h("form", { class: "entry", onsubmit: e => { e.preventDefault(); void save(); } }, m.fields.filter(f => !f.sum).map(f => h("label", { class: f.type === "check" ? "check" : "" }, h("span", {}, f.label), f.type === "choice" ? h("select", { name: f.key }, h("option", { value: "" }, ""), (f.options ?? []).map(o => h("option", { value: o }, o))) : f.type === "long" ? h("textarea", { name: f.key, rows: 3 }) : h("input", { name: f.key, type: f.type === "check" ? "checkbox" : f.type === "date" ? "date" : f.type === "money" || f.type === "number" ? "number" : f.type === "link" ? "url" : "text", step: "any" }))), h("button", { class: "pill main", type: "submit" }, `Add this ${m.one}`));
       const groups = new Map(); for (const x of m.rows) { const k = g ? say(of(g), x.data[g]) || "Other" : ""; groups.set(k, [...groups.get(k) ?? [], x]); }
-      return [h("div", { class: `mini top ${m.color ?? "blue"}` }, h("h2", {}, m.title), h("dl", {}, m.totals.map(t => h("div", {}, h("dd", {}, total(t, m.currency)), h("dt", {}, t.label)))) ), h("details", { class: "add" }, h("summary", { class: "pill" }, `Add a ${m.one}`), form),
+      return [m.totals.length ? h("dl", { class: "sums" }, m.totals.map(t => h("div", {}, h("dd", {}, total(t, m.currency)), h("dt", {}, t.label)))) : null, h("details", { class: "add" }, h("summary", { class: "pill" }, `Add a ${m.one}`), form),
         m.rows.length ? [...groups].map(([k, l]) => [k ? h("h2", {}, k) : null, h("ul", { class: "todo" }, l.map(x => h("li", {}, m.show.done ? h("button", { class: `tick${x.data[m.show.done] ? " on" : ""}`, type: "button", "aria-label": of(m.show.done)?.label ?? "Done", "aria-pressed": String(!!x.data[m.show.done]), onclick: () => tryIt(async () => { await api(`/v1/minis/${m.slug}/rows/${x.id}`, { body: { [m.show.done]: !x.data[m.show.done] } }); again(); }) }) : null, h("span", { class: "w" }, h("b", {}, say(of(m.show.title), x.data[m.show.title]) || "Without a name"), h("small", {}, m.show.under.map(u => say(of(u), x.data[u])).filter(Boolean).join(", "))), m.show.value ? h("span", { class: "side" }, say(of(m.show.value), x.data[m.show.value])) : null, h("button", { class: "round", type: "button", "aria-label": "Delete this entry", onclick: () => tryIt(async () => { await api(`/v1/minis/${m.slug}/rows/${x.id}`, { method: "DELETE" }); again(); }) }, icon("close", 16)))))]) : dim(`Nothing in it yet. Say what happened, like “add a ${m.one}”.`),
         h("p", {}, h("a", { class: "pill quiet", href: `/v1/minis/${m.slug}/sheet`, download: `${m.slug}.csv` }, "Save as a table"))];
     }));
   },
-  /** Its job, its name and its hours, changed by hand. */
-  edit(r, act) {
-    const a = S.home?.agents.find(x => x.slug === r.slug); if (!a) return page("Agent", act, null, dim("That agent is gone."));
-    const name = h("input", { value: a.name, maxlength: 40 }), role = h("textarea", { rows: 7, value: a.role }), hours = h("input", { value: "", placeholder: a.hours ? `Now ${a.hours}. Write another time, like “every morning at 8”` : "Only when you ask. Write a time, like “every morning at 8”" });
-    return page(a.name, act, null, h("form", { class: "entry", onsubmit: e => { e.preventDefault(); void tryIt(async () => { await api(`/v1/agents/${a.slug}`, { body: { ...(a.own ? {} : { name: name.value.trim(), role: role.value.trim() }) } }); if (hours.value.trim()) await api(`/v1/agents/${a.slug}/say`, { body: { text: `run ${hours.value.trim()}` } }); await loadHome(); await loadAgent(a.slug); act.room(null); }); } },
-      h("label", {}, h("span", {}, "Name"), name), h("label", {}, h("span", {}, "What it does"), role), h("label", {}, h("span", {}, "When it runs by itself"), hours), h("button", { class: "pill main", type: "submit" }, "Save")), a.may?.length ? dim(`It may do this without asking: ${a.may.join(", ")}.`) : null);
-  },
-  /** Its browser, live. Take over, and the pointer and the keys go there. */
-  browser(r, act) {
-    const a = S.home?.agents.find(x => x.slug === r.slug), f = faceOf(a, S.home?.agents), img = h("img", { alt: "What it sees right now", draggable: false, tabindex: 0 }), where = h("span", { class: "address" }, ""), take = h("button", { class: "pill dark", type: "button" }, "Take over"); let mine = false, busy = false, alive = true, wait = 0;
-    const box = h("section", { class: `page web${f.art === "awning" ? " awning" : ""}`, "data-kin": f.kin, "aria-label": `${a?.name}'s browser` }, roomArt(f.art), h("header", {}, h("div", { class: "w" }, h("h1", {}, `${a?.name}’s browser`), h("p", {}, a?.status === "waiting" ? "Stopped here, waiting for you" : "Live, on its own computer")), a?.browser?.pad ? null : take, h("button", { class: "round shut", type: "button", "aria-label": "Close", onclick: () => act.room(null) }, icon("close"))), h("div", { class: "window" }, h("div", { class: "bar" }, where), img));
-    const hand = async body => { try { const x = await api(`/v1/agents/${r.slug}/browser`, { body }); if (x.url) said(x.url); look(true); } catch (e) { note(e.message); } }, said = u => { try { where.textContent = new URL(u).host; } catch { where.textContent = u ?? ""; } }; said(a?.browser?.url);
-    const look = async (now = false) => { if (busy || !alive || document.hidden && !now) return; busy = true; try { const b = await (await api(`/v1/agents/${r.slug}/browser.jpg`)).blob(), u = URL.createObjectURL(b); const old = img.src; img.src = u; if (old.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(old), 1000); wait = 0; } catch { wait++; } finally { busy = false; } };
-    const beat = setInterval(() => { if (!box.isConnected && alive && wait > -1 && beatOn++ > 2) { alive = false; clearInterval(beat); return; } if (wait < 8 || Math.random() < .1) void look(); }, 700); let beatOn = 0; void look();
-    take.onclick = () => { mine = !mine; take.textContent = mine ? "Give it back" : "Take over"; box.classList.toggle("mine", mine); if (mine) img.focus(); };
-    img.addEventListener("click", e => { if (!mine) return; const b = img.getBoundingClientRect(); void hand({ tap: [Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), Math.min(1, Math.max(0, (e.clientY - b.top) / b.height))] }); });
-    let typed = "", at = 0; img.addEventListener("keydown", e => { if (!mine || e.metaKey || e.ctrlKey) return; if (["Enter", "Backspace", "Tab", "Escape"].includes(e.key)) { e.preventDefault(); const t = typed; typed = ""; clearTimeout(at); void (async () => { if (t) await hand({ text: t }); await hand({ key: e.key }); })(); } else if (e.key.length === 1) { e.preventDefault(); typed += e.key; clearTimeout(at); at = setTimeout(() => { const t = typed; typed = ""; void hand({ text: t }); }, 250); } });
-    let roll = 0, rollAt = 0; img.addEventListener("wheel", e => { if (!mine) return; e.preventDefault(); roll += e.deltaY; clearTimeout(rollAt); rollAt = setTimeout(() => { const v = Math.max(-2, Math.min(2, roll / 600)); roll = 0; void hand({ scroll: v }); }, 80); }, { passive: false });
-    return box;
-  },
-
   // ---------- settings ----------
   settings(_r, act) {
     const open = k => () => act.room({ kind: k });
     return page("Settings", act, null, rows(row("link", "Apps and accounts", "", open("apps")), row("hand", "What it may do alone", "", open("alone")), row("say", "Voice", "", open("voice")), row("desk", "Computers", "", open("computers"))), dim("Everything else is in Wingman on your iPad. You can also just say it: “be quiet at night”, “always ask before sending”."),
-      h("p", {}, h("button", { class: "pill", type: "button", onclick: () => act.leave() }, "Sign this computer out")));
+      way() ? h("div", { class: "box" }, h("div", { class: "line" }, icon("app"), h("span", { class: "w" }, h("b", {}, "Install Wingman"), h("small", {}, way() === "ask" ? "It gets its own window and its own icon." : HOW)), way() === "ask" ? h("button", { class: "pill quiet", type: "button", onclick: () => void install() }, "Install") : null)) : null,
+      h("p", {}, h("button", { class: "pill", type: "button", onclick: () => act.leave() }, `Sign this ${THIS} out`)));
   },
   apps(_r, act) {
     const find = h("input", { type: "search", placeholder: "Find an app", "aria-label": "Find an app" }); let all = [];
@@ -125,7 +115,6 @@ function uses(v, again) {
 /** Notifications of this browser, asked for only here. */
 function ring() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return null; const box = h("div", { class: "box" });
-  const draw = async () => { const reg = await navigator.serviceWorker.getRegistration("/"), sub = await reg?.pushManager.getSubscription(); box.replaceChildren(toggle("Ring on this computer", !!sub && Notification.permission === "granted", async on => { try { if (!on) { await sub?.unsubscribe(); return void draw(); } if (await Notification.requestPermission() !== "granted") throw new Error("Notifications are off for this page. Allow them next to the address."); const r = await navigator.serviceWorker.register("/sw.js"), { key } = await api("/v1/push/key"); await navigator.serviceWorker.ready; const s = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)) }); await api("/v1/push/subscribe", { body: s.toJSON() }); note("It rings here too now."); } catch (e) { note(e.message); } void draw(); }, "When an agent is done or needs you, also when this page is closed.")); };
+  const draw = async () => { const reg = await navigator.serviceWorker.getRegistration("/"), sub = await reg?.pushManager.getSubscription(); box.replaceChildren(toggle(`Ring on this ${THIS}`, !!sub && Notification.permission === "granted", async on => { try { if (!on) { await sub?.unsubscribe(); return void draw(); } if (await Notification.requestPermission() !== "granted") throw new Error("Notifications are off for this page. Allow them next to the address."); const r = await navigator.serviceWorker.register("/sw.js"), { key } = await api("/v1/push/key"); await navigator.serviceWorker.ready; const s = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)) }); await api("/v1/push/subscribe", { body: s.toJSON() }); note("It rings here too now."); } catch (e) { note(e.message); } void draw(); }, "When an agent is done or needs you, also when this page is closed.")); };
   void draw(); return box;
 }
-export { face, link, plain, rich };

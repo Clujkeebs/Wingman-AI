@@ -214,6 +214,10 @@ export class Wingman {
   /** What each run came to, and what an agent is told about itself. */
   readonly runs: Runs;
   readonly self = new Self(this);
+  /** What watches the runs that go on right now, by agent. */
+  readonly guards = new Map<number, Guard>();
+  /** How many things it offered since this time yesterday. */
+  offeredToday(agent: number): number { const slug = this.agents.byId(agent)?.slug; return Number((this.db.prepare("select count(*) n from notices where kind='idea' and agent=? and ts>?").get(slug ?? "", Date.now() - 86_400_000) as any).n); }
   /** What each agent remembers for its own job. */
   readonly known: Known;
   /** Several agents in one thread. */
@@ -2846,10 +2850,10 @@ export class Wingman {
     if (a.slug === SELF) await this.dropRefused(a).then(() => freshen(this, a!)).catch(e => this.log("own code: " + e.message));
     const taint = this.agentTaint(a), me = a.slug === SELF, quiet = a.slug === LOOKOUT; let asked = "", answer = "", none = false;
     // Where it stands goes in front of what it is asked, and what came of it is written down by code.
-    const steps = quiet ? 40 : stepsOf(a), guard = new Guard(steps), run = this.runs.begin(a.id, grp ? "group" : t.why ?? "message", said ?? first), stand = this.self.standing(a, grp ? "group" : t.why ?? "message", said ?? "", steps); guard.heard(first); guard.heard(this.agents.messages(a.id, 40).map(m => m.text).join("\n")); guard.heard(`${a.role}\n${a.note ?? ""}`);
-    const over = (outcome: Outcome, error = "") => this.runs.end(run, { outcome, result: answer, error, steps: guard.steps, fails: guard.fails, odd: this.agentTaint(a!).on && !this.agentTaint(a!).seen });
+    const steps = quiet ? 40 : stepsOf(a), guard = new Guard(steps); this.guards.set(a.id, guard); const run = this.runs.begin(a.id, grp ? "group" : t.why ?? "message", said ?? first), stand = this.self.standing(a, grp ? "group" : t.why ?? "message", said ?? "", steps); guard.heard(first); for (const m of this.agents.messages(a.id, 40)) guard.heard(m.text, m.who === "owner"); guard.heard(`${a.role}\n${a.note ?? ""}`);
+    const over = (outcome: Outcome, error = "") => { this.guards.delete(a!.id); this.runs.end(run, { outcome, result: answer, error, steps: guard.steps, fails: guard.fails, odd: this.agentTaint(a!).on && !this.agentTaint(a!).seen }); };
     // Tact opens the job: his rules for it, what went wrong before, and where another AI stopped come first.
-    const brief = quiet || again ? null : await this.core.open(a, said ?? "", t.why === "schedule");
+    const brief = quiet || again ? null : await this.core.open(a, said ?? "", t.why === "schedule"); if (brief) guard.heard(brief, true);
     const r = await this.runAgent(this, a, { first: [stand, brief, first].filter(Boolean).join("\n\n"), guard, asked: said ?? undefined, onSize: n => this.self.size(a!, n), signal: ac, provider, taint, ...(own ? { ai: { model: own.model, env: this.ais.env(own) } } : {}), model: a.kind === "code" ? undefined : process.env.WINGMAN_AGENT_MODEL ?? SMALL_MODEL(), ...(quiet ? { maxTurns: 40 } : {}), ...(grp ? { more: () => this.groups.more(grp, a!), fresh: () => this.groups.fresh(grp, a!) } : {}),
       onSession: id => this.agents.set(a!.id, { session_id: id, session_by: own?.id ?? 0 }), onStep: (s, kind, phase) => kind === "text" ? this.liveRun(it.id, kind, s) : this.step(it.id, s, phase),
       onAnswer: text => {
@@ -2971,7 +2975,7 @@ export class Wingman {
   /** Off until they turn it on: nothing shows up here that nobody asked for. */
   /** When a brief comes, and whether: what they said about it, else it goes along with looking ahead. */
   briefAt(kind: "morning" | "evening"): string { return kvGet(this.db, `brief:at:${kind}`) ?? (kind === "morning" ? process.env.WINGMAN_MORNING ?? "daily 07:00" : process.env.WINGMAN_EVENING ?? "daily 21:00"); }
-  briefOn(kind: "morning" | "evening"): boolean { const v = kvGet(this.db, `brief:on:${kind}`); return v ? v === "1" : this.proactive; }
+  briefOn(kind: "morning" | "evening"): boolean { const v = kvGet(this.db, `brief:on:${kind}`); return v ? v === "1" : kind === "morning" && this.proactive; }
   /** Signed out of a site in the pages on their device. False: that app isn't there, or can't yet. */
   async forgetSite(site: string): Promise<boolean> { const on = ["ipad", "iphone"].filter(d => this.has("web", d)); let done = false; for (const d of on) done = await this.onDeviceApp("web", { op: "forget", page: "-", site }, 6000, d).then(() => true, () => false) || done; if (done) this.audit.log("owner", "site.signout", site); return done; }
   get proactive() { return kvGet(this.db, "proactive") === "1"; }
@@ -3235,7 +3239,7 @@ export class Wingman {
     this.lastNotice = more ? null : { id: n.id, at: Date.now(), approval: n.approval ?? undefined, idea: n.kind === "idea", text, heard: aloud };
     if (aloud) this.emit({ type: "speak", always: true, text: `${text}${/[?.!]$/.test(text) ? "" : "?"} Yes or no?` });
     this.computers.ring(n.title, n.body);
-    if (!this.audience) this.pushOut?.({ title: n.title, body: n.body, url: n.agent ? `/app#agent=${n.agent}` : "/app", tag: `n${n.id}` });
+    if (!this.audience) this.pushOut?.({ title: n.title, body: n.body, url: n.group ? `/app#group=${n.group}` : n.agent ? `/app#agent=${n.agent}` : "/app", tag: `n${n.id}` });
   }
   /** How a piece of news is called when it is spoken of. */
   private ringName(about: string) { return this.agents.get(about)?.name ?? (about === "mail" ? "Your mail" : about === "notes" ? "News of your notes" : about === "offers" ? "The offer to take notes" : about === "looks" ? "News of your designs" : about.startsWith("when:") ? this.whens.get(Number(about.slice(5)))?.spec.title ?? "That" : about); }
@@ -3330,7 +3334,7 @@ const OPENS = /^(?:open_app|open_site|open_url|run_shortcut)$/;
 export const LOOKOUT = "looking-ahead";
 const KEEP_KV = ["sites:%", "agents:last", "groups:last", "screen:%", "mailbox", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
 const LOOKOUT_ROLE = `You are the part of Wingman that looks ahead for the owner. A few times a day you check what is going on in their world and decide whether anything is worth telling them now. Look at what they work on and what is still open (Tact), then at whatever services are linked: mail that needs an answer, today's calendar, orders, builds and sites that broke, money coming in, their agents.
-Reading is free; change nothing on your own. When something could be prepared, prepare it first (find the number, write the draft, check the page) so that all they have to say is yes. Then call suggest, at most twice, only for things they would thank you for: something that breaks, runs out or earns money today; an answer they are waiting for; a thing they asked for that you can finish now. Not general advice, not reminders to "check" something, nothing you told them before.
+Reading is free; change nothing on your own. When something could be prepared, prepare it first (find the number, write the draft, check the page) so that all they have to say is yes. Then call suggest, at most once, with the words you read copied exactly (an offer that stands on nothing you read is refused), only for things they would thank you for: something that breaks, runs out or earns money today; an answer they are waiting for; a thing they asked for that you can finish now. Not general advice, not reminders to "check" something, nothing you told them before.
 End with NOTHING NEW, unless they said yes to something and you did it: then say the result.`;
 
 // ---------- helpers ----------

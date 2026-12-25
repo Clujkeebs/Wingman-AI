@@ -1,7 +1,7 @@
 // What an answer brings besides words, drawn by this page from a small description: pick, tick, compare, read off, copy, open.
 import { api, S } from "./api.js";
 import { h, icon, link, plain, rich, s, size, table } from "./dom.js";
-import { face, faceOf } from "./faces.js";
+import { face } from "./faces.js";
 
 let act = { say: () => {}, open: () => {}, note: () => {} };
 /** What a card may ask of the page: say something, open a room, tell them something. */
@@ -24,7 +24,7 @@ const KINDS = {
   chart: c => [head(c), chart(c)],
   text: c => [h("div", { class: "written" }, h("div", { class: "row" }, h("h3", {}, c.title || "Written for you"), h("button", { class: "pill quiet", type: "button", onclick: e => copy(c.text, e.currentTarget) }, "Copy")), h("div", { class: "words" }, c.text))],
   file(c) { const f = h("div", { class: "file" }, icon("file"), h("span", { class: "w" }, h("b", {}, "A file"))); api("/v1/files").then(l => { const x = l.find(y => y.id === c.id); f.replaceChildren(icon("file"), h("span", { class: "w" }, h("b", {}, x?.name ?? "That file is gone"), x ? h("small", {}, size(x.size)) : null), ...(x ? [h("a", { class: "pill quiet", href: `/v1/files/${x.id}`, download: x.name }, "Save")] : [])); }, () => {}); return [f]; },
-  mini(c) { const m = S.minis.find(x => x.slug === c.slug); return [h("button", { class: `mini ${m?.color ?? "blue"}`, type: "button", onclick: () => act.open({ kind: "mini", slug: c.slug }) }, h("b", {}, m?.title ?? "Your small app"), m?.totals?.[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : null, m?.totals?.[0] ? h("small", {}, m.totals[0].label) : h("small", {}, "Open it"))]; },
+  mini(c) { const m = S.minis.find(x => x.slug === c.slug); return [h("button", { class: "mini", type: "button", onclick: () => act.open({ kind: "mini", slug: c.slug }) }, h("b", {}, m?.title ?? "Your small app"), m?.totals?.[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : null, m?.totals?.[0] ? h("small", {}, m.totals[0].label) : h("small", {}, "Open it"))]; },
   mail: () => [h("button", { class: "pill", type: "button", onclick: () => act.open({ kind: "mail" }) }, "Open the reply")],
   voices: c => [head(c), h("div", { class: "voices" }, c.items.map((v, i) => h("details", { open: i === 0 }, h("summary", {}, v.name), v.why ? h("p", { class: "dim" }, v.why) : rich(v.text))))],
   try: c => [h("ul", { class: "tries" }, c.items.map(t => h("li", {}, h("button", { type: "button", onclick: () => act.say(t.say, true) }, t.say), h("small", {}, t.what))))],
@@ -38,8 +38,12 @@ const KINDS = {
   },
   agent(c) {
     const a = S.home?.agents.find(x => x.slug === c.slug); if (!a) return [h("p", { class: "dim" }, "That agent is gone.")];
-    return [h("button", { class: "who", type: "button", "data-kin": faceOf(a, S.home.agents).kin, onclick: () => act.open({ agent: a.slug }) }, face(a, S.home.agents, { size: 40 }), h("span", { class: "w" }, h("b", {}, a.name), h("small", {}, a.status === "working" ? plain(a.step) || "Getting started" : plain(a.last?.text) || "Ready")), icon("next", 18))];
+    return [h("button", { class: "who", type: "button", onclick: () => act.open({ agent: a.slug }) }, face(a, S.home.agents, { size: 38 }), h("span", { class: "w" }, h("b", {}, a.name), h("small", {}, a.status === "working" ? plain(a.step) || "Getting started" : plain(a.last?.text) || "Ready")), icon("next", 18))];
   },
+  /** The morning table: who did what, and what needs them. */
+  crew: c => [head(c), h("div", { class: "crewbox" }, h("div", { class: "crewhead", "aria-hidden": "true" }, h("span", {}, "Agent"), h("span", {}, "What it did"), h("span", {}, "Needs you")), h("ul", {}, (c.rows ?? []).map(r => {
+    const a = S.home?.agents.find(x => x.slug === r.slug), who = [face(a ?? { slug: r.slug, name: r.slug }, S.home?.agents, { size: 28, state: "still" }), h("b", {}, a?.name ?? "Someone who left")];
+    return h("li", {}, a ? h("button", { class: "name", type: "button", onclick: () => act.open({ agent: a.slug }) }, who) : h("span", { class: "name" }, who), h("span", { class: "did" }, plain(r.did)), h("span", { class: `needs${r.needs ? " asks" : ""}` }, r.needs ? plain(r.needs) : "Nothing")); })))],
   photos: c => [h("p", { class: "dim" }, `${c.count === 1 ? "That photo is" : `Those ${c.count} photos are`} on your iPad, and stay there. Look at ${c.count === 1 ? "it" : "them"} in Wingman on the iPad.`)],
 };
 export const total = (t, cur) => t.type === "money" ? new Intl.NumberFormat(undefined, { style: "currency", currency: cur || "USD" }).format(t.value) : t.value.toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -53,7 +57,7 @@ export function card(c, to = t => act.say(t)) {
 
 /** Lines or bars with one scale. Every point says its number when the pointer is near, and a screen reader gets the list. */
 function chart(c) {
-  const W = 600, H = 220, L = 8, R = 52, T = 14, Bm = 26, names = c.series[0].points.map(p => p[0]), all = c.series.flatMap(x => x.points.map(p => p[1])), unit = c.unit ?? "", said = n => /^[$€£¥]$/.test(unit) ? `${unit}${big(n)}` : `${big(n)}${unit ? ` ${unit}` : ""}`;
+  const W = innerWidth < 560 ? 350 : 600, H = innerWidth < 560 ? 190 : 220, L = 8, R = 52, T = 14, Bm = 26, names = c.series[0].points.map(p => p[0]), all = c.series.flatMap(x => x.points.map(p => p[1])), unit = c.unit ?? "", said = n => /^[$€£¥]$/.test(unit) ? `${unit}${big(n)}` : `${big(n)}${unit ? ` ${unit}` : ""}`;
   let lo = Math.min(...all), hi = Math.max(...all); if (c.type === "bar" || lo > 0 && lo < hi * .25) lo = Math.min(0, lo); if (lo === hi) { hi += 1; lo -= lo ? 1 : 0; }
   const step = nice((hi - lo) / 3), from = Math.floor(lo / step) * step, to = Math.ceil(hi / step) * step, y = v => T + (H - T - Bm) * (1 - (v - from) / (to - from || 1)), n = names.length, x = i => c.type === "bar" ? L + (W - L - R) * (i + .5) / n : L + (W - L - R) * (n < 2 ? .5 : i / (n - 1));
   const grid = []; for (let v = from; v <= to + step / 2; v += step) grid.push(s("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }), s("text", { x: W - R + 8, y: y(v) + 4, class: "tick" }, document.createTextNode(big(v))));

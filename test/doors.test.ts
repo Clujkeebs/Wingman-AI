@@ -25,7 +25,7 @@ const knock = async () => (await call("/door/knock", { method: "POST", body: {} 
 
 test("the page carries no secret, runs only its own scripts, and data stays closed", async () => {
   const page = await call("/app"), csp = page.head.get("content-security-policy") ?? ""; assert.equal(page.code, 200); assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self'/); assert.match(csp, /frame-ancestors 'none'/); assert.doesNotMatch(csp, /unsafe/); assert.doesNotMatch(page.body, /owner-token|<script>/);
-  for (const f of ["desk.js", "desk.css", "talk.js", "rooms.js", "cards.js", "voice.js", "api.js", "dom.js", "faces.js"]) { const r = await call(`/desk/${f}`); assert.equal(r.code, 200, f); assert.doesNotMatch(String(r.body), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, `${f}: words only ever become text`); }
+  for (const f of ["desk.js", "desk.css", "talk.js", "rooms.js", "cards.js", "voice.js", "api.js", "dom.js", "faces.js", "panel.js", "groups.js", "finder.js", "scene.js", "touch.js", "install.js", "flock.js", "land.js"]) { const r = await call(`/desk/${f}`); assert.equal(r.code, 200, f); assert.doesNotMatch(String(r.body), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, `${f}: words only ever become text`); }
   for (const p of ["/desk/..%2fsrc%2fbrain%2fserver.ts", "/desk/index.html", "/desk/none.js", "/v1/home", "/v1/doors", "/v1/files"]) assert.notEqual((await call(p)).code, 200, p); const tag = page.head.get("etag")!; assert.equal((await call("/app", { h: { "if-none-match": tag } })).code, 304);
 });
 test("six digits said in the app let that one page in, once, with a key it can't read", async () => {

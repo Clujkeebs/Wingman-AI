@@ -1,9 +1,10 @@
-// The talk: your words on the right, Wingman's plain on the left, news from your agents in their colour, and what needs you last, right above
-// the field, with buttons that say what they do. The same for one agent.
-import { answer, api, homeNow, loadAgent, loadTurns, S, say, shown, toAgent } from "./api.js";
+// The talk: your words on the right, Wingman's plain on the left, news from your agents with their bird, and what needs you last, right above
+// the field, with buttons that say what they do. The same for one agent. A group's talk is in groups.js.
+import { answer, api, homeNow, loadAgent, loadTurns, S, say, shown, toAgent, toGroup } from "./api.js";
 import { card, copy } from "./cards.js";
-import { clock, h, icon, moment, plain, rich, sync } from "./dom.js";
-import { face, faceOf, mark } from "./faces.js";
+import { h, icon, menu, moment, plain, rich, sync } from "./dom.js";
+import { face, faceOf, mark, pair, perch, WING } from "./faces.js";
+import { scene } from "./scene.js";
 import { hush, listen, speak, stop, V } from "./voice.js";
 
 // ---------- questions ----------
@@ -27,10 +28,10 @@ export const options = n => { try { const o = typeof n.options === "string" ? JS
 const rule = async (r, on) => { S.rules = S.rules.filter(x => x !== r); await api(`/v1/rules/${r.id}`, { body: { active: on } }).catch(() => {}); homeNow(); };
 
 export function block(q, small = false) {
-  const a = q.agent && agentOf(q.agent), f = a ? faceOf(a, S.home.agents) : { kin: "wing" };
+  const a = q.agent && agentOf(q.agent), f = a ? faceOf(a, S.home.agents) : WING, who = size => mark(f, { size });
   const go = f2 => async e => { const box = e.currentTarget.closest(".ask"); box.classList.add("gone"); try { await f2(); } catch (x) { box.classList.remove("gone"); note(x.message); } };
-  if (small) return h("section", { class: "ask small", "data-kin": f.kin }, h("div", { class: "w" }, h("small", {}, q.from), h("b", {}, q.text)), h("button", { class: "round", type: "button", "aria-label": q.no ?? "Not now", onclick: go(q.refuse) }, icon("close", 18)), q.options ? null : h("button", { class: "pill main", type: "button", onclick: go(q.ok) }, q.yes));
-  return h("section", { class: `ask${f.art === "awning" ? " awning" : ""}`, "data-kin": f.kin, "aria-label": `${q.from} asks` }, h("small", {}, q.from), h("h2", {}, q.text), q.detail ? h("p", {}, q.detail) : null,
+  if (small) return h("section", { class: "ask small", "data-kin": f.kin }, who(30), h("div", { class: "w" }, h("small", {}, q.from), h("b", {}, q.text)), h("button", { class: "round", type: "button", "aria-label": q.no ?? "Not now", onclick: go(q.refuse) }, icon("close", 18)), q.options ? null : h("button", { class: "pill main", type: "button", onclick: go(q.ok) }, q.yes));
+  return h("section", { class: "ask", "data-kin": f.kin, "aria-label": `${q.from} asks` }, h("div", { class: "from" }, who(28), h("b", {}, q.from)), h("h2", {}, q.text), q.detail ? h("p", {}, q.detail) : null,
     q.options ? h("div", { class: "options" }, q.options.map((o, i) => h("button", { class: `pill ${i ? "" : "main"}`, type: "button", onclick: go(() => q.pick(o)) }, o))) : h("div", { class: "row" }, h("button", { class: "pill main", type: "button", onclick: go(q.ok) }, q.yes), h("button", { class: "pill", type: "button", onclick: go(q.refuse) }, q.no)),
     q.always ? h("button", { class: "always", type: "button", onclick: go(q.always) }, `Yes, and don’t ask again on ${q.place}`) : null);
 }
@@ -53,12 +54,12 @@ function turn(t, newest, act) {
       t.reply ? h("button", { type: "button", onclick: () => V.speaking ? hush() : void speak(t.reply) }, V.speaking ? "Stop reading" : "Read aloud") : null) : null);
 }
 function news(n, act) {
-  const a = n.agent && agentOf(n.agent), f = a ? faceOf(a, S.home.agents) : { kin: "wing", art: "wings" };
-  return h("button", { class: "news", type: "button", "data-kin": f.kin, onclick: () => { void api("/v1/notices/seen", { body: { ids: [n.id] } }).catch(() => {}); if (a) act.go({ agent: a.slug }); else if (String(n.key ?? "").startsWith("notes:")) act.room({ kind: "note", id: n.key.slice(6) }); } },
-    h("span", { class: "w" }, h("small", {}, h("b", {}, a?.name ?? "Wingman"), ` ${moment(n.ts)}`), h("b", { class: "t" }, plain(n.title)), n.body ? h("span", {}, plain(n.body)) : null), mark(f, { size: 40, square: a?.kind === "code" }));
+  const g = n.group && S.groups?.find(x => x.slug === n.group), a = !g && n.agent && agentOf(n.agent), f = a ? faceOf(a, S.home.agents) : WING;
+  return h("button", { class: "news", type: "button", onclick: () => { void api("/v1/notices/seen", { body: { ids: [n.id] } }).catch(() => {}); if (g) act.go({ group: g.slug }); else if (a) act.go({ agent: a.slug }); else if (String(n.key ?? "").startsWith("notes:")) act.room({ kind: "note", id: n.key.slice(6) }); } },
+    g ? pair(g, S.home.agents, { size: 30 }) : mark(f, { size: 38 }), h("span", { class: "w" }, h("small", {}, h("b", {}, g?.name ?? a?.name ?? "Wingman"), ` ${moment(n.ts)}`), h("b", { class: "t" }, plain(n.title)), n.body ? h("span", {}, plain(n.body)) : null));
 }
 const today = t => new Date(t).toDateString() === new Date().toDateString();
-const times = l => l.flatMap((x, i) => { const gap = i && x.ts - l[i - 1].ts > 10 * 60_000 || !i && l.length > 1; return gap ? [{ key: `t${x.key}`, sig: String(x.ts), make: () => h("p", { class: "time" }, moment(x.ts)) }, x] : [x]; });
+export const times = (l, after = 10 * 60_000) => l.flatMap((x, i) => { const gap = i && x.ts - l[i - 1].ts > after || !i && l.length > 1; return gap ? [{ key: `t${x.key}`, sig: String(x.ts), make: () => h("p", { class: "time" }, moment(x.ts)) }, x] : [x]; });
 
 export function drawTalk(box, act) {
   const last = S.turns.at(-1)?.id, talk = S.turns.map(t => ({ ts: t.ts, key: `q${t.id}`, sig: JSON.stringify([t.reply, t.ok, t.running, t.running || open.has(t.id) ? t.steps : t.steps.length, t.back, t.cards.map(c => c.id), t.id === last, open.has(t.id), t.id === last && V.speaking, t.running && S.confirms.length]), make: () => turn(t, t.id === last, act) }));
@@ -68,7 +69,7 @@ export function drawTalk(box, act) {
 }
 function hello(act) {
   const list = h("ul", { class: "tries" }); api("/v1/offers").then(l => { const g = new Set(), some = l.filter(o => { if (g.has(o.group)) return false; g.add(o.group); return true; }).slice(0, 3); list.replaceChildren(...some.map(o => h("li", {}, h("button", { type: "button", onclick: () => act.fill(o.say) }, o.say), h("small", {}, o.what)))); }, () => {});
-  return h("div", { class: "hello" }, h("h1", {}, "Hi, I’m Wingman. What should we get done?"), h("p", { class: "dim" }, "Say it like you’d say it to a friend."), list);
+  return h("div", { class: "hello" }, scene({ seed: 11, clouds: [[120, 90, .8], [760, 120, 1]] }, perch([["pip", "sun"], ["owl", "violet"], ["duck", "raspberry"]], 62), h("div", { class: "window" }, h("h1", {}, "Hi, I’m Wingman. What should we get done?"), h("p", { class: "dim" }, "Say it like you’d say it to a friend."), list)));
 }
 
 // ---------- one agent ----------
@@ -79,18 +80,14 @@ export function drawAgent(box, slug, act) {
   const all = [...said, ...cards].sort((x, y) => x.ts - y.ts), last = [...new Set([...steps.slice(-4), shown(v.step)].filter(Boolean))];
   sync(box, [...times(all), ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify(last), make: () => h("ol", { class: "steps" }, last.slice(0, -1).map(x => step(x)), step(last.at(-1) ?? "Getting started", true)) }] : [])]); box.classList.toggle("empty", false);
 }
-/** Who this is, how it stands with it, and what can be done with it. */
+/** The line on top of a talk: who it is, how it stands, and what can be done right now. In a narrow window it leads back to the list. */
+export const topLine = (act, mark, title, state, tone, ...tools) => [h("div", { class: "row" }, h("button", { class: "round back", type: "button", "aria-label": "Back to the list", onclick: () => act.list() }, icon("back"), act.elsewhere() ? h("i", { class: `dot is-${act.elsewhere()}` }) : null), h("div", { class: "whois", onclick: tools.length ? () => act.side() : undefined }, mark, h("div", { class: "w" }, h("h1", {}, title), state ? h("p", { class: tone ?? "" }, state) : null)), ...tools)];
+export const details = (act, name) => h("button", { class: "round", type: "button", "aria-label": `Details of ${name}`, title: "Details", "aria-pressed": String(act.beside()), onclick: () => act.side() }, icon(matchMedia("(min-width: 1181px)").matches ? "panel" : "more", 20));
 export function agentHead(slug, act) {
   const a = agentOf(slug) ?? S.agents.get(slug); if (!a) return null; const q = questions(slug)[0];
   const state = q ? `Asks: ${q.text}` : a.status === "waiting" ? "Waits for your answer" : a.status === "working" ? shown(a.step) || "Working" : a.status === "paused" ? `Paused${a.until ? ` until ${moment(a.until)}` : ""}` : a.next ? `Works again ${today(a.next) ? "today at" : ""} ${moment(a.next)}`.replace("  ", " ") : "Ready";
-  const set = body => api(`/v1/agents/${slug}`, { body }).then(() => { homeNow(); return loadAgent(slug); }).catch(e => note(e.message));
-  const menu = h("menu", { class: "menu", id: "agent-menu", popover: "auto" }, [
-    [a.status === "paused" ? "Carry on" : "Pause", () => set({ paused: a.status !== "paused" })], ["Change its job", () => act.room({ kind: "edit", slug })], ...(a.repo ? [["Open on GitHub", () => window.open(`https://github.com/${a.repo}${a.branch ? `/tree/${a.branch}` : ""}`, "_blank", "noopener")]] : []),
-    ...(a.own ? [] : [["Delete", async () => { await api(`/v1/agents/${slug}`, { method: "DELETE" }).catch(e => note(e.message)); note(`${a.name} is gone. Say “undo” to get it back.`); homeNow(); act.go({}); }, "bad"]]),
-  ].map(([t, f, c]) => h("li", {}, h("button", { type: "button", class: c, onclick: () => { menu.hidePopover(); f(); } }, t))));
-  return [h("div", { class: "row" }, face(a, S.home?.agents, { size: 44 }), h("div", { class: "w" }, h("h1", {}, a.name), h("p", { class: q || a.status === "waiting" ? "blue" : "" }, state)),
-    a.status === "working" ? h("button", { class: "pill dark", type: "button", onclick: () => act.stop(a) }, "Stop") : null, h("button", { class: "round", type: "button", "aria-label": `More about ${a.name}`, popovertarget: "agent-menu" }, icon("more")), menu),
-    h("p", { class: "job" }, a.role)];
+  return topLine(act, face(a, S.home?.agents, { size: 36, dot: false }), a.name, state, q || a.status === "waiting" ? "asks" : "",
+    a.browser?.url && !act.beside() ? h("button", { class: "pill quiet watch", type: "button", onclick: () => act.side("computer") }, "Watch") : null, a.status === "working" ? h("button", { class: "pill quiet stop", type: "button", onclick: () => act.stop(a) }, "Stop") : null, details(act, a.name));
 }
 
 // ---------- the field ----------
@@ -98,37 +95,44 @@ let noteAt = 0, noteBox = null;
 /** One line of news about what was just done here, gone after a moment. */
 export function note(text) { if (!text) return; noteBox ??= document.body.appendChild(h("div", { class: "note", role: "status" })); noteBox.textContent = text; noteBox.classList.add("on"); clearTimeout(noteAt); noteAt = setTimeout(() => noteBox.classList.remove("on"), 5000); }
 
-/** `where()`: whom it goes to. */
+/** `where()`: whom it goes to. In a group, @ offers who is in it. */
 export function composer(where, act) {
-  let files = [], hold = 0; const over = new AbortController(), once = { signal: over.signal };
-  const box = h("textarea", { rows: 1, "aria-label": "Message", autocomplete: "off", enterkeyhint: "send" }), shelf = h("div", { class: "files" }), pick = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { void take([...pick.files]); pick.value = ""; } });
+  let files = [], hold = 0, near = [], pickAt = -1, on = 0, left = -1; const over = new AbortController(), once = { signal: over.signal };
+  const box = h("textarea", { rows: 1, "aria-label": "Message", autocomplete: "off", enterkeyhint: "send" }), shelf = h("div", { class: "files" }), pick = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { void take([...pick.files]); pick.value = ""; } }), snap = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: () => { void take([...snap.files]); snap.value = ""; } });
   const bars = h("span", { class: "bars", "aria-hidden": "true" }, Array.from({ length: 5 }, () => h("i"))), word = h("span", {}), main = h("button", { class: "talkkey", type: "button", onclick: () => main.dataset.do === "send" ? void go() : V.on ? stop(true) : void talk() }, bars, word), cancel = h("button", { class: "round", type: "button", "aria-label": "Stop listening", hidden: true, onclick: () => stop(false) }, icon("close"));
-  const halt = h("button", { class: "pill dark", type: "button", hidden: true, onclick: () => act.stop() }, "Stop"), form = h("form", { class: "field", onsubmit: e => { e.preventDefault(); void go(); } }, h("button", { class: "round clip", type: "button", "aria-label": "Add files", onclick: () => pick.click() }, icon("clip", 20)), box, cancel, halt, main), whole = h("div", { class: "composer" }, shelf, form, pick);
+  const halt = h("button", { class: "pill halt", type: "button", hidden: true, onclick: () => act.stop() }, "Stop"), form = h("form", { class: "field", onsubmit: e => { e.preventDefault(); void go(); } }, h("button", { class: "round plusone", type: "button", "aria-label": "Add something", title: "Add something", "aria-haspopup": "menu", onclick: e => { const w = where(); menu(e.currentTarget, w.group ? [["at", "Name somebody", () => { box.focus(); const s = box.selectionStart, gap = s && !/\s/.test(box.value[s - 1]) ? " " : ""; box.setRangeText(`${gap}@`, s, box.selectionEnd, "end"); box.dispatchEvent(new Event("input")); }, "Then only they answer"]] : [["clip", "A file or a picture", () => pick.click()], matchMedia("(pointer: coarse)").matches ? ["photo", "Take a photo", () => snap.click()] : null, w.slug && S.agents.get(w.slug)?.routines ? ["timer", "A routine", () => act.side("details", "routine"), "It does it again and again"] : null, w.slug ? null : ["bulb", "What you can ask", () => act.room({ kind: "ideas" })]], { side: "top" }); } }, icon("plus", 20)), box, cancel, halt, main), names = h("ul", { class: "names", id: "names", role: "listbox", "aria-label": "Who is in the group", hidden: true }), whole = h("div", { class: "composer" }, names, shelf, form, pick, snap);
+  /** The member whose name is being written after an @, if there is one. */
+  const offer = () => {
+    const w = where(), m = w.members && box.selectionStart === box.selectionEnd && box.value.slice(0, box.selectionStart).match(/(?:^|[\s(])@([\p{L}\d][\p{L}\d ]{0,24}|)$/u), at = m ? box.selectionStart - m[1].length - 1 : -1, q = m?.[1].toLowerCase() ?? "";
+    near = !m || at === left ? [] : w.members().filter(a => a.name.toLowerCase().startsWith(q) || q && a.name.toLowerCase().split(" ").some(x => x.startsWith(q))).filter(a => a.name.toLowerCase() !== q.trim()).slice(0, 8); if (!m) left = -1; pickAt = at; on = Math.min(on, Math.max(0, near.length - 1)); names.hidden = !near.length; box.setAttribute("aria-expanded", String(!!near.length));
+    names.replaceChildren(...near.map((a, i) => h("li", { id: `name-${i}`, role: "option", "aria-selected": String(i === on), onpointerdown: e => { e.preventDefault(); put(a); }, onpointermove: () => { if (on !== i) { on = i; offer(); } } }, face(a, S.home?.agents, { size: 26, dot: false }), h("b", {}, a.name), h("small", {}, a.role)))); if (near.length) box.setAttribute("aria-activedescendant", `name-${on}`); else box.removeAttribute("aria-activedescendant");
+  };
+  const put = a => { const from = box.selectionStart, to = `@${a.name} `; box.setRangeText(to, pickAt, from, "end"); on = 0; draw(); grow(); offer(); box.focus(); };
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 220)}px`; };
   const draw = () => {
-    const w = where(), text = box.value.trim() || files.length; whole.dataset.kin = w.kin ?? "wing"; whole.classList.toggle("on", V.on); box.placeholder = V.on ? "Listening" : V.busy ? "Writing it down" : w.hint; box.disabled = V.busy;
-    main.dataset.do = text && !V.on ? "send" : "talk"; word.textContent = V.on ? "Send" : V.busy ? "One moment" : text ? "Send" : "Talk"; main.disabled = V.busy; main.title = V.on || text ? "" : "Or hold the space bar"; cancel.hidden = !V.on; halt.hidden = V.on || !act.busy();
+    const w = where(), text = box.value.trim() || files.length; whole.classList.toggle("on", V.on); box.placeholder = V.on ? "Listening" : V.busy ? "Writing it down" : w.hint; box.disabled = V.busy;
+    main.dataset.do = text && !V.on ? "send" : "talk"; word.textContent = V.on ? "Send" : V.busy ? "One moment" : text ? "Send" : "Talk"; main.disabled = V.busy; main.title = V.on || text ? "" : "Or hold the space bar"; main.setAttribute("aria-label", word.textContent); cancel.hidden = !V.on; halt.hidden = V.on || !act.busy();
   };
   const level = () => { [...bars.children].forEach((b, i) => { b.style.transform = V.on ? `scaleY(${Math.max(.25, Math.min(1.6, V.level * [.8, 1.3, 1.7, 1.2, .7][i] + .25))})` : ""; }); };
   async function go(text = box.value.trim(), voice = false) {
-    const sent = files; if (!text && !sent.length) return; box.value = ""; files = []; showFiles(); grow(); draw(); hush();
+    const sent = files; if (!text && !sent.length) return; box.value = ""; files = []; showFiles(); draw(); grow(); offer(); hush();
     try {
       const w = where(), pics = sent.filter(f => f.data), rest = sent.filter(f => !f.data);
       if (rest.length || pics.length && w.slug) { const ids = []; for (const f of sent) ids.push((await api("/v1/share/file", { raw: f.file, headers: { "x-name": encodeURIComponent(f.file.name || "picture.jpg"), "content-type": "application/octet-stream" } })).id); const r = await api("/v1/share", { body: { ...(w.slug ? { to: w.slug } : {}), say: text, files: ids } }); if (w.slug) await loadAgent(w.slug); else if (r.notes) act.room({ kind: "note", id: r.notes }); else { homeNow(); act.go({ agent: r.agent }); } }
-      else if (w.make) await act.make(text); else if (w.slug) await toAgent(w.slug, text); else await say(text, { pictures: pics, voice });
-    } catch (e) { note(e.message); if (!box.value) { box.value = text; files = sent; showFiles(); grow(); draw(); } }
+      else if (w.make) await act.make(text); else if (w.group) await toGroup(w.group, text); else if (w.slug) await toAgent(w.slug, text); else await say(text, { pictures: pics, voice });
+    } catch (e) { note(e.message); if (!box.value) { box.value = text; files = sent; showFiles(); draw(); grow(); } }
   }
   async function talk(quiet = true) { try { const t = await listen({ quiet }); if (t) await go(t, true); else if (t === null && !V.on) draw(); } catch (e) { note(e.message); draw(); } }
   const showFiles = () => shelf.replaceChildren(...files.map(f => h("span", { class: "chip" }, f.url ? h("img", { src: f.url, alt: "" }) : icon("file", 18), h("span", {}, f.file.name || "Picture"), h("button", { type: "button", "aria-label": `Leave out ${f.file.name || "the picture"}`, onclick: () => { files = files.filter(x => x !== f); showFiles(); draw(); } }, icon("close", 14)))));
-  async function take(list) { for (const file of list.slice(0, 6)) { if (file.size > 40e6) { note(`${file.name} is larger than 40 MB.`); continue; } const f = { file }; if (/^image\//.test(file.type) && files.filter(x => x.data).length < 4) try { Object.assign(f, await jpeg(file)); } catch { /* it goes as a file */ } files.push(f); } showFiles(); draw(); box.focus(); }
-  box.addEventListener("input", () => { grow(); draw(); if (box.value && V.on) stop(false); });
-  box.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } });
+  async function take(list) { if (where().group) return note("A file goes to one agent at a time. Open the agent and drop it there."); for (const file of list.slice(0, 6)) { if (file.size > 40e6) { note(`${file.name} is larger than 40 MB.`); continue; } const f = { file }; if (/^image\//.test(file.type) && files.filter(x => x.data).length < 4) try { Object.assign(f, await jpeg(file)); } catch { /* it goes as a file */ } files.push(f); } showFiles(); draw(); box.focus(); }
+  box.addEventListener("input", () => { draw(); grow(); offer(); if (box.value && V.on) stop(false); });
+  box.addEventListener("click", offer); box.addEventListener("blur", () => { names.hidden = true; near = []; });
+  box.addEventListener("keydown", e => { if (near.length && !e.isComposing) { const n = near.length; if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); on = (on + (e.key === "ArrowDown" ? 1 : n - 1)) % n; return offer(); } if (e.key === "Enter" && !e.shiftKey || e.key === "Tab") { e.preventDefault(); return put(near[on]); } if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); left = pickAt; return offer(); } } if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } });
   box.addEventListener("paste", e => { const l = [...e.clipboardData.files]; if (l.length) { e.preventDefault(); void take(l); } });
   // Hold the space bar anywhere outside a field and talk. Let go and it is sent.
   document.addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input,textarea,button,a,summary,[contenteditable]")) { e.preventDefault(); hold = performance.now(); void talk(false); } else if (e.key === "Escape") { if (V.on) stop(false); else hush(); } }, once);
   document.addEventListener("keyup", e => { if (e.code === "Space" && hold) { const long = performance.now() - hold > 350; hold = 0; stop(long); } }, once);
-  return { off: () => { over.abort(); stop(false); }, el: whole, draw, level, take, fill: t => { box.value = t; grow(); draw(); box.focus(); }, focus: () => box.focus() };
+  return { off: () => { over.abort(); stop(false); }, el: whole, draw, level, take, fill: t => { box.value = t; draw(); grow(); box.focus(); }, focus: () => box.focus() };
 }
 /** A picture as a JPEG of a size that is quickly sent. */
 async function jpeg(file) { const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = h("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height); const url = c.toDataURL("image/jpeg", .82); return { url, data: url.slice(url.indexOf(",") + 1) }; }
-export { clock };

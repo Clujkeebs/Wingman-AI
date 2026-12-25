@@ -81,5 +81,5 @@ export function bird(shape, kin, { rest = false, size } = {}) {
     else o += `<path${p[0] === "p" ? "" : ` class="${p[0]}"`} d="${p[1]}" fill="${tone(p[2], k)}"/>`;
   }
   for (const [x, y, r] of it.eyes) o += rest ? `<path d="M${x - r * .8} ${y}Q${x} ${y + r * .9} ${x + r * .8} ${y}" fill="none" stroke="var(--beak, #26262F)" stroke-width="3" stroke-linecap="round"/>` : `<g class="eye"><circle cx="${x}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${+(x + r * .22).toFixed(2)}" cy="${y}" r="${+(r * .62).toFixed(2)}" fill="#26262F"/></g>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"${size ? ` width="${size}" height="${size}"` : ""} aria-hidden="true" style="overflow:visible">${o}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"${size ? ` width="${size}" height="${size}"` : ""} aria-hidden="true" overflow="visible">${o}</svg>`;
 }
