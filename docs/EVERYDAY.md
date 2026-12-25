@@ -132,6 +132,11 @@ What is asked every day and means one thing only is done in a moment, without an
 thinking about goes to the AI as before. `src/core/around.ts`, `agenda.ts`, `reach.ts`, `sums.ts`, `clock.ts`, `finds.ts`. Rates are those of the
 European Central Bank, coins those of Coinbase's public page; both hear which two, never how much or who asks.
 
+What was just set gets another time by saying only the time: "actually make that noon", "no, 8", "push it back an hour", "five more
+minutes". It works for reminders, alarms, timers and what was put in the calendar, right after it was set, and undo goes back one
+step at a time. `src/core/amend.ts`. "What do I still have to do?" counts Wingman's own reminders too; under Today they stand with
+everything else to do and are ticked off the same way, or by saying "check off ship the card".
+
 ## Your photos
 
 "Show me my photos from last weekend", "find the photo with the wifi password", "how many screenshots do I have", "delete my screenshots older than

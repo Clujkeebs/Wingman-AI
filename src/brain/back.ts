@@ -7,9 +7,11 @@ import type { Wingman } from "./wingman.js";
 
 export type Act =
   /** One call to the app on their device that turns it around. */
-  | { on: "day"; what: string; args: Record<string, unknown> }
+  | { on: "day"; what: string; args: Record<string, unknown>; /** An entry in the calendar as it is now, so that it can still be given another time. */ set?: { title: string; at: number; long: number } }
   /** A reminder, timer or alarm: gone again, or set again. */
   | { on: "job"; id: number; active: boolean }
+  /** One of those that rang at another time. */
+  | { on: "time"; id: number; at: number; schedule: string | null; long?: number }
   /** An entry of a small app as it was, and as it was left. Null: there was none. */
   | { on: "row"; app: string; id: number; was: string | null; now: string | null }
   | { on: "when"; id: number }
@@ -35,6 +37,8 @@ export class Back {
   private row(where: string, ...a: (number | null)[]) { return this.db.prepare(`select * from back where ts>? and ${where} order by ts desc, id desc limit 1`).get(Date.now() - DAY, ...a) as Row | undefined; }
   /** The newest thing that can go back, not older than this. */
   last(ms = 3_600_000): { id: number; ts: number; task: number | null } | null { const r = this.row("ts>?", Date.now() - ms); return r ? { id: r.id, ts: r.ts, task: r.task } : null; }
+  /** The one thing with a time that the newest step set. Null when it was something else, or more than one. */
+  timed(): Act | null { const r = this.row("ts>?", Date.now() - 3_600_000), l = r ? (JSON.parse(r.acts) as Part[]).map(p => p.act).filter(a => a.on === "time" || a.on === "job" && !a.active || a.on === "day" && !!a.set) : []; return l.length === 1 ? l[0]! : null; }
   /** What could go back, each with what would be said then. */
   recent(): { id: number; say: string }[] { return (this.db.prepare("select * from back where ts>? order by ts desc limit 8").all(Date.now() - DAY) as unknown as Row[]).map(r => ({ id: r.id, say: (JSON.parse(r.acts) as Part[]).map(p => p.say).join(" ") })); }
   ofTask(task: number): number | null { return this.row("task=?", task)?.id ?? null; }
@@ -59,6 +63,7 @@ export class Back {
     if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
     if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was); if (a.on === "set") { for (const [k, v] of a.kv) if (v === null) w.db.prepare("delete from kv where k=?").run(k); else kvSet(w.db, k, v); for (const [id, on] of a.rules) w.rules.setActive(id, on); return; } if (a.on === "mini") { w.minis.revive(a.id); w.emit({ type: "minis" }); return; }
     if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was, a.now); w.emit({ type: "minis" }); return; }
+    if (a.on === "time") { if (!w.reschedule(a.id, a.at, a.schedule, a.long)) throw new Error("Its time has passed."); return; }
     if (!a.active) return w.cancelReminder(a.id);
     if (!w.reinstate(a.id)) throw new Error("Its time has passed.");
   }

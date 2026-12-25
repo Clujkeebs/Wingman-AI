@@ -114,6 +114,20 @@ export function when(text: string, now: number, tz: string): { at: number; rest:
   if (e) rest = ` ${rest} `.replace(new RegExp(` every ${e[1]}(?= )`, "i"), " ").replace(new RegExp(` (?:at|around|by) ${CLOCK}(?= )`, "i"), " ");
   return { at: when, rest: rest.replace(/\s+/g, " ").trim(), ...(every ? { every } : {}) };
 }
+/** There is a clock in it, not only a day. */
+export const CLOCKED = /\b(?:\d{1,2}(?::\d\d)?|noon|midnight|morning|afternoon|evening|tonight|half past|quarter (?:past|to)|(?:at|around|by) (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i;
+/** The same thing at another time: the day stays when they only say a clock, the clock stays when they only say a day. Null when more than a time is said, or it is over.
+ *  `half`: a bare "six" stays in the half of the day it was in, as for an alarm. `clock`: only a clock will do. */
+export function moved(was: number, to: string, now: number, tz: string, o: { half?: boolean; clock?: boolean } = {}): number | null {
+  const text = /^(?:\d|noon|midnight|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter)\b)/i.test(to) ? `at ${to}` : to, clock = CLOCKED.test(text), day = /\b(?:today|tomorrow|tonight|this (?:morning|afternoon|evening)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(text);
+  if (!clock && !day || o.clock && (day || !clock)) return null;
+  const p = local(was, tz), midnight = moment(p.y, p.mo, p.d, 0, 0, tz), six = midnight + 6 * 3_600_000;
+  // "To 4" is in the afternoon of that day, "to 5 am" is before it begins.
+  const first = when(text, day ? now : six, tz), t = day || !first || first.at < midnight + 86_400_000 ? first : when(text, midnight, tz); if (!t || t.rest || t.every) return null;
+  let at = clock ? t.at : (() => { const d = local(t.at, tz); return moment(d.y, d.mo, d.d, p.h, p.mi, tz); })();
+  if (o.half && clock && /^at \d{1,2}(?::\d\d)?$/.test(text.trim())) { const l = local(at, tz); if (l.h >= 12 !== p.h >= 12) at = moment(p.y, p.mo, p.d, (l.h + 12) % 24, l.mi, tz); }
+  return at > now ? at : null;
+}
 /** "at 7:00 PM", "tomorrow at 9 AM", "in 10 minutes", for saying it back. With `clock` the time itself, also when it is soon. */
 export function sayWhen(at: number, now: number, tz: string, clock = false): string {
   const mins = (at - now) / 60_000;

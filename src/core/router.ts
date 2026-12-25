@@ -13,6 +13,7 @@ import { live, type Live } from "./live.js";
 import { photos, type Photos } from "./photos.js";
 import { begun, hushed, plainly, unlike } from "./plainly.js";
 import { reach, type Reach } from "./reach.js";
+import { amend, type Timed } from "./amend.js";
 import { duration, when } from "./when.js";
 import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
@@ -38,6 +39,7 @@ export type Lane =
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
   | { lane: "reach"; ask: Reach; goal: string; say: string } // a call or a text to somebody in their contacts, ready to go
   | { lane: "rings"; ask: Rings; goal: string; say: string } // the timers, alarms and reminders that are set
+  | { lane: "amend"; at: number; goal: string; say: string } // another time for what was set a moment ago
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum" | "again"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string; /** Whose status: one agent by name, or all of them. */ who?: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
@@ -110,6 +112,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   question?: string; questionDoes?: string[];
   /** now: the last answer did something that can be taken back. maybe: an older one did. */
   back?: "now" | "maybe";
+  /** The last answer set something with a time, so "make that noon" is about it. */
+  timed?: Timed;
   /** Wingman is writing along in the room. */
   notes?: boolean;
   /** Designs were shown a moment ago, so "the second one" is one of them. */
@@ -295,7 +299,7 @@ function found(utterance: string, ctx: RouteCtx): Lane {
   return whole;
 }
 /** What may start by itself in a sentence that was looked at again. */
-const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew|room|gone|wish)$/;
+const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|amend|lock|hire|memory|offers|reach|crew|room|gone|wish)$/;
 function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -306,6 +310,7 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
     const more = unwake(utterance).trim().match(/^(?:no|nope|nah|wait|actually)\b[\s,.]+(.{3,})$/i);
     if (more) return { lane: "control", op: "no", say: "", then: more[1]! };
   }
+  if (ctx.timed && ctx.lock && !ctx.teaching && ctx.question === undefined) { const at = amend(unwake(utterance), ctx.timed, ctx.lock.now, ctx.lock.tz); if (at) return { lane: "amend", at, goal: utterance.trim(), say: "" }; }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
   if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone" || l.lane === "wish") return l; }

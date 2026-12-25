@@ -110,14 +110,16 @@ struct TodayRoom: View {
     @ObservedObject private var today = TodayFeed.shared
     @ObservedObject private var feed = HomeFeed.shared
     private var now: Date { Fixture.now ?? Date() }
-    private var rings: [ReminderItem] { feed.reminders.filter { $0.kind != "lock" }.sorted { $0.at < $1.at } }
+    private var things: [TodayItem] { TodayItem.together(today.items, feed.reminders) }
+    /// Timers, alarms and what comes every day: they ring, and there is nothing to tick off.
+    private var rings: [ReminderItem] { feed.reminders.filter { $0.kind != "lock" && TodayItem(own: $0) == nil }.sorted { $0.at < $1.at } }
     var body: some View {
         CornerPage(title: now.formatted(.dateTime.weekday(.wide)), page: page) { EmptyView() } content: {
             VStack(alignment: .leading, spacing: 10) {
                 if !feed.sky.isEmpty { Text(feed.sky).font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8) }
-                ForEach(today.items) { i in DayRow(item: i, open: false) }
+                ForEach(things) { i in DayRow(item: i, open: false) }
                 ForEach(rings) { RemindRow(item: $0) }
-                if !today.on { ask } else if today.blocked { blocked } else if today.items.isEmpty, rings.isEmpty { Text("Nothing today. Say “remind me to…” and it stands here.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
+                if !today.on { ask } else if today.blocked { blocked } else if things.isEmpty, rings.isEmpty { Text("Nothing today. Say “remind me to…” and it stands here.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
                 if today.on { Button("Don’t show my calendar here") { withAnimation(Spring.answer) { today.leave() } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44).padding(.top, 10) }
             }
         }

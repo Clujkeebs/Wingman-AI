@@ -27,7 +27,31 @@ struct TodayItem: Identifiable, Equatable {
     func when(_ now: Date, calendar: Calendar = .current) -> String {
         guard let at else { return "" }
         if calendar.isDate(at, inSameDayAs: now) { return whole ? "Today" : at.formatted(date: .omitted, time: .shortened) }
-        return calendar.isDateInYesterday(at) ? "Yesterday" : at.formatted(.dateTime.month().day())
+        func day(_ n: Int) -> Bool { calendar.date(byAdding: .day, value: n, to: now).map { calendar.isDate(at, inSameDayAs: $0) } ?? false }
+        if day(-1) { return "Yesterday" }
+        let clock = whole || at < now ? "" : ", " + at.formatted(date: .omitted, time: .shortened)
+        return (day(1) ? "Tomorrow" : at.formatted(.dateTime.month().day())) + clock
+    }
+}
+
+extension TodayItem {
+    /// What Wingman was told to remind you of, once. It is something to do like the rest. What comes every day is not: it can't be done with.
+    init?(own r: ReminderItem) {
+        guard r.kind == "reminder", !r.repeats, !r.text.isEmpty else { return nil }
+        self.init(id: "own:\(r.id)", title: r.text, at: r.at, event: false)
+    }
+    /// The number of that reminder.
+    var own: Int? { id.hasPrefix("own:") ? Int(id.dropFirst(4)) : nil }
+    /// Your day and those reminders as one list, the soonest first. Something that stands in both is there once.
+    static func together(_ day: [TodayItem], _ rings: [ReminderItem], calendar: Calendar = .current) -> [TodayItem] {
+        let there = Set(day.map { $0.title.lowercased() })
+        let mine = rings.compactMap { TodayItem(own: $0) }.filter { !there.contains($0.title.lowercased()) }
+        // Without a time it can wait until the end of its day.
+        func due(_ i: TodayItem) -> Date {
+            guard let at = i.at else { return .distantFuture }
+            return i.whole ? calendar.startOfDay(for: at).addingTimeInterval(86_399) : at
+        }
+        return (day + mine).sorted { (due($0), $0.title) < (due($1), $1.title) }
     }
 }
 
@@ -54,6 +78,15 @@ final class TodayFeed: ObservableObject {
     private func set(_ now: Bool) { on = now; UserDefaults.standard.set(now, forKey: "todayHere") }
 
     func finish(_ i: TodayItem) {
+        if let own = i.own {
+            HomeFeed.shared.reminders.removeAll { $0.id == own }
+            guard !Fixture.on else { return }
+            Task {
+                do { try await SharedConfig.delete("/v1/reminders/\(own)") } catch { Brain.shared.notice = error.localizedDescription }
+                await HomeFeed.shared.load()
+            }
+            return
+        }
         items.removeAll { $0.id == i.id }
         guard !Fixture.on else { return }
         Task {

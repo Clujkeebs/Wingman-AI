@@ -136,6 +136,21 @@ final class TeamTests: XCTestCase {
         XCTAssertTrue(item("late", -20).late(now)); XCTAssertFalse(item("over", -1, event: true).late(now)); XCTAssertEqual(DeviceTools.date("2027-01-15T12:00:00Z"), Date(timeIntervalSince1970: 1_800_014_400)); XCTAssertNil(DeviceTools.date("tomorrow"))
     }
 
+    func testWhatWingmanRemindsOfIsSomethingToDoToo() {
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_800_014_400), h = 3600.0 // noon
+        func ring(_ id: Int, _ text: String, _ hours: Double, _ kind: String = "reminder", _ schedule: String = "") -> ReminderItem? {
+            ReminderItem(["id": id, "at": (now.timeIntervalSince1970 + hours * h) * 1000, "text": text, "kind": kind, "schedule": schedule])
+        }
+        let rings = [ring(1, "Ship the card", 24), ring(2, "Pasta", 0.1, "timer"), ring(3, "Stretch", 3, "reminder", "daily 15:00"), ring(4, "call Mom", 2)].compactMap { $0 }
+        let day = [TodayItem(id: "a", title: "Dentist", at: now.addingTimeInterval(h), event: true), TodayItem(id: "b", title: "Call mom", at: now.addingTimeInterval(4 * h), event: false)]
+        let all = TodayItem.together(day, rings, calendar: utc)
+        XCTAssertEqual(all.map(\.title), ["Dentist", "Call mom", "Ship the card"])
+        XCTAssertEqual(all.last?.own, 1); XCTAssertNil(day[0].own)
+        XCTAssertTrue(all.last?.when(now, calendar: utc).hasPrefix("Tomorrow, ") ?? false)
+        XCTAssertEqual(TodayItem(id: "w", title: "w", at: now.addingTimeInterval(20 * h), event: false, whole: true).when(now, calendar: utc), "Tomorrow")
+    }
+
     func testAGuestIsInvitedHereOrPaused() {
         let now = Date(timeIntervalSince1970: 1_800_000_000), ms = 1_800_000_000_000.0
         XCTAssertEqual(Guest(["id": 1, "name": "Dana"])?.state(now), "Invited"); XCTAssertEqual(Guest(["id": 1, "name": "Dana", "joined": ms, "last": ms - 5000])?.state(now), "Here now")

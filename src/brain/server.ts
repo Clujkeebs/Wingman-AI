@@ -482,7 +482,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/back\/(\d+)$/); if (m && req.method === "POST") { const r = await w.back.take(Number(m[1])); return json(res, r.ok ? 200 : 409, r.ok ? r : { ...r, error: r.say }); } }
       if (p === "/v1/offers" && req.method === "GET") return json(res, 200, offers(w));
       if (p === "/v1/reminders" && req.method === "GET") return json(res, 200, w.reminders());
-      { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { w.cancelReminder(Number(m[1])); return json(res, 200, { ok: true }); } }
+      { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { const id = Number(m[1]), r = w.reminders().find(x => x.id === id); w.cancelReminder(id); if (r && r.kind !== "lock") w.back.note({ on: "job", id, active: true }, r.text ? `I remind you of “${r.text.slice(0, 80)}” again.` : "It is set again.", null); return json(res, 200, { ok: true }); } }
       if (p === "/v1/prefs") {
         if (req.method === "POST") {
           const b = z.object({ proactive: z.boolean().optional(), ask: z.enum(["big", "everything"]).optional(), quiet: z.string().regex(/^(?:off|\d{1,2}-\d{1,2})$/).optional() }).strict().safeParse(JSON.parse(await body(req)));

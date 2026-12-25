@@ -113,6 +113,8 @@ export function tellList(name: string, all: Todo[]): string {
 /** What is late or for today comes first. */
 export function tellTodos(todos: Todo[], tz: string, now: number): { say: string; rows?: string[][] } {
   if (!todos.length) return { say: "Your list is empty." }; const today = parts(now, tz).key, key = (t: Todo) => t.due ? parts(Date.parse(t.due), tz).key : "9", soon = todos.filter(t => key(t) <= today), first = (soon.length && todos.length > 3 ? soon : todos).slice(0, 3), word = (t: Todo) => !t.due ? "" : key(t) < today ? "late" : key(t) === today ? t.allDay ? "today" : time(t.due, tz) : parts(Date.parse(t.due), tz).name;
-  const rows = todos.length > 3 ? todos.slice(0, 20).map(t => [short(t.title, 100), word(t)]) : undefined, names = list(first.map(t => `${short(t.title, 60)}${soon.length && t.due && !t.allDay && key(t) === today ? ` at ${time(t.due, tz)}` : ""}`));
+  // Three or fewer are said with their day. "At noon" alone would be today.
+  const later = (t: Todo) => { const k = key(t); if (todos.length > 3 || !t.due || k <= today) return ""; const at = Date.parse(t.due), day = k === parts(now + 86_400_000, tz).key ? "tomorrow" : at - now < 6 * 86_400_000 ? `on ${parts(at, tz).name}` : `on ${new Date(at).toLocaleDateString("en-US", { timeZone: tz, month: "long", day: "numeric" })}`; return ` ${day}${t.allDay ? "" : ` at ${time(t.due, tz)}`}`; };
+  const rows = todos.length > 3 ? todos.slice(0, 20).map(t => [short(t.title, 100), word(t)]) : undefined, names = list(first.map(t => `${short(t.title, 60)}${soon.length && t.due && !t.allDay && key(t) === today ? ` at ${time(t.due, tz)}` : later(t)}`));
   return { say: todos.length <= 3 ? `${many(todos.length)}: ${names}.` : soon.length ? `${many(todos.length)}, ${soon.length === 1 ? "one" : soon.length} for today: ${names}${soon.length > 3 ? ", and more" : ""}.` : `${many(todos.length)}. First ${names}.`, rows };
 }

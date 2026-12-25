@@ -47,6 +47,7 @@ import { Crew } from "./crew.js";
 import { settle } from "./settle.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
+import type { Timed } from "../core/amend.js";
 import { tellRings } from "../core/rings.js";
 import { fellShort, tellDoing, tellOne, type Working } from "../core/doing.js";
 import { LiveFacts } from "./live.js";
@@ -685,7 +686,7 @@ export class Wingman {
     // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
     const last = this.back.last(), newest = this.db.prepare("select id, ts, lane from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number; lane: string } | undefined;
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, timed: just && !this.mail.holding() ? this.timed() : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(newest?.id), minis: this.minis.list().map(m => ({ slug: m.slug, title: m.spec.title })), knownApp: n => !!h.knows(n),
       dials: this.has("dial"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
@@ -1135,6 +1136,7 @@ export class Wingman {
         const r = tellRings(lane.ask, this.reminders().filter(x => x.kind !== "lock"), at => this.sayMoment(at), Date.now(), at => new Date(at).toLocaleTimeString("en-US", { timeZone: this.ownerZone() ?? "America/New_York", hour: "numeric", minute: "2-digit" })); if (!r) return this.quick(lane.goal, task, onText);
         for (const id of r.off ?? []) { this.cancelReminder(id); this.back.note({ on: "job", id, active: true }, "It is set again.", task); } return { ...none, ok: true, say: r.say };
       }
+      case "amend": { const say = await this.setAnew(lane.at, task).catch(e => { this.log(`amend: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "offers": {
         const some = few(offers(this)); this.show({ kind: "try", title: "", items: some.map(({ say, what }) => ({ say, what })) }, { task });
         return { ...none, ok: true, say: "Just say what you want. What is quick I do right away, and for anything longer I make you an agent. Tap one to try it." };
@@ -2848,6 +2850,27 @@ export class Wingman {
   }
   /** Taking the end of a session out of the list ends the session. */
   cancelReminder(id: number) { if (this.lock.get()?.job === id) return void this.endLock(false); this.db.prepare("update jobs set active=0 where kind='remind' and id=?").run(id); this.emit({ type: "reminders" }); }
+  /** What the last answer set, when it has a time. */
+  private timed(): Timed | undefined {
+    const a = this.back.timed(); if (!a) return; if (a.on === "day") return a.set ? { kind: "event", at: a.set.at } : undefined; if (a.on !== "job" && a.on !== "time") return;
+    const r = this.reminders().find(x => x.id === a.id); return r && r.kind !== "lock" ? { kind: r.kind as Timed["kind"], at: r.at, ...(r.long ? { from: r.at - r.long } : {}), ...(r.schedule ? { repeats: true } : {}) } : undefined;
+  }
+  /** "Make that noon": the thing of the last answer at another time, which can be taken back too. */
+  private async setAnew(at: number, task: number | null): Promise<string | null> {
+    const a = this.back.timed(), now = Date.now(); if (!a) return null; if (a.on === "day") return a.set ? this.day.shift({ id: String(a.args.id), title: a.set.title, start: a.set.at, long: a.set.long }, at, task) : null; if (a.on !== "job" && a.on !== "time") return null;
+    const r = this.reminders().find(x => x.id === a.id), tz = r?.zone ?? this.ownerZone() ?? "America/New_York"; if (!r) return null;
+    const schedule = r.schedule?.replace(/\d\d:\d\d$/, new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at)) ?? null, next = schedule ? nextRun(schedule, now, tz) : at, long = r.long ? at - (r.at - r.long) : undefined;
+    if (!this.reschedule(r.id, next, schedule, long)) return null; const what = r.text.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
+    this.back.note({ on: "time", id: r.id, at: r.at, schedule: r.schedule, ...(r.long ? { long: r.long } : {}) }, r.kind === "timer" ? "The timer is as it was." : `It's ${sayWhen(r.at, now, tz, true)} again.`, task); this.audit.log("owner", "reminder.time", r.text.slice(0, 80));
+    if (r.kind === "timer") { const min = Math.round(long! / 60_000), h = Math.floor(min / 60), m = min % 60, one = (n: number, s: string) => `${n} ${s}${n === 1 ? "" : "s"}`; return `Timer set for ${long! < 60_000 ? one(Math.round(long! / 1000), "second") : [h && one(h, "hour"), m && one(m, "minute")].filter(Boolean).join(" and ")}${at - now < long! - 5000 ? ", counted from when it began" : ""}.`; }
+    const say = `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : "every week"}, next ` : ""}${sayWhen(next, now, tz, next - now > 20 * 60_000)}`; return r.kind === "alarm" ? `Alarm set, ${say}.` : `I'll remind you ${say}: ${what}.`;
+  }
+  /** Another time for one that is set. False when it is gone, or that time has passed. */
+  reschedule(id: number, at: number, schedule: string | null, long?: number): boolean {
+    if (at <= Date.now()) return false; const t = this.armed.get(id); if (t) { clearTimeout(t); this.armed.delete(id); }
+    const j = this.db.prepare("select spec from jobs where kind='remind' and active=1 and id=?").get(id) as { spec: string } | undefined; if (!j) return false;
+    this.db.prepare("update jobs set next_at=?, schedule=?, spec=? where id=?").run(at, schedule, JSON.stringify({ ...JSON.parse(j.spec), ...(long ? { long } : {}) }), id); this.armReminders(); this.emit({ type: "reminders" }); return true;
+  }
   /** Sets one again that was cancelled. False when its time has passed. */
   reinstate(id: number): boolean {
     const j = this.db.prepare("select schedule, next_at, spec from jobs where kind='remind' and id=?").get(id) as any, now = Date.now(); if (!j) return false;
