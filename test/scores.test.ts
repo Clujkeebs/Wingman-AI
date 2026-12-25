@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Wingman } from "../src/brain/wingman.ts";
 import { openDb } from "../src/core/db.ts";
-import { games, headlines, live, teams, tellGame, tellGames, type Live } from "../src/core/live.ts";
+import { games, headlines, live, quote, teams, tellGame, tellGames, tellMarket, tellQuote, type Live } from "../src/core/live.ts";
 
 const tz = "America/New_York", now = Date.UTC(2026, 11, 25, 15);
 const team = (id: string, name: string, homeAway: string, score?: number, winner?: boolean) => ({ homeAway, ...(winner === undefined ? {} : { winner }), team: { shortDisplayName: name, abbreviation: id.toUpperCase() }, ...(score === undefined ? {} : { score: { value: score, displayValue: String(score) } }) });
@@ -40,4 +40,11 @@ test("headlines are read as text, and one that gives orders is left out", async 
   const r = await w.handle("What's the news?"); assert.equal(r.say, "The New York Times: One’s first story. Is it over? The BBC: Two’s first story. Is it over?"); const c = w.shelf.ofTask(r.task)[0].card; assert.equal(c.kind, "choices"); assert.equal(c.items.length, 4); assert.equal(c.button, "Tell me more"); await w.handle("news"); assert.equal(heard.length, 2); // kept for ten minutes
   w.facts.get = async (url: string) => { heard.push(url); return JSON.stringify(page); }; assert.match(await w.facts.answer({ what: "game", about: "season", team: "lakers" }, null, tz), /^The Lakers are 23 and 7/); assert.equal(heard.at(-1), "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/lal/schedule");
   w.facts.get = async () => { throw new Error("down"); }; assert.equal(await w.facts.answer({ what: "game", about: "past", team: "bruins" }, null, tz), null);
+});
+test("a stock and the market, open and closed", () => {
+  assert.deepEqual(live("how's tesla stock doing"), { what: "stock", name: "tesla" }); assert.deepEqual(live("what's the stock price of nike"), { what: "stock", name: "nike" }); assert.deepEqual(live("apple stock price"), { what: "stock", name: "apple" }); assert.deepEqual(live("what's the dow at"), { what: "stock", name: "dow" }); assert.deepEqual(live("how's the market doing today"), { what: "market" }); assert.deepEqual(live("how much is a share of nvidia"), { what: "stock", name: "nvidia" });
+  for (const s of ["how is my stock doing", "what's in stock", "check chicken stock", "is the ps5 in stock", "how are the cards in stock", "buy tesla stock", "how do stocks work", "what stocks should i buy", "how is stock photography priced"]) assert.equal(live(s), null, s);
+  const page = (price: number, pct: number, at: number, name = "Tesla, Inc.", type = "EQUITY") => ({ chart: { result: [{ meta: { currency: "USD", instrumentType: type, shortName: name, regularMarketPrice: price, regularMarketChangePercent: pct, regularMarketTime: at / 1000, symbol: ({ "S&P 500": "^GSPC", "Dow Jones Industrial Average": "^DJI" } as Record<string, string>)[name] ?? "TSLA" } }] } }), then = Date.UTC(2026, 11, 24, 18);
+  assert.equal(tellQuote(quote(page(393.52, -0.127, then))!, tz, now), "Tesla closed at $393.52 yesterday, down 0.1 percent."); assert.equal(tellQuote(quote(page(7430.93, 0.711, now - 60_000, "S&P 500", "INDEX"))!, tz, now), "The S&P 500 is at 7,430.93, up 0.7 percent today.");
+  assert.equal(tellMarket([quote(page(7430.93, 0.711, then, "S&P 500", "INDEX"))!, quote(page(50000, -0.4, then, "Dow Jones Industrial Average", "INDEX"))!], tz, now), "Yesterday the market was mixed. The S&P 500 up 0.7 percent, the Dow down 0.4 percent."); assert.equal(quote({ chart: { result: null } }), null);
 });

@@ -1,11 +1,11 @@
 // Scores and headlines, read at the source: games on ESPN's public pages, news from the front pages of The New York Times and the BBC.
 // They hear which team or that somebody wants the news, and nothing about who. What can't be read goes to a model, which searches the web.
 import { scan } from "../core/firewall.js";
-import { games, headlines, PATH, teams, tellGame, tellGames, type Game, type Headline, type League, type Live as Ask } from "../core/live.js";
+import { games, headlines, index, PATH, quote, teams, tellGame, tellGames, tellMarket, tellQuote, type Game, type Headline, type League, type Live as Ask, type Quote } from "../core/live.js";
 import type { Wingman } from "./wingman.js";
 
 const PAPERS: [string, string][] = [["The New York Times", "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml"], ["The BBC", "https://feeds.bbci.co.uk/news/rss.xml"]];
-const ESPN = "https://site.api.espn.com/apis/site/v2/sports", MIN = 60_000;
+const YAHOO = "https://query1.finance.yahoo.com", ESPN = "https://site.api.espn.com/apis/site/v2/sports", MIN = 60_000;
 interface Team { all: Game[]; record: string; place: string }
 
 export class LiveFacts {
@@ -25,10 +25,18 @@ export class LiveFacts {
       return { v: { all, record: safe(page?.team?.recordSummary), place: safe(page?.team?.standingSummary) }, ms: on ? 15_000 : 2 * MIN };
     });
   }
+  private quote(sign: string): Promise<Quote | null> { return this.keep(`$${sign}`, async () => ({ v: quote(JSON.parse(await this.get(`${YAHOO}/v8/finance/chart/${encodeURIComponent(sign)}?range=1d&interval=1d`))), ms: MIN })); }
+  /** "Nike" is NKE. Only one that trades in New York and really has that name. */
+  private sign(name: string): Promise<string | null> {
+    return this.keep(`?${name}`, async () => { const l: any[] = JSON.parse(await this.get(`${YAHOO}/v1/finance/search?q=${encodeURIComponent(name)}&quotesCount=6&newsCount=0`))?.quotes ?? [], word = name.split(" ")[0]!.replace(/[^a-z0-9]/g, ""), flat = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const hit = l.find(q => /^(?:EQUITY|ETF)$/.test(q?.quoteType) && /^(?:NYQ|NMS|NGM|NCM|ASE|PCX|BTS)$/.test(q?.exchange) && /^[A-Z][A-Z.-]{0,5}$/.test(q?.symbol) && !String(q.symbol).includes(".") && (flat(q.shortname).includes(word) || flat(q.longname).includes(word) || flat(q.symbol) === flat(name) || q === l[0] && Number(q.score) > 20_000)); return { v: hit ? String(hit.symbol) : null, ms: 24 * 60 * MIN }; });
+  }
   /** Null: a model looks it up. */
   async answer(ask: Ask, task: number | null, zone?: string): Promise<string | null> {
     const tz = zone || this.w.ownerZone() || "America/New_York", now = Date.now();
     if (ask.what === "news") return this.news(task);
+    if (ask.what === "market") return tellMarket((await Promise.all(["^GSPC", "^DJI", "^IXIC"].map(s => this.quote(s).catch(() => null)))).filter((q): q is Quote => !!q), tz, now);
+    if (ask.what === "stock") { const s = index(ask.name) ?? await this.sign(ask.name), q = s ? await this.quote(s) : null; return q && !scan(q.name).flagged ? tellQuote(q, tz, now) : null; }
     if (ask.what === "games") {
       const l = games(await this.board(ask.league, date(now + (ask.day === "yesterday" ? -1 : ask.day === "tomorrow" ? 1 : 0) * 86_400_000))), t = tellGames(ask.league, ask.day, l, tz);
       if (t.rows) this.w.show({ kind: "table", title: "", columns: ["Game", ""], rows: t.rows.slice(0, 40) }, { task }); return t.say;
