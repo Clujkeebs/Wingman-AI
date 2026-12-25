@@ -7,7 +7,7 @@ export const ROUTER_CASES: [string, string][] = [
   ["set a timer for 10 minutes", "remind"], ["remind me to email Mr. Lopez tomorrow", "remind"], ["alarm for 6:30", "remind"],
   ["search for lego 10305 on ebay", "direct"], ["google how tall is everest", "direct"], ["directions to the library", "direct"],
   ["run the morning shortcut", "direct"], ["open github.com/clujkeebs", "direct"], ["turn on do not disturb", "screen"],
-  ["stop", "control"], ["stop everything", "control"], ["cancel", "control"], ["pause autopilot", "control"], ["resume", "control"], ["status", "control"], ["what are you doing", "control"],
+  ["stop", "control"], ["stop everything", "control"], ["cancel", "control"], ["pause autopilot", "control"], ["resume", "control"], ["status", "control"], ["what are you doing", "control"], ["what are my agents doing", "control"],
   ["remember that my locker is 214", "memory"], ["forget that my locker is 214", "memory"], ["Remember I prefer short answers.", "memory"], ["wingman, forget about the locker", "memory"],
   ["work on halflight now", "project"], ["start the kestrel project now", "project"], ["run project pokerly", "project"], ["new project Halflight: get 10 sales this month", "project"], ["work on my essay", "quick"],
   ["always ask me before sending messages", "rule"], ["never let you post on twitter", "rule"], ["new rule: ask before paying over $20", "rule"],

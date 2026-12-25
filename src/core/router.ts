@@ -7,6 +7,7 @@ import { agenda, type Agenda } from "./agenda.js";
 import { around, pick, type Around } from "./around.js";
 import { clock, type Clock } from "./clock.js";
 import { dial, type Dial } from "./dials.js";
+import { doingWords } from "./doing.js";
 import { finds, plain } from "./finds.js";
 import { live, type Live } from "./live.js";
 import { photos, type Photos } from "./photos.js";
@@ -31,7 +32,7 @@ export type Lane =
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
   | { lane: "reach"; ask: Reach; goal: string; say: string } // a call or a text to somebody in their contacts, ready to go
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date" | "sum"; goal: string; say: string } // answered on the brain, no model
-  | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string } // letgo and hold: the helper that uses the screen
+  | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string; /** Whose status: one agent by name, or all of them. */ who?: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
   | { lane: "replay"; recipe: string; params: Record<string, string>; say: string }
   | { lane: "screen"; goal: string; say: string; op?: "thread"; name?: string; /** Nothing in the words says it is about the iPad. */ guess?: boolean } // the small model drives the screen; "thread" opens one person's texts with no model
@@ -278,6 +279,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if (/^(resume|continue|go on|keep going)( autopilot)?$/.test(u)) return { lane: "control", op: "resume", say: "Resuming." };
   if (LETGO.test(u)) return { lane: "control", op: "letgo", say: "" };
   if (HOLD.test(u)) return { lane: "control", op: "hold", say: "" };
+  { const d = ctx.teaching ? null : doingWords(u, (ctx.agents ?? []).map(a => a.name)); if (d) return { lane: "control", op: "status", say: "", who: d.who ?? "all" }; }
   if (/^(status|what are you doing|what's (running|going on)|how's it going)$/.test(u)) return { lane: "control", op: "status", say: "" };
 
   let m: RegExpMatchArray | null;

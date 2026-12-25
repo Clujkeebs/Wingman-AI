@@ -2,6 +2,9 @@
 
 The owner talks to one voice. Everything that takes longer than a moment becomes an agent, and the owner never has to manage it.
 
+"What are my agents doing?", "how is Scout doing?", "does anyone need me?": answered at once, who waits for you first, with each one live under
+it (`src/core/doing.ts`).
+
 ## What an agent is (`core/agents.ts`, `brain/team.ts`)
 
 A name, a job, a schedule if it needs one, a folder of its own on the server and one conversation that is carried on for as

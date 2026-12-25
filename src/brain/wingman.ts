@@ -43,6 +43,7 @@ import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js
 import { Clocks } from "./clock.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
+import { tellDoing, tellOne, type Working } from "../core/doing.js";
 import { LiveFacts } from "./live.js";
 import { VOICES } from "./speech.js";
 import { Around } from "./around.js";
@@ -981,7 +982,7 @@ export class Wingman {
     let already: string[] = []; // steps a replay did before the screen stopped fitting
     switch (lane.lane) {
       case "local": return this.quick(lane.goal, task, onText); // answered in handleOn
-      case "control": return { ...none, ok: true, say: await this.control(lane.op, /\bautopilot\b/i.test(this.saidFor(task) ?? "")) || lane.say };
+      case "control": if (lane.op === "status") return { ...none, ok: true, say: this.whoDoesWhat(lane.who, task) }; return { ...none, ok: true, say: await this.control(lane.op, /\bautopilot\b/i.test(this.saidFor(task) ?? "")) || lane.say };
       case "flow": {
         if (lane.op !== "type") { this.setFlowEntry(lane.op === "dictionary" ? "dictionary" : "snippets", lane.key, lane.value); return { ...none, ok: true, say: lane.say }; }
         const r = await this.flow(lane.text, { submit: lane.submit });
@@ -1326,6 +1327,13 @@ export class Wingman {
   }
   private resting = setInterval(() => void this.rest().catch(() => {}), 5_000).unref();
 
+  /** Said aloud, and under it each one that works or waits, live. */
+  whoDoesWhat(who = "", task: number | null = null): string {
+    const open = this.agents.openAsks(), all = this.agentList().filter(a => !a.own || a.status !== "idle"), see = (a: (typeof all)[number]): Working => ({ name: a.name, status: a.status, step: a.step, asks: open.find(x => x.agent === this.agents.get(a.slug)?.id)?.text.replace(`${a.name}: `, "") ?? (a.status === "waiting" ? a.last?.text : null), last: a.last, unseen: a.unseen, failed: a.failed, next: a.next ? this.sayMoment(a.next).replace(/^(?=[A-Z][a-z]+day\b)/, "on ") : null });
+    const one = who && who !== "all" ? all.find(a => a.name.toLowerCase() === who.toLowerCase()) : null; if (one) { this.showAgent(one.slug, task); return tellOne(see(one)); }
+    for (const a of all.filter(a => a.status === "waiting" || a.status === "working").slice(0, 4)) this.showAgent(a.slug, task);
+    return tellDoing(all.map(see), who ? [] : [...this.running.values()].filter(r => r.lane !== "control").map(r => r.text), !who);
+  }
   statusLine(): string {
     const running = [...this.running.values()].filter(r => r.lane !== "control");
     const q = (this.db.prepare("select count(*) n from queue where status in ('queued','running')").get() as any).n;
