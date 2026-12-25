@@ -8,7 +8,7 @@ permissions: { contents: read }
 concurrency: { group: "computers-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   try:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-15-intel] } }
     runs-on: "${{ matrix.os }}"
     timeout-minutes: 20
     env: { CGO_ENABLED: "0" }
