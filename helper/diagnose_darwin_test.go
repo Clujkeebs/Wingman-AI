@@ -45,3 +45,8 @@ func holdKey(other, down bool) {
 	}
 	send(e)
 }
+
+// What macOS says about the key for talking, for when it isn't noticed.
+func keysNow() string {
+	return fmt.Sprintf("54: %v %v, 55: %v %v, flags %x %x, down %d, changed %d", mc.keyDown(0, 54), mc.keyDown(1, 54), mc.keyDown(0, 55), mc.keyDown(1, 55), mc.flagsNow(0), mc.flagsNow(1), mc.counted(0, 10), mc.counted(0, 12))
+}

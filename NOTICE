@@ -118,3 +118,8 @@ Models on the device
 - Model weights the owner can download in the app: Qwen3.5 0.8B, 2B and 4B (Alibaba Cloud) and Gemma 4 E2B (Google), in
   the GGUF conversions by Unsloth (https://huggingface.co/unsloth), Apache License 2.0. Downloaded at runtime, not
   redistributed in this repository or the app.
+
+7. Funnel Display and Funnel Sans (https://github.com/Dicotype/Funnel), SIL Open Font License 1.1, Copyright 2024 The Funnel Project Authors.
+   - web/funnel-display.woff2 and web/funnel-sans.woff2 (Latin letters only), and ios/Wingman/Fonts/FunnelDisplay-Medium.ttf and
+     FunnelDisplay-SemiBold.ttf, two fixed weights made from the first. The licence is beside them (web/funnel-OFL.txt, ios/Wingman/Fonts/OFL.txt).
+   - The birds (web/flock.js) and the land (web/land.js) are drawn by us.

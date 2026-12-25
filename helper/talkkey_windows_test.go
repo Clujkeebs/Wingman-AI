@@ -10,3 +10,5 @@ func holdKey(other, down bool) {
 	}
 	_ = press2([]keyInput{{kind: 1, vk: vk, flags: flags}})
 }
+
+func keysNow() string { return "" }

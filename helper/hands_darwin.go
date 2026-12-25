@@ -520,7 +520,9 @@ func (mac) Scroll(x, y, right, down int) error {
 }
 
 // The right Command key. macOS tells the state of a key without any permission, and of the others only how often one was pressed.
-func (mac) TalkKey() bool { return macs() == nil && mc.keyDown(0, 54) }
+func (mac) TalkKey() bool {
+	return macs() == nil && (mc.keyDown(0, 54) || mc.keyDown(1, 54) || mc.flagsNow(0)&0x10 != 0) // 0x10: the Command key on the right
+}
 
 var pressed uint32
 

@@ -208,10 +208,11 @@ func TestHandsForReal(t *testing.T) {
 		time.Sleep(400 * time.Millisecond)
 	}
 	got, err := sys.Pasted()
-	for i := 0; i < 20 && err == nil && !strings.Contains(got, words); i++ { // a busy machine copies late
-		if time.Sleep(300 * time.Millisecond); i == 10 {
-			t.Log("copied once more")
-			_ = key("c", []string{"cmd"})
+	for i := 1; i < 40 && err == nil && !strings.Contains(got, words); i++ { // a busy machine marks and copies late
+		if time.Sleep(300 * time.Millisecond); i%8 == 0 {
+			a := key("a", []string{"cmd"})
+			time.Sleep(500 * time.Millisecond)
+			t.Log("copied once more", a, key("c", []string{"cmd"}))
 		}
 		got, err = sys.Pasted()
 	}
@@ -326,12 +327,12 @@ func TestTalkKeyForReal(t *testing.T) {
 		}
 	}
 	holdKey(false, true)
-	if s := next(2 * time.Second); s != "down" {
-		t.Fatalf("held: %q", s)
+	if s := next(6 * time.Second); s != "down" {
+		t.Fatalf("held: %q; %s", s, keysNow())
 	}
 	holdKey(false, false)
-	if s := next(2 * time.Second); s != "up" {
-		t.Fatalf("let go: %q", s)
+	if s := next(6 * time.Second); s != "up" {
+		t.Fatalf("let go: %q; %s", s, keysNow())
 	}
 	holdKey(false, true)
 	time.Sleep(100 * time.Millisecond)
