@@ -15,11 +15,14 @@ export function offers(w: Wingman): Offer[] {
   if (screen) { add("Right now", "What's on my screen, and what should I do here?", "It looks and says what it thinks"); }
   add("Right now", "Set a timer for ten minutes", "It rings over every app");
   if (w.photos.there) add("Right now", "Delete my screenshots older than a month", "It finds them, and iOS asks you once");
+  if (w.has("voice")) add("Right now", "Change your voice", "You hear the next one at once, and \"go back\" brings this one back");
   if (w.canHear) add("Right now", "Take notes of this meeting", "It listens along. After it you get the short version and the to-dos");
   if (w.canSee) add("Right now", "What am I holding?", "It opens the camera and looks. Ask about anything in front of you");
   if (w.canWatch) add("Right now", "Keep an eye on this and tell me when the water boils", "The camera stays on it, and it calls you");
   add("Right now", "Lock in for 25 minutes on my homework", "Small news waits, and it notices apps that eat your time");
   add("Your day", "Put lunch in my calendar on Saturday at noon", "In your own calendar. \"Undo that\" takes it out again");
+  if (w.has("lists")) add("Your day", "Add milk, eggs and bread to my grocery list", "In Reminders, so whoever you share that list with sees it");
+  add("Your day", "What's the news?", "The first stories of two front pages, each a tap away");
   add("Your day", "Remind me to buy milk when I get to the supermarket", "It rings when you arrive there");
   add("Your day", "What's on tomorrow, and what could go wrong?", "It reads your calendar and Reminders");
   if (mail) { add("Mail", waiting ? `What should I answer ${waiting.who.split(" ")[0]}?` : "Who is waiting for an answer?", "The reply is written the way you write"); add("Mail", "When my landlord writes, tell me right away", "It keeps an eye on it"); }
