@@ -66,7 +66,7 @@ test("a way that was found once is instant the next time, until they say it was 
   w.quick = async (goal: string) => { thought.push(goal); await w.hands.openUrl(url); return { say: "Your store is open.", ok: true, tokens: 0, model: "test" }; };
   await w.handle("Open my eBay store"); const again = await w.handle("open my ebay store."); assert.equal(thought.length, 1); assert.equal(again.lane, "direct"); assert.equal(again.say, "Your store is open."); assert.equal(asked.at(-1).args.urls[0], url);
   await w.handle("no, not that one"); url = "https://www.ebay.com/str/mine"; await w.handle("open my eBay store"); assert.equal(thought.filter(x => /store/i.test(x)).length, 2, "it thinks again"); await w.handle("open my eBay store"); assert.equal(asked.at(-1).args.urls[0], url);
-  for (const said of ["show me flights to Chicago on Friday", "show me the news today"]) { const n = thought.length; await w.handle(said); await w.handle(said); assert.equal(thought.length, n + 2, `${said}: another day it is another page`); }
+  for (const said of ["show me flights to Chicago on Friday", "show me the lunch menu today"]) { const n = thought.length; await w.handle(said); await w.handle(said); assert.equal(thought.length, n + 2, `${said}: another day it is another page`); }
 });
 
 test("which sentences are about the page in front of them", () => {
