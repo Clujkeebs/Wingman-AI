@@ -139,7 +139,8 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     }
     if (a.on !== "ipad" && !Browsers.here) throw new Error("There is no browser on this server. Read pages with WebFetch, or use on: \"ipad\".");
     if (a.do === "sign_in") { if (a.on !== "ipad") throw new Error("That is for on: ipad. Here the owner opens your browser in Wingman and takes over."); if (taint.on) throw new Error("not while something suspicious was read"); return w.signIn(scope, a.why ?? ""); }
-    const s = await w.browse(scope, a as any, taint); if (!s) return "closed"; const shut = a.on !== "ipad" && w.has("web", "ipad") && WALL.test(`${s.title}\n${s.text.slice(0, 1500)}`);
+    // No answer is not a no: a click may have arrived. An agent goes on once the iPad is there again.
+    const s = await w.browse(scope, a as any, taint).catch(e => { if (!e.silent) throw e; if (agent) w.padWaits(agent); throw new Error(`${e.message} That step may have been done all the same: read the page before you do it again.${agent ? " If it stays away, end here: you are started again when it is back." : ""}`); }); if (agent && a.on === "ipad") w.padDone(agent); if (!s) return "closed"; const shut = a.on !== "ipad" && w.has("web", "ipad") && WALL.test(`${s.title}\n${s.text.slice(0, 1500)}`);
     return `${s.url}\n${asData(`page "${s.title.slice(0, 80)}"`, s.text || "(nothing to read yet)").text}${s.more ? "\n(the page goes on below: scroll)" : ""}${shut ? "\n(This site turns servers away. Open it with on: \"ipad\".)" : ""}`; };
   const RETIRED = /^(?:handoff_autopilot|project_list|project_upsert|project_run|metric_record|report|standing_job)$/; // what agents replaced, for the owner's own session
   const wingmanServer = createSdkMcpServer({

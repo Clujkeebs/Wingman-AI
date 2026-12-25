@@ -73,10 +73,11 @@ test("an agent that wants to send is asked for once, goes on, and may do exactly
 
 test("yes, and don't ask again: this agent sends by itself from then on; money is asked for each time", async () => {
   const { w, idle, given } = rig(async (w, _f, on) => { await w.gateTool("mcp__gmail__send_message", { to: "dana@example.com", text: "hi" }, `agent-${on.slug}`, { on: false }); on.answer("Written."); });
-  const a = w.makeAgent({ name: "Mailer", role: "x" }, "answer my mail"); await idle(); const card: any = w.pendingApprovals()[0]!; assert.equal(card.always, true); assert.match((await w.handle("yes, and don't ask me again")).say, /Yes\?$/, "it only rang, so it is read out first"); await w.handle("yes"); await idle();
-  assert.deepEqual(w.agents.byId(a.id)!.may, ["send"]); assert.match(given.at(-1)!, /From now on you may do this without asking/); const go = (name: string, input: object, on = false) => w.gateTool(name, input, "agent-mailer", { on });
+  const a = w.makeAgent({ name: "Mailer", role: "x" }, "answer my mail"); await idle(); const card: any = w.pendingApprovals()[0]!; assert.equal(card.always, "with Gmail"); assert.match((await w.handle("yes, and don't ask me again")).say, /Yes\?$/, "it only rang, so it is read out first"); await w.handle("yes"); await idle();
+  assert.deepEqual(w.agentList()[0]!.may, ["send with Gmail"]); assert.match(given.at(-1)!, /From now on you may do this with Gmail without asking/); const go = (name: string, input: object, on = false) => w.gateTool(name, input, "agent-mailer", { on });
   assert.equal((await go("mcp__gmail__send_message", { to: "lena@example.com", text: "hello" })).allow, true); assert.equal((await go("mcp__gmail__send_message", { to: "x@example.com", text: "hello" }, true)).allow, false, "not after a suspicious page");
-  assert.equal((await go("mcp__shop__buy_item", { item: "desk", price: 90 })).allow, false); const buy: any = w.pendingApprovals().find(c => /desk|buy/i.test(c.text))!; assert.ok(!buy.always); w.answerConfirm(buy.id, true, true); assert.deepEqual(w.agents.byId(a.id)!.may, ["send"], "money never for good");
+  assert.equal((await go("mcp__shop__buy_item", { item: "desk", price: 90 })).allow, false); const buy: any = w.pendingApprovals().find(c => /desk|buy/i.test(c.text))!; assert.ok(!buy.always); w.answerConfirm(buy.id, true, true); assert.deepEqual(w.agentList()[0]!.may, ["send with Gmail"], "money never for good");
+  assert.equal((await go("mcp__slack__send_message", { channel: "all", text: "hello" })).allow, false, "a yes for Gmail is none for Slack");
 });
 
 test("standing permission covers what the owner gave and nothing after a suspicious page", async () => {

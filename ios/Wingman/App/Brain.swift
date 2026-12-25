@@ -9,8 +9,8 @@ struct PendingConfirm: Identifiable, Equatable {
     var expiresAt: Date?
     /// The agent that asks, and its name.
     var agent = "", from = ""
-    /// Your yes can hold for good: this agent then sends or posts without asking.
-    var always = false
+    /// Your yes can hold for good, at one place: "on ebay.com". This agent then sends or posts there without asking.
+    var always = ""
     /// The question without the name in front, for the agent's own page.
     var plain: String {
         guard !from.isEmpty, text.hasPrefix(from + ":") else { return text }
@@ -22,7 +22,7 @@ struct PendingConfirm: Identifiable, Equatable {
     init?(_ e: [String: Any]) {
         guard let id = e["id"] as? String, let text = e["text"] as? String else { return nil }
         self.init(id: id, text: text, because: e["because"] as? [String] ?? [], expiresAt: (e["expiresAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) })
-        agent = e["agent"] as? String ?? ""; from = e["from"] as? String ?? ""; always = e["always"] as? Bool ?? false
+        agent = e["agent"] as? String ?? ""; from = e["from"] as? String ?? ""; always = e["always"] as? String ?? ""
     }
     /// What waits on the server for days joins what is here, and what was answered elsewhere goes. The rest lives in the socket alone.
     static func merged(_ now: [PendingConfirm], server: [PendingConfirm]) -> [PendingConfirm] {

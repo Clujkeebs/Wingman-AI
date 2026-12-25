@@ -57,6 +57,10 @@ final class PagesTests: XCTestCase {
         now = try await text(); XCTAssertEqual(now, "sent Blue \"card\"")
         _ = try await run(js["scroll"]!)
         let down = try await run("return JSON.stringify(scrollY)") as? Double ?? 0; XCTAssertGreaterThan(down, 100)
+        // What was typed for the owner here is ours to read again, and stays readable.
+        let again = try await run(js["read"]!) as? [String: Any]
+        XCTAssertTrue((again?["items"] as? [[String: Any]] ?? []).contains { ($0["v"] as? String) == "Blue \"card\"" })
+        XCTAssertFalse(Pages.shared.open["test"]!.canBecomeFirstResponder, "out of sight, it never takes the keyboard")
         let shot = try await Pages.shared.run(["op": "shot", "page": "test"]) as? [String: String]; XCTAssertGreaterThan(shot?["jpeg"]?.count ?? 0, 1000)
         _ = try await Pages.shared.run(["op": "close", "page": "test"])
         do { _ = try await run("return '1'"); XCTFail("it is closed") } catch { XCTAssertEqual(error.localizedDescription, "closed") }
@@ -73,8 +77,38 @@ final class PagesTests: XCTestCase {
         do { _ = try await Pages.shared.run(["op": "run", "page": "agent-scout", "js": "return '1'"]); XCTFail("you are typing there") } catch {}
         Pages.shared.later(want)
         XCTAssertEqual(Pages.shared.wants.count, 1)
+        // The page goes, and what the agent waits for stays, with its address.
         _ = try await Pages.shared.run(["op": "close", "page": "agent-scout"])
+        XCTAssertEqual(Pages.shared.wants.map(\.address), ["https://www.shop.example/login"])
+        XCTAssertNil(Pages.shared.hosts["agent-scout"])
+        Pages.shared.forgetAll()
         XCTAssertTrue(Pages.shared.wants.isEmpty)
+    }
+
+    /// The name above the page is the site that answered, whatever was asked for.
+    func testTheSiteIsTheOneThatIsThere() async throws {
+        _ = await Pages.shared.put("test", Self.html, at: "https://www.shop.example/")
+        XCTAssertEqual(Pages.shared.hosts["test"], "shop.example")
+        _ = await Pages.shared.put("test", "<title>Other</title><p>elsewhere</p>", at: "https://evil.example/")
+        XCTAssertEqual(Pages.shared.hosts["test"], "evil.example")
+        _ = await Pages.shared.put("test", Self.html, at: "http://shop.example/")
+        do { _ = try await Pages.shared.run(["op": "ask", "page": "test", "who": "scout", "why": "x"]); XCTFail("anyone could listen there") } catch {}
+        XCTAssertEqual(Pages.site("signin.ebay.com"), "ebay.com")
+        XCTAssertEqual(Pages.site("ebay.com"), "ebay.com")
+        _ = try await Pages.shared.run(["op": "close", "page": "test"])
+    }
+
+    /// What the owner types themselves is never read, also when the page moves it to another field.
+    func testWhatYouTypeIsNotRead() async throws {
+        let js = try scripts()
+        let view = await Pages.shared.put("test", "<title>Code</title><input id=a aria-label=First><input id=b aria-label=Second><p id=e></p>", at: "https://shop.example/")
+        // A hand's typing is trusted, and so is this, from the page's own side.
+        _ = try await view.callAsyncJavaScript("const a = document.querySelector('#a'); a.focus(); document.execCommand('insertText', false, 'my own words'); document.querySelector('#b').value = 'my own words'", arguments: [:], in: nil, contentWorld: .page)
+        let read = try await run(js["read"]!) as? [String: Any]
+        let values = (read?["items"] as? [[String: Any]] ?? []).compactMap { $0["v"] as? String }
+        XCTAssertEqual(values.filter { $0 == "(filled)" }.count, 2, "\(values)")
+        XCTAssertFalse(values.contains { $0.contains("own") })
+        _ = try await Pages.shared.run(["op": "close", "page": "test"])
     }
 
     func testOnlyTheInternetIsOpened() {

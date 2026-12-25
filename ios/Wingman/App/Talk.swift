@@ -35,7 +35,7 @@ struct Question: Identifiable {
     var options: [String] = []
     var choose: (String) -> Void = { _ in }
     /// Yes, and from now on without asking.
-    var always: (() -> Void)?
+    var always: (() -> Void)?, place = ""
 
     @MainActor static func all(_ brain: Brain, _ feed: HomeFeed) -> [Question] {
         let pressing = brain.pressing.map { c in confirm(c, brain, feed) }
@@ -62,7 +62,7 @@ struct Question: Identifiable {
         let agent = feed.agents.first { $0.slug == c.agent && !c.agent.isEmpty }
         return Question(id: c.id, from: agent?.name ?? (c.from.isEmpty ? "Wingman" : c.from), agent: agent, text: Answer.asked(c.plain), detail: c.because.joined(separator: " "),
                         yes: Answer.yes(c.plain), no: "Not yet", expires: c.lasting ? nil : c.expiresAt, accept: { brain.answer(c, true) }, refuse: { brain.answer(c, false) },
-                        always: c.always ? { brain.answer(c, true, always: true) } : nil)
+                        always: c.always.isEmpty ? nil : { brain.answer(c, true, always: true) }, place: c.always)
     }
 }
 
@@ -98,7 +98,7 @@ struct QuestionBlock: View {
                 if q.options.isEmpty { HStack(spacing: 10) { yes(52); no(52) } } else { picks }
                 if let always = q.always {
                     Button { Haptics.tick(); withAnimation(Spring.answer) { always() } } label: {
-                        Text("Yes, and don’t ask again").font(.callout.weight(.semibold)).foregroundStyle(kin.t2).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                        Text("Yes, and don’t ask again \(q.place)").font(.callout.weight(.semibold)).foregroundStyle(kin.t2).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(Pressed()).padding(.vertical, -6)
                 }

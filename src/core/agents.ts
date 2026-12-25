@@ -11,7 +11,7 @@ export type AgentStatus = "idle" | "working" | "waiting" | "paused";
 export interface Agent { id: number; slug: string; name: string; kind: AgentKind; role: string; repo: string | null; branch: string | null; base: string | null;
   schedule: string | null; task: string | null; may: EffectKind[]; status: AgentStatus; session_id: string | null; note: string | null; /** One of the owner's own AIs that it runs on. */ ai?: number | null; /** Which of them made the session, 0 or nothing for Wingman's usual model. Another service can't read it. */ session_by?: number | null; active: number; created: number; last_at: number | null; origin: string | null }
 export interface AgentMsg { id: number; agent: number; ts: number; who: "owner" | "agent" | "note"; text: string; taken: number; seen: number }
-export interface Ask { id: number; agent: number | null; ts: number; key: string; text: string; does: EffectKind[]; status: "open" | "yes" | "no" | "used" }
+export interface Ask { id: number; agent: number | null; ts: number; key: string; text: string; does: EffectKind[]; status: "open" | "yes" | "no" | "used"; /** The site, the app or the tool it is about. */ place: string | null }
 
 export const slugOf = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "agent";
 const words = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !/^(?:the|and|for|my|agent|bot|session|one|that|this|does|with)$/.test(w)));
@@ -22,6 +22,7 @@ export class Agents {
       create table if not exists agent_msgs (id integer primary key, agent integer not null, ts integer not null, who text not null, text text not null, taken integer not null default 0, seen integer not null default 0);
       create index if not exists agent_msgs_by on agent_msgs(agent, id);
       create table if not exists asks (id integer primary key, agent integer, ts integer not null, key text not null, text text not null, does text not null default '[]', status text not null default 'open');`);
+    if (!(db.prepare("pragma table_info(asks)").all() as any[]).some(c => c.name === "place")) db.exec("alter table asks add column place text");
     if (!(db.prepare("pragma table_info(agents)").all() as any[]).some(c => c.name === "session_by")) db.exec("alter table agents add column session_by integer");
   }
   private row(r: any): Agent | null { return r ? { ...r, may: JSON.parse(r.may ?? "[]") } : null; }
@@ -50,7 +51,7 @@ export class Agents {
     for (const [k, v] of Object.entries(p)) this.db.prepare(`update agents set ${k}=? where id=?`).run(k === "may" ? JSON.stringify(v) : v as any, id);
   }
   /** Gone from the list. What it wrote stays in its folder. */
-  remove(id: number) { this.db.prepare("update agents set active=0, status='idle', slug=slug||'-'||id where id=?").run(id); this.db.prepare("update asks set status='no' where agent=? and status='open'").run(id); }
+  remove(id: number) { this.setFree(id, []); this.db.prepare("update agents set active=0, status='idle', slug=slug||'-'||id where id=?").run(id); this.db.prepare("update asks set status='no' where agent=? and status='open'").run(id); }
 
   say(id: number, who: AgentMsg["who"], text: string): number {
     const m = Number(this.db.prepare("insert into agent_msgs(agent,ts,who,text,taken,seen) values(?,?,?,?,?,?)").run(id, Date.now(), who, redactPrivate(text, false).slice(0, 16_000), who === "agent" ? 1 : 0, who === "agent" ? 0 : 1).lastInsertRowid);
@@ -74,10 +75,10 @@ export class Agents {
 
   // ---------- questions that wait for hours: an agent goes on with other work and is told the answer ----------
   /** A yes covers exactly the action it was asked for, once. */
-  ask(agent: number | null, key: string, text: string, does: EffectKind[]): Ask {
+  ask(agent: number | null, key: string, text: string, does: EffectKind[], place = ""): Ask {
     const same = this.db.prepare("select * from asks where agent is ? and key=? and status='open'").get(agent, key) as any;
     if (same) return { ...same, does: JSON.parse(same.does) };
-    const id = Number(this.db.prepare("insert into asks(agent,ts,key,text,does) values(?,?,?,?,?)").run(agent, Date.now(), key, text.slice(0, 600), JSON.stringify(does)).lastInsertRowid);
+    const id = Number(this.db.prepare("insert into asks(agent,ts,key,text,does,place) values(?,?,?,?,?,?)").run(agent, Date.now(), key, text.slice(0, 600), JSON.stringify(does), place).lastInsertRowid);
     return this.asked(id)!;
   }
   asked(id: number): Ask | null { const r = this.db.prepare("select * from asks where id=?").get(id) as any; return r ? { ...r, does: JSON.parse(r.does) } : null; }
@@ -92,6 +93,9 @@ export class Agents {
     if (!this.db.prepare("update asks set status=? where id=? and status='open'").run(yes ? "yes" : "no", id).changes) return null;
     return this.asked(id);
   }
+  /** What the owner allowed for good: one kind of thing at one place, never everywhere. */
+  free(agent: number): { kind: EffectKind; place: string }[] { try { return JSON.parse(kvGet(this.db, `agent:free:${agent}`) ?? "[]"); } catch { return []; } }
+  setFree(agent: number, all: { kind: EffectKind; place: string }[]) { if (all.length) kvSet(this.db, `agent:free:${agent}`, JSON.stringify(all.slice(-60))); else this.db.prepare("delete from kv where k=?").run(`agent:free:${agent}`); }
   /** Was exactly this approved, and not used yet? Uses it up. A yes is good for a day. */
   approved(agent: number | null, key: string): boolean {
     return !!this.db.prepare("update asks set status='used' where id=(select id from asks where agent is ? and key=? and status='yes' and ts>? order by id desc limit 1)").run(agent, key, Date.now() - 86_400_000).changes;

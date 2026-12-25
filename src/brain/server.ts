@@ -464,7 +464,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (!b.success) return json(res, 400, { error: "Check what you changed." });
           const { paused, schedule, ai, ...rest } = b.data;
           try { if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
-          w.agents.set(a.id, rest); if (paused !== undefined) w.pauseAgent(a, paused); w.emit({ type: "agents" });
+          if (rest.may) w.agents.setFree(a.id, []); w.agents.set(a.id, rest); if (paused !== undefined) w.pauseAgent(a, paused); w.emit({ type: "agents" });
           w.audit.log("owner", "agent.change", a.slug, Object.keys(b.data).join(", "));
           return json(res, 200, w.agentView(w.agents.byId(a.id)!));
         }
@@ -645,16 +645,18 @@ function onRelay(w: Wingman, ws: WebSocket, device: string) {
 
 function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
   const off = w.on((e: Event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e)); });
+  // An iPad that fell asleep leaves its socket open, and everything asked of it would wait for nothing.
+  let missed = 0; const beat = setInterval(() => { if (missed >= 2) return ws.terminate(); missed++; if (ws.readyState === ws.OPEN) ws.ping(); }, 15_000); beat.unref(); ws.on("pong", () => { missed = 0; });
   // The app shows notifications itself while it is connected. A browser page does not.
   let hears = app, knows = false; if (app) { w.audience++; w.apps++; }
   ws.send(JSON.stringify({ type: "status", state: "idle", text: w.statusLine() }));
   ws.send(JSON.stringify({ type: "approvals", items: w.pendingApprovals() }));
   ws.on("message", async raw => {
-    let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
+    missed = 0; let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
     if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } if (Array.isArray(m.can)) w.canDo(ws, from, m.can.filter((x: unknown) => typeof x === "string").slice(0, 20), o => ws.send(JSON.stringify(o))); return; }
     if (m.type === "answer") return w.answered(String(m.id), m.ok === true, m.ok === true ? m.value : String(m.error ?? "it failed").slice(0, 300));
-    if (m.type === "sites") return w.keepSites(m.hosts);
+    if (m.type === "sites") return w.keepSites(m.hosts, from);
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
     if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok, m.always === true);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
@@ -669,7 +671,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
     }
     if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", t: m.t }));
   });
-  ws.on("close", () => { off(); if (hears) w.audience--; if (knows) w.knowing--; if (app) w.apps--; w.cantDo(ws); });
+  ws.on("close", () => { clearInterval(beat); off(); if (hears) w.audience--; if (knows) w.knowing--; if (app) w.apps--; w.cantDo(ws); });
 }
 
 // ---------- Slack (owner-only) ----------

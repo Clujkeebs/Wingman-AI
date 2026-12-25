@@ -11,6 +11,8 @@ import { Gate, publicAddress } from "./gate.js";
 
 const SIZE = { width: 1180, height: 820 }, TABS = 3, IDLE = 10 * 60_000, STUCK = "This page has stopped answering. Open another one.";
 export const CHANGED = "The page changed. Read it again.";
+/** It was carried out, so it must not be tried again. */
+export const LATE = "(It was done, and the next page is still loading. Do not do it again: read the page in a moment.)";
 /** Only the public internet: never this server's own network. */
 export const reachable = async (host: string): Promise<boolean> => !!await publicAddress(host);
 export interface Seen { url: string; title: string; /** What can be used or read, numbered. */ elements: Element[]; text: string; /** The page goes on below. */ more: boolean }
@@ -58,13 +60,15 @@ const LIB = `
 export const run = (body: string) => `(() => { ${LIB} ${body} })()`;
 /** What is there, in reading order. */
 export const COLLECT = run(`
-  const out = [], kept = [];
+  const out = [], kept = [], typed = window.__wmTyped ? [...window.__wmTyped.values()].filter(x => x.length > 2) : [];
+  // What they typed themselves stays theirs, also when the page puts it in another field.
+  const theirs = v => { v = String(v).trim(); return v.length > 2 && typed.some(x => x.includes(v) || x.length > 3 && v.includes(x)) };
   const seen = e => { const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return null; const s = getComputedStyle(e); if (s.visibility === "hidden" || s.display === "none" || +s.opacity < 0.05) return null; return b };
   const walk = n => { if (out.length >= 260) return;
     if (n.nodeType === 3) { const t = n.textContent.replace(/\\s+/g, " ").trim(); if (t.length > 1 && n.parentElement && seen(n.parentElement)) { const last = out[out.length - 1]; if (last && last.k === "StaticText" && last.p === n.parentElement.parentElement && last.t.length < 300) last.t += " " + t; else out.push({ k: "StaticText", t: t.slice(0, 400), p: n.parentElement.parentElement, b: n.parentElement.getBoundingClientRect() }); } return; }
     if (n.nodeType !== 1 || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IFRAME)$/i.test(n.tagName)) return;
     const k = kind(n); if (k === "") return;
-    if (k) { const b = seen(n); if (b || n.type === "checkbox" || n.type === "radio") { const x = tell(n), v = x.secret ? (n.value || n.innerText ? "(filled)" : "") : /Field|TextView/.test(k) ? (n.value ?? n.innerText ?? "") : k === "PopUpButton" ? n.selectedOptions?.[0]?.text ?? "" : k === "Switch" ? ((n.checked ?? n.getAttribute("aria-checked") === "true") ? "on" : "off") : "";
+    if (k) { const b = seen(n); if (b || n.type === "checkbox" || n.type === "radio") { const x = tell(n), v = x.secret ? (n.value || n.innerText ? "(filled)" : "") : /Field|TextView/.test(k) ? (theirs(n.value ?? n.innerText ?? "") ? "(filled)" : n.value ?? n.innerText ?? "") : k === "PopUpButton" ? n.selectedOptions?.[0]?.text ?? "" : k === "Switch" ? ((n.checked ?? n.getAttribute("aria-checked") === "true") ? "on" : "off") : "";
       out.push({ k, names: x.names, guessed: x.guessed, v: String(v).slice(0, 200), off: !!n.disabled || n.getAttribute("aria-disabled") === "true", b: b || { x: 0, y: 0, width: 0, height: 0 }, i: kept.push(n) - 1 }); } return; }
     for (const c of (n.shadowRoot ? [...n.shadowRoot.childNodes, ...n.childNodes] : n.childNodes)) walk(c); };
   walk(document.body || document.documentElement); window.__wm = kept;
@@ -146,8 +150,7 @@ export class Browsers {
   }
   private async after(scope: string, t: Tab, slow: boolean): Promise<Seen> {
     this.onChange(scope); if (!slow) { await this.settle(t.page); return this.read(scope); }
-    const say = "(It was done, and the next page is still loading. Do not do it again: read the page in a moment.)";
-    return t.seen = { url: t.page.url(), title: t.seen?.title ?? "", elements: [], text: say, more: false };
+    return t.seen = { url: t.page.url(), title: t.seen?.title ?? "", elements: [], text: LATE, more: false };
   }
 
   async open(scope: string, url: string): Promise<Seen> {
@@ -214,7 +217,9 @@ export class Browsers {
   async type(scope: string, n: number, text: string): Promise<Seen> {
     const { t, h } = await this.handle(scope, n), e = this.spot(scope, n).element; t.field = e.text.split(" = ")[0]; const many = e.kind === "TextView", say = many ? text : text.replace(/[\r\n]+/g, " ").trimEnd(); // a line break in a single line would be Return
     const slow = await this.moving(t, async () => { if (e.kind === "PopUpButton") await h.selectOption({ label: text }, { noWaitAfter: true }).catch(() => { throw new Error(`"${text}" is not one of the choices.`); });
-      else await h.fill(say, { noWaitAfter: true }).catch(async () => { await h.click({ noWaitAfter: true }); for (const [i, l] of say.split(/\r?\n/).entries()) { if (i) await within(t.page.keyboard.press("Shift+Enter"), 5000, STUCK); await within(t.page.keyboard.type(l), 10_000, STUCK); } }); });
+      else await h.fill(say, { noWaitAfter: true }).catch(async () => {
+        // Never a click: what looks like a field can be a button.
+        if (!await within(h.evaluate((e: any) => { e.focus(); return e.ownerDocument.activeElement === e || !!e.getRootNode().activeElement && e.getRootNode().activeElement === e; }), 5000, STUCK)) throw new Error("Nothing can be typed there."); for (const [i, l] of say.split(/\r?\n/).entries()) { if (i) await within(t.page.keyboard.press("Shift+Enter"), 5000, STUCK); await within(t.page.keyboard.type(l), 10_000, STUCK); } }); });
     return this.after(scope, t, slow);
   }
   async key(scope: string, key: string): Promise<Seen> { const t = await this.tab(scope); if (key === "Tab") t.field = undefined; return this.after(scope, t, await this.moving(t, () => within(t.page.keyboard.press(key), 8000, STUCK))); }

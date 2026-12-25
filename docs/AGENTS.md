@@ -61,6 +61,13 @@ four, each kept fifteen minutes after its last use. `browser` with `on: "ipad"` 
   at once, because they are talking with it; an agent's waits in the agent's room. "I’m signed in" tells whoever waited to go on.
 - The app tells the server the names of the sites, nothing else. Settings, Apps and accounts lists them and signs out of each.
 - Only addresses on the internet, checked by the server and again by the app. A page gets no camera, no microphone and no download.
+- What the owner types in a page themselves is marked there (`EAR`) and never read. While their cursor is in it, nothing else uses it.
+- The sheet names the site that answered, not the one that was asked for, and only a page with https can ask for a sign-in.
+- A yes is for what they saw. After it the button is looked at again, and an amount has to be the same. Return in a field that is not a
+  search counts as sending. "Yes, and don't ask again" holds for one agent, one kind of thing and one site (`agent:free:<id>`).
+- A step is over when the next page is there. If that takes too long the answer says that it was done and must not be repeated. Without
+  an answer it says that it may have been done.
+- Each page belongs to the device it was opened on, and opens where the owner is signed in on that site.
 - Is Wingman closed on the iPad, the agent says what waits, and starts again when it is open (`padWaits`).
 - Not known yet: how long iPadOS keeps such a page running while another app is in front. Google refuses its own sign-in in there.
 
