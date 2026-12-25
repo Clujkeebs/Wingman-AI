@@ -596,7 +596,7 @@ export class Wingman {
     const does = mutates ? toolEffects(name, input) : [];
     // After a warning the owner answered with "go on", work that stays on the server goes on. Everything that leaves it asks, whatever rights the agent has.
     // They showed the picture and said what to do with it. What lands in their own files, calendar or lists can be taken back.
-    const doubt = taint.on && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || leaves(name, input) || !this.trusts(scope));
+    const doubt = taint.on && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || leaves(name, input) || !(this.trusts(scope) || (taint.seen && scope.startsWith("agent-"))));
     const r = mutates || (taint.on && leaves(name, input)) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || leaves(name, input), tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: leaves(name, input), key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, toolCard(name, input)) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
@@ -2303,7 +2303,7 @@ export class Wingman {
     else if (this.agents.hasNew(a.id)) this.startAgent(a, "resumed");
     this.audit.log("owner", on ? "agent.pause" : "agent.resume", a.slug); this.emit({ type: "agents" });
   }
-  removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); void this.pad.close(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.db.prepare("delete from kv where k=?").run(`pad:waits:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
+  removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); void this.pad.close(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.db.prepare("delete from kv where k in (?,?)").run(`pad:waits:${a.id}`, `fetched:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
   /** Something the owner shared in from another app. What they wrote with it is the job; what they shared is what it is about. */
   async shared(o: { to?: string; say: string; text?: string; link?: string; files: number[]; ref?: string }): Promise<{ agent: string; name: string; notes?: string }> {
     if (this.core.missing) throw new Error(this.core.first);
@@ -2357,10 +2357,10 @@ export class Wingman {
   /** Agents the owner told to go on after a warning. It holds for a while, and only for that warning: what leaves still asks. */
   private trusts(scope: string): boolean { const a = scope.startsWith("agent-") ? this.agents.get(scope.slice(6)) : null; return !!a && !!this.warning(a.id)?.ok; }
   /** What an agent read stays in its conversation, so the warning stays with the agent and not with one run of it. */
-  private warning(id: number): { at: number; ok?: boolean } | null {
+  private warning(id: number): { at: number; ok?: boolean; /** Only pictures, see Taint. */ seen?: boolean } | null {
     const t = JSON.parse(kvGet(this.db, `taint:${id}`) ?? "null");
-    // A day after he said "go on" without anything new, it is over.
-    if (t?.ok && Date.now() - t.at > 86_400_000) { this.db.prepare("delete from kv where k=?").run(`taint:${id}`); return null; }
+    // A day after he said "go on" without anything new, or after the last picture, it is over.
+    if ((t?.ok || t?.seen) && Date.now() - t.at > 86_400_000) { this.db.prepare("delete from kv where k=?").run(`taint:${id}`); return null; }
     return t;
   }
   private agentTaint(a: Agent): Taint {
@@ -2369,6 +2369,8 @@ export class Wingman {
       if (!v || w.warning(a.id)) return;
       kvSet(w.db, `taint:${a.id}`, JSON.stringify({ at: Date.now() }));
       if (a.slug === SELF) kvSet(w.db, "self:doubt", "1"); // until these commits are live with a yes, or gone
+    }, get seen() { return !!w.warning(a.id)?.seen; }, set seen(v: boolean) {
+      if (v || w.warning(a.id)?.seen) kvSet(w.db, `taint:${a.id}`, JSON.stringify({ at: Date.now(), ...(v ? { seen: true } : {}) }));
     } };
   }
   /** Questions of an agent that no longer make sense disappear everywhere. */
@@ -2417,7 +2419,7 @@ export class Wingman {
     const site = (u: string) => { try { return new URL(u); } catch { return null; } }, here = seen ? site(seen.url) : null;
     const ask = async (op: Doing["op"], text: string | undefined, how: { controls?: { kind: string; text: string }[]; field?: string; leaves?: boolean; declared?: Does["kind"]; place?: string; box?: string } = {}) => {
       // After "go on with this job", looking around goes on. What could carry something out still asks, each time.
-      const soft = taint.on && !!taint.shown && scope === "me" && !!here && namesSite(this.ownerWords(scope) ?? "", here.hostname), out = taint.on && !!how.leaves && !soft, odd = taint.on && (out || !this.trusts(scope));
+      const soft = taint.on && !!taint.shown && scope === "me" && !!here && namesSite(this.ownerWords(scope) ?? "", here.hostname), out = taint.on && !!how.leaves && !soft, odd = taint.on && (out || !(this.trusts(scope) || (taint.seen && scope.startsWith("agent-"))));
       const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "", mark: here ? `${pageOf(here)}\n${seen?.filled ?? ""}` : "", box: how.box ?? web.field(scope), soft });
       if (!d.allow) throw new Error(d.reason ?? "The owner has to say yes to that first.");
     };

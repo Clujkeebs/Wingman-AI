@@ -32,23 +32,32 @@ ${HOW_APPS}`;
 interface Run { signal: AbortSignal; onStep?: OnStep }
 
 /** Whether one agent session has read content that may carry instructions. Rules then ask before it acts. */
-export interface Taint { on: boolean; /** Only because of a picture the owner showed themselves. What stays with them needs no second yes then. */ shown?: boolean }
+export interface Taint { on: boolean; /** Only because of a picture the owner showed themselves. What stays with them needs no second yes then. */ shown?: boolean;
+  /** Only because of pictures from elsewhere, which can't be read for orders. Nothing did give any, so an agent's work in its own folder goes on. What reaches others, or leaves, asks each time. */ seen?: boolean }
 /** Mark the session when a tool result (screen, web, message, file) looks like instructions. Images cannot be
  *  scanned, so any image counts. Same test as the screen loop and the ChatGPT tools; it only ever turns on. */
 export function noteContent(taint: Taint, content: unknown, found: (what: { reasons: string[]; counts?: object }) => void = () => {}) {
-  const mark = (what: { reasons: string[]; counts?: object }) => { if (!taint.on || taint.shown) found(what); taint.on = true; taint.shown = false; };
+  const mark = (what: { reasons: string[]; counts?: object }, picture = false) => { const only = picture && (!taint.on || !!taint.shown || !!taint.seen); if (!taint.on || taint.shown || (taint.seen && !only)) found(what); taint.on = true; taint.shown = false; if (only || taint.seen) taint.seen = only; };
   const text: string[] = [];
   const walk = (v: any, depth = 0) => {
     if (typeof v === "string") text.push(v);
     else if (v && typeof v === "object" && depth < 12) {
-      if (!Array.isArray(v) && v.type === "image") { mark({ reasons: ["image"] }); return; }
+      if (!Array.isArray(v) && v.type === "image") { mark({ reasons: ["image"] }, true); return; }
       for (const x of Object.values(v)) walk(x, depth + 1);
     }
   };
   walk(content);
-  if (taint.on && !taint.shown) return;
+  if (taint.on && !taint.shown && !taint.seen) return;
   const s = scan(text.join("\n"));
   if (s.flagged) mark(s);
+}
+/** Something this brings may come from elsewhere: a download, a script that fetches, a page with pictures from the web in it. */
+const FETCHES = /https?:\/\/|\b(?:curl|wget|requests|urllib|urlopen|httpx|aiohttp|axios|fetch|git clone)\b/i;
+/** An agent looks at the page or the picture it just made. As long as nothing it ran could have brought one from elsewhere, what lies in its own folder is its own work. */
+function ownPicture(w: Wingman, scope: string, name: string, input: any): boolean {
+  const a = scope.startsWith("agent-") ? w.agents.get(scope.slice(6)) : null; if (!a || a.repo || a.kind === "code") return false;
+  if (/^(?:Bash|Write|Edit|MultiEdit)$/.test(name) && FETCHES.test(JSON.stringify(input ?? {}))) kvSet(w.db, `fetched:${a.id}`, "1");
+  return name === "Read" && /\.(?:png|jpe?g|webp|gif)$/i.test(String(input?.file_path ?? "")) && !kvGet(w.db, `fetched:${a.id}`) && inOwnFolder(w, scope, input.file_path);
 }
 /** Remembers how to turn around what was just done in the owner's calendar or Reminders. An app from before this feature says too little about what was there, and then nothing is promised. */
 function backOfDay(w: Wingman, what: string, a: { id?: string; title?: string }, v: any) {
@@ -126,7 +135,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
   ] : agent ? [
     tool("note_to_self", "Replace the short note you see at the start of every run: what matters for the next one.", { note: z.string() }, async a => { w.agents.set(agent.id, { note: a.note.slice(0, 1500) }); return txt("noted"); }),
     tool("browser", "Your own web browser, for pages that need clicking, forms or a sign-in; WebFetch is quicker for plain reading. You get the page as lines, and what can be used has a number. do: open (url), read, click (n), type (n, text; replaces what is there), press (key, Enter by default), scroll (up: true for up), back, close, attach (n of a FileField, file; not by clicking its upload button), sign_in (on the iPad only; why). It stays open and signed in between runs, and the owner can watch it and take over. on: \"ipad\" uses a page inside Wingman on the owner's iPad instead, out of their sight: sites know them there and don't turn it away as they do a server. Use it for what needs their account and for a site that wants to know if you are human. Never type passwords or codes: they do that.", { ...PAGE, on: z.enum(["here", "ipad"]).default("here") }, async a => tryIt(() => page(a))),
-    tool("connect_account", "You need one of the owner's accounts that is not linked (Gmail, Google Calendar, Slack, Notion, GitHub and so on): they are asked to sign in, and you go on by yourself once they have.", { service: z.string() }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read; finish without it"); return w.agentNeeds(agent, a.service); })),
+    tool("connect_account", "You need one of the owner's accounts that is not linked (Gmail, Google Calendar, Slack, Notion, GitHub and so on): they are asked to sign in, and you go on by yourself once they have.", { service: z.string() }, async a => tryIt(() => { if (taint.on && !taint.seen) throw new Error("not while something suspicious was read; finish without it"); return w.agentNeeds(agent, a.service); })),
     tool("learned", "The owner corrected how you should work or answer, and it holds from now on: keep it as one short rule in their words. Only from the owner's own messages.", { rule: z.string() }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read"); w.lessons.add(agent.id, a.rule); void w.core.taught(a.rule, agent.name); w.emit({ type: "agents" }); return "kept"; })),
     tool("my_schedule", "Set when you run by yourself, when the owner asks for it. The only way that works. Empty text stops it.", { schedule: z.string().describe('one or more, comma separated: "daily 09:00", "weekdays 09:00", "weekly mon 09:00", "every 4h", in the owner\'s time zone'), task: z.string().describe("what each run does") }, async a => tryIt(() => { if (taint.on) throw new Error("not while something suspicious was read"); w.scheduleAgent(agent, a.schedule || null, a.task); w.emit({ type: "agents" }); return a.schedule ? `you run ${a.schedule}` : "stopped"; })),
     tool("tell_owner", "Tell them something before you are finished, only when it cannot wait. One sentence.", { text: z.string() }, async a => { w.agents.say(agent.id, "agent", a.text); w.notices.add({ kind: "done", title: agent.name, body: a.text, agent: agent.slug, key: `agent:${agent.slug}:${a.text.slice(0, 40)}` }); return txt("told"); }),
@@ -139,7 +148,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
       if (agent) w.padWaits(agent); throw new Error(`Wingman isn't open on their iPad right now, so its pages can't be used.${agent ? " You are started again by yourself as soon as it is. Do what doesn't need it now, and say in one sentence what waits for that." : ""}`);
     }
     if (a.on !== "ipad" && !Browsers.here) throw new Error("There is no browser on this server. Read pages with WebFetch, or use on: \"ipad\".");
-    if (a.do === "sign_in") { if (a.on !== "ipad") throw new Error("That is for on: ipad. Here the owner opens your browser in Wingman and takes over."); if (taint.on) throw new Error("not while something suspicious was read"); return w.signIn(scope, a.why ?? ""); }
+    if (a.do === "sign_in") { if (a.on !== "ipad") throw new Error("That is for on: ipad. Here the owner opens your browser in Wingman and takes over."); if (taint.on && !taint.seen) throw new Error("not while something suspicious was read"); return w.signIn(scope, a.why ?? ""); }
     // No answer is not a no: a click may have arrived. An agent goes on once the iPad is there again.
     const s = await w.browse(scope, a as any, taint).catch(e => { if (!e.silent) throw e; if (agent) w.padWaits(agent); throw new Error(`${e.message} That step may have been done all the same: read the page before you do it again.${agent ? " If it stays away, end here: you are started again when it is back." : ""}`); }); if (agent && a.on === "ipad") w.padDone(agent); if (!s) return "closed"; const shut = a.on !== "ipad" && w.has("web", "ipad") && WALL.test(`${s.title}\n${s.text.slice(0, 1500)}`);
     return `${s.url}\n${asData(`page "${s.title.slice(0, 80)}"`, s.text || "(nothing to read yet)").text}${s.more ? "\n(the page goes on below: scroll)" : ""}${shut ? "\n(This site turns servers away. Open it with on: \"ipad\".)" : ""}`; };
@@ -275,6 +284,7 @@ export function baseOptions(w: Wingman, scope: string, extra: Partial<Options> =
   const servers = buildServers(w, scope, taint, run);
   const saw: HookCallback = async input => {
     if (input.hook_event_name === "PostToolUse" && /^(?:Write|Edit|MultiEdit)$/.test(input.tool_name)) wroteItself(scope, input.tool_input);
+    if (input.hook_event_name === "PostToolUse" && ownPicture(w, scope, input.tool_name, input.tool_input)) return {};
     if (input.hook_event_name === "PostToolUse" && !OWN_WORDS.test(input.tool_name)) noteContent(taint, await strange(w, scope, input.tool_response), f => w.markTaint(taint, input.tool_name, f));
     if (input.hook_event_name === "PostToolUseFailure") noteContent(taint, await strange(w, scope, input.error), f => w.markTaint(taint, input.tool_name, f));
     return {};
