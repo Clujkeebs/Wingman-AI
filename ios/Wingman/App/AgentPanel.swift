@@ -15,9 +15,9 @@ struct AgentPanel: View {
     let close: () -> Void
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var chat: AgentChat
-    @State private var open: Open? = Fixture.scene == "birds" ? .bird : nil
+    @State private var open: Open? = Fixture.scene == "birds" ? .bird : Fixture.scene == "table" ? AgentTable(["name": "Prices", "rows": 9]).map { .table($0) } : nil
     enum Open: Identifiable {
-        case bird, job, lessons, routine(Routine), note(AgentNote)
+        case bird, job, lessons, routine(Routine), note(AgentNote), table(AgentTable)
         var id: String {
             switch self {
             case .bird: return "bird"
@@ -25,6 +25,7 @@ struct AgentPanel: View {
             case .lessons: return "lessons"
             case .routine(let r): return "r" + r.id
             case .note(let n): return "n\(n.id)"
+            case .table(let t): return "t" + t.id
             }
         }
     }
@@ -93,6 +94,7 @@ struct AgentPanel: View {
         case .lessons: NavigationStack { LessonsView(who: slug, name: agent?.name ?? "it").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } } }
         case .routine(let r): RoutineSheet(chat: chat, routine: r, done: done)
         case .note(let n): NoteSheet(chat: chat, note: n, done: done)
+        case .table(let t): TableSheet(chat: chat, table: t, done: done)
         }
     }
 }
@@ -158,9 +160,12 @@ struct AgentDetails: View {
 
     var body: some View {
         VStack(spacing: 24) {
+            if chat.locks || !chat.items.isEmpty { GoalPart(agent: agent, chat: chat) }
             if let routines = chat.routines { list(routines) }
+            if !chat.tables.isEmpty { TablesPart(chat: chat) { open = .table($0) } }
             if let notes = chat.notes { list(notes) }
             if !chat.apps.isEmpty { apps }
+            if let how = chat.how { Text(how.line).font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
             if chat.routines == nil, chat.notes == nil { Text("Tell \(agent.name) in the talk when it should work and what to keep in mind.").font(.callout).foregroundStyle(Palette.ink2).multilineTextAlignment(.center) }
         }
     }

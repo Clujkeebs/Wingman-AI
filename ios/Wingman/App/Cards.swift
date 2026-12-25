@@ -15,7 +15,7 @@ struct ShownCard: Identifiable, Equatable {
     struct Crew: Equatable { let slug: String, did: String, needs: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String), photos([String], count: Int), text(String), crew([Crew])
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String), photos([String], count: Int), text(String), crew([Crew]), tips(Offer)
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -64,6 +64,7 @@ struct ShownCard: Identifiable, Equatable {
         case "crew":
             let list = (c["rows"] as? [[String: Any]] ?? []).map { Crew(slug: words($0["slug"]), did: words($0["did"]), needs: words($0["needs"])) }.filter { !$0.slug.isEmpty }
             return list.isEmpty ? nil : .crew(list)
+        case "tips": return Offer(c).map { .tips($0) }
         case "photos":
             let ids = c["ids"] as? [String] ?? []
             return ids.isEmpty ? nil : .photos(ids, count: max(ids.count, c["count"] as? Int ?? 0))
@@ -167,6 +168,7 @@ struct CardView: View {
             case .photos(let ids, let count): PhotosCard(ids: ids, count: count)
             case .text(let text): TextCard(text: text)
             case .crew(let rows): CrewCard(rows: rows)
+            case .tips(let offer): TipsCard(offer: offer)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -368,7 +370,7 @@ private struct TextCard: View {
     }
 }
 
-private struct TableCard: View {
+struct TableCard: View {
     let columns: [String], rows: [[String]]
     /// A column of numbers stands on the right, so its digits line up.
     private func numbers(_ c: Int) -> Bool { c > 0 && rows.allSatisfy { r in r[c].isEmpty || r[c].first.map { $0.isNumber || "$€£+-−~".contains($0) } == true } }

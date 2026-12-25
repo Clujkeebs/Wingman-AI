@@ -1,0 +1,9 @@
+/* Privacy, terms and safety: long text, set to be read. The colours, the type and the pills are those of site.css. */
+.paper { width: min(720px, 100% - 48px); margin: clamp(48px, 8vw, 104px) auto clamp(72px, 10vw, 140px) }
+.paper h1 { font-size: clamp(44px, 7vw, 76px); line-height: 1; letter-spacing: -.045em } .paper h2 { font-size: clamp(25px, 3vw, 30px); line-height: 1.12; letter-spacing: -.03em; margin: 56px 0 14px; scroll-margin-top: 24px }
+.paper p, .paper li { font-size: 18px; line-height: 1.58; text-wrap: pretty } .paper p + p { margin-top: 14px } .paper .lead { font-size: 21px; line-height: 1.45; margin-top: 22px } .paper .fine { margin-top: 18px; font-size: 15px }
+.paper ul { display: grid; gap: 10px; margin: 14px 0 } .paper li { padding-left: 22px; position: relative } .paper li::before { content: ""; position: absolute; left: 3px; top: .66em; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
+.paper table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 16px; line-height: 1.45 } .paper th, .paper td { text-align: left; vertical-align: top; padding: 13px 18px 13px 0; border-top: 1px solid var(--line) } .paper th { font-weight: 600; width: 30% } .paper td:last-child { padding-right: 0 }
+.paper .short { background: var(--card); border-radius: 26px; padding: 26px 28px; margin-top: 32px } .paper .short h2 { margin: 0 0 12px; font-size: 22px } .paper .short ul { margin-bottom: 0 }
+.gone { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px } .gone input { flex: 1 1 240px; min-height: 52px; padding: 0 22px; border-radius: 99px; border: 1px solid var(--line); background: #fff }
+@media (max-width: 560px) { .paper th, .paper td { display: block; width: auto; padding-right: 0 } .paper td { border-top: 0; padding-top: 0 } .paper th { padding-bottom: 4px } .paper .short { padding: 22px 20px } }

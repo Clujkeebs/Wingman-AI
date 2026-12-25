@@ -7,12 +7,16 @@ import UniformTypeIdentifiers
 
 struct ShelfFile: Identifiable, Equatable {
     let id: Int, name: String, type: String, size: Int, from: String, at: Date
+    /// An app an agent built: SideStore puts it on this device from here.
+    let install: URL?
     init?(_ r: [String: Any]) {
         guard let id = r["id"] as? Int, let name = r["name"] as? String else { return nil }
         self.id = id; self.name = name; type = r["type"] as? String ?? ""; size = r["size"] as? Int ?? 0; from = r["from"] as? String ?? ""
         at = (r["ts"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+        install = (r["install"] as? String).flatMap { URL(string: $0) }.flatMap { $0.scheme?.lowercased() == "sidestore" ? $0 : nil }
     }
     var icon: String {
+        if install != nil { return "app.badge.fill" }
         if type.hasPrefix("image/") { return "photo.fill" }
         if type.hasPrefix("video/") { return "film.fill" }
         if type.hasPrefix("audio/") { return "waveform" }
@@ -80,7 +84,19 @@ struct FileRow: View {
     @ObservedObject private var shelf = Shelf.shared
     @State private var shown: URL?
     var body: some View {
-        Button { Task { shown = await shelf.local(file) } } label: {
+        if let install = file.install {
+            HStack(spacing: 8) {
+                row
+                Button { Task { await put(install) } } label: { QuietLabel(text: "Install", filled: true) }.buttonStyle(Pressed()).accessibilityLabel("Install \(file.name)")
+            }
+        } else { row }
+    }
+    private func put(_ link: URL) async {
+        Haptics.tick()
+        if !(await UIApplication.shared.open(link)) { Brain.shared.notice = "SideStore isn’t on this device. Its guide: sidestore.io" }
+    }
+    private var row: some View {
+        Button { Task { if let install = file.install { await put(install) } else { shown = await shelf.local(file) } } } label: {
             HStack(spacing: 16) {
                 Group { if shelf.loading.contains(file.id) { Spinner(size: 22) } else { Image(systemName: file.icon).font(.title3).foregroundStyle(Palette.signal) } }.frame(width: 44, height: 52).background(Palette.you, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
@@ -273,7 +289,11 @@ struct GiveKey: View {
     let place: Place
     @State private var photos = false
     @State private var files = false
+    @State private var learning = false
     @State private var picked: [PhotosPickerItem] = []
+    /// A group has no rules of its own.
+    private var learns: Bool { if case .agent = place { return true } else { return place == .wingman } }
+    private var agent: String? { if case .agent(let slug) = place { return slug } else { return nil } }
     var body: some View {
         Menu {
             Button("Photo", systemImage: "photo") { photos = true }
@@ -284,8 +304,10 @@ struct GiveKey: View {
                 Button("Take notes", systemImage: "waveform") { NotesKey.start() }
             }
             Button("What I copied", systemImage: "doc.on.clipboard") { Hand.shared.take(UIPasteboard.general.itemProviders, for: place) }
+            if learns { Button("Learn from a post", systemImage: "lightbulb") { learning = true } }
         } label: { Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 58).contentShape(Rectangle()) }
         .accessibilityLabel("Add something")
+        .sheet(isPresented: $learning) { LearnSheet(agent: agent) { learning = false } }
         .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: 5, matching: .images)
         .onChange(of: picked) { _, now in now.forEach { Hand.shared.take(photo: $0, for: place) }; if !now.isEmpty { picked = [] } }
         .fileImporter(isPresented: $files, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in if case .success(let urls) = r { urls.forEach { Hand.shared.take($0, for: place) } } }

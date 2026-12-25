@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Privacy: what Wingman keeps, and who else sees it</title>
+<meta name="description" content="What Wingman keeps, where it lies, which companies get to see what, and how you get it deleted. In plain words.">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/desk/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/desk/site.css">
+<link rel="stylesheet" href="/desk/paper.css">
+<script type="module" src="/desk/paper.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+
+<header class="wide top">
+  <a class="home" href="/" aria-label="Wingman, home">
+    <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#2742D0"/><path d="M15.6 54.3C15.6 33.7 33.7 21.6 82.7 21.6C82.700 43.900 63.900 54.300 39.700 54.300Z" fill="#fff"/><path d="M34.500 79.200C34.500 63.700 47.500 57.700 82.700 57.700C82.700 71.500 69.200 79.200 50.900 79.200Z" fill="#9DB1FF"/></svg>
+    <span>Wingman</span>
+  </a>
+  <nav aria-label="The papers"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/safety">Safety</a></nav>
+</header>
+
+<main id="main" class="paper">
+<h1>Privacy</h1>
+<p class="lead">What Wingman keeps, where it lies, who else gets to see it, and how you get rid of it.</p>
+<p class="fine">In force since December 25, 2026</p>
+
+<section class="short"><h2>The short version</h2><ul>
+  <li>Your chats, agents, files and logins lie on the server your Wingman runs on.</li>
+  <li>An AI gets what it needs for the thing you asked. You choose which AI.</li>
+  <li>Nothing is sold, there are no ads, and these pages count and track nobody.</li>
+  <li>No AI is ever shown the logins you keep, and cards never lie on the server.</li>
+  <li>You can delete all of it yourself.</li>
+</ul></section>
+
+<h2 id="who">Who is responsible</h2>
+<p>Wingman is a program. Whoever runs a Wingman server is responsible for what lies on it. If you run your own, that’s you. If somebody gave you an account on theirs, it’s them. On this address it’s the person who runs this server. {{contact}}</p>
+<p>Be careful whose server you use. Accounts are kept apart from each other, but whoever runs a server can get at what lies on it, as with every service on the internet. Wingman shows them none of your chats. It can’t stop somebody who holds the machine itself.</p>
+
+<h2 id="kept">What is kept</h2>
+<table>
+  <tr><th>What you say and write</th><td>Your words and the answers, so that a chat goes on where it stopped. Sound is turned into words and then thrown away, never saved.</td></tr>
+  <tr><th>Your agents</th><td>Their job, their chats, their notes and tables, the files they make, and what they did in each run.</td></tr>
+  <tr><th>What it knows about you</th><td>Things you told it or that came up: how you like things done, what you work on. You can read each one, change it, or make it forget.</td></tr>
+  <tr><th>Sign-ins to services</th><td>The keys of the apps you connect, so it can use them for you, and the cookies of sites where an agent is signed in.</td></tr>
+  <tr><th>Logins you keep for agents</th><td>Site, name and password, encrypted. The key to them is a file of its own that is in no backup. <a href="/safety#logins">How that works</a></td></tr>
+  <tr><th>Cards</th><td>Only on your iPad or iPhone, in Apple’s Keychain. For one payment that you allow with your face or finger, the card goes to the agent’s browser on your server, into that one form, and isn’t written down there. The security code is never kept anywhere.</td></tr>
+  <tr><th>A record of actions</th><td>What was done, when, and whether you said yes. Passwords, codes and keys are cut out before anything is written down.</td></tr>
+  <tr><th>Your devices</th><td>Their names, so you can sign one out, and an address for notifications if you allow them.</td></tr>
+</table>
+<p>From your calendar, reminders, contacts, photos and location it reads what you ask about, when you ask, and only after your device asked you for permission. When you share your screen, single pictures of it go to the server and to the AI that answers you. They aren’t kept, unless you ask for it.</p>
+
+<h2 id="others">Who else sees something</h2>
+<p>These get something only when the thing in front of them is used:</p>
+<table>
+  <tr><th>The AI you choose</th><td>Your question and what is needed to answer it: a mail, a page, a picture. Anthropic, OpenAI, or whichever one you connect, under their terms. A model on your own computer or iPad sends nothing to anybody.</td></tr>
+  <tr><th>“Free AI”</th><td>Comes through Kilo Code. The companies behind it may keep what is written there and train with it. So Wingman never gives it your mail, notes, contacts, calendar or what it knows about you, and tells you when a job needs another AI.</td></tr>
+  <tr><th>Tact</th><td>The memory service you sign in to. It gets your requests and a short account of how they went, with passwords and codes cut out, so that all your AIs know the same things about you.</td></tr>
+  <tr><th>The apps you connect</th><td>Google, Slack, Composio and so on: what you have them do.</td></tr>
+  <tr><th>Speech</th><td>Hearing and speaking run on the server itself. If whoever runs it added a key of ElevenLabs, OpenAI or Deepgram, the sound or the text goes there instead.</td></tr>
+  <tr><th>Weather</th><td>The US weather service or the Norwegian one get a place on the map. No name.</td></tr>
+  <tr><th>Notifications</th><td>Those in a browser go through Google, Mozilla, Microsoft or Apple. They are encrypted, so these companies can’t read them.</td></tr>
+  <tr><th>The host</th><td>This server stands at Railway, a hosting company. As every host does, it sees which internet address asked for which page.</td></tr>
+</table>
+<p>Websites an agent opens for you see a visit from the server, not from your home.</p>
+
+<h2 id="pages">These public pages</h2>
+<p>No cookies, no counters, no scripts from others. If you leave your email for early access, it is kept to tell you about that, and for nothing else.</p>
+<form class="gone" id="off" novalidate><label class="off" for="off-mail">Your email address</label><input id="off-mail" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required><button class="pill" type="submit">Take me off the list</button></form>
+<p class="fine" id="off-say" aria-live="polite"></p>
+
+<h2 id="sites">Pages that people make with Wingman</h2>
+<p>An agent can put a page online for somebody, with accounts and a small database. On such a page, whoever made it is responsible for what they ask you for. Your password there is kept only as a scrambled value nobody can turn back. You can delete your account, and what you wrote goes with it.</p>
+
+<h2 id="long">How long, and how to delete</h2>
+<ul>
+  <li>Delete a file, a note or a login, and it’s gone at once.</li>
+  <li>Delete an agent, and its chats, notes and sign-ins go at once. Its folder is put aside for a week, in case you want the agent back, and then deleted.</li>
+  <li>“Start fresh” in the settings empties everything Wingman remembers. It leaves one copy on the server, in case it was a mistake. Whoever runs the server can delete that too.</li>
+  <li>The server keeps a copy of its database for each of the last seven days, so something you deleted can lie in a copy for up to a week.</li>
+  <li>If you have an account on somebody’s server, ask them to remove you. That deletes everything of yours there.</li>
+  <li>What went to an AI, to Tact or to an app you connected lies with them. Delete it there.</li>
+</ul>
+<p>Depending on where you live, the law gives you more: to get a copy of your data, to have it put right, to object, and to complain to a data protection office. Ask whoever runs your server, and use the notes, files and tables in the app: they are yours to take with you.</p>
+
+<h2 id="children">Children</h2>
+<p>Wingman isn’t made for children under 13. Where the law asks for an older age to agree to this by yourself, that age counts.</p>
+
+<h2 id="changes">When this changes</h2>
+<p>This page changes when Wingman does, and the date on top with it. Every earlier version can be read in the open code.</p>
+</main>
+
+<footer class="foot">
+  <div class="wide">
+    <nav aria-label="More"><a href="/">Home</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/safety">Safety</a><a href="/code" data-code>The code</a></nav>
+    <p>Open source, Apache 2.0.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -24,6 +24,8 @@
 	<string>Wingman sets, lists and takes out alarms when you ask it to.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Wingman finds and plays your music when you ask for it. What is in your library stays on this device.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Your face opens a card you kept here, for the one payment you just said yes to.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Wingman uses where you are for the weather, for places near you, and to remind you when you get somewhere. Your server hears the town, never the spot.</string>
 	<key>NSAppTransportSecurity</key>

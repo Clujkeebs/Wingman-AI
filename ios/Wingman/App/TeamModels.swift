@@ -82,10 +82,15 @@ struct AgentItem: Identifiable, Equatable {
 
 struct AgentMessage: Identifiable, Equatable {
     let id: Int, mine: Bool, text: String, at: Date
+    /// It hasn't read this yet: it is on something, and reads it when that is done.
+    let waits: Bool
+    /// How it reached the agent, when a quiet step made it clearer. Empty: as you wrote it.
+    let told: String
     /// Wingman's own notes to an agent stay out of the conversation.
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? Int, let who = row["who"] as? String, who != "note", let said = row["text"] as? String, !said.isEmpty else { return nil }
         self.id = id; mine = who == "owner"; text = said; at = moment(row["ts"]) ?? Date()
+        waits = mine && row["state"] as? String == "waits"; told = mine && words(row["told"]) != said ? words(row["told"]) : ""
     }
 }
 

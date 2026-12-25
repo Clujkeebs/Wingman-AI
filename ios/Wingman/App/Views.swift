@@ -35,6 +35,7 @@ struct SettingsEntry: Identifiable, Hashable {
     let id: String, title: String, icon: String
     static func all(guest: Bool) -> [SettingsEntry] {
         [SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
+         SettingsEntry(id: "vault", title: "Logins and cards", icon: "key"),
          SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
          SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
@@ -70,6 +71,7 @@ struct SettingsIndex: View {
                     }
                     .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }
+                PaperLinks().padding(.leading, 14).padding(.top, 18)
             }
             .padding(.horizontal, 10).padding(.top, 34).padding(.bottom, 24)
         }
@@ -104,6 +106,7 @@ struct SettingsStack: View {
                     let label = Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) }
                     NavigationLink(value: e.id) { label }
                 }
+                Section { PaperLinks().listRowBackground(Color.clear) }
             }
             .navigationTitle("Settings").titled()
             .navigationDestination(for: String.self) { SettingsPage(id: $0) }
@@ -121,6 +124,7 @@ struct SettingsPage: View {
     var body: some View {
         switch id {
         case "connections": ServicesView()
+        case "vault": VaultPage()
         case "use": UsesPage()
         case "screen": DeviceControlView()
         case "voice": VoicePage()

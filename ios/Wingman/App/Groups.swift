@@ -20,6 +20,8 @@ struct GroupItem: Identifiable, Equatable {
     }
     struct Last: Equatable { let who: Speaker, agent: String, text: String, at: Date? }
     let slug: String, name: String, about: String, answers: Answers, lead: String, members: [String], status: String, step: String, last: Last?, unseen: Int
+    /// Two agents that sort something out between themselves. You can read along, and nothing rings for it.
+    let pair: Bool, count: Int
     var id: String { slug }
     var working: Bool { status == "working" }
     var waiting: Bool { status == "waiting" }
@@ -29,6 +31,7 @@ struct GroupItem: Identifiable, Equatable {
         self.slug = slug; self.name = name
         about = words(row["about"]); answers = Answers(rawValue: words(row["answers"])) ?? .lead; lead = words(row["lead"])
         members = row["members"] as? [String] ?? []; status = words(row["status"]); step = words(row["step"]); unseen = row["unseen"] as? Int ?? 0
+        pair = row["pair"] as? Bool ?? false; count = row["count"] as? Int ?? 0
         let said = row["last"] as? [String: Any]
         last = said.flatMap { l in Speaker(rawValue: words(l["who"])).map { Last(who: $0, agent: words(l["agent"]), text: words(l["text"]), at: date(l["ts"])) } }
     }

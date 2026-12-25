@@ -67,6 +67,7 @@ enum Fixture {
     @MainActor static func ready() async {
         #if DEBUG
         while UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
+        if scene == "pay" { Wallet.shared.pretend(paying: Payment(shop: "Northgate", host: "northgate.example", amount: "479.00 USD", what: "iPad Air 11-inch, 128 GB, blue. Pick up tomorrow.", card: "1", until: Date().addingTimeInterval(300))) }
         try? await Task.sleep(for: .seconds(3))
         try? (scene ?? "").write(to: URL.documentsDirectory.appending(path: "scene-ready"), atomically: true, encoding: .utf8)
         #endif
@@ -95,16 +96,19 @@ enum Fixture {
         ["group": "Agents", "say": "Make an agent that tells me what's new in trading cards every morning", "what": "It works on its own computer, also while your iPad is off", "short": true],
         ["group": "Your AIs", "say": "Ask all my AIs which laptop I should get", "what": "Every AI you connected answers, side by side", "short": true],
     ]
+    /// The window of this picture has a place beside the talk.
+    @MainActor private static var beside: Bool { let s = window ?? UIScreen.main.bounds.size; return Page(width: s.width, height: s.height).three }
     @MainActor static func place() {
         let stage = Stage.shared
         switch scene {
         case "agent": stage.at = .agent("scout")
         case "inbox": stage.at = .agent("inbox")
         case "code": stage.at = .agent("shop-page")
-        case "agentdetails", "agentmore", "birds":
+        case "agentdetails", "agentmore", "birds", "goal", "table":
             stage.at = .agent("scout")
             AgentChat.open("scout").part = scene == "agentmore" ? .more : .details
             AgentChat.open("scout").details = true
+        case "board": stage.who = !beside
         case "group", "groupsheet": stage.at = .group("mugs")
         case "newgroup": stage.at = .newGroup
         case "new": stage.at = .new
@@ -115,7 +119,7 @@ enum Fixture {
             stage.corner = .today; HomeFeed.shared.sky = "41°, cloudy. Up to 45 today, with rain from about 3 PM"
             HomeFeed.shared.reminders = [ReminderItem(["id": 5, "at": (Fixture.now ?? Date()).timeIntervalSince1970 * 1000 + 26 * 3_600_000, "kind": "reminder", "text": "Ship the Charizard"])].compactMap { $0 }
         case "lock", "locked": stage.at = .lock
-        case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "computers", "use", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
+        case "settings", "ais", "connections", "vault", "voice", "alone", "whens", "tries", "computers", "use", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
         case "signpage":
@@ -166,6 +170,7 @@ enum Fixture {
             DeviceControl.shared.progress = 0.42
         }
         seedAis()
+        if ["vault", "pay"].contains(scene) { seedVault() }
         if ["empty", "signin"].contains(scene) { return }
         seedTeam(feed)
         let t = Fixture.now ?? Date(), ms = t.timeIntervalSince1970 * 1000, minute = 60_000.0
@@ -191,6 +196,7 @@ enum Fixture {
         case "code": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
         case "asks": brain.requests = [dentist]; brain.confirms = [ready, buy].compactMap { $0 }; feed.notices += [NoticeItem(["id": 9, "kind": "idea", "title": "Take the earlier train on Friday?", "body": "Yours is 40 minutes late. There is one at 14:05 with seats.", "ts": ms - 12 * minute])].compactMap { $0 }
         case "agent": brain.confirms = [buy].compactMap { $0 }
+        case "board": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
         case "group", "groupsheet": brain.confirms = [PendingConfirm(["id": "a21", "text": "Inbox: Send the mail about the new mugs to 14 people", "agent": "inbox", "from": "Inbox"])].compactMap { $0 }
         case "crew": brain.requests = [done("k", "What did everybody get done?", "Three of them were busy. Two things need you.", 60, task: 90)]
             Cards.shared.take(cards(1, ["kind": "crew", "title": "Since yesterday", "rows": [["slug": "inbox", "did": "Sorted 41 mails and drafted 3 answers", "needs": "Read 2 drafts"], ["slug": "scout", "did": "Compared five stores. The iPad Air is down to $479", "needs": NSNull()], ["slug": "shop-page", "did": "Made the product page load in 0.9 seconds and added a size guide", "needs": "A yes to put it live"], ["slug": "trips", "did": "Nothing. It is paused", "needs": NSNull()]]]))
@@ -215,6 +221,9 @@ enum Fixture {
             let three: [[String: Any]] = [["name": "Wax Pack", "note": "Loud like a wrapper you tear open", "state": "ready", "v": 2, "page": "https://example.com/l/x/0"], ["name": "Graded", "note": "The whole show in a sealed slab", "state": "ready", "v": 2, "page": "https://example.com/l/x/1"], ["name": "Corner Booth", "note": "A floor map leads people to you", "state": "making", "v": 1]]
             LooksDesk.shared.take(["id": "x", "title": "Card show table", "shape": "page", "items": three, "picked": 0])
             Cards.shared.take(cards(1, ["kind": "looks", "id": "x"]))
+        case "tips": brain.requests = [done("p", "Learn from this post for Scout", "Kim’s post has three things in it that fit Scout. Keep what you like.", 30, task: 90)]
+            Cards.shared.take(cards(1, ["kind": "tips", "id": 4, "from": "Kim on X", "to": "scout", "tips": [["n": 1, "rule": "Begin with the number, then say where it is from.", "why": "You see the answer at once."],
+                ["n": 2, "rule": "Say what you left out, and why.", "why": "No surprises later."], ["n": 3, "rule": "Read the page again before you call a price final.", "why": "Prices change while you compare."]]]))
         case "round": brain.requests = [done("r", "Ask all my AIs if I should learn Swift or Python first", "Start with Python. Grok would go straight to Swift, because you already know you want to make iPad apps.", 60, task: 90)]
             let claude = "Python first. You get something working on the first evening, and what you learn carries over to Swift. If all you want is one iPad app, go straight to Swift."
             let gemini = "I would start with Python. It asks less of you in the first weeks, and there is more help for beginners. I am not sure how much time you have."
@@ -264,7 +273,22 @@ enum Fixture {
                                   TodayItem(id: "s", title: "Pick up the parcel", at: t.addingTimeInterval(8 * 3600), event: false)]
         Brain.shared.jobSteps[41] = ["Read the last prices", "Opened the first store", "Comparing three stores"].compactMap { Brain.JobStep(["qid": 41, "text": $0]) }
         seedCorners(feed)
+        if ["board", "home"].contains(scene) { Board.shared.take(board) }
         if scene == "strip" { feed.reminders = [ReminderItem(["id": 3, "at": now + 6 * minute, "kind": "timer", "text": "Pasta"])].compactMap { $0 }; feed.work = [WorkItem(id: 7, title: "Research the best-selling card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")] }
+    }
+
+    /// Who does what in the sample team.
+    private static var board: [[String: Any]] {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
+        let asks = scene == "board"
+        let owl = ["shape": "owl", "kin": "cobalt"], peck = ["shape": "woodpecker", "kin": "leaf"], pelican = ["shape": "pelican", "kin": "raspberry"], flamingo = ["shape": "flamingo", "kin": "tangerine"]
+        return [
+            ["slug": "shop-page", "name": "Shop page", "bird": peck, "state": asks ? "blocked" : "done", "task": "Make the product page load faster and add a size guide", "progress": ["done": 5, "all": 6],
+             "needs": asks ? "Put the new product page live?" : NSNull(), "ask": asks ? "a5" : NSNull(), "last": ["at": now - 6 * minute, "text": "The page now loads in 0.9 seconds."], "files": [["id": 31, "name": "Size guide.pdf"]], "waiting": 0, "locked": false],
+            ["slug": "scout", "name": "Scout", "bird": owl, "state": "running", "task": "Compare the iPad Air in five stores", "now": "Comparing three stores", "progress": ["done": 3, "all": 7], "next": "Goes on by itself, round 3 of 12", "files": [[String: Any]](), "waiting": 1, "locked": true, "since": now - 4 * minute],
+            ["slug": "inbox", "name": "Inbox", "bird": pelican, "state": "done", "task": "Sort new mail and draft answers", "last": ["at": now - 34 * minute, "text": "Two answers are drafted."], "next": "Every hour", "files": [[String: Any]](), "waiting": 0, "locked": false],
+            ["slug": "trips", "name": "Trips", "bird": flamingo, "state": "idle", "task": "Plan my travel", "files": [[String: Any]](), "waiting": 0, "locked": false],
+        ]
     }
 
     /// An ordinary web page, as a helper's browser would show it.
@@ -329,21 +353,43 @@ enum Fixture {
         Notes.shared.pretend(.init(id: "live", at: at, title: "Card show planning", since: at), said.enumerated().map { SaidLine(t: 690 + $0.offset * 14, text: $0.element) }, tail: "Good. And the banner, the printer said blue or")
     }
 
+    /// Two logins and two cards, all made up.
+    @MainActor private static func seedVault() {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000
+        Logins.shared.take([
+            ["id": 1, "site": "ebay.com", "label": "", "user": "h…@example.com", "code": false, "allow": "ask", "used": now - 5_400_000, "by": "scout"],
+            ["id": 2, "site": "northgate.example", "label": "Northgate", "user": "h…o", "code": true, "allow": "always", "used": NSNull(), "by": NSNull()]])
+        Wallet.shared.pretend()
+    }
+
     /// Two services of your own.
     @MainActor private static func seedAis() {
-        let names = [["id": "openrouter", "name": "OpenRouter", "agents": true], ["id": "groq", "name": "Groq", "agents": false]]
+        let names: [[String: Any]] = [["id": "kilo", "name": "Free AI", "free": true, "note": "Others may keep what is written there and train with it, so Wingman never gives it your mail, notes, contacts or calendar."],
+                                      ["id": "openrouter", "name": "OpenRouter", "agents": true], ["id": "groq", "name": "Groq", "agents": false]]
         let list: [[String: Any]] = [
             ["id": 1, "preset": "openrouter", "name": "OpenRouter", "model": "a-large-model", "key": "…4f2c", "ok": true, "agents": true],
             ["id": 2, "preset": "groq", "name": "Groq", "model": "a-quick-model", "key": "…91aa", "ok": true, "agents": false],
         ]
-        OwnAis.shared.take(["presets": names, "list": list, "roles": ["answers": 1, "screen": 2]])
+        let picks = [["what": "A question about your day", "ai": "Groq", "why": "it is quick"], ["what": "Comparing dishwashers", "ai": "OpenRouter", "why": "it takes some thinking"]]
+        OwnAis.shared.take(["presets": names, "list": list, "roles": ["answers": 1, "screen": 2], "auto": ["on": true, "last": picks] as [String: Any]])
+        let at = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, hour = 3_600_000.0
+        Usage.shared.take(["plan": ["name": "your plan", "day": ["used": 41, "resets": at + 3 * hour], "week": ["used": 63, "resets": at + 70 * hour]] as [String: Any],
+                           "agents": [["slug": "scout", "name": "Scout", "runs": 12, "tokens": 410_000], ["slug": "inbox", "name": "Inbox", "runs": 8, "tokens": 120_000]]])
     }
 
     /// What a sample agent does by itself, keeps in mind and may use.
     static func details(_ slug: String) -> [String: Any] {
         let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, hour = 3_600_000.0
         guard slug == "scout" else { return ["routines": [[String: Any]](), "notes": [[String: Any]]()] }
-        return ["routines": [
+        let goal: [String: Any] = ["what": "Find the cheapest iPad Air within 20 miles, with a price I can show at the counter", "since": now - 2 * hour, "until": now + 11 * hour, "runs": 2, "most": 12, "state": "on", "said": "", "ended": NSNull()]
+        let items: [[String: Any]] = [
+            ["id": 1, "what": "Read the price at all five stores", "state": "done", "proof": "Five prices from this morning are in the table Prices.", "at": now - hour],
+            ["id": 2, "what": "Ask which ones match a lower price", "state": "open", "proof": "", "at": now - hour],
+            ["id": 3, "what": "Check what is in stock nearby", "state": "open", "proof": "", "at": now - hour],
+            ["id": 4, "what": "Look at used ones", "state": "dropped", "proof": "You want a new one.", "at": now - hour]]
+        return ["goal": scene == "goal" ? goal : NSNull(), "items": scene == "goal" ? items : [[String: Any]](),
+                "data": [["name": "Prices", "rows": 9, "columns": ["Store", "Price"], "at": now - hour, "last": "Northgate, 479"]], "how": ["days": 30, "runs": 27, "done": 25, "failed": 2, "fixed": 1, "steps": 212],
+                "routines": [
                     ["id": "m1", "title": "Check the prices", "when": "Every day at 8:00", "task": "Look up the 11-inch iPad Air at the five stores and compare it with yesterday.", "on": true, "next": now + 22 * hour, "last": now - 2 * hour, "kind": "time", "schedule": "daily 08:00"],
                     ["id": "m2", "title": "Friday summary", "when": "Fridays at 16:00", "task": "Write down in three lines how the prices moved this week.", "on": false, "next": NSNull(), "last": NSNull(), "kind": "time", "schedule": "weekly fri 16:00"],
                     ["id": "w3", "title": "Sale mails", "when": "When a mail from a store comes in", "task": "See if the iPad Air is in it.", "on": true, "next": NSNull(), "last": now - 30 * hour, "kind": "event", "schedule": NSNull()]] as [[String: Any]],
@@ -352,6 +398,14 @@ enum Fixture {
                     ["id": 2, "text": "Northgate adds $15 for delivery, so pickup is cheaper.", "from": "It noticed", "at": now - 26 * hour, "until": NSNull()],
                     ["id": 1, "text": "The gift card runs out at the end of January.", "from": "From an email from Lena", "at": now - 90 * hour, "until": now + 800 * hour]] as [[String: Any]],
                 "apps": [["id": "gmail", "name": "Gmail", "use": "read"], ["id": "calendar", "name": "Google Calendar", "use": "off"], ["id": "drive", "name": "Google Drive", "use": "all"]]]
+    }
+
+    /// The rows of a sample table.
+    static var table: [String: Any] {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, day = 86_400_000.0
+        let prices: [Double] = [549, 549, 539, 545, 529, 529, 515, 499, 479]
+        let rows = prices.enumerated().map { i, p in ["at": now - Double(prices.count - 1 - i) * day, "cells": [i % 3 == 0 ? "Harbour Tech" : "Northgate", p, i % 4 != 1] as [Any]] as [String: Any] }
+        return ["name": "Prices", "columns": ["Store", "Price", "In stock"], "total": rows.count, "rows": rows]
     }
 
     /// The talk of a sample group.
@@ -380,8 +434,8 @@ enum Fixture {
             m(1, "owner", 1500, "Watch the price of the 11-inch iPad Air every morning and tell me when it drops below $500."),
             m(2, "agent", 1499, "Will do. I check five stores every day at 8:00."),
             m(3, "agent", 90, "It dropped to **$479** at one store this morning, down from $549. The others are still at $529 or more."),
-            m(4, "owner", 3, "Is that the 128 GB one? Check two more stores."),
-        ]
+            m(4, "owner", 3, "Is that the 128 GB one? Check two more stores.").merging(["told": "Say whether the $479 iPad Air is the 128 GB one, then check two more stores."]) { $1 },
+        ] + (scene == "goal" ? [m(5, "owner", 1, "And ask if they take old ones back.").merging(["state": "waits"]) { $1 }] : [])
         return rows.compactMap(AgentMessage.init)
     }
 }

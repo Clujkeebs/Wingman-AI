@@ -80,9 +80,78 @@ index 0000000..553f980
 +
 +## Paper
 +Settings has at the bottom two quiet links: "Privacy" (publicUrl/privacy) and "Terms" (publicUrl/terms).
+diff --git a/test/desk.test.ts b/test/desk.test.ts
+index e1ee316..3af7752 100644
+--- a/test/desk.test.ts
++++ b/test/desk.test.ts
+@@ -13,6 +13,8 @@ import { Wingman } from "../src/brain/wingman.ts";
+ 
+ process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; process.env.WINGMAN_TOKEN = "owner-token-that-is-long-enough-for-this-test"; process.env.CLAUDE_CODE_OAUTH_TOKEN = "stand-in";
+ const skip = Browsers.here ? false : "no browser is installed here", sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
++// The page asks once whether a brain knows these, and leaves the part out when it doesn't. The browser notes each 404.
++const unknown = (m: any) => / 404 /.test(m.text()) && /\/(v1\/(board|usage|vault|hosted)|privacy|terms)$/.test(m.location().url);
+ 
+ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, async () => {
+   const dir = mkdtempSync(join(tmpdir(), "wm-desk-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv = startServer(w, 0); await new Promise<void>(r => srv.listening ? r() : srv.once("listening", () => r())); const at = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, answers: boolean[] = [];
+@@ -21,7 +23,7 @@ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, asyn
+   w.hireOnce = async (text: string) => { const a = w.agents.create({ name: "Flat Hunter", role: text }); w.tellAgent(a, text); return a; };
+   const a = w.agents.create({ name: "Scout", role: "Watch prices" }); w.agents.say(a.id, "agent", "It dropped to **$479**."); const f = w.shelf.take("Ten shops.pdf", Buffer.from("%PDF hello")); w.db.prepare("update files set src='agent', agent=? where id=?").run(a.id, f.id);
+   const b = await chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}) }), ctx = await b.newContext({ viewport: { width: 1300, height: 860 }, acceptDownloads: true }), p = await ctx.newPage(), wrong: string[] = [];
+-  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); }); p.setDefaultTimeout(8000); p.on("pageerror", e => wrong.push(e.message)); p.on("console", m => { if (m.type() === "error" && !/ 401 /.test(m.text())) wrong.push(m.text()); }); p.on("dialog", d => { wrong.push(`dialog: ${d.message()}`); void d.dismiss(); });
++  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); }); p.setDefaultTimeout(8000); p.on("pageerror", e => wrong.push(e.message)); p.on("console", m => { if (m.type() === "error" && !/ 401 /.test(m.text()) && !unknown(m)) wrong.push(m.text()); }); p.on("dialog", d => { wrong.push(`dialog: ${d.message()}`); void d.dismiss(); });
+   const sees = (sel: string, re: RegExp) => p.waitForFunction(([s, r]: any) => [...document.querySelectorAll(s)].some(e => new RegExp(r).test(e.textContent ?? "")), [sel, re.source]);
+ 
+   // In, without a key.
+@@ -50,7 +52,7 @@ test("on a phone: the list, one talk, a sheet, and the back key goes one step ba
+   const dir = mkdtempSync(join(tmpdir(), "wm-desk-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv = startServer(w, 0); await new Promise<void>(r => srv.listening ? r() : srv.once("listening", () => r())); const at = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+   const a = w.agents.create({ name: "Scout", role: "Watch prices" }); w.agents.say(a.id, "agent", "It dropped to **$479**.");
+   const b = await chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}) }), p = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(), wrong: string[] = [];
+-  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); }); p.setDefaultTimeout(8000); p.on("pageerror", e => wrong.push(e.message)); p.on("console", m => { if (m.type() === "error" && !/ 401 /.test(m.text())) wrong.push(m.text()); }); const gone = (s: string) => p.waitForFunction(s => !document.querySelector(s), s);
++  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); }); p.setDefaultTimeout(8000); p.on("pageerror", e => wrong.push(e.message)); p.on("console", m => { if (m.type() === "error" && !/ 401 /.test(m.text()) && !unknown(m)) wrong.push(m.text()); }); const gone = (s: string) => p.waitForFunction(s => !document.querySelector(s), s);
+   await p.goto(`${at}/app`); await p.waitForFunction(() => /\d{3} \d{3}/.test(document.querySelector(".digits")?.textContent ?? "")); await w.handle(`connect my computer ${(await p.textContent(".digits"))!}`, { source: "voice" }); await p.waitForSelector(".desk"); assert.equal(await p.isVisible(".talk"), true); assert.equal(await p.isVisible(".side"), false);
+   await p.tap(".head .back"); assert.equal(await p.isVisible(".side"), true); assert.equal(await p.isVisible(".talk"), false); await p.tap('.who:has-text("Scout")'); await p.waitForSelector('.head h1:has-text("Scout")'); await p.tap('.head [aria-label^="Details"]'); await p.waitForSelector(".room.in .person");
+   await p.goBack(); await gone(".page"); assert.equal(await p.isVisible(".talk"), true); await p.goBack(); await p.waitForSelector(".desk.listing");
+@@ -59,3 +61,24 @@ test("on a phone: the list, one talk, a sheet, and the back key goes one step ba
+   // The keyboard takes half of the page. The field stays in sight, and nothing is wider than the page.
+   await p.tap(".who.wingman"); await p.setViewportSize({ width: 360, height: 400 }); const f = (await p.locator(".field").boundingBox())!; assert.ok(f.y > 150 && f.y + f.height <= 400, JSON.stringify(f)); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.deepEqual(wrong, []);
+ });
++test("who does what, what an agent is locked in on, a message that waits, and a login that leaves nothing behind", { skip, timeout: 60_000 }, async () => {
++  const dir = mkdtempSync(join(tmpdir(), "wm-desk-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv = startServer(w, 0); await new Promise<void>(r => srv.listening ? r() : srv.once("listening", () => r())); const at = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, sharp = "<img src=x onerror=alert(1)>";
++  w.runAgent = async (_w: any, _a: any, run: any) => { await new Promise<void>(r => { if (run.signal.aborted) r(); else run.signal.addEventListener("abort", () => r(), { once: true }); }); return { text: "", ok: false, error: "stopped", sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 1, rateLimited: false, model: "x" }; };
++  const a = w.agents.create({ name: "Scout", role: "Watch prices" }), g = w.agents.create({ name: "Garden", role: "What to plant" }); w.goals.start(a, `Find three flats ${sharp}`, { until: null, most: 12 }); const one = w.runs.add(a.id, "Read the ads", "each is in the table", "you"); w.runs.add(a.id, `Write to four ${sharp}`, "four are sent", "you"); w.runs.close(one.id, a.id, "done", "14 are in it"); w.tables.add(a.id, "Flats", [{ street: `Elm ${sharp}`, rent: 1950 }, { street: "Mill Lane", rent: 1780 }, { street: "Dock Road", rent: 1890 }]);
++  const b = await chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}) }), p = await (await b.newContext({ viewport: { width: 1300, height: 860 } })).newPage(), wrong: string[] = [], sent: [string, string, string | null][] = [];
++  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); }); p.setDefaultTimeout(8000); p.on("pageerror", e => wrong.push(e.message)); p.on("console", m => { if (m.type() === "error" && !/ 401 /.test(m.text()) && !unknown(m)) wrong.push(m.text()); }); p.on("dialog", d => { wrong.push(`dialog: ${d.message()}`); void d.dismiss(); }); p.on("request", r => { if (r.method() !== "GET") sent.push([r.method(), new URL(r.url()).pathname, r.postData()]); });
++  const row = (x: any, state: string, more = {}) => ({ slug: x.slug, name: x.name, state, task: null, now: null, progress: null, needs: null, ask: null, next: null, last: null, files: [], waiting: 0, locked: false, ai: null, since: null, ...more }), json = (body: any) => ({ contentType: "application/json", body: JSON.stringify(body) }), kept: any[] = [];
++  await p.route("**/v1/board", r => r.fulfill(json({ at: Date.now(), rows: [row(a, "running", { task: `Three flats ${sharp}`, progress: { done: 1, all: 2 }, locked: true }), row(g, "idle")] })));
++  await p.route("**/v1/vault", r => { if (r.request().method() === "GET") return r.fulfill(json({ items: kept })); kept.push({ id: 1, site: "shop.example", label: "", user: "m…@example.com", code: false, allow: "ask", used: null, by: null }); return r.fulfill(json({ id: 1 })); });
++  let waits = true; await p.route(/\/v1\/agents\/scout\?/, async r => { const x = await r.fetch(), v = await x.json(); if (waits) v.messages.push({ id: 900001, ts: Date.now(), who: "owner", text: "And the cheapest charger", state: "waits" }); return r.fulfill({ response: x, json: v }); }); await p.route("**/v1/agents/scout/waiting/900001", r => { waits = false; return r.fulfill(json({ text: "And the cheapest charger" })); });
++  await p.goto(`${at}/app`); await p.waitForFunction(() => /\d{3} \d{3}/.test(document.querySelector(".digits")?.textContent ?? "")); await w.handle(`connect my computer ${(await p.textContent(".digits"))!}`, { source: "voice" });
++  // The board stands beside Wingman. Who has nothing to do is folded away, and looking tells nobody anything.
++  await p.waitForSelector(".board .jobcard"); assert.match((await p.textContent(".board .jobcard"))!, /Scout.*Three flats <img src=x onerror=alert\(1\)>.*1 of 2/); assert.equal(await p.locator('.board .opens:has-text("Garden")').count(), 0); await p.click(".quiet .folds"); assert.equal(await p.locator('.board .opens:has-text("Garden")').count(), 1); assert.deepEqual(sent.filter(x => !x[1].startsWith("/door")), []);
++  // Its page: what it is locked in on, how far, and its table with a line.
++  await p.click(".jobcard .opens"); await p.waitForSelector(".goal"); assert.match((await p.textContent(".goal"))!, /Find three flats <img.*1 of 2.*Write to four/); await p.click('.page .line:has-text("Flats")'); await p.waitForSelector(".page td"); assert.equal(await p.locator(".page td").filter({ hasText: "Elm <img" }).count(), 1); assert.equal(await p.locator(".desk img[src=x]").count(), 0);
++  // What waits can be had back, and stands in the field again.
++  await p.hover(".waits"); await p.click(".waits .takeback"); await p.waitForFunction(() => !document.querySelector(".waits")); assert.equal(await p.inputValue(".field textarea"), "And the cheapest charger");
++  // A password is sent once and is nowhere afterwards.
++  await p.click(".cog"); await p.click('.page .line:has-text("Logins and cards")'); await p.click('.page .line:has-text("Add a login")'); const f = p.locator(".page form"); await f.locator("input").nth(0).fill("shop.example"); await f.locator("input").nth(1).fill("me@example.com"); await f.locator("input[type=password]").first().fill("a-very-secret-one"); await f.locator(".pill.main").click(); await p.waitForSelector('.page b:has-text("shop.example")');
++  assert.equal(sent.filter(x => x[2]?.includes("a-very-secret-one")).length, 1); assert.ok(!(await p.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage, ...sessionStorage }) + [...document.querySelectorAll("input")].map(i => i.value).join())).includes("a-very-secret-one")); assert.deepEqual(wrong, []);
++});
+diff --git a/test/doors.test.ts b/test/doors.test.ts
+index 7013c44..aa4f971 100644
+--- a/test/doors.test.ts
++++ b/test/doors.test.ts
+@@ -25,7 +25,7 @@ const knock = async () => (await call("/door/knock", { method: "POST", body: {}
+ 
+ test("the page carries no secret, runs only its own scripts, and data stays closed", async () => {
+   const page = await call("/app"), csp = page.head.get("content-security-policy") ?? ""; assert.equal(page.code, 200); assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self'/); assert.match(csp, /frame-ancestors 'none'/); assert.doesNotMatch(csp, /unsafe/); assert.doesNotMatch(page.body, /owner-token|<script>/);
+-  for (const f of ["desk.js", "desk.css", "talk.js", "rooms.js", "cards.js", "voice.js", "api.js", "dom.js", "faces.js", "panel.js", "groups.js", "finder.js", "scene.js", "touch.js", "install.js", "flock.js", "land.js"]) { const r = await call(`/desk/${f}`); assert.equal(r.code, 200, f); assert.doesNotMatch(String(r.body), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, `${f}: words only ever become text`); }
++  for (const f of ["desk.js", "desk.css", "talk.js", "rooms.js", "cards.js", "voice.js", "api.js", "dom.js", "faces.js", "panel.js", "groups.js", "finder.js", "scene.js", "touch.js", "install.js", "flock.js", "land.js", "page.js", "board.js", "work.js", "accounts.js", "learn.js"]) { const r = await call(`/desk/${f}`); assert.equal(r.code, 200, f); assert.doesNotMatch(String(r.body), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, `${f}: words only ever become text`); }
+   for (const p of ["/desk/..%2fsrc%2fbrain%2fserver.ts", "/desk/index.html", "/desk/none.js", "/v1/home", "/v1/doors", "/v1/files"]) assert.notEqual((await call(p)).code, 200, p); const tag = page.head.get("etag")!; assert.equal((await call("/app", { h: { "if-none-match": tag } })).code, 304);
+ });
+ test("six digits said in the app let that one page in, once, with a key it can't read", async () => {
 diff --git a/web/accounts.js b/web/accounts.js
 new file mode 100644
-index 0000000..18c3900
+index 0000000..1bd114e
 --- /dev/null
 +++ b/web/accounts.js
 @@ -0,0 +1,73 @@
@@ -98,11 +167,11 @@ index 0000000..18c3900
 +// ---------- how much is used ----------
 +/** Two thin lines and when they begin again, then who used most today. `small`: for the foot of the board. */
 +export function usage(act, small = false) {
-+  const bar = (t, w) => w ? h("div", { class: "use" }, h("div", { class: "row" }, h("span", {}, t), h("b", {}, `${Math.round(w.used)}%`)), meter(w.used, 100, `${t}: ${Math.round(w.used)}% used`), h("small", {}, `Starts again ${when(w.resets)}`)) : null;
++  const bar = (t, w) => w ? h("div", { class: "use" }, h("div", { class: "row" }, h("span", {}, t), h("b", {}, `${Math.round(w.used)}%`)), meter(w.used, 100, `${t}: ${Math.round(w.used)}% used`), w.resets ? h("small", {}, `Starts again ${when(w.resets)}`) : null) : null;
 +  return load("/v1/usage", u => {
 +    const l = [...(u.agents ?? [])].sort((a, b) => b.tokens - a.tokens), sum = l.reduce((n, a) => n + a.tokens, 0), most = small ? [] : l.filter(a => a.tokens).slice(0, 4), p = u.plan, tact = u.tact && !small ? h("p", { class: "none" }, `Tact: ${u.tact.used.toLocaleString()} ${u.tact.unlimited ? "used, without a limit" : `of ${u.tact.limit.toLocaleString()} used`}.`) : null;
 +    if (!p?.day && !p?.week && !most.length && !tact && !u.limited) return small ? null : dim("Nothing has been used yet.");
-+    return part(small ? "Used so far" : p?.name ? `Used so far of ${p.name}` : "Used so far", h("div", { class: "box uses2" }, u.limited ? h("p", { class: "none asks" }, `${u.limited.ai} is used up${u.limited.until ? `. It starts again ${when(u.limited.until)}` : ""}.`) : null, p?.day || p?.week ? h("div", { class: "bars2" }, bar("Now", p.day), bar("This week", p.week)) : null,
++    return part(small ? "Used so far" : p?.name ? `Used so far of ${p.name}` : "Used so far", h("div", { class: "box uses2" }, u.limited ? h("p", { class: "none asks usedup" }, `${u.limited.ai} is used up${u.limited.until ? `. It starts again ${when(u.limited.until)}` : ""}.`) : null, p?.day || p?.week ? h("div", { class: "bars2" }, bar("Now", p.day), bar("This week", p.week)) : null,
 +      most.length ? h("div", { class: "most" }, h("small", {}, "Most today"), most.map(a => { const x = all().find(y => y.slug === a.slug); return h("button", { class: "row", type: "button", onclick: () => x && act.go({ agent: a.slug }) }, x ? face(x, all(), { size: 24, dot: false, state: "still" }) : null, h("span", { class: "w" }, a.name), h("small", {}, `${a.runs} run${a.runs === 1 ? "" : "s"}`), h("b", {}, `${Math.round(100 * a.tokens / sum)}%`)); })) : null, tact,
 +      small ? h("button", { class: "line", type: "button", onclick: () => act.room({ kind: "ais" }) }, h("b", {}, "AIs and usage"), icon("next", 16)) : null));
 +  });
@@ -124,12 +193,12 @@ index 0000000..18c3900
 +    return h("li", { class: "open", "data-ai": p.id }, top, h("form", { class: "entry fold", onsubmit: async e => { e.preventDefault(); go.disabled = true; bad.hidden = true; try { await api("/v1/ais", { body: { preset: p.id, key: key.value.trim(), ...(url ? { url: url.value.trim() } : {}) } }); key.value = ""; open = null; note(`${p.name} is there.`); await again(); } catch (x) { bad.textContent = x.message; bad.hidden = false; go.disabled = false; } } }, url, key, bad, h("div", { class: "row wrap" }, go, p.keys ? link(p.keys, "Get a key there") : null)));
 +  };
 +  function draw(v) {
-+    const held = box.querySelector("details")?.open, free = v.presets.find(p => p.free), has = free && v.list.some(a => a.free || a.preset === free.id), l = v.list, roles = v.roles ?? {}, set = (role, id) => tryIt(async () => { await api("/v1/ais/roles", { body: { role, id: id ? Number(id) : null } }); await again(); });
++    const held = box.querySelector("details")?.open, free = v.presets.find(p => p.free), has = free && v.list.some(a => a.preset === free.id), l = v.list, roles = v.roles ?? {}, set = (role, id) => tryIt(async () => { await api("/v1/ais/roles", { body: { role, id: id ? Number(id) : null } }); await again(); });
 +    const role = (r, t, fit) => { const can = l.filter(a => a.preset !== "elevenlabs" && fit(a)); return can.length ? h("label", { class: "line" }, h("b", {}, t), h("select", { onchange: e => set(r, e.target.value) }, h("option", { value: "" }, "The usual one"), can.map(a => h("option", { value: a.id, ...(roles[r] === a.id ? { selected: true } : {}) }, a.name)))) : null; };
 +    box.replaceChildren(...[v.auto ? h("div", { class: "box" }, toggle("Auto", v.auto.on, on => tryIt(async () => { await api("/v1/ais/auto", { body: { on } }); await again(); }), "Picks the AI for each thing you ask, and changes it when one is slow, busy or used up."), v.auto.on && v.auto.last?.length ? h("ul", { class: "picks" }, v.auto.last.slice(0, 3).map(x => h("li", { title: `${x.what}${x.why ? `: ${x.why}` : ""}` }, h("b", {}, x.ai), h("span", {}, `for “${x.what}”${x.why ? `, ${x.why}` : ""}`), h("small", {}, span(Date.now() - x.at))))) : null) : null,
 +      (!v.auto || !v.auto.on) && l.length ? part("Who does what", h("div", { class: "box" }, role("answers", "Answers you", () => true), role("screen", "Works in your apps", () => true), role("agents", "Runs your agents", a => a.agents))) : null,
 +      free && !has ? part("", h("div", { class: "box free" }, h("h3", {}, free.name), h("p", {}, free.note), h("button", { class: "pill main quiet", type: "button", onclick: e => { const b = e.currentTarget; b.disabled = true; void tryIt(async () => { await api("/v1/ais", { body: { preset: free.id, key: "" } }); note(`${free.name} is there.`); await again(); }).finally(() => { b.disabled = false; }); } }, `Add ${free.name}`))) : null,
-+      l.length ? part("Yours", h("div", { class: "box" }, h("ul", { class: "rows" }, l.map(a => mine(a, v))))) : null, has && free.note ? dim(free.note) : null,
++      l.length ? part("Yours", h("div", { class: "box" }, h("ul", { class: "rows" }, l.map(a => mine(a, v))))) : null, has && free.note ? dim(`${free.name}: ${free.note}`) : null,
 +      h("details", { class: "others", open: held || !!open?.startsWith?.("add-") }, h("summary", {}, "Add one with your own key", icon("down", 16)), h("div", { class: "box" }, h("ul", { class: "rows" }, v.presets.filter(p => !p.free).map(p => more(p, v)))))].filter(Boolean));
 +  }
 +  void again(); return page("AIs", act, SETTINGS, box, maybe("/v1/usage", usage(act)));
@@ -232,10 +301,10 @@ index 57afca9..198e4f1 100644
  export const homeNow = homeSoon;
 diff --git a/web/board.js b/web/board.js
 new file mode 100644
-index 0000000..b136913
+index 0000000..1556066
 --- /dev/null
 +++ b/web/board.js
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,47 @@
 +// Who does what, at one glance: what stands in somebody's way first, then who is at work and how far, then what came of the rest. Looking at
 +// it disturbs nobody. Who has nothing to do is folded away.
 +import { have, S, shown } from "./api.js";
@@ -253,6 +322,8 @@ index 0000000..b136913
 +  return [need.size, [on, asks].filter(Boolean).join(", "), () => [on, on && asks ? ", " : "", asks ? h("span", { class: "asks" }, asks) : ""].filter(Boolean)];
 +}
 +let whole = false;
++/** It waits for them, also when it goes on with something else meanwhile. */
++const asks = r => r.state === "blocked" || !!r.needs && r.state !== "failed", needs = r => (r.needs ?? "").replace(`${r.name}: `, "");
 +export function boardPanel(_r, act) {
 +  const first = h("div", { class: "jobs" }), rest = h("ul", { class: "rows jobrows" }), quiet = h("div", { class: "quiet" }), used = h("div", {}), box = page("Who does what", act, null, first, rest, quiet, used); box.classList.add("board");
 +  const bird = (r, size, state) => { const a = all().find(x => x.slug === r.slug) ?? { slug: r.slug, name: r.name, bird: r.bird }; return state ? face(a, all(), { size, dot: false, state }) : face(a, all(), { size, dot: false }); };
@@ -260,22 +331,22 @@ index 0000000..b136913
 +  const files = r => (r.files ?? []).length ? h("div", { class: "made" }, r.files.map(f => h("a", { href: `/v1/files/${f.id}`, download: f.name }, icon("file", 15), h("span", {}, f.name)))) : null;
 +  /** Someone at work, or stopped by something. */
 +  function job(r) {
-+    const live = all().find(a => a.slug === r.slug), q = r.state === "blocked" && !matchMedia("(min-width: 1181px)").matches ? questions(r.slug).find(x => !r.ask || x.key === r.ask) : null, now = r.state === "running" ? shown(live?.step) || shown(r.now) : null, foot = [big(r.next ?? ""), r.waiting ? `${r.waiting === 1 ? "One message" : `${r.waiting} messages`} of yours ${r.waiting === 1 ? "waits" : "wait"}` : "", r.ai ? `Thinks with ${r.ai}` : ""].filter(Boolean);
++    const live = all().find(a => a.slug === r.slug), q = asks(r) && !matchMedia("(min-width: 1181px)").matches ? questions(r.slug).find(x => !r.ask || x.key === r.ask) : null, now = r.state === "running" ? shown(live?.step) || shown(r.now) : null, foot = [big(r.next ?? ""), r.waiting ? `${r.waiting === 1 ? "One message" : `${r.waiting} messages`} of yours ${r.waiting === 1 ? "waits" : "wait"}` : "", r.ai ? `Thinks with ${r.ai}` : ""].filter(Boolean);
 +    const answer = f => async e => { const b = e.currentTarget.closest(".jobcard"); b.classList.add("gone"); try { await f(); } catch (x) { b.classList.remove("gone"); note(x.message); } };
-+    return h("article", { class: `jobcard is-${r.state}`, "data-kin": r.bird?.kin }, bird(r, 32, r.state === "running" ? "working" : "still"), h("div", { class: "w" },
-+      h("div", { class: "row" }, name(r, r.locked ? h("span", { class: "locked", title: "Locked in" }, icon("lock", 14), h("span", { class: "unseen" }, "Locked in")) : null), h("span", { class: "ago" }, r.state === "running" ? r.since ? span(Date.now() - r.since) : "" : r.state === "queued" ? "Next in line" : "Needs you")),
-+      r.task ? h("p", { class: "task" }, r.task) : null, r.state === "blocked" ? h("p", { class: "stands" }, r.needs || "Waits for your answer") : now && now !== r.task ? h("p", { class: "now" }, now) : null,
++    return h("article", { class: `jobcard is-${asks(r) ? "blocked" : r.state}`, "data-kin": r.bird?.kin }, bird(r, 32, r.state === "running" ? "working" : "still"), h("div", { class: "w" },
++      h("div", { class: "row" }, name(r, r.locked ? h("span", { class: "locked", title: "Locked in" }, icon("lock", 14), h("span", { class: "unseen" }, "Locked in")) : null), h("span", { class: "ago" }, asks(r) ? "Needs you" : r.state === "running" ? r.since ? span(Date.now() - r.since) : "" : "Next in line")),
++      r.task ? h("p", { class: "task" }, r.task) : null, asks(r) ? h("p", { class: "stands" }, needs(r) || "Waits for your answer") : now && now !== r.task ? h("p", { class: "now" }, now) : null,
 +      r.progress?.all ? h("div", { class: "far" }, meter(r.progress.done, r.progress.all), h("span", {}, `${r.progress.done} of ${r.progress.all}`)) : null,
 +      q && !q.options ? h("div", { class: "row answers" }, h("button", { class: "pill main quiet", type: "button", onclick: answer(q.ok) }, q.yes), h("button", { class: "pill quiet", type: "button", onclick: answer(q.refuse) }, q.no)) : null, files(r), foot.length ? h("p", { class: "foot2" }, foot.join(". ")) : null));
 +  }
 +  /** Someone who is through, stopped or resting: one or two quiet lines. */
 +  function line(r) {
-+    const said = plain(r.last?.text ?? ""), tone = r.state === "failed" ? "bad" : "", text = r.state === "failed" ? `Stopped: ${r.needs || said || r.task}` : r.state === "paused" ? "Paused" : r.state === "done" ? said || r.task : big(r.next ?? "") || "Works when you ask";
++    const said = plain(r.last?.text ?? ""), tone = r.state === "failed" ? "bad" : "", text = r.state === "failed" ? `Stopped: ${needs(r) || said || r.task}` : r.state === "paused" ? "Paused" : r.state === "done" ? said || r.task : big(r.next ?? "") || "Works when you ask";
 +    return h("li", {}, h("div", { class: "line" }, bird(r, 28), h("div", { class: "w" }, h("div", { class: "row" }, name(r), r.last && r.state !== "idle" && r.state !== "paused" ? h("span", { class: "ago" }, span(Date.now() - r.last.at)) : null), h("small", { class: tone }, text), r.state === "done" && r.next ? h("small", {}, big(r.next)) : null, r.waiting ? h("small", {}, `${r.waiting === 1 ? "One message of yours waits" : `${r.waiting} messages of yours wait`}`) : null, files(r))));
 +  }
 +  const key = (r, make) => ({ key: r.slug, sig: JSON.stringify([r, r.state === "running" ? all().find(a => a.slug === r.slug)?.step : "", r.since ? span(Date.now() - r.since) : "", r.last ? span(Date.now() - r.last.at) : ""]), make: () => make(r) });
 +  box.redraw = () => {
-+    const l = S.board?.rows ?? [], idle = l.filter(r => r.state === "idle"), some = l.filter(r => !list.includes(r.state) && r.state !== "idle"), n = idle.length; sync(first, l.filter(r => list.includes(r.state)).map(r => key(r, job))); sync(rest, some.map(r => key(r, line))); rest.hidden = !some.length;
++    const l = S.board?.rows ?? [], idle = l.filter(r => r.state === "idle"), some = l.filter(r => !list.includes(r.state) && r.state !== "idle"), n = idle.length; sync(first, l.filter(r => list.includes(r.state)).sort((a, b) => asks(b) - asks(a)).map(r => key(r, job))); sync(rest, some.map(r => key(r, line))); rest.hidden = !some.length;
 +    const sig = JSON.stringify([whole, idle]); if (quiet.dataset.sig === sig) return; quiet.dataset.sig = sig; const held = quiet.contains(document.activeElement);
 +    quiet.replaceChildren(...(n ? [h("button", { class: "folds", type: "button", "aria-expanded": String(whole), onclick: () => { whole = !whole; box.redraw(); } }, h("span", {}, l.length === n ? `${n === 1 ? "One agent" : `${n} agents`}, nothing to do` : `${n} more, nothing to do`), icon(whole ? "up" : "down", 16)), ...(whole ? [h("ul", { class: "rows jobrows" }, idle.map(line))] : [])] : [])); if (held) quiet.querySelector("button")?.focus();
 +  };
@@ -335,7 +406,7 @@ index 86696d6..74758bb 100644
    const last = c.series[0].points.at(-1), now = h("p", { class: "now" }, h("b", {}, said(last[1])), h("small", {}, last[0])), hair = s("line", { y1: T, y2: H - Bm, class: "hair", visibility: "hidden" }), dots = c.series.map((_, k) => s("circle", { r: 5, class: `dot s${k}`, visibility: "hidden" }));
    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: c.type, role: "img", "aria-label": `${c.title ?? "Chart"}: ${c.series.map(r => `${r.name ? `${r.name}, ` : ""}from ${said(r.points[0][1])} in ${r.points[0][0]} to ${said(r.points.at(-1)[1])} in ${r.points.at(-1)[0]}`).join("; ")}` }, grid, below, marks, hair, dots);
 diff --git a/web/desk.css b/web/desk.css
-index 61c9cde..6fd059a 100644
+index 61c9cde..866a1ec 100644
 --- a/web/desk.css
 +++ b/web/desk.css
 @@ -48,7 +48,7 @@ kbd { font: 500 12px/1 var(--type); color: var(--ink2) }
@@ -380,7 +451,7 @@ index 61c9cde..6fd059a 100644
 +.page .entry .files:empty { display: none } .page > .inside > .entry .pill { min-height: 42px }
 +
 +/* AIs, usage, logins, what is online */
-+.uses2 > * + * { border: 0 !important } .uses2 { padding: 12px 16px 6px !important } .bars2 { display: flex; flex-direction: column; gap: 14px; padding: 2px 0 8px } .use { display: flex; flex-direction: column; gap: 6px } .use .row { justify-content: space-between; font-size: 14.5px } .use .meter { flex: none } .use small { font-size: 13px } .use b { font-variant-numeric: tabular-nums } .most { display: flex; flex-direction: column; border-top: 1px solid var(--line) !important; padding: 10px 0 4px; margin-top: 4px } .most > .row { min-height: 38px; font-size: 14.5px; width: 100% } .most b { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums } .uses2 > .line { border-top: 1px solid var(--line) !important; margin-top: 6px; min-height: 46px } .uses2 > .line svg { margin-left: auto }
++.uses2 > .usedup { color: color-mix(in srgb, var(--asks) 88%, var(--ink)); padding: 2px 0 8px } .uses2 > * + * { border: 0 !important } .uses2 { padding: 12px 16px 6px !important } .bars2 { display: flex; flex-direction: column; gap: 14px; padding: 2px 0 8px } .use { display: flex; flex-direction: column; gap: 6px } .use .row { justify-content: space-between; font-size: 14.5px } .use .meter { flex: none } .use small { font-size: 13px } .use b { font-variant-numeric: tabular-nums } .most { display: flex; flex-direction: column; border-top: 1px solid var(--line) !important; padding: 10px 0 4px; margin-top: 4px } .most > .row { min-height: 38px; font-size: 14.5px; width: 100% } .most b { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums } .uses2 > .line { border-top: 1px solid var(--line) !important; margin-top: 6px; min-height: 46px } .uses2 > .line svg { margin-left: auto }
 +.picks { padding: 8px 0 10px; font-size: 13.5px } .picks li { display: flex; gap: 6px; align-items: baseline; padding: 3px 0; border: 0 } .picks span { flex: 1; min-width: 0; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .picks small { white-space: nowrap; font-size: 13px } .free { padding: 16px 18px 18px !important } .free > * + * { border: 0 !important; margin-top: 8px } .free p { font-size: 14.5px; line-height: 1.45 } .free .pill { margin-top: 14px } .others > summary, .fold details > summary { display: flex; align-items: center; gap: 7px; width: fit-content; list-style: none; cursor: pointer } .others > summary::-webkit-details-marker, .fold summary::-webkit-details-marker { display: none } .others > summary svg, .fold summary svg { color: var(--ink2) } .others[open] > summary svg, .fold details[open] > summary svg { transform: rotate(180deg) } .others > summary { padding: 6px 4px; font-weight: 600 } .others .box { margin-top: 8px } .others .line > svg:last-child { margin-left: auto } .others .line > small + svg { margin-left: 0 } .fold details > summary { font-size: 14.5px; color: var(--ink2) } .fold details > * + * { margin-top: 8px } .site .line > svg:last-child { margin-left: auto } .site .sure .line.bad, .site .sure .line.bad > svg { color: var(--ink2) } .site .sure .line b { font-weight: 500 } .page .paper { display: flex; gap: 20px; padding: 10px 4px 0 } .paper a { color: var(--ink2); font-size: 13.5px; text-underline-offset: 3px } .pairs { min-height: 34px !important; padding-block: 5px !important }
 +
  /* find anything */
@@ -553,7 +624,7 @@ index 5cfb2ce..82aa9b2 100644
 +  el.addEventListener("close", () => { open = null; el.remove(); }); el.addEventListener("click", e => { if (e.target === el) el.close(); }); document.body.append(el); el.showModal(); draw(); box.focus(); ask(() => { if (open === el) { from = places(act); draw(); } });
  }
 diff --git a/web/groups.js b/web/groups.js
-index c4d0596..85534fe 100644
+index c4d0596..c2211db 100644
 --- a/web/groups.js
 +++ b/web/groups.js
 @@ -2,7 +2,7 @@
@@ -574,6 +645,15 @@ index c4d0596..85534fe 100644
  /** It waits for them: it says so itself, or one of its questions is known to be open. */
  export const groupAsks = g => g.status === "waiting" || questions().some(q => (S.talks.get(g.slug)?.asks ?? []).includes(q.key));
  
+@@ -43,7 +45,7 @@ export function drawGroup(box, slug, act) {
+ }
+ export function groupHead(slug, act) {
+   const g = groupOf(slug); if (!g) return null; const who = listed(members(g).map(a => a.name)), asks = groupAsks(g);
+-  return topLine(act, pair(g, all(), { size: 34 }), g.name, asks ? "Waits for your answer" : who, asks ? "asks" : "", g.status === "working" ? h("button", { class: "pill quiet stop", type: "button", onclick: () => stopAll(slug) }, "Stop") : null, details(act, g.name));
++  return topLine(act, pair(g, all(), { size: 34 }), g.name, asks ? "Waits for your answer" : g.pair && g.status !== "working" ? "They ask each other here" : who, asks ? "asks" : "", g.status === "working" ? h("button", { class: "pill quiet stop", type: "button", onclick: () => stopAll(slug) }, "Stop") : null, details(act, g.name));
+ }
+ 
+ const stopAll = slug => tryIt(async () => { await api(`/v1/groups/${slug}/stop`, { method: "POST" }); homeNow(); }), GOES = "The talk goes. The agents stay, with everything they know.";
 @@ -59,7 +61,7 @@ export function groupPanel({ slug }, act) {
    const path = `/v1/groups/${slug}`, set = body => tryIt(async () => { try { const v = await api(path, { method: "PATCH", body }); S.groups = S.groups?.map(x => x.slug === slug ? { ...x, ...v } : x) ?? null; } finally { box.redraw(true); homeNow(); void loadGroup(slug).catch(() => {}); } });
    name.onchange = () => { const t = name.value.trim(); if (t) void set({ name: t }); else name.value = groupOf(slug)?.name ?? ""; }; about.onchange = () => set({ about: about.value.trim() }); name.onkeydown = e => { if (e.key === "Enter") name.blur(); };
@@ -768,7 +848,7 @@ index afa0367..3b89bc3 100644
    apps(_r, act) {
      const find = h("input", { type: "search", placeholder: "Find an app", "aria-label": "Find an app" }); let all = [];
 diff --git a/web/talk.js b/web/talk.js
-index 8392ec6..0c82c47 100644
+index 8392ec6..b6674c8 100644
 --- a/web/talk.js
 +++ b/web/talk.js
 @@ -1,10 +1,11 @@
@@ -785,7 +865,7 @@ index 8392ec6..0c82c47 100644
  import { hush, listen, speak, stop, V } from "./voice.js";
  
  // ---------- questions ----------
-@@ -37,13 +38,25 @@ export function block(q, small = false) {
+@@ -37,13 +38,27 @@ export function block(q, small = false) {
  }
  
  // ---------- what was said ----------
@@ -796,10 +876,12 @@ index 8392ec6..0c82c47 100644
 +}
 +/** How their words reached it, when a quiet step had made them clearer. */
 +const heard2 = (by, told) => { pop(by, h("div", { class: "told", role: "dialog", "aria-label": "What it was told" }, h("small", {}, "What it was told"), h("p", {}, told)), { side: "right" }); };
++/** What they want it to hear at its next step, not only at the end. */
++const hurried = new Set();
 +/** It is on something and hasn't read this yet. */
 +function waits(m, slug, act) {
-+  const now = e => { const b = e?.currentTarget; if (b) b.disabled = true; return tellNow(slug).catch(x => { note(x.message); if (b) b.disabled = false; }); }, back = () => takeBack(slug, m.id).then(t => act.fill(t || m.text), x => note(x.message));
-+  return h("div", { class: "waits" }, withMenu(h("div", { class: "you" }, m.text), m.text, { told: m.told, more: [["send", "Tell it now", () => now()], ["back", "Take back", back]] }), h("p", {}, h("span", {}, "Reads this when it’s done with that"), h("button", { type: "button", onclick: now }, "Tell it now"), h("button", { class: "takeback", type: "button", onclick: back }, "Take back")));
++  const soon = hurried.has(m.id), now = e => { const b = e?.currentTarget, ids = (S.agents.get(slug)?.messages ?? []).filter(x => x.state === "waits").map(x => x.id); if (b) b.disabled = true; ids.forEach(i => hurried.add(i)); return tellNow(slug).catch(x => { ids.forEach(i => hurried.delete(i)); note(x.message); if (b) b.disabled = false; }); }, back = () => takeBack(slug, m.id).then(t => act.fill(t || m.text), x => note(x.message));
++  return h("div", { class: "waits" }, withMenu(h("div", { class: "you" }, m.text), m.text, { told: m.told, more: [soon ? null : ["send", "Tell it now", () => now()], ["back", "Take back", back]].filter(Boolean) }), h("p", {}, h("span", {}, soon ? "Reads this at its next step" : "Reads this when it’s done with that"), soon ? null : h("button", { type: "button", onclick: now }, "Tell it now"), h("button", { class: "takeback", type: "button", onclick: back }, "Take back")));
 +}
  const open = new Set();
  const step = (t, now) => h("li", { class: now ? "now" : "" }, now ? h("i", { class: "spin" }) : icon("check", 16), h("span", {}, t));
@@ -812,7 +894,7 @@ index 8392ec6..0c82c47 100644
      t.running || whole && steps.length ? h("ol", { class: "steps" }, (whole ? steps : steps.slice(t.running ? -4 : 0, t.running ? -1 : undefined)).map(x => step(x)), t.running && !t.reply ? wait ? h("li", { class: "held" }, icon("hand", 16), h("span", {}, "Waiting for you")) : step(steps.at(-1) ?? "Thinking", true) : null) : null,
      t.reply ? h("div", { class: `said${t.ok ? "" : " bad"}` }, rich(t.reply)) : null,
      (t.cards ?? []).map(c => card(c)),
-@@ -75,14 +88,14 @@ function hello(act) {
+@@ -75,14 +90,14 @@ function hello(act) {
  // ---------- one agent ----------
  export function drawAgent(box, slug, act) {
    const a = S.agents.get(slug), v = agentOf(slug) ?? a; if (!a || !v) return sync(box, [{ key: "wait", sig: "1", make: () => h("p", { class: "time" }, "One moment") }]); const steps = a.steps ?? [];
@@ -821,7 +903,7 @@ index 8392ec6..0c82c47 100644
    const cards = (a.cards ?? []).map(c => ({ ts: c.ts, key: `c${c.id}`, sig: String(c.id), make: () => card(c, t => toAgent(slug, t)) ?? h("span") }));
    const all = [...said, ...cards].sort((x, y) => x.ts - y.ts), last = [...new Set([...steps.slice(-4), shown(v.step)].filter(Boolean))];
 -  sync(box, [...times(all), ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify(last), make: () => h("ol", { class: "steps" }, last.slice(0, -1).map(x => step(x)), step(last.at(-1) ?? "Getting started", true)) }] : [])]); box.classList.toggle("empty", false);
-+  sync(box, [...times(all), ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify(last), make: () => h("ol", { class: "steps" }, last.slice(0, -1).map(x => step(x)), step(last.at(-1) ?? "Getting started", true)) }] : []), ...a.messages.filter(m => m.state === "waits").map(m => ({ key: `m${m.id}`, sig: `waits ${m.text}`, make: () => waits(m, slug, act) }))]); box.classList.toggle("empty", false);
++  sync(box, [...times(all), ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify(last), make: () => h("ol", { class: "steps" }, last.slice(0, -1).map(x => step(x)), step(last.at(-1) ?? "Getting started", true)) }] : []), ...a.messages.filter(m => m.state === "waits").map(m => ({ key: `m${m.id}`, sig: `waits ${hurried.has(m.id)} ${m.text}`, make: () => waits(m, slug, act) }))]); box.classList.toggle("empty", false);
  }
  /** The line on top of a talk: who it is, how it stands, and what can be done right now. In a narrow window it leads back to the list. */
  export const topLine = (act, mark, title, state, tone, ...tools) => [h("div", { class: "row" }, h("button", { class: "round back", type: "button", "aria-label": "Back to the list", onclick: () => act.list() }, icon("back"), act.elsewhere() ? h("i", { class: `dot is-${act.elsewhere()}` }) : null), h("div", { class: "whois", onclick: tools.length ? () => act.side() : undefined }, mark, h("div", { class: "w" }, h("h1", {}, title), state ? h("p", { class: tone ?? "" }, state) : null)), ...tools)];
@@ -830,7 +912,7 @@ index 8392ec6..0c82c47 100644
  export function agentHead(slug, act) {
    const a = agentOf(slug) ?? S.agents.get(slug); if (!a) return null; const q = questions(slug)[0];
    const state = q ? `Asks: ${q.text}` : a.status === "waiting" ? "Waits for your answer" : a.status === "working" ? shown(a.step) || "Working" : a.status === "paused" ? `Paused${a.until ? ` until ${moment(a.until)}` : ""}` : a.next ? `Works again ${today(a.next) ? "today at" : ""} ${moment(a.next)}`.replace("  ", " ") : "Ready";
-@@ -100,7 +113,7 @@ export function composer(where, act) {
+@@ -100,7 +115,7 @@ export function composer(where, act) {
    let files = [], hold = 0, near = [], pickAt = -1, on = 0, left = -1; const over = new AbortController(), once = { signal: over.signal };
    const box = h("textarea", { rows: 1, "aria-label": "Message", autocomplete: "off", enterkeyhint: "send" }), shelf = h("div", { class: "files" }), pick = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { void take([...pick.files]); pick.value = ""; } }), snap = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: () => { void take([...snap.files]); snap.value = ""; } });
    const bars = h("span", { class: "bars", "aria-hidden": "true" }, Array.from({ length: 5 }, () => h("i"))), word = h("span", {}), main = h("button", { class: "talkkey", type: "button", onclick: () => main.dataset.do === "send" ? void go() : V.on ? stop(true) : void talk() }, bars, word), cancel = h("button", { class: "round", type: "button", "aria-label": "Stop listening", hidden: true, onclick: () => stop(false) }, icon("close"));
@@ -839,7 +921,7 @@ index 8392ec6..0c82c47 100644
    /** The member whose name is being written after an @, if there is one. */
    const offer = () => {
      const w = where(), m = w.members && box.selectionStart === box.selectionEnd && box.value.slice(0, box.selectionStart).match(/(?:^|[\s(])@([\p{L}\d][\p{L}\d ]{0,24}|)$/u), at = m ? box.selectionStart - m[1].length - 1 : -1, q = m?.[1].toLowerCase() ?? "";
-@@ -135,4 +148,4 @@ export function composer(where, act) {
+@@ -135,4 +150,4 @@ export function composer(where, act) {
    return { off: () => { over.abort(); stop(false); }, el: whole, draw, level, take, fill: t => { box.value = t; draw(); grow(); box.focus(); }, focus: () => box.focus() };
  }
  /** A picture as a JPEG of a size that is quickly sent. */

@@ -107,6 +107,16 @@ const SIGNIN = run(`
   return { user: !!user[0], has: !!(user[0] && user[0].value), pass: pass.length, fresh: pass.some(e => /new-password/.test(e.autocomplete)) || pass.length > 1, code: !!code[0], to: f && f.getAttribute("action") ? f.action : "", push: push && push !== f && push !== at ? names(push) : [], head: tidy([document.title, ...[...document.querySelectorAll("h1,h2,legend")].slice(0, 6).map(e => e.innerText)].join(" ")).slice(0, 400) };`);
 /** A page that asks only for a name or an address: is that a sign-in, or their newsletter? */
 const SIGNS = /\b(?:sign[ -]?in|log[ -]?in|log[ -]?on|signin|login|logon|auth|sso|welcome back|anmeld\w*|einloggen|connexion|connecter|identifi\w*|iniciar sesi[oó]n|acceder|accedi|entrar|inloggen|logga in|zaloguj\w*|account)\b/i;
+/** The fields of a card form. A shop often puts them into frames of the company that handles its payments. */
+const CARDS = run(`
+  const open = e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return b.width > 20 && b.height > 8 && s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0.05 && !e.disabled && !e.readOnly };
+  const all = [], into = r => { for (const e of r.querySelectorAll("*")) { if (/^(?:INPUT|SELECT)$/.test(e.tagName) && open(e)) all.push(e); if (e.shadowRoot) into(e.shadowRoot) } }; into(document);
+  const word = e => [e.autocomplete, e.name, e.id, e.getAttribute("data-elements-stable-field-name"), ...names(e), e.placeholder].join(" ").toLowerCase(), pick = (auto, re, not) => all.find(e => e.autocomplete === auto) || all.find(e => re.test(word(e)) && !(not && not.test(word(e))));
+  const f = { number: pick("cc-number", /card.?(?:number|no\\b|num)|cc.?num|encryptedcardnumber|\\bpan\\b/, /gift|loyal|member|phone/), exp: pick("cc-exp", /expir|exp.?date|mm ?\\/ ?yy|valid (?:thru|until)/, /month|year/), month: pick("cc-exp-month", /exp\\w*[-_ ]?(?:month|mm)|(?:card|cc)[-_ ]?month/), year: pick("cc-exp-year", /exp\\w*[-_ ]?(?:year|yy)|(?:card|cc)[-_ ]?year/), code: pick("cc-csc", /cvc|cvv|csc|cvn|security.?code|card.?code/, /gift|promo/), name: pick("cc-name", /name.?on.?card|card.?holder|cc.?name/) };
+  if (f.exp && (f.exp === f.month || f.exp === f.year || f.month && f.year)) f.exp = null; f.zip = f.number || f.exp || f.code ? all.find(e => /postal|zip/.test(word(e)) && !/shipping|delivery/.test(word(e)) && !e.value) : null; window.__wmCard = f; return Object.fromEntries(Object.entries(f).map(([k, e]) => [k, e ? e.tagName : ""]));`);
+/** Companies that take card numbers for shops, in frames of their own. */
+const PAYERS = /(?:^|\.)(?:stripe\.com|stripe\.network|adyen\.com|braintreegateway\.com|braintree-api\.com|paypal\.com|paypalobjects\.com|squareup\.com|squarecdn\.com|shopifycs\.com|shopify\.com|shop\.app|checkout\.com|worldpay\.com|cybersource\.com|authorize\.net|mollie\.com|klarna\.com|spreedly\.com|recurly\.com|chargebee\.com|bluesnap\.com|globalpay\.com|payments-amazon\.com|datatrans\.com|saferpay\.com|windcave\.com)$/;
+export interface PayCard { number: string; month: string; year: string; code: string; name: string; zip: string }
 /** While the owner types, whatever takes the words is his, also when the cursor jumps from box to box. */
 const HIS = (on: boolean) => run(`window.__wmOn = ${on}; if (!window.__wmEar) { window.__wmEar = true; document.addEventListener("input", e => { if (window.__wmOn) his.add(e.composedPath()[0] || e.target) }, true); }`);
 
@@ -301,6 +311,25 @@ export class Browsers {
       for (let i = 0; i < 12 && main.url() === was; i++) { const n = await within(main.evaluate(SIGNIN) as Promise<any>, 5000, STUCK).catch(() => null); if (!n || (what === "user" ? n.pass || n.code : what === "pass" ? !n.pass : !n.code)) break; if (i === 3) { const b = (await main.evaluateHandle("window.__wmIn && window.__wmIn.push").catch(() => null))?.asElement() as any; await b?.click({ timeout: 3000, noWaitAfter: true }).catch(() => {}); } await sleep(350); }
     }
     return { seen: await this.after(scope, t, false), how: "refused" };
+  }
+  /** Is there a card form on the page, and in which frames? Only the shop's own ones and those of companies that handle payments. */
+  private async cardForm(t: Tab): Promise<{ f: Frame; has: Record<string, string> }[]> {
+    const top = new URL(t.page.mainFrame().url()); if (!this.secure(top)) throw new Error("This page isn't encrypted, so no card goes in there."); const out: { f: Frame; has: Record<string, string> }[] = [];
+    for (const f of t.page.frames().slice(0, 24)) { let u: URL; try { u = new URL(f.url()); } catch { continue; } if (f !== t.page.mainFrame() && !(this.secure(u) && (siteOf(u.hostname) === siteOf(top.hostname) || PAYERS.test(u.hostname)))) continue; const has = await within(f.evaluate(CARDS) as Promise<Record<string, string>>, 4000, STUCK).catch(() => null); if (has && Object.values(has).some(Boolean)) out.push({ f, has }); } return out;
+  }
+  async takesCard(scope: string): Promise<boolean> { const t = this.tabs.get(scope); if (!t) throw new Error("No page is open yet. Open the checkout first."); return (await this.cardForm(t)).some(x => x.has.number); }
+  /** Types the owner's card into the form in front of it. It presses nothing: paying is a step of its own. Nothing of the card is given back. */
+  async card(scope: string, host: string, c: PayCard): Promise<{ seen: Seen; filled: string[] }> {
+    const t = this.tabs.get(scope); if (!t) throw new Error("That window is closed, so nothing was paid."); t.at = Date.now(); if (new URL(t.page.url()).hostname !== host) throw new Error("The page changed meanwhile, so the card wasn't typed in."); const forms = await this.cardForm(t), done: string[] = []; if (!forms.some(x => x.has.number)) throw new Error("The card form is gone, so nothing was typed in.");
+    const n = c.number.replace(/\D/g, ""), y2 = c.year.slice(-2), four = n.replace(/(.{4})(?=.)/g, "$1 "); t.kept.push(n, four, four.replace(/ /g, "-"), `${n.slice(0, 4)} ${n.slice(4, 10)} ${n.slice(10)}`); while (t.kept.length > 16) t.kept.shift();
+    const say: Record<string, string> = { number: n, exp: `${c.month}${y2}`, month: c.month, year: c.year, code: c.code, name: c.name, zip: c.zip };
+    for (const k of ["number", "exp", "month", "year", "code", "name", "zip"]) { const at = forms.find(x => x.has[k]); if (!at || !say[k]) continue;
+      const h = (await within(at.f.evaluateHandle(`window.__wmCard && window.__wmCard.${k}`), 5000, STUCK)).asElement() as any; if (!h) { if (k === "number") throw new Error(CHANGED); continue; }
+      try { if (at.has[k] === "SELECT") { const v = say[k]!, forms = k === "month" ? [v, String(Number(v))] : [c.year, y2]; let ok = false; for (const x of forms) { if (await h.selectOption({ value: x }, { timeout: 1500 }).then(() => true, () => false) || await h.selectOption({ label: x }, { timeout: 1500 }).then(() => true, () => false)) { ok = true; break; } } if (!ok) { const i = await within(h.evaluate((e: any, m: number) => [...e.options].findIndex((o: any) => Number.parseInt(o.value, 10) === m || Number.parseInt(o.text, 10) === m), k === "month" ? Number(v) : Number(y2)), 3000, STUCK) as number; if (i >= 0) await h.selectOption({ index: i }, { timeout: 1500 }); else continue; } }
+        // Key by key, because many forms put in the gaps themselves and listen to keys only.
+        else { await h.fill("", { timeout: 4000 }); await h.type(k === "year" && Number(await h.getAttribute("maxlength")) === 2 ? y2 : say[k]!, { delay: 15, timeout: 9000 }); }
+        done.push(k); } catch (e: any) { if (k === "number") throw new Error("The card form can't be filled in here. They have to type it themselves in your browser."); } }
+    await sleep(200); this.onChange(scope); return { seen: await this.after(scope, t, false), filled: done };
   }
   /** Its sign-ins stay for next time. */
   private async keep(scope: string, t: Tab) { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); await within(t.ctx.storageState({ path: this.file(scope) }), 3000, STUCK).catch(() => {}); }

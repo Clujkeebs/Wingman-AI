@@ -15,5 +15,7 @@ export class Early {
   }
   count(since = 0): number { return Number((this.db.prepare("select count(*) n from early where at>=?").get(since) as any).n); }
   list(n = 500): { id: number; email: string; at: number }[] { return (this.db.prepare("select id, email, at from early order by id desc limit ?").all(n) as any[]).map(r => ({ id: Number(r.id), email: String(r.email), at: Number(r.at) })); }
+  /** They changed their mind. */
+  off(email: string) { this.db.prepare("delete from early where email=?").run(email.trim().toLowerCase()); }
   remove(id: number): boolean { return !!this.db.prepare("delete from early where id=?").run(id).changes; }
 }

@@ -328,6 +328,7 @@ struct AgentTalk: View {
     @State private var place = ScrollPosition(edge: .bottom)
     /// The answer you are making right.
     @State private var teaching: AgentMessage?
+    @State private var told: AgentMessage?
     /// The page may be drawn anew at any time, so what you had not sent comes from the stage.
     init(slug: String, page: Page, panel: Bool = false, alone: Bool = false) {
         self.slug = slug; self.page = page; self.panel = panel; self.alone = alone
@@ -358,6 +359,7 @@ struct AgentTalk: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { dock }
             .sheet(isPresented: over) { AgentPanel(slug: slug, page: Page(width: 560, height: 700), sheet: true, close: { chat.details = false }).background { Palette.room.ignoresSafeArea() } }
             .sheet(item: $teaching) { m in TeachView(who: slug, name: agent?.name ?? "it", ask: chat.asked(before: m), answer: m.text, done: { teaching = nil }) }
+            .sheet(item: $told) { ToldView(message: $0) { told = nil } }
             .onChange(of: typed) { _, now in stage.drafts[.agent(slug)] = now }
             .onChange(of: chat.unsent, initial: true) { _, lost in
                 guard !lost.isEmpty else { return }
@@ -410,7 +412,8 @@ struct AgentTalk: View {
         }
     }
     @ViewBuilder private func bubble(_ m: AgentMessage) -> some View {
-        if m.mine { YouSaid(text: m.text) } else {
+        if m.waits { WaitingWords(message: m, last: m.id == chat.messages.last(where: \.waits)?.id, chat: chat) }
+        else if m.mine { YouSaid(text: m.text, told: m.told.isEmpty ? nil : { told = m }) } else {
             VStack(alignment: .leading, spacing: 4) {
                 Formatted(source: m.text)
                 Text(WingmanTalk.moment(m.at)).font(.footnote).foregroundStyle(Palette.ink2)
@@ -444,6 +447,52 @@ struct AgentTalk: View {
             await chat.load()
             do { try await Task.sleep(for: .seconds(chat.agent?.working == true ? 5 : 20)) } catch { return }
         }
+    }
+}
+
+/// Your words to an agent that is on something. It reads them after that, unless you say it can't wait.
+struct WaitingWords: View {
+    let message: AgentMessage
+    /// The newest of them carries the line for all.
+    let last: Bool
+    let chat: AgentChat
+    @State private var busy = false
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            YouSaid(text: message.text).opacity(0.6)
+            // Side by side, and one above the other when that is too wide.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { line; keys }
+                VStack(alignment: .trailing, spacing: 0) { line; HStack(spacing: 16) { keys } }
+            }
+            .font(.footnote)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+    @ViewBuilder private var line: some View { if last { Text("Reads this when it’s done with that").foregroundStyle(Palette.ink2) } }
+    @ViewBuilder private var keys: some View {
+        if last { key("Tell it now") { await chat.tellNow() } }
+        key("Take back") { await chat.takeBack(message) }
+    }
+    private func key(_ text: String, _ act: @escaping () async -> Void) -> some View {
+        Button { busy = true; Task { await act(); busy = false } } label: { Text(text).fontWeight(.semibold).foregroundStyle(Palette.signal).frame(minHeight: 44).contentShape(Rectangle()) }
+            .buttonStyle(.plain).disabled(busy)
+    }
+}
+
+/// How your words reached the agent, beside how you wrote them.
+struct ToldView: View {
+    let message: AgentMessage, done: () -> Void
+    var body: some View {
+        NavigationStack {
+            Listing {
+                Section("You wrote") { Text(message.text).textSelection(.enabled) }
+                Section { Text(message.told).textSelection(.enabled) } header: { Text("It was told") } footer: { Footnote("Wingman puts your words more clearly before it passes them on. What you want stays the same.") }
+            }
+            .navigationTitle("What it was told").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
+        }
+        .tint(Palette.signal).presentationDetents([.medium, .large])
     }
 }
 

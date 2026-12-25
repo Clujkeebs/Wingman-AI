@@ -165,13 +165,15 @@ enum SharedConfig {
         return obj
     }
 
-    static func delete(_ path: String) async throws {
+    static func delete(_ path: String) async throws { _ = try await drop(path) }
+    /// The same, with what the server says about it.
+    static func drop(_ path: String) async throws -> [String: Any] {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "DELETE"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: req)
-        _ = try checked(data, response)
+        return try checked(data, response) as? [String: Any] ?? [:]
     }
 
     static func post(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 330) async throws -> [String: Any] { try await send("POST", path, body, timeout) }

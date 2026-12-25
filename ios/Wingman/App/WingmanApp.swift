@@ -115,7 +115,7 @@ enum Wiring {
         let stage = Stage.shared, parts = to.split(separator: ":", maxSplits: 1).map(String.init)
         guard to.count < 80, let first = parts.first else { return false }
         let rest = parts.count > 1 ? parts[1] : ""
-        let corners: [String: Corner] = ["home": .day, "things": .things, "today": .today, "files": .files, "notes": .notes, "mail": .mail, "tact": .tact]
+        let corners: [String: Corner] = ["home": .day, "things": .things, "today": .today, "files": .files, "notes": .notes, "mail": .mail, "tact": .tact, "online": .online]
         if let corner = corners[first] { stage.show(corner); return true }
         switch first {
         case "settings":
@@ -134,7 +134,7 @@ enum Wiring {
         }
         return true
     }
-    private static let pages: Set<String> = ["connections", "ais", "voice", "alone", "use", "screen", "memory", "activity"]
+    private static let pages: Set<String> = ["connections", "vault", "ais", "voice", "alone", "use", "screen", "memory", "activity"]
 
     static func boot() async {
         guard !booted else { return }

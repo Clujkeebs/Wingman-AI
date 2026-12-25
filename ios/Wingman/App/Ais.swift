@@ -2,19 +2,36 @@
 import SwiftUI
 
 struct OwnAi: Identifiable, Equatable {
-    let id: Int, preset: String, name: String, model: String, key: String, ok: Bool, why: String, agents: Bool
+    let id: Int, preset: String, name: String, model: String, key: String, ok: Bool, why: String, agents: Bool, free: Bool
     init?(_ r: [String: Any]) {
         guard let id = r["id"] as? Int, let name = r["name"] as? String else { return nil }
         self.id = id; self.name = name; preset = r["preset"] as? String ?? ""; model = r["model"] as? String ?? ""; key = r["key"] as? String ?? ""
-        ok = r["ok"] as? Bool ?? true; why = r["why"] as? String ?? ""; agents = r["agents"] as? Bool ?? false
+        ok = r["ok"] as? Bool ?? true; why = r["why"] as? String ?? ""; agents = r["agents"] as? Bool ?? false; free = r["free"] as? Bool ?? false
     }
     var speaks: Bool { preset == "openai" || preset == "elevenlabs" }
 }
 struct AiPreset: Identifiable, Equatable {
     let id: String, name: String, keys: URL?, agents: Bool
+    /// Costs nothing and needs no key. `note` says what that means for what you write.
+    let free: Bool, note: String
     init?(_ r: [String: Any]) {
         guard let id = r["id"] as? String, let name = r["name"] as? String else { return nil }
         self.id = id; self.name = name; keys = (r["keys"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }; agents = r["agents"] as? Bool ?? false
+        free = r["free"] as? Bool ?? false; note = r["note"] as? String ?? ""
+    }
+}
+/// Wingman picks the AI for each thing you ask, and what it picked last.
+struct AutoPick: Equatable {
+    struct Pick: Equatable { let what: String, ai: String, why: String }
+    var on: Bool
+    let last: [Pick]
+    init?(_ r: [String: Any]?) {
+        guard let r, let on = r["on"] as? Bool else { return nil }
+        self.on = on
+        last = (r["last"] as? [[String: Any]] ?? []).prefix(3).compactMap { p in
+            guard let ai = p["ai"] as? String, !ai.isEmpty else { return nil }
+            return Pick(what: p["what"] as? String ?? "", ai: ai, why: p["why"] as? String ?? "")
+        }
     }
 }
 
@@ -24,14 +41,27 @@ final class OwnAis: ObservableObject {
     @Published private(set) var list: [OwnAi] = []
     @Published private(set) var presets: [AiPreset] = []
     @Published private(set) var roles: [String: Int] = [:]
+    /// Nil: this server can't pick by itself.
+    @Published private(set) var auto: AutoPick?
     @Published private(set) var problem = ""
     @Published private(set) var busy = false
+    /// The first thing to add: free, and not added yet.
+    var gift: AiPreset? { list.contains(where: \.free) ? nil : presets.first(where: \.free) }
 
     func load() async { guard !Fixture.on else { return }; await run { try await SharedConfig.get("/v1/ais") as? [String: Any] } }
     func take(_ r: [String: Any]) {
         list = (r["list"] as? [[String: Any]] ?? []).compactMap(OwnAi.init)
         presets = (r["presets"] as? [[String: Any]] ?? []).compactMap(AiPreset.init)
         roles = (r["roles"] as? [String: Any] ?? [:]).compactMapValues { $0 as? Int }
+        if r["auto"] != nil { auto = AutoPick(r["auto"] as? [String: Any]) } // not every answer has it
+    }
+    func pick(_ on: Bool) {
+        auto?.on = on // the switch moves at once
+        guard !Fixture.on else { return }
+        Task {
+            do { _ = try await SharedConfig.post("/v1/ais/auto", ["on": on]); await load() }
+            catch { let why = error.localizedDescription; await load(); problem = why }
+        }
     }
     /// True when it was added.
     func add(_ preset: String, key: String, url: String, name: String) async -> Bool {
@@ -62,9 +92,13 @@ final class OwnAis: ObservableObject {
 /// Your AIs: what does what, your own services, and the ones on this device.
 struct AisView: View {
     @ObservedObject private var ais = OwnAis.shared
+    @ObservedObject private var usage = Usage.shared
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
     var body: some View {
         Listing {
+            if let auto = ais.auto { picks(auto) }
+            if let gift = ais.gift { free(gift) }
+            if let now = usage.now, !now.empty { Section { UsageBars(info: now).padding(.vertical, 6) } header: { Text(now.plan.isEmpty ? "Used" : "Used of \(now.plan)") } }
             Section {
                 role("Answers questions", "answers", ais.list.filter { $0.preset != "elevenlabs" })
                 role("Works in my apps", "screen", ais.list.filter { $0.preset != "elevenlabs" })
@@ -89,8 +123,29 @@ struct AisView: View {
             if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
         .navigationTitle("Your AIs").titled()
-        .task { await ais.load() }
-        .refreshable { await ais.load() }
+        .task { await ais.load(); await usage.load() }
+        .refreshable { await ais.load(); await usage.load() }
+    }
+    private func picks(_ auto: AutoPick) -> some View {
+        Section {
+            Toggle("Auto", isOn: Binding(get: { auto.on }, set: { ais.pick($0) }))
+            if auto.on {
+                ForEach(Array(auto.last.enumerated()), id: \.offset) { _, p in
+                    Text([p.what, p.ai, p.why].filter { !$0.isEmpty }.joined(separator: ", ")).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2)
+                }
+            }
+        } footer: { Footnote("Picks the AI for each thing you ask, and changes it when one is slow, busy or used up.") }
+    }
+    /// What it costs you is said before the button, not after.
+    private func free(_ p: AiPreset) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(p.name).font(.body.weight(.medium))
+                Text(p.note.isEmpty ? "Others may keep what is written there and train with it, so Wingman never gives it your mail, notes, contacts or calendar." : p.note).font(.subheadline).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+            Button(ais.busy ? "Adding" : "Add it") { Task { _ = await ais.add(p.id, key: "", url: "", name: "") } }.disabled(ais.busy)
+        }
     }
     private var device: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
     private func role(_ title: String, _ id: String, _ list: [OwnAi]) -> some View {
@@ -143,7 +198,8 @@ private struct AddAi: View {
     @State private var name = ""
     @Environment(\.dismiss) private var dismiss
     private var chosen: AiPreset? { ais.presets.first { $0.id == preset } }
-    private var ready: Bool { !ais.busy && (preset == "other" ? !url.isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+    private var free: Bool { chosen?.free == true }
+    private var ready: Bool { !ais.busy && (free || (preset == "other" ? !url.isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) }
     var body: some View {
         Listing {
             Section {
@@ -152,9 +208,9 @@ private struct AddAi: View {
                     TextField("https://my-server.com/v1", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     TextField("Name", text: $name)
                 }
-                SecureField("Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField(free ? "Key, if you have one" : "Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 if let link = chosen?.keys { Link("Get a key", destination: link) }
-            } footer: { Footnote(preset == "elevenlabs" ? "Its voices show up under Voice. Every spoken answer then uses your ElevenLabs credits." : "The key is checked and kept on your server. It is never shown again or given to a model.") }
+            } footer: { Footnote(free ? chosen?.note ?? "" : preset == "elevenlabs" ? "Its voices show up under Voice. Every spoken answer then uses your ElevenLabs credits." : "The key is checked and kept on your server. It is never shown again or given to a model.") }
             Section {
                 Button(ais.busy ? "Checking" : "Add") { Task { if await ais.add(preset, key: key, url: url, name: name) { key = ""; dismiss() } } }.disabled(!ready)
                 if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }

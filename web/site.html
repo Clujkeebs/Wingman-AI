@@ -118,7 +118,7 @@
     <p class="lead">All four work here, so try them. The names and chats are samples.</p>
   </div>
   <div class="panels">
-    <article class="panel a"><h3>Its own browser</h3><p>Watch it live and take over whenever you like. Where it needs a password you type it yourself, and the agent only learns that the field is full.</p><div class="mock" id="mock-browser"></div></article>
+    <article class="panel a"><h3>Its own browser</h3><p>Watch it live and take over whenever you like. Where it needs a password, you type it or keep it for that site, and the agent only learns that the field is full.</p><div class="mock" id="mock-browser"></div></article>
     <article class="panel b"><h3>A clock</h3><p>Say it once and it repeats: at a time, or whenever something happens.</p><div class="mock" id="mock-routines"></div></article>
     <article class="panel c"><h3>A notebook</h3><p>What it remembers about you, and how it knows. Change a line, or make it forget.</p><div class="mock" id="mock-notes"></div></article>
     <article class="panel d"><h3>Colleagues</h3><p>Put several in one chat. They hand work to each other by name and call you when they need a yes.</p><div class="mock" id="mock-group"></div></article>
@@ -137,7 +137,7 @@
     <p class="lead">Spending money, sending, posting, deleting: there it stops and asks. You say yes out loud, or tap. Tired of a question? Allow that one kind of thing at that one place, for good.</p>
     <h3>Some things always stay with you</h3>
     <ul class="keeps">
-      <li>Passwords and codes. Only you ever type them.</li>
+      <li>Your passwords. You type them, or you keep one for an agent and it’s typed in for you. No AI ever sees it.</li>
       <li>The mouse. Move it yourself, and Wingman lets go of it.</li>
       <li>The way back. “Undo that” returns what it moved on your computer or changed in your calendar.</li>
     </ul>
@@ -192,7 +192,7 @@
     <details><summary>What can’t it do yet?</summary><p>There is no App Store version, so the iPad app is installed by hand, and you need a server of your own. It can’t listen to a call that runs on the same iPad, and it doesn’t make pictures. It’s early, so some things will go wrong. When one does, tell it: it can change its own code, test the change, and ask you before it goes live.</p></details>
     <details><summary>Is it free?</summary><p>The code is free and open, under the Apache 2.0 licence. You pay for the server it runs on and for the AI you connect. A model on your own computer or iPad costs nothing per question.</p></details>
     <details><summary>Where does my data live?</summary><p>On your own server: your chats, your agents, their files and notes. What an AI needs for an answer goes to the one you chose. What Wingman remembers about you in the long run is kept by Tact, a separate service you sign in to.</p></details>
-    <details><summary>Does it see my passwords?</summary><p>No. You always type passwords and codes yourself. In an agent’s browser, a field you filled in shows up for the agent only as “filled”. On your computer it stays out of the apps that keep passwords.</p></details>
+    <details><summary>Does it see my passwords?</summary><p>No AI does. You sign in yourself in the agent’s browser, and the field shows up for the agent only as “filled”. Or you keep a login for your agents: it lies encrypted on your server, and plain code types it in, only on that one site and after you said yes. <a href="/safety">More about that</a></p></details>
     <details><summary>Can it break something on my computer?</summary><p>It runs no commands there and never writes over a file. What it moved goes back when you say “undo that”. What it throws away goes to the bin, one file at a time and after a yes. And it lets go as soon as you move the mouse.</p></details>
     <details><summary>Do my agents stop when I close everything?</summary><p>No. They work on your server, day and night, and leave you alone while you sleep unless you want it otherwise. When one is done or needs a yes, you see it on whatever you open next.</p></details>
     <details><summary>What is the notice “Automation Running” on the iPad?</summary><p>You only see it if you switch on an optional extra that taps inside other apps for you. It’s Apple’s own safety notice, so it can’t be hidden. The extra is off to begin with, and everything on this page works without it.</p></details>
@@ -214,7 +214,7 @@
         <input id="early-mail" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
         <button class="pill dark" type="submit">Ask for early access</button>
       </form>
-      <p class="fine" id="early-say" aria-live="polite">Your address is used to tell you about early access, and for nothing else.</p>
+      <p class="fine" id="early-say" aria-live="polite">Your address is used to tell you about early access, and for nothing else. <a href="/privacy#pages">Privacy</a></p>
     </div>
     <p class="off" aria-live="polite" id="perch-say"></p>
   </div>
@@ -224,7 +224,7 @@
 
 <footer class="foot">
   <div class="wide">
-    <nav aria-label="More"><a href="/app">Open Wingman</a><a href="#questions">Questions</a><a href="/code" data-code>The code</a></nav>
+    <nav aria-label="More"><a href="/app">Open Wingman</a><a href="#questions">Questions</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/safety">Safety</a><a href="/code" data-code>The code</a></nav>
     <p>Open source, Apache 2.0. The names, chats and numbers on this page are samples.</p>
   </div>
 </footer>

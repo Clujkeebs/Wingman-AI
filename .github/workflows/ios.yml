@@ -137,26 +137,27 @@ jobs:
         include:
           - part: phone
             device: iPhone 16 Pro
-            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais screen things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew
+            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais screen things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew board goal table tips vault pay
           - part: ipad   # 820x1180
             device: iPad Air 11-inch (M3)
-            scenes: home asks empty agent quiet code new making full listen lock locked settings use computers ais things today strip hud door mail mini cards written photos looksroom eyes noting notes group newgroup agentdetails crew
+            scenes: home asks empty agent quiet code new making full listen lock locked settings use computers ais things today strip hud door mail mini cards written photos looksroom eyes noting notes group newgroup agentdetails crew board goal table tips vault pay
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820
-            scenes: home asks empty agent quiet code new making acting full listen answer locked ais screen connections alone more computers things today strip mail mini tact files cards looksroom eyes undo try pick signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore birds crew
+            scenes: home asks empty agent quiet code new making acting full listen answer locked ais screen connections alone more computers things today strip mail mini tact files cards looksroom eyes undo try pick signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore birds crew board goal table tips vault pay
           - part: ipad-small   # Stage Manager windows
             device: iPad Air 11-inch (M3)
             scenes: >-
               home@620x680 asks@620x680 agent@620x680 full@620x680 locked@620x680 ais@620x680
               home@380x480 asks@380x480 agent@380x480 full@380x480 settings@380x480 use@380x480 mail@380x480 new@380x480 new@620x680 things@620x680 cards@620x680
               group@620x680 group@380x480 newgroup@380x480 agentdetails@620x680 agentdetails@380x480 crew@380x480
+              board@620x680 board@380x480 goal@620x680 table@380x480 tips@380x480 vault@620x680
           - part: ipad-large-text
             look: light
             device: iPad Air 11-inch (M3)
             text: accessibility-large
             scenes: >-
-              home asks empty agent new full answer ais asks@380x480 home@1180x820 agent@1180x820 things@1180x820 mini cards group agentdetails newgroup crew
+              home asks empty agent new full answer ais asks@380x480 home@1180x820 agent@1180x820 things@1180x820 mini cards group agentdetails newgroup crew board board@1180x820 goal tips vault pay
     steps:
       - uses: actions/download-artifact@v4
         with: { name: Wingman-simulator }

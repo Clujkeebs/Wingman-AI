@@ -27,6 +27,19 @@ final class Stage: ObservableObject {
     @Published var details = Fixture.on || UserDefaults.standard.object(forKey: "agentDetails") as? Bool ?? true {
         didSet { if !Fixture.on { UserDefaults.standard.set(details, forKey: "agentDetails") } }
     }
+    /// The board stands beside the talk with Wingman in a wide window, until you put it away.
+    @Published var board = Fixture.on || UserDefaults.standard.object(forKey: "boardBeside") as? Bool ?? true {
+        didSet { if !Fixture.on { UserDefaults.standard.set(board, forKey: "boardBeside") } }
+    }
+    /// The board lies over the talk, where there is no place beside it.
+    @Published var who = false
+    /// Shows who does what: beside the talk when that place is free, else over it.
+    func openBoard(beside: Bool) {
+        Haptics.tick()
+        guard beside, !acting else { who = true; return }
+        cornerTyping = false
+        withAnimation(Spring.room) { corner = .day; board = true }
+    }
     /// Is there something to look at beside the talk, or above it?
     func room(_ agents: [AgentItem]) -> Bool {
         switch at {
@@ -136,6 +149,7 @@ struct ShellView: View {
     @ObservedObject private var tact = TactDesk.shared
     @ObservedObject private var apps = MiniApps.shared
     @ObservedObject private var pages = Pages.shared
+    @ObservedObject private var board = Board.shared
     @Environment(\.scenePhase) private var phase
     /// The window without the keyboard: typing never changes the shape of the app.
     @State private var window = CGSize.zero
@@ -213,6 +227,7 @@ struct ShellView: View {
         } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
         .sheet(isPresented: coding) { CodeSheet() }
         .sheet(isPresented: $services.mailForm) { MailForm() }
+        .sheet(isPresented: $stage.who) { BoardSheet() }
         .sheet(item: $pages.showing) { SignInPage(want: $0).presentationSizing(.page) }
         .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
     }
@@ -257,11 +272,17 @@ struct ShellView: View {
     }
 
     /// An agent has its details there, whether or not there is a page to look at.
-    private var beside: Bool { if case .agent = stage.at { return stage.details } else { return stage.room(feed.agents) } }
+    private var beside: Bool {
+        if case .agent = stage.at { return stage.details }
+        return stage.room(feed.agents) || boarded
+    }
+    /// The board is there: nothing else needs its place, and somebody has something to do.
+    private var boarded: Bool { stage.at == .wingman && stage.board && !board.live.isEmpty }
 
     /// How wide the talk is beside something that is open.
     private func talkWidth(_ rest: CGFloat) -> CGFloat {
         if stage.at == .settings { return max(260, rest * 0.33) }
+        if boarded, stage.corner == .day, !stage.acting { return max(360, rest - 410) } // a list needs less than a screen does
         return min(560, max(360, rest * 0.475))
     }
 
@@ -327,6 +348,7 @@ struct ShellView: View {
             await updates.check()
             updates.offer { atRest }
             await feed.load()
+            await board.load()
             await TodayFeed.shared.load()
             do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
         }
@@ -346,7 +368,7 @@ struct MiddleColumn: View {
         case .new: NewTalk(page: page)
         case .newGroup: NewGroup(page: page)
         case .settings: SettingsIndex()
-        default: WingmanTalk(page: page)
+        default: WingmanTalk(page: page, board: panel ? .beside : .over)
         }
     }
 }
@@ -363,7 +385,9 @@ struct RoomColumn: View {
                 if shape == .side { AgentPanel(slug: slug, page: page, close: { withAnimation(Spring.room) { stage.details = false } }).modifier(RoomBack(shape: shape)).id(slug).transition(.opacity) }
                 else { AgentScreen(slug: slug, page: page).id(slug).transition(.opacity) }
             case .settings: SettingsRoom().modifier(RoomBack(shape: shape)).transition(.opacity)
-            default: DayRoom(page: page, shape: shape)
+            default:
+                if shape == .side, stage.corner == .day, !stage.acting { BoardRoom().modifier(RoomBack(shape: shape)).transition(.opacity) }
+                else { DayRoom(page: page, shape: shape) }
             }
         }
         // Above the talk it already has the height that is left, and an agent's details have fields low down.
@@ -414,7 +438,8 @@ struct SideList: View {
                     if !feed.agents.isEmpty { head("Your agents") }
                     ForEach(feed.team + feed.sessions) { a in row(a) }
                     if !feed.groups.isEmpty { head("Groups") }
-                    ForEach(feed.groups) { g in row(g) }
+                    ForEach(feed.groups.filter { !$0.pair }) { g in row(g) }
+                    ForEach(feed.groups.filter(\.pair)) { g in if style != .faces { PairLine(group: g, centred: style == .names) } }
                     new.padding(.top, style == .full ? 6 : 0)
                 }
                 .padding(.top, 4).padding(.bottom, 12)
@@ -472,6 +497,21 @@ struct SideList: View {
         }
         .buttonStyle(.plain).accessibilityLabel("Settings")
         if style == .full { HStack(spacing: 8) { mine; gear } } else { VStack(spacing: 8) { mine; gear } }
+    }
+}
+
+/// Two agents sorting something out between themselves: one small line, for whoever wants to read along.
+struct PairLine: View {
+    let group: GroupItem, centred: Bool
+    @ObservedObject private var stage = Stage.shared
+    var body: some View {
+        let on = stage.at == .group(group.slug), words = group.name + (group.count == 0 ? "" : group.count == 1 ? ", 1 message" : ", \(group.count) messages")
+        Button { stage.go(.group(group.slug)) } label: {
+            Text(words).font(.footnote).foregroundStyle(on ? Palette.ink : Palette.ink2).lineLimit(centred ? 3 : 1).multilineTextAlignment(centred ? .center : .leading)
+                .padding(.horizontal, centred ? 4 : 12).frame(maxWidth: .infinity, minHeight: 40, alignment: centred ? .center : .leading)
+                .background(on ? Palette.you : .clear, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -648,14 +688,12 @@ struct PhoneTop: View {
     @EnvironmentObject private var voice: Voice
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var board = Board.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: short ? 4 : 10) {
             HStack(spacing: 4) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Wingman").headline3().accessibilityAddTraits(.isHeader)
-                    Text(WingmanLine.of(brain, voice, feed)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
-                }
+                title
                 Spacer(minLength: 8)
                 key("square.grid.2x2.fill", "My things") { stage.show(.things) }
                 key("gearshape.fill", "Settings") { stage.go(.settings) }
@@ -666,6 +704,21 @@ struct PhoneTop: View {
         .padding(.top, 6).padding(.bottom, short ? 6 : 12)
         .background { UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }
     }
+    /// Its name and how things stand. With a board behind it, a tap shows who does what.
+    @ViewBuilder private var title: some View {
+        let sum = BoardRow.sum(board.rows), rest = WingmanLine.mood(brain, voice) == .idle
+        let words = VStack(alignment: .leading, spacing: 0) {
+            Text("Wingman").headline3().accessibilityAddTraits(.isHeader)
+            HStack(spacing: 5) {
+                Text(rest && !sum.isEmpty ? sum : WingmanLine.of(brain, voice, feed)).font(.subheadline).lineLimit(1)
+                if !board.rows.isEmpty { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true) }
+            }
+            .foregroundStyle(Palette.ink2)
+        }
+        if board.rows.isEmpty { words } else {
+            Button { stage.openBoard(beside: false) } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows who does what")
+        }
+    }
     /// In a low window only the faces, so that the talk keeps its place.
     private var size: CGFloat { short ? 34 : 50 }
     private var faces: some View {
@@ -674,9 +727,10 @@ struct PhoneTop: View {
                 ForEach(feed.team + feed.sessions) { a in
                     face(a.name, a.waiting ? "Asks you" : a.working ? "Working" : a.failed ? "Stopped" : a.unseen > 0 ? "Done" : "") { AgentFace(agent: a, size: size, behind: Palette.side) } go: { stage.go(.agent(a.slug)) }
                 }
-                ForEach(feed.groups) { g in
+                ForEach(feed.groups.filter { !$0.pair }) { g in
                     face(g.name, g.waiting ? "Asks you" : g.working ? "Working" : g.unseen > 0 ? "New" : "") { GroupFace(group: g, size: size, behind: Palette.side) } go: { stage.go(.group(g.slug)) }
                 }
+                if !short { ForEach(feed.groups.filter(\.pair)) { PairLine(group: $0, centred: true).frame(width: 76, height: 58) } }
                 if feed.agents.count > 1 { NewMenu { name("New", "") { NewFace(size: size) } } } else { face("New agent", "") { NewFace(size: size) } go: { stage.go(.new) } }
             }
             .padding(.horizontal, 14).padding(.top, short ? 0 : 4)

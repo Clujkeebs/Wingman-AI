@@ -2,7 +2,7 @@
 // beside the talk, and the arrow leads back.
 import SwiftUI
 
-enum Corner: Hashable { case day, things, today, mail, mini(String), files, tact, notes, note(String), looks(String), eyes }
+enum Corner: Hashable { case day, things, today, mail, mini(String), files, tact, notes, note(String), looks(String), eyes, online }
 
 /// A round key in a room.
 struct RoundKey: View {
@@ -53,6 +53,7 @@ struct CornerRoom: View {
         case .eyes: EyesRoom(page: page)
         case .looks(let id): LooksRoom(id: id, page: page).id(id)
         case .note(let id): NotePage(id: id, page: page).id(id)
+        case .online: OnlineRoom(page: page)
         case .day: EmptyView()
         }
     }
@@ -66,6 +67,7 @@ struct ThingsRoom: View {
     @ObservedObject private var shelf = Shelf.shared
     @ObservedObject private var notes = Notes.shared
     @ObservedObject private var today = TodayFeed.shared
+    @ObservedObject private var online = Online.shared
     @Environment(\.dynamicTypeSize) private var type
     private var next: String {
         let rings = feed.reminders.filter { $0.kind != "lock" }.count
@@ -80,6 +82,7 @@ struct ThingsRoom: View {
                     line("calendar", "Today", next, .today)
                     if feed.mail > 0 { line("envelope.fill", "Replies", feed.mail == 1 ? "1 waits for you" : "\(feed.mail) wait for you", .mail) }
                     if !shelf.files.isEmpty { line("tray.full.fill", "Files", shelf.files.count == 1 ? shelf.files[0].name : "\(shelf.files.count)", .files) }
+                    if !online.list.isEmpty { line("globe", "Online", online.list.count == 1 ? online.list[0].name : "\(online.list.count)", .online) }
                     line("waveform", "Notes", notes.list.isEmpty ? "Wingman listens and writes along" : notes.list.count == 1 ? notes.list[0].title : "\(notes.list.count)", .notes)
                     line("camera.fill", "Show it something", "Hold it up and ask", .eyes)
                     row("timer", "Lock in", feed.lock.on ? "You’re in a session" : "Time for one thing") { Stage.shared.go(.lock) }
@@ -93,7 +96,7 @@ struct ThingsRoom: View {
                 }
             }
         }
-        .task { await shelf.load(); await notes.load(); await today.load() }
+        .task { await shelf.load(); await online.load(); await notes.load(); await today.load() }
     }
     private func line(_ icon: String, _ text: String, _ detail: String, _ to: Corner) -> some View { row(icon, text, detail) { Stage.shared.show(to) } }
     private func row(_ icon: String, _ text: String, _ detail: String, go: @escaping () -> Void) -> some View {

@@ -167,11 +167,16 @@ struct YouSaid: View {
     let text: String
     /// Who may be named in it, in a group.
     var names: [String: Kin]?
+    /// Shows how it reached the agent, when that was put more clearly than you wrote it.
+    var told: (() -> Void)?
     private var words: Text { names.map { Text(Mentions.tinted(AttributedString(text), $0)) } ?? Text(text) }
     var body: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 22, bottomTrailingRadius: 7, topTrailingRadius: 22, style: .continuous)
         words.padding(.horizontal, 16).padding(.vertical, 10).background(Palette.you, in: shape).contentShape(shape)
-            .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text } }
+            .contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                if let told { Button("What it was told", systemImage: "text.magnifyingglass", action: told) }
+            }
             .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 44)
     }
 }
@@ -329,7 +334,10 @@ struct NewsBlock: View {
 // MARK: - The talk with Wingman
 
 struct WingmanTalk: View {
+    enum BoardPlace { case beside, over }
     let page: Page
+    /// Where the board opens. Nil: the line above this talk opens it already.
+    var board: BoardPlace?
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
     @EnvironmentObject var relay: Relay
@@ -397,10 +405,16 @@ struct WingmanTalk: View {
         .onChange(of: newest) { _, _ in withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } }
         .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
         .refreshable { await brain.recover(); await feed.load() }
-        .safeAreaInset(edge: .top, spacing: 0) { LiveStrip().padding(.horizontal, page.gutter) }
+        .safeAreaInset(edge: .top, spacing: 0) { above }
         .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page) }
         .animation(Spring.answer, value: questions.map(\.id))
         .task(id: fresh) { await seen(fresh) }
+    }
+    private var above: some View {
+        VStack(spacing: 0) {
+            if let board, board == .over || !stage.board || stage.corner != .day || stage.acting { BoardStrip { stage.openBoard(beside: board == .beside) } }
+            LiveStrip().padding(.horizontal, page.gutter)
+        }
     }
     /// The list that says "Offline" is not there in every window. The talk is.
     @ViewBuilder private var link: some View {

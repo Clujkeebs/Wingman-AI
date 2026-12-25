@@ -31,6 +31,13 @@ final class AgentChat: ObservableObject {
     @Published var routines: [Routine]?
     @Published var notes: [AgentNote]?
     @Published var apps: [AgentApp] = []
+    /// The one thing it is locked in on, its list, the tables it keeps, and how the last month went.
+    @Published var goal: AgentGoal?
+    @Published var items: [GoalItem] = []
+    @Published var tables: [AgentTable] = []
+    @Published var how: AgentHow?
+    /// This server lets an agent lock in.
+    @Published var locks = false
     /// Its details are open over the talk, where there is no place beside it.
     @Published var details = false
     /// The part of its details you chose. Until then it is its browser while there is something to see, else the details.
@@ -54,7 +61,7 @@ final class AgentChat: ObservableObject {
         self.slug = slug
         if Fixture.on { agent = HomeFeed.shared.agents.first { $0.slug == slug }; messages = Fixture.talk(slug); take(Fixture.details(slug)) }
     }
-    private var path: String { "/v1/agents/" + slug }
+    var path: String { "/v1/agents/" + slug }
 
     func load() async {
         guard !Fixture.on else { return }
@@ -76,6 +83,13 @@ final class AgentChat: ObservableObject {
         if does != routines { routines = does }
         if keeps != notes { notes = keeps }
         if may != apps { apps = may }
+        let aim = AgentGoal(row["goal"] as? [String: Any]), todo = (row["items"] as? [[String: Any]] ?? []).compactMap(GoalItem.init)
+        if aim != goal { goal = aim }
+        if todo != items { items = todo }
+        let sheets = (row["data"] as? [[String: Any]] ?? []).compactMap(AgentTable.init), month = AgentHow(row["how"] as? [String: Any])
+        if sheets != tables { tables = sheets }
+        if month != how { how = month }
+        if locks != (row["goal"] != nil) { locks.toggle() } // null when it has none, missing from an older server
     }
 
     /// Your words, typed or said out loud. What does not arrive goes back into its field, and you are told why wherever you are.
@@ -98,6 +112,25 @@ final class AgentChat: ObservableObject {
         Brain.shared.notice = why
     }
 
+    /// What waits is worth more than what it is doing: it stops for it and reads it.
+    func tellNow() async {
+        Haptics.tick()
+        guard !Fixture.on else { return }
+        if let why = await run({ _ = try await SharedConfig.post(path + "/now") }) { Brain.shared.notice = why }
+        await load()
+    }
+    /// It never read this. Your words are back in the field.
+    func takeBack(_ m: AgentMessage) async {
+        Haptics.tick()
+        guard !Fixture.on else { return }
+        if let why = await run({
+            let text = try await SharedConfig.drop(path + "/waiting/\(m.id)")["text"] as? String ?? m.text
+            withAnimation(Spring.answer) { messages.removeAll { $0.id == m.id } }
+            unsent = unsent.isEmpty ? text : unsent + " " + text
+        }) { Brain.shared.notice = why }
+        await load()
+    }
+
     func change(_ body: [String: Any]) async -> Bool {
         do {
             let row = try await SharedConfig.post(path, body)
@@ -117,7 +150,7 @@ final class AgentChat: ObservableObject {
         if why != nil { await load() }
         trouble = why ?? ""
     }
-    private func run(_ work: () async throws -> Void) async -> String? {
+    func run(_ work: () async throws -> Void) async -> String? {
         do { try await work(); return nil } catch { return error.localizedDescription }
     }
     /// "check prices every Monday at 9": the server reads the time out of it.

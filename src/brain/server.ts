@@ -34,7 +34,7 @@ import { COOKIE, named, type Door } from "./doors.js";
 import { lines, script } from "./helper.js";
 import { whichOnes } from "./tips.js";
 import { board } from "./board.js";
-import { CODE, MANIFEST, ROBOTS, SITE, webFile } from "./web.js";
+import { CODE, MANIFEST, PAPERS, ROBOTS, SITE, webFile } from "./web.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
 import { JOIN_CSP, joinPage, type People } from "./people.js";
@@ -171,9 +171,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
       if (p === "/" && req.method === "GET" && webFile(SITE, req, res, w.publicUrl)) return;
       if ((p === "/" || p === "/app") && req.method === "GET") { return webFile("index.html", req, res)!; }
+      if (PAPERS.test(p) && req.method === "GET" && webFile(`${p.slice(1)}.html`, req, res)) return;
       if (p === "/og.png" && req.method === "GET" && webFile("og.png", req, res)) return;
       if (p === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); return res.end(ROBOTS); }
       if (p === "/code") { res.writeHead(302, { location: CODE }); return res.end(); }
+      // Off the list again, by whoever knows the address. It says the same whether it was on it or not.
+      if (p === "/v1/early/off" && req.method === "POST" && !inner) { res.setHeader("cache-control", "no-store"); if (!tries(`early ${place(req)}`, 6)) return json(res, 429, { error: "That was a lot of tries. Wait ten minutes." }); const raw0 = await body(req, 2000), b = z.object({ email: z.string().max(300) }).safeParse((() => { try { return JSON.parse(raw0); } catch { return null; } })()); return b.success ? (w.early.off(b.data.email), json(res, 200, { ok: true })) : json(res, 400, { error: "Type the address you left." }); }
       // Anyone may leave an address on the public page. The answer never says whether it was there already.
       if (p === "/v1/early" && req.method === "POST" && !inner) {
         res.setHeader("cache-control", "no-store"); if (!tries(`early ${place(req)}`, 6)) return json(res, 429, { error: "That was a lot of tries. Wait ten minutes." });

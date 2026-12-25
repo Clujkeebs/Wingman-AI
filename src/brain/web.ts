@@ -18,11 +18,14 @@ const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".j
 const HOME = [join(import.meta.dirname, "../../web"), join(process.cwd(), "web")].find(d => existsSync(join(d, "index.html"))) ?? "", kept = new Map<string, { data: Buffer; tag: string }>();
 
 /** The public page stands at the front door, the app behind it. */
-export const SITE = "site.html", ROBOTS = "User-agent: *\nAllow: /$\nAllow: /desk/\nAllow: /og.png\nDisallow: /\n", CODE = "https://github.com/Clujkeebs/Wingman-AI";
+export const SITE = "site.html", ROBOTS = "User-agent: *\nAllow: /$\nAllow: /desk/\nAllow: /og.png\nAllow: /privacy\nAllow: /terms\nAllow: /safety\nDisallow: /\n", CODE = "https://github.com/Clujkeebs/Wingman-AI";
+/** What holds between Wingman and the people who use it. Each says where to write to, when whoever runs this server set an address (WINGMAN_CONTACT). */
+export const PAPERS = /^\/(privacy|terms|safety)$/;
+const contact = () => { const c = (process.env.WINGMAN_CONTACT ?? "").trim(); return /^[^\s@<>"'&]+@[^\s@<>"'&]+\.[a-z]{2,}$/i.test(c) ? `Write to <a href="mailto:${c}">${c}</a>.` : "Ask whoever gave you this address, or open an issue at <a href=\"/code\">the code</a>, without anything private in it."; };
 /** One of the page's own files. The name has been checked already. Undefined: there is none. */
 export function webFile(name: string, req: IncomingMessage, res: ServerResponse, /** The address people see, for the picture under a link to it. */ at0 = ""): true | undefined {
   const at = join(HOME, name); if (!HOME || !existsSync(at)) return; let f = kept.get(name);
-  if (!f || process.env.NODE_ENV !== "production") { const file = readFileSync(at), data = at0 && name === SITE ? Buffer.from(file.toString().replace('content="/og.png"', `content="${at0}/og.png"`)) : file; f = { data, tag: `"${createHash("sha256").update(data).digest("base64url").slice(0, 20)}"` }; kept.set(name, f); }
+  if (!f || process.env.NODE_ENV !== "production") { const file = readFileSync(at), data = at0 && name === SITE ? Buffer.from(file.toString().replace('content="/og.png"', `content="${at0}/og.png"`)) : PAPERS.test(`/${name.replace(/\.html$/, "")}`) ? Buffer.from(file.toString().replaceAll("{{contact}}", contact())) : file; f = { data, tag: `"${createHash("sha256").update(data).digest("base64url").slice(0, 20)}"` }; kept.set(name, f); }
   const head = { etag: f.tag, "cache-control": "no-cache", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "permissions-policy": "microphone=(self), camera=(), geolocation=()", "cross-origin-opener-policy": "same-origin", ...(name.endsWith(".html") ? { "content-security-policy": CSP } : {}) };
   if (req.headers["if-none-match"] === f.tag) { res.writeHead(304, head); res.end(); return true; }
   res.writeHead(200, { ...head, "content-type": TYPES[extname(name)] ?? "application/octet-stream", "content-length": f.data.length }); res.end(f.data); return true;

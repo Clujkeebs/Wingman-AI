@@ -74,9 +74,11 @@ repository is public.
 | What | Where | What is left |
 |---|---|---|
 | iPad app: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing, "What Wingman can use" | in `ios/`, built by `ios.yml` since commit `63d65dd` | Read the build, fix what Xcode refuses, look at the pictures (`Wingman-screens-*`), put the green run's id into `release/ipad-run`, push. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs the machine's own |
-| The apps for all of it: board, goal, tables, tips, waiting messages, AIs with Auto, usage, logins and cards, hosted things | contract in `handover/contract-more.md`; two helpers build it (web and iPad), patches `handover/desk2.patch`, `ipad2.patch` | Take over, check, build |
+| The iPad app for all of it: board, goal, tables, tips, waiting messages, AIs with Auto, usage, logins, cards in the Keychain with a pay sheet, online pages | merged into `ios/`; type check on Linux is clean, **not yet built with Xcode** | Push without `[skip actions]` once run 51833373304 is through, read the build, look at the pictures, then try card and Face ID on a real iPad |
+| The same for the page on computers | patch `handover/desk2.patch`, contract `handover/contract-more.md` | Take over when the helper is done |
 | Logins for the agents' own browser: `src/core/vault.ts`, `Browsers.signIn`, `Wingman.login`, routes `/v1/vault` | done on the brain, `test/vault.test.ts`; the pages for it come with the two helpers | The apps |
-| Cards only in the iPad's Keychain, `/privacy` and `/terms`, hosting with a database and accounts, "Install" for .ipa files | contract in `handover/contract-more.md` | The brain's side is next |
+| Pages online with a database and accounts (`src/core/hosted.ts`, `src/brain/online.ts`), paying with the owner's card (`Browsers.card`, `Wingman.payCard`), `/privacy`, `/terms`, `/safety` (`web/*.html`, address from `WINGMAN_CONTACT`) | done on the brain, `test/hosted.test.ts`, `card.test.ts`, `early.test.ts` | A lawyer should read the three pages before Wingman is sold; set `WINGMAN_CONTACT` |
+| Apps an agent builds, installed from Wingman: a Mac at GitHub builds them, `.ipa` with "Install" | `src/brain/apps.ts` | Being written |
 | Lessons from failed runs of agents | `src/brain/ship.ts` (`weekly`, `evidence`) can read `agent_runs` | Not begun |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 

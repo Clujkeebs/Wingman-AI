@@ -10,7 +10,7 @@ enum DeviceTools {
     static let lookUpKey = "contactsLookUp"
     /// What the server may ask this device for.
     static let can: [String] = {
-        var can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts", "go", "music", "shortcut"]
+        var can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts", "go", "music", "shortcut", "card"]
         if Alarms.here { can.append("alarm") }
         if ScreenShare.can { can.append("screen") }
         return can
@@ -42,6 +42,7 @@ enum DeviceTools {
         case "music": return try await Tunes.run(a)
         case "shortcut": return try await ShortcutRuns.shared.run(a)
         case "screen": return try await ScreenShare.shared.run(a)
+        case "card": return try await Wallet.shared.run(a)
         case "dial": return try await Dials.turn(text("turn"), a)
         case "eyes": try await Eyes.shared.obey(text("do"), a); return "ok"
         case "events":
