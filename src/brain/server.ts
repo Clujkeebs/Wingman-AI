@@ -319,6 +319,10 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       // The camera: a list that writes itself while they hold things up.
       if (p === "/v1/eyes" && req.method === "GET") return json(res, 200, { list: w.eyes.view() });
       if (p === "/v1/eyes" && req.method === "POST") { const b = z.object({ about: z.string().max(400).default(""), app: z.string().max(60).default(""), watch: z.string().trim().max(300).optional() }).parse(JSON.parse(await body(req))); if (b.watch) { const s = w.eyes.watch(b.watch); return json(res, 200, { id: s.id, what: s.what }); } return json(res, 200, w.eyes.view(w.eyes.start(b.about, b.app))); }
+      { const m = p.match(/^\/v1\/out\/([0-9a-f-]{36})\/(\d{1,2})$/); if (m) {
+        if (req.method === "GET") { const f = w.out.get(m[1]!, Number(m[2])); if (!f) return json(res, 410, { error: "That isn't there any more. Ask for it again." }); res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store", "content-length": f.data.length }); return void res.end(f.data); }
+        if (req.method === "POST") { const data = await rawBody(req, 40_000_001).catch(() => null), name = data && data.length <= 40_000_000 ? w.out.signed(m[1]!, Number(m[2]), data) : null; return name ? json(res, 200, { name }) : json(res, 410, { error: "That copy couldn't be kept." }); }
+      } }
       { const m = p.match(/^\/v1\/photos\/([0-9a-f-]{36})\/(\d{1,2})$/); if (m && req.method === "POST") { const jpg = await rawBody(req, 6_000_001).catch(() => null); if (!jpg || !isJpeg(jpg)) return json(res, 400, { error: "I can't read that picture." }); return w.photos.take(m[1]!, Number(m[2]), jpg) ? json(res, 200, { ok: true }) : json(res, 410, { error: "Nobody waits for it any more." }); } }
       { const m = p.match(/^\/v1\/eyes\/([0-9a-f-]{36})\/(show|check|end)$/); if (m && req.method === "POST") {
         if (m[2] === "end") return json(res, 200, { say: w.eyes.unwatch(m[1]!) ? "" : await w.eyes.end(m[1]!) });

@@ -42,6 +42,7 @@ import { dialed, type Dial } from "../core/dials.js";
 import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js";
 import { Clocks } from "./clock.js";
 import { PhotoRoll } from "./photos.js";
+import { Outbox } from "./out.js";
 import { VOICES } from "./speech.js";
 import { Around } from "./around.js";
 import { theirFiles } from "./attach.js";
@@ -154,7 +155,7 @@ export interface HandleOptions { ref?: string; source?: Source; onText?: (t: str
   pictures?: Buffer[] }
 
 /** What stays with the owner and can be taken back. Handing on, taking away and learning for good are not in it. */
-const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete)/.test(String(input?.do ?? "")) && !input?.cancel;
+const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice|paper)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete)/.test(String(input?.do ?? "")) && !input?.cancel;
 const OWNER_SOURCES: Source[] = ["voice", "chat", "telegram", "slack", "mcp", "shortcut"];
 const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|project_list|rule_list|say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
 
@@ -2513,6 +2514,7 @@ export class Wingman {
   }
   readonly clocks = new Clocks(this);
   readonly photos = new PhotoRoll(this);
+  readonly out = new Outbox(this);
   /** Listening to the room happens on the device, which says itself when it can't. */
   async noting(op: "start" | "stop" | "pause" | "resume", title = ""): Promise<{ ok: boolean; say: string }> {
     // Only the device knows if it really listens: it may be paused, or gone since.

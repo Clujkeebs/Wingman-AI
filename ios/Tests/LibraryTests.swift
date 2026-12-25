@@ -27,6 +27,11 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(DeviceTools.listKey("Gifts"), "gift")
         XCTAssertEqual(DeviceTools.listKey("Bus"), "bus")
     }
+    func testAFileNameStaysInItsFolder() {
+        XCTAssertEqual(Handing.safe("../../Library/x.pdf"), "x.pdf")
+        XCTAssertEqual(Handing.safe(".."), "file")
+        XCTAssertEqual(Handing.safe("Flyer, blue.pdf"), "Flyer, blue.pdf")
+    }
     func testDaysComeAsTheServerWritesThem() {
         XCTAssertEqual(Library.day("2026-12-19T05:00:00.000Z"), Library.day("2026-12-19T05:00:00Z"))
         XCTAssertNil(Library.day(""))

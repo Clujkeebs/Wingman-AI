@@ -132,6 +132,11 @@ were taken. Before anything is deleted, iOS asks you once, and for 30 days it li
 "List the last photo I took on eBay for 45 dollars", "put my last ten photos into my Cards app": only those pictures go to your server, and it
 forgets them after ten minutes, except the ones that belong to an entry. `src/core/photos.ts`, `src/brain/photos.ts`, `Library.swift`.
 
+## Print, sign, share
+
+"Print this", "sign this PDF", "AirDrop the flyer to Nate": what Wingman has (a file, a photo, the list it just gave you) opens in Apple's own
+sheet, and you tap the last button. A signed copy comes back to your files, and the one before stays as it was. `src/brain/out.ts`, `Handing.swift`.
+
 ## Its voice
 
 "Change your voice", then "another one", "go back" or "keep it". "Sound deeper", "use a woman's voice", "talk with a British accent", "talk
