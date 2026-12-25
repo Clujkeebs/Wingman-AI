@@ -19,6 +19,18 @@ test("the ways to ask for it, for all of them and for one", () => {
   for (const s of ["what did scout find", "how are you doing", "what are the kids doing", "is dinner ready", "what's nate doing", "tell scout to stop", "what can agents do", "make an agent", "how is my friend doing", "who is working at the shop on friday"]) assert.equal(doingWords(s, names), null, s);
   assert.deepEqual(route("What are my agents doing?", { agents: [{ slug: "scout", name: "Scout" }] }), { lane: "control", op: "status", say: "", who: "all" }); assert.equal((route("Scout, stop looking at that", { agents: [{ slug: "scout", name: "Scout" }] }) as any).lane, "team");
 });
+test("it is the agent the talk was about, and nothing else", () => {
+  const agents = [{ slug: "scout", name: "Scout" }], at = (s: string, near?: string, loose = false) => { const l: any = route(s, { agents, crew: { agents, near, loose, now: Date.now(), tz: "America/New_York" } } as any); return l.lane === "crew" ? `${l.ask.do} ${l.ask.who}` : l.who ?? l.lane; };
+  for (const s of ["what's it doing", "what is it doing right now", "is it done yet", "how far along is it?"]) { assert.equal(at(s, "scout"), "scout", s); assert.equal(at(s), "quick", s); }
+  assert.equal(at("is it ready", "scout", true), "quick"); assert.equal(at("what's it doing now", "scout", true), "scout"); assert.equal(at("what's it doing outside", "scout"), "quick");
+  for (const s of ["how often does it check", "when does it run again", "how often does Scout check?", "when is Scout's next run", "what's Scout's schedule"]) assert.equal(at(s, "scout"), "hours scout", s);
+  for (const s of ["how often does it check", "when does it start"]) assert.equal(at(s, "scout", true), "quick", s); for (const s of ["when does the game start", "what time does Walmart open", "when does it come out"]) assert.equal(at(s, "scout"), "quick", s);
+});
+test("when it runs is said from its hours", async () => {
+  const d = mkdtempSync(join(tmpdir(), "wdh-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), a = w.agents.create({ name: "Scout", role: "x" }), say = async (s: string) => (await w.handle(s)).say;
+  assert.match(await say("how often does Scout check?"), /^Scout only runs when you ask for it\./); w.scheduleAgent(a, "daily 08:00"); assert.match(await say("when does Scout run again"), /^Scout runs every day at 8 AM, next (?:today|tomorrow) at 8 AM\.$/); assert.match(await say("make it run only on weekdays"), /every weekday/); assert.match(await say("how often does it check"), /^Scout runs every weekday at 8 AM/);
+  w.pauseAgent(w.agents.byId(a.id), true); assert.equal(await say("when does Scout run"), "Scout is paused. Else it runs every weekday at 8 AM.");
+});
 test("each in one plain sentence", () => {
   assert.equal(tellOne(a("Scout", { status: "working", step: "Comparing three stores" })), "Scout is comparing three stores."); assert.equal(tellOne(a("Scout", { status: "working" })), "Scout is working on it."); assert.equal(tellOne(a("Shop page", { status: "waiting", asks: "Put the new product page live?" })), "Shop page waits for your answer: Put the new product page live?");
   assert.equal(tellOne(a("Inbox", { last: said("**Two answers** are drafted: [the invoice](https://example.com/x) and the date. More is below.\n- one"), next: "tomorrow at 8 AM" })), "Inbox is done. Two answers are drafted: the invoice and the date. It runs again tomorrow at 8 AM."); assert.equal(tellOne(a("Trips", { failed: true, last: said("I stopped: The site asked for a password.") })), "Trips stopped: The site asked for a password."); assert.equal(tellOne(a("Trips", { status: "paused" })), "Trips is paused."); assert.equal(tellOne(a("New", {})), "New has nothing to do right now.");

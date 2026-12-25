@@ -116,6 +116,12 @@ export class Crew {
         for (const a of all) { this.keep(a, a.schedule ? `${a.name} runs ${sayHours(a.schedule)} again.` : `${a.name} only runs when you ask for it again.`, task, "hours"); w.scheduleAgent(a, ask.schedule || null); w.audit.log("owner", "agent.change", a.slug, "schedule"); } w.emit({ type: "agents" });
         const off = all.some(a => a.status === "paused"), s = all.length > 1 ? "" : "s"; return yes(`${names} ${ask.schedule ? `now run${s} ${sayHours(ask.schedule)}` : `now only run${s} when you ask for it`}.${off ? ` ${all.length > 1 ? "They are" : "It is"} still paused.` : ""}`);
       }
+      case "hours": {
+        const said = all.map(a => {
+          if (a.status === "paused") { const until = Number(kvGet(w.db, `agent:until:${a.id}`) ?? 0); return `${a.name} is paused${until > Date.now() ? ` until ${w.sayMoment(until)}` : ""}.${a.schedule ? ` Else it runs ${sayHours(a.schedule)}.` : ""}`; }
+          const next = w.agentView(w.agents.byId(a.id)!).next, once = w.onceOf(a.id)[0]; return a.schedule ? `${a.name} runs ${sayHours(a.schedule)}${next ? `, next ${this.when(next).replace(/^at /, "today at ")}` : ""}.` : once ? `${a.name} runs ${this.when(once)}, and then only when you ask for it.` : `${a.name} only runs when you ask for it. Say “run every morning at 8” and it does.`;
+        }); return yes(said.join(" "));
+      }
       case "found": {
         const said = all.map(a => ({ a, m: w.agents.messages(a.id, 30).filter(m => m.who === "agent" && !m.text.startsWith("I stopped: ")).at(-1) }));
         if (one) { w.showAgent(one.slug, task); const m = said[0]!.m; if (!m) return yes(`Nothing yet. ${w.whoDoesWhat(one.name, task)}`); w.agents.see(one.id); w.emit({ type: "agents" }); return yes(`${one.name}, ${this.at(m.ts)}: ${this.short(m.text)}`); }

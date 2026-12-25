@@ -10,7 +10,9 @@ export type Steer =
   | { do: "when"; who: string[]; /** Empty: only when they ask for it. */ schedule: string }
   /** What it may do without asking first, or asks about again. */
   | { do: "may"; who: string[] | "all"; kinds: Kind[]; on: boolean }
-  | { do: "count"; who: "all" };
+  | { do: "count"; who: "all" }
+  /** "How often does it check?" */
+  | { do: "hours"; who: string[] };
 export interface Team { agents: { slug: string; name: string; schedule?: string | null; /** It asked something, so what is said to it is probably the answer. */ waits?: boolean }[]; /** The one the talk was about a moment ago. */ near?: string;
   /** They heard what it found or how it is doing, so "delete it" may well mean what it told. */ loose?: boolean; /** The talk was about all of them. */ those?: boolean; now: number; tz: string; /** A word that means something else too, like the name of an app. */ else?: (name: string) => boolean;
   /** "The price agent": the one those words fit, when only one does. */ find?: (words: string) => string | null; /** It is certain that agents are talked about. */ sure?: boolean }
@@ -144,6 +146,7 @@ function read(said: string, t: Team): Steer | null {
   }
   if ((r = m(/^call it (?!(?:an?|off|in|quits|even|done|good|back|up|out|whatever|the)\b)(.{2,40}?)(?: from now on| instead)?$/i, raw)) && t.near && !t.loose && !t.sure) return { do: "name", who: [t.near], name: r[1]! === r[1]!.toLowerCase() ? r[1]!.replace(/(^|\s)\p{L}/gu, c => c.toUpperCase()) : r[1]! };
   const LATE = "(?: (?:so far|today|yet|last|last time|for me|this morning|tonight|last night|yesterday|new|good))*";
+  if ((r = m(new RegExp(`^(?:when(?:'s| is)|what(?:'s| is| are)) ${W} (?:next (?:run|check|turn)|schedule|hours|timing)$`)) ?? m(new RegExp(`^(?:how often|when|what time|at what time|how many times a (?:day|week)|which days|what days) (?:does|do|will|is) ${W} (?:going to )?(?:run|runs|running|check|checking|work|working|look|looking|report|come back|start|go|post)(?: (?:again|next|for (?:it|that|them|new ones|anything)|on|it|that|every day))*$`)))) { const x = who(r[1], true); if (x && x !== "all") return { do: "hours", who: x }; }
   if ((r = m(new RegExp(`^what(?:'s| has| did| does| is)? ${W} (?:find|found|find out|found out|say|said|come up with|got|get|do|done|report|reported|have for me)${LATE}$`)) ?? m(new RegExp(`^(?:did|has|does) ${W} (?:find|found|find out|found out|come up with|get|got|say|said|report|reported|have) (?:anything|something)${LATE}$`)) ?? m(new RegExp(`^(?:any |is there any |what's the )?(?:news|new|latest|results?|updates?|word|report)(?: yet)? (?:from|with|on|by) ${W}${LATE}$`)) ?? m(new RegExp(`^what's (?:new|the latest|the news) (?:from|with) ${W}$`)) ?? m(new RegExp(`^ask ${W} (?:what (?:it|he|she|they) (?:found|has|have|got|came up with|did)|(?:if|whether) (?:it|he|she|they) (?:found|has|have|got) (?:anything|something))${LATE}$`)) ?? m(new RegExp(`^(?:show|give|read|tell|get) me (?:(?:again )?what ${W} (?:did|found|has found|has|said|wrote|got|came up with)|(?:the |any )?(?:results?|report|findings|news|updates?) (?:from|of|by) (.{2,60}?)|(.{2,60}?)'s? (?:results?|report|findings|last message|last answer|answer|news|work))${LATE}$`))) && (x = some("found", r[1] ?? r[2] ?? r[3]))) return x.who === "all" ? null : x;
   if ((r = m(new RegExp(`^(?:open up|open|show me|show|go to|take me to|pull up|bring up|switch to|let me see|let me talk to|i want to (?:see|talk to)|talk to) ${W}(?:'s)?(?: (?:page|chat|talk|room))?$`))) && (x = some("open", r[1])) && x.who !== "all") return x;
   return null;
@@ -153,7 +156,7 @@ export function steerHere(said: string, t: Team): Steer | null {
   const me = t.agents.find(a => a.slug === t.near); if (!me) return null; const N = me.name, s = said.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "").replace(/^(?:(?:please|can you|could you|will you|would you|i want you to|i need you to|okay|ok|hey|now)[ ,]+)+/i, "");
   // "It" is what the talk is about, never the agent itself: "delete it" is a mail.
   const own = s.replace(/\b(?:yourself|you)\b/gi, N), verb = s.replace(/^(stop|pause)(?: it| that| this)?(?= (?:until|for|over|now)\b|$)/i, `$1 ${N}`).replace(/^(resume|unpause|run|start|restart|continue)\b(?! (?:the|my|a|an|this|that|it)\b)/i, `$1 ${N}`), have = /^(?:only |now )?(?:run|work|check|look|report|post)\b/i.test(s) ? `have ${N} ${s}` : "", itself = new RegExp(`\\b(?:yourself|${N.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\b`, "i").test(s);
-  for (const x of [s, own, verb, have]) { if (!x) continue; const r = steer(x, { ...t, near: undefined, loose: undefined, those: undefined, sure: true }); if (r && me.waits && !itself && r.do !== "stop" && r.do !== "pause") return null; if (r && r.do !== "found" && r.do !== "open" && r.do !== "count" && r.who !== "all" && r.who.length === 1 && r.who[0] === me.slug) return r; } return null;
+  for (const x of [s, own, verb, have]) { if (!x) continue; const r = steer(x, { ...t, near: undefined, loose: undefined, those: undefined, sure: true }); if (r && me.waits && !itself && r.do !== "stop" && r.do !== "pause") return null; if (r && r.do !== "found" && r.do !== "open" && r.do !== "count" && r.do !== "hours" && r.who !== "all" && r.who.length === 1 && r.who[0] === me.slug) return r; } return null;
 }
 
 /** A schedule in words: "every weekday at 7 AM". */

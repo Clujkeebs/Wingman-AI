@@ -337,7 +337,7 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   if (/^(resume|continue|go on|keep going)( autopilot)?$/.test(u)) return { lane: "control", op: "resume", say: "Resuming." };
   if (LETGO.test(u)) return { lane: "control", op: "letgo", say: "" };
   if (HOLD.test(u)) return { lane: "control", op: "hold", say: "" };
-  { const d = ctx.teaching ? null : doingWords(u, (ctx.agents ?? []).map(a => a.name)); if (d) return { lane: "control", op: "status", say: "", who: d.who ?? "all" }; }
+  { const d = ctx.teaching ? null : doingWords(u, (ctx.agents ?? []).map(a => a.name), !ctx.crew?.loose || /\b(?:doing|up to|working)\b/.test(u) ? ctx.crew?.agents.find(a => a.slug === ctx.crew?.near)?.name : undefined); if (d) return { lane: "control", op: "status", say: "", who: d.who ?? "all" }; }
   if (/^(status|what are you doing|what's (running|going on)|how's it going)$/.test(u)) return { lane: "control", op: "status", say: "" };
 
   let m: RegExpMatchArray | null;
