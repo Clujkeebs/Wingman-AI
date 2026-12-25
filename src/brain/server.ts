@@ -37,6 +37,7 @@ import { whichOnes } from "./tips.js";
 import { board } from "./board.js";
 import { MANIFEST, webFile } from "./web.js";
 import { Site } from "./site.js";
+import { nightRoutes } from "./night.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
 import { JOIN_CSP, joinPage, type People } from "./people.js";
@@ -253,6 +254,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (await site.mine(req, res, url, 0)) return;
       if (p === "/v1/doors" || p.startsWith("/v1/doors/")) return doors(req, res, p, 0);
       if (await learnRoutes(w, people, req, res, url, { body, json, inner })) return;
+      // The night shift, and the first touch in the morning, which ends it.
+      if (req.method === "POST" && /^\/v1\/(?:confirm|(?:agents|groups)\/[a-z0-9-]+\/say|notices\/\d+\/opened)$/.test(p)) w.night.touch();
+      if (p === "/v1/night" || p.startsWith("/v1/night/")) return nightRoutes(w, req, res, url, () => body(req, 1_000_000));
       if (people && p === "/v1/people") {
         if (req.method === "POST") { const b = z.object({ name: z.string().trim().min(1).max(40) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Who is it for?" }); try { const r = people.invite(b.data.name); w.audit.log("owner", "person.invite", b.data.name); return json(res, 200, { ...r, list: people.list() }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
         return json(res, 200, { list: people.list(), early: w.early.count() });
@@ -365,7 +369,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), groups: w.groups.list(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), sky: w.world.short(), helperOld: w.helperOld || undefined, tact: w.core.brief(), mail: { linked: w.mail.linked, open: w.mail.open().length, problem: w.mail.problem || undefined }, minis: w.minis.list().slice(0, 12).map(a => w.minis.view(a, false)), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), groups: w.groups.list(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), sky: w.world.short(), helperOld: w.helperOld || undefined, tact: w.core.brief(), mail: { linked: w.mail.linked, open: w.mail.open().length, problem: w.mail.problem || undefined }, night: w.night.brief(), minis: w.minis.list().slice(0, 12).map(a => w.minis.view(a, false)), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
       // ---------- Tact: who he is to every AI he uses, what is still open, and what the others left ----------
       if (p === "/v1/tact" && req.method === "GET") { if (url.searchParams.get("fresh") === "1") await w.core.sync(true); else void w.core.sync(); return json(res, 200, w.core.view()); }
       if (p === "/v1/tact/keep" && req.method === "POST") {
@@ -605,7 +609,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
         if (!m[2] && (req.method === "POST" || req.method === "PATCH")) {
-          const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
+          const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Check what you changed." });
           const { paused, schedule, ai, bird, apps, ...rest } = b.data;
           try { if (bird) w.setBird(a, bird); if (apps) w.setApps(a, apps); if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }

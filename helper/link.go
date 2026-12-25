@@ -41,6 +41,8 @@ func connect(ctx context.Context, c Config) error {
 		return err
 	}
 	defer ws.CloseNow()
+	var lease nightLease
+	defer lease.close()
 	ws.SetReadLimit(4 << 20)
 	var write sync.Mutex
 	send := func(v any) {
@@ -91,6 +93,15 @@ func connect(ctx context.Context, c Config) error {
 		}
 		var a Ask
 		if json.Unmarshal(b, &a) != nil || a.ID == "" {
+			continue
+		}
+		if a.Do == "awake" {
+			v, err := lease.set(ctx, a.Args, send)
+			if err != nil {
+				send(map[string]any{"id": a.ID, "ok": false, "error": plain(err)})
+			} else {
+				send(map[string]any{"id": a.ID, "ok": true, "value": v})
+			}
 			continue
 		}
 		busy <- struct{}{}

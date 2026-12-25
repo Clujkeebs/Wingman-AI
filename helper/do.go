@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"unicode"
 )
@@ -43,6 +44,9 @@ var always = []string{"open", "installed", "find", "list", "read", "send", "save
 
 func abilities() []string {
 	l := append(append([]string{}, always...), sys.Can()...)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		l = append(l, "awake")
+	}
 	if _, ok := sys.(keyed); ok {
 		l = append(l, "talkkey")
 	}

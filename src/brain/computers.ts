@@ -37,12 +37,13 @@ export class Computers {
       missed = 0; let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
       if (m?.hello && !l.name) {
         l.name = text(m.hello.name, 60) || "Computer"; l.os = /^(?:darwin|windows|linux)$/.test(m.hello.os) ? m.hello.os : "linux"; l.version = text(m.hello.version, 20); l.can = Array.isArray(m.hello.can) ? m.hello.can.filter((x: unknown) => typeof x === "string").slice(0, 40) : [];
-        this.lines.get(door)?.ws.terminate(); this.lines.set(door, l); setTimeout(() => void this.catchUp(), 4000).unref(); if (this.talks && l.can.includes("talkkey")) void this.send(l, "talkkey", { on: true }, 20_000).catch(() => {}); kvSet(this.w.db, "computer:last", JSON.stringify({ name: l.name, os: l.os })); this.w.emit({ type: "doors" }); this.w.audit.log("computer", "connect", l.name); void this.renew(l); if (l.can.includes("installed")) void this.send(l, "installed", {}, 60_000).then(r => { l.apps = (Array.isArray(r?.apps) ? r.apps : []).slice(0, 2000).map((x: unknown) => text(x, 80).toLowerCase()); }, () => {}); return;
+        this.lines.get(door)?.ws.terminate(); this.lines.set(door, l); setTimeout(() => void this.catchUp(), 4000).unref(); this.w.night.arrived(door, l.name); if (this.talks && l.can.includes("talkkey")) void this.send(l, "talkkey", { on: true }, 20_000).catch(() => {}); kvSet(this.w.db, "computer:last", JSON.stringify({ name: l.name, os: l.os })); this.w.emit({ type: "doors" }); this.w.audit.log("computer", "connect", l.name); void this.renew(l); if (l.can.includes("installed")) void this.send(l, "installed", {}, 60_000).then(r => { l.apps = (Array.isArray(r?.apps) ? r.apps : []).slice(0, 2000).map((x: unknown) => text(x, 80).toLowerCase()); }, () => {}); return;
       }
       if (typeof m?.key === "string") { if (l.name) this.keyHeld(l, m.key); return; }
+      if (m?.power && typeof m.power === "object") { if (l.name) this.w.night.power(l.door, m.power.awake === true, m.power.plugged === true); return; }
       const a = l.open.get(String(m?.id)); if (!a) return; l.open.delete(String(m.id)); clearTimeout(a.timer); if (m.ok === true) a.yes(m.value); else a.no(new Error(text(m.error, 300) || "It didn't work on the computer."));
     });
-    ws.on("close", () => { clearInterval(beat); for (const a of l.open.values()) { clearTimeout(a.timer); a.no(new Error("The computer went away before it answered.")); } l.open.clear(); if (this.lines.get(door) === l) { this.lines.delete(door); this.w.emit({ type: "doors" }); } });
+    ws.on("close", () => { clearInterval(beat); for (const a of l.open.values()) { clearTimeout(a.timer); a.no(new Error("The computer went away before it answered.")); } l.open.clear(); if (this.lines.get(door) === l) { this.lines.delete(door); this.w.emit({ type: "doors" }); if (l.name) this.w.night.parted(door, l.name); } });
   }
   /** Which of their doors are such a program that is there right now. */
   on(door: number) { return this.lines.has(door); }
@@ -168,6 +169,16 @@ export class Computers {
   }
   /** No page there listens, so one is opened in front. It listens at once, and by itself until they have said it. */
   private openTalk(l: Line) { const word = randomBytes(18).toString("base64url"); for (const [k, v] of this.words1) if (Date.now() - v.at > 90_000) this.words1.delete(k); this.words1.set(word, { door: l.door, at: Date.now() }); void this.send(l, "open", { url: `${this.w.publicUrl.replace(/\/p\/\d+$/, "")}/app#talk=${word}` }, 20_000).catch(() => {}); }
+  // ---------- awake for the night (night.ts) ----------
+  /** Those that are there, and whether the program on them knows how to keep them awake. */
+  nights(): { door: number; name: string; os: string; can: boolean }[] { return [...this.lines.values()].map(l => ({ door: l.door, name: l.name, os: l.os, can: l.can.includes("awake") })); }
+  /** Is one of that kind there? */
+  near(kind: "computer" | "mac" | "pc"): boolean { return [...this.lines.values()].some(l => kind === "computer" || (kind === "mac") === (l.os === "darwin")); }
+  /** Awake until then, as long as it is plugged in; its screen may go dark. Null: it may sleep again. */
+  async awake(door: number, until: number | null): Promise<{ awake: boolean; plugged: boolean }> {
+    const l = this.lines.get(door); if (!l) throw new Error("That computer isn't there right now."); if (!l.can.includes("awake")) throw new Error("The program on that computer is too old for that. It renews itself when it is there for a while.");
+    const r = await this.send(l, "awake", { until: until ?? 0 }, 20_000); return { awake: r?.awake === true, plugged: r?.plugged === true };
+  }
   // ---------- what rings, shown there too ----------
   get rings(): boolean { return kvGet(this.w.db, "computer:ring") !== "off"; }
   set rings(on: boolean) { kvSet(this.w.db, "computer:ring", on ? "on" : "off"); }

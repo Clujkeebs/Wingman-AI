@@ -13,7 +13,7 @@ export async function events(w: Wingman, from: number, to: number, ms = 3000): P
   let here: DayEvent[] | null = null;
   try { const v: any = await w.onDeviceApp("events", span, ms); if (Array.isArray(v)) here = v.map((e: any) => ({ title: String(e.title ?? ""), start: String(e.start ?? ""), end: e.end, place: e.place })); } catch { /* not here */ }
   // An empty calendar on the device says nothing when theirs is at Google.
-  if (here?.length) return here; return await atGoogle(w, from, to) ?? here;
+  if (here?.length) return here; return await atGoogle(w, from, to) ?? here ?? w.night.calendar(from, to); // else as a device read it in the night
 }
 export async function atGoogle(w: Wingman, from: number, to: number): Promise<DayEvent[] | null> {
   const span = { from: new Date(from).toISOString(), to: new Date(to).toISOString() };

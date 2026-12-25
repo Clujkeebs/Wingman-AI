@@ -46,6 +46,8 @@ export class Notices {
   held: () => boolean = () => false;
   /** Set by Wingman: the owner is up and using it, whatever the clock says. The night only holds news from someone who sleeps. */
   awake: () => boolean = () => false;
+  /** Set by Wingman: the night is on (brain/night.ts), and this is told in the morning. */
+  later: (n: { kind: string; agent?: string | null; key?: string | null }) => boolean = () => false;
   private lastBuzz = 0;
   constructor(private db: DB, private out: (n: Notice, more: number, all: Notice[]) => void, private zone: () => string, private now: () => number = Date.now) {
     db.exec("create table if not exists notices (id integer primary key, ts integer not null, kind text not null, title text not null, body text not null default '', agent text, run text, approval text, key text, seen integer default 0, sent integer default 0, taken integer default 0)");
@@ -71,6 +73,7 @@ export class Notices {
     const id = Number(this.db.prepare("insert into notices(ts,kind,title,body,agent,grp,run,approval,key,options) values(?,?,?,?,?,?,?,?,?,?)").run(now, n.kind, title, body, n.agent ?? null, n.group ?? null, n.run?.slice(0, 2000) ?? null, n.approval ?? null, n.key ?? null, n.options?.length ? JSON.stringify(n.options.slice(0, 4).map(o => redactPrivate(o, false).slice(0, 60))) : null).lastInsertRowid);
     this.db.prepare("delete from notices where id not in (select id from notices order by id desc limit 400)").run();
     const hushed = SMALL.has(n.kind) && !this.rings(aboutOf(n)); // what the owner silenced is silent, whoever calls it urgent
+    if (!n.still && this.later(n)) return id;
     if (!hushed && (n.urgent || n.kind === "remind")) this.buzz([this.get(id)!]);
     else if (n.still || hushed) this.db.prepare("update notices set sent=1 where id=?").run(id); // it is there to read, and does not ring
     else this.flush();
@@ -104,7 +107,7 @@ export class Notices {
   flush(due = false) {
     const now = this.now();
     if (this.night(now) && !this.awake() || this.held() || !due && now - this.lastBuzz < GAP) return;
-    this.buzz((this.db.prepare("select *, grp as \"group\" from notices where sent=0 and seen=0 and ts>? order by id").all(now - 86_400_000) as unknown as Notice[]));
+    this.buzz((this.db.prepare("select *, grp as \"group\" from notices where sent=0 and seen=0 and ts>? order by id").all(now - 86_400_000) as unknown as Notice[]).filter(n => !this.later(n)));
   }
   get(id: number): Notice | undefined { return this.db.prepare("select id,ts,kind,title,body,agent,grp as \"group\",run,approval,options,seen,sent,taken,key from notices where id=?").get(id) as unknown as Notice | undefined; }
   list(n = 60): Notice[] { return this.db.prepare("select id,ts,kind,title,body,agent,grp as \"group\",run,approval,options,seen,sent,taken,key from notices order by id desc limit ?").all(n) as unknown as Notice[]; }

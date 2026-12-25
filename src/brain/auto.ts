@@ -41,8 +41,8 @@ export class Auto {
 
   // ---------- picking ----------
   /** `null`: the usual one. */
-  private choose(g: Gauge, o: { agents?: boolean; personal: boolean; /** The one that has the conversation, 0 for the usual one: changing costs it what was said. */ stay?: number }): { ai: Ai | null; why: string } | null {
-    const w = this.w, u = this.now(), hot = Math.max(u?.day?.used ?? 0, u?.week?.used ?? 0), need = NEED[g.size], usual = o.agents ? !!w.smallProvider() : w.meter.choose("reason").length > 0;
+  private choose(g: Gauge, o: { agents?: boolean; personal: boolean; /** The night's share of the plan is used up. */ spent?: boolean; /** The one that has the conversation, 0 for the usual one: changing costs it what was said. */ stay?: number }): { ai: Ai | null; why: string } | null {
+    const w = this.w, u = this.now(), hot = Math.max(u?.day?.used ?? 0, u?.week?.used ?? 0), need = NEED[g.size], usual = !o.spent && (o.agents ? !!w.smallProvider() : w.meter.choose("reason").length > 0);
     const all = [...(usual ? [{ ai: null as Ai | null, power: 3, cost: hot >= 95 ? 4 : hot >= 85 && need < 3 ? 3 : 0 }] : []), ...w.ais.all().filter(a => a.model && a.preset !== "elevenlabs" && a.ok && (this.rest.get(a.id) ?? 0) < Date.now() && (!o.agents || w.ais.canRunAgents(a)) && !(o.personal && w.ais.leaky(a))).map(a => ({ ai: a as Ai | null, power: strength(a.model), cost: w.ais.leaky(a) ? 1 : 2 }))];
     if (!all.length) return null; const same = o.stay === undefined ? undefined : all.find(x => (x.ai?.id ?? 0) === o.stay && x.power >= need && x.cost < 3); if (same) return { ai: same.ai, why: g.why };
     const best = all.sort((a, b) => Math.max(0, need - a.power) - Math.max(0, need - b.power) || a.cost - b.cost || b.power - a.power)[0]!;
@@ -51,7 +51,7 @@ export class Auto {
   /** For something they ask Wingman. Undefined: Auto has nothing to say, or is off. */
   answers(said: string, pictures: boolean): Ai | null | undefined { if (!this.on) return undefined; const g = gauge(said, { pictures }), r = this.choose(g, { personal: g.personal }); if (!r) return undefined; if (r.ai) this.note(said, r.ai.name, r.why); return r.ai; }
   /** For an agent. Its job is private when it can reach the owner's accounts or is about their things. */
-  agent(a: Agent, said = ""): Ai | null | undefined { if (!this.on || a.ai != null) return undefined; const g = this.gauge(a, said, ""), r = this.choose(g, { agents: true, ...(a.session_id ? { stay: a.session_by ?? 0 } : {}), personal: this.w.privateJob(a, said) }); return r ? r.ai : undefined; }
+  agent(a: Agent, said = ""): Ai | null | undefined { if (!this.on || a.ai != null) return undefined; const g = this.gauge(a, said, ""), r = this.choose(g, { agents: true, spent: this.w.night.spent(a), ...(a.session_id ? { stay: a.session_by ?? 0 } : {}), personal: this.w.privateJob(a, said) }); return r ? r.ai : undefined; }
   picked(a: Agent, ai: Ai | null, g: Gauge) { if (this.on) this.note(`${a.name}: ${a.role}`, ai?.name ?? USUAL, g.why); }
   gauge(a: Agent, said: string, why: string): Gauge { const w = this.w, how = w.runs.list(a.id, 1)[0]; return gauge(said || a.role, { code: a.kind === "code", goal: !!w.goals.on(a.id), routine: why === "schedule", again: w.runs.inARow(a.id) + (how?.fixed ? 1 : 0) }); }
 }

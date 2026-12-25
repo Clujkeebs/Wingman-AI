@@ -158,10 +158,10 @@ const hash = () => { const m = location.hash.match(/^#(agent|group)=([a-z0-9-]+)
 /** Where the address leads: a talk, what a shortcut of the installed app is for, or something shared from another app. On a phone the list lies under it. */
 function arrive() {
   const to = hash(), q = new URLSearchParams(location.search), shared = [q.get("title"), q.get("text"), q.get("url")].filter(Boolean).join("\n").slice(0, 4000), short = location.hash; if (narrow.matches && !history.state) { ui.app.classList.add("listing"); step(false); } else ui.app.classList.remove("listing");
-  go(to); if (short === "#things") room({ kind: "things" }); else if (short === "#listen") void heard(true, 0); if (shared) ui.field.fill(shared);
+  go(to); if (short === "#night") room({ kind: "night" }); else if (short === "#things") room({ kind: "things" }); else if (short === "#listen") void heard(true, 0); if (shared) ui.field.fill(shared);
 }
 // A notification that is clicked brings this page to the agent it is about. The steps written down here change the address too.
-addEventListener("hashchange", () => { if (ui?.app.isConnected && !history.state) go(hash()); });
+addEventListener("hashchange", () => { if (ui?.app.isConnected && !history.state) location.hash === "#night" ? room({ kind: "night" }) : go(hash()); });
 onOut(() => { if (!document.querySelector(".door:not(.away)")) void door(); });
 onChange(what => { if (!ui?.app.isConnected) return; if (what === "sent") ui.bottom(true); const k = at.room?.kind; if (what === "doors" && k === "computers" || what === "minis" && k === "mini" || what === "mail" && k === "mail" || what === "notes" && (k === "note" || k === "notes") || what === "home" && ["today", "things"].includes(k) || what === "install" && k === "settings") redraw(); draw(); });
 onVoice(what => { if (!ui) return; if (what === "level") ui.field.level(); else { ui.field.level(); ui.field.draw(); if (what === "speak") changed("speak"); } });

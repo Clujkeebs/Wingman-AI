@@ -158,6 +158,7 @@ export class Crew {
 
   /** Said on its own page. True when it was about how it works, and is done: it answers there in its own voice. */
   async here(a: Agent, text: string): Promise<boolean> {
+    if (await this.w.night.here(a, text)) return true;
     const ask = steerHere(text, this.team(0, a.slug)); if (!ask || ask.do === "run" && !ask.at) return false; // "run again" it can do itself
     const w = this.w, id = w.agents.say(a.id, "owner", text); w.agents.read(id); const r = await this.do(ask, null).catch((e: any) => ({ ok: false, say: String(e.message) })), now = w.agents.get(a.slug);
     if (now) { w.agents.say(now.id, "agent", asItself(r.say, a.name)); w.agents.see(now.id); } w.emit({ type: "agents" }); return true;

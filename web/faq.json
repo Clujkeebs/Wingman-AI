@@ -60,7 +60,7 @@
  { "id": "agents", "name": "Agents and automations", "list": [
   { "id": "agents", "q": "What is an agent, and does it work while I sleep?", "a": [
     "An agent is a helper with a name and one job, and yes, it keeps working when your devices are off.",
-    "It lives on the server, with its own browser, notes, files and chat. You make one by saying what it should do. Four work at the same time to begin with, the others wait their turn. You can watch, correct, pause or stop each one, and it asks you when it needs a yes. News from it stays quiet at night unless you want it otherwise."],
+    "It lives on the server, with its own browser, notes, files and chat. You make one by saying what it should do. Four work at the same time to begin with, the others wait their turn. You can watch, correct, pause or stop each one, and it asks you when it needs a yes. Choose hours in My things → Tonight and ask for a report in the morning. Work needing a computer waits until it is online."],
     "proof": [["src/brain/wingman.ts", "WINGMAN_PARALLEL ?? 4"], ["src/hands/browser.ts", "import"], ["docs/AGENTS.md", "nights are quiet (10 PM to 8 AM unless"], ["docs/AGENTS.md", "One sentence is enough"]] },
   { "id": "coding", "q": "Can it write code?", "a": [
     "Yes: give an agent a repository, and it works on its own branch and runs your tests.",

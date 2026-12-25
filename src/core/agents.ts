@@ -27,7 +27,7 @@ export class Agents {
     if (!(db.prepare("pragma table_info(asks)").all() as any[]).some(c => c.name === "grp")) db.exec("alter table asks add column grp integer");
     if (!(db.prepare("pragma table_info(agents)").all() as any[]).some(c => c.name === "session_by")) db.exec("alter table agents add column session_by integer");
   }
-  private row(r: any): Agent | null { return r ? { ...r, may: JSON.parse(r.may ?? "[]") } : null; }
+  private row(r: any): Agent | null { return r ? { ...r, may: JSON.parse(r.may ?? "[]").filter((k: string) => k !== "buy") } : null; }
   create(a: { name: string; role: string; kind?: AgentKind; repo?: string; branch?: string; base?: string; schedule?: string; task?: string; may?: EffectKind[]; origin?: string }): Agent {
     let slug = slugOf(a.name);
     for (let i = 2; this.get(slug); i++) slug = `${slugOf(a.name).slice(0, 28)}-${i}`;

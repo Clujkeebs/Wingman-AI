@@ -25,6 +25,7 @@ import { lockWords, type Ask } from "./lockin.js";
 import { wish, type Wish } from "./wishes.js";
 import { clearing, room, type Room } from "./rooms.js";
 import { steer, type Steer, type Team } from "./steer.js";
+import { nightWords, type NightAsk, type NightCtx } from "./night.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
   | { lane: "notes"; op: "start" | "stop" | "pause" | "resume"; title: string; say: string } // listen to the room and write along
@@ -66,6 +67,7 @@ export type Lane =
   | { lane: "hire"; goal: string; say: string }                                 // wants an agent; empty: did not say for what
   | { lane: "self"; op: "improve" | "undo"; text: string; say: string }         // about Wingman itself
   | { lane: "teach"; op: "start" | "stop"; name: string; say: string }
+  | { lane: "night"; ask: NightAsk; goal: string; say: string }                 // tonight's list, good night, and what came of it
   | { lane: "flow"; op: "type"; text: string; submit: boolean; say: string }               // Flow: clean dictation, type it where the cursor is
   | { lane: "flow"; op: "dictionary" | "snippet"; key: string; value: string; say: string };
 
@@ -156,6 +158,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   crew?: Team;
   /** The small apps they made here, the newest first. */
   minis?: { slug: string; title: string }[];
+  /** Tonight's list, and whether the night is on. */
+  night?: NightCtx;
   /** Is this the name of an app that is known to be here? */
   knownApp?: (name: string) => boolean }
 
@@ -329,6 +333,8 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
     if (more) return { lane: "control", op: "no", say: "", then: more[1]! };
   }
   if (!ctx.teaching) { const ask = doorWords(unwake(utterance), !!ctx.door); if (ask) return { lane: "door", ask, goal: utterance.trim(), say: "" }; }
+  // "Tidy up my Mac tonight" is for the night, before it is for the Mac.
+  if (ctx.night && !ctx.teaching) { const ask = nightWords(unwake(utterance), { ...ctx.night, agents: ctx.agents }); if (ask) return { lane: "night", ask, goal: unwake(utterance).trim(), say: "" }; }
   // "On my computer" is about that one, whatever else the words could mean here. Sitting at it, they leave that out, and what Wingman itself has goes first.
   if (!ctx.teaching) { const ask = deskWords(unwake(utterance)) ?? (ctx.lock ? deskLater(unwake(utterance), ctx.lock.now, ctx.lock.tz, ctx.desk) : null); if (ask) return { lane: "desk", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.timed && ctx.lock && !ctx.teaching && ctx.question === undefined) { const at = amend(unwake(utterance), ctx.timed, ctx.lock.now, ctx.lock.tz); if (at) return { lane: "amend", at, goal: utterance.trim(), say: "" }; }

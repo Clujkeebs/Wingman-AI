@@ -99,20 +99,7 @@ repository is public.
 
 **Read `handover/TO-CODEX.md` first.** It has the owner's newest wishes, what an audit found, and the order. Answer there.
 
-**Start here.** December 25, evening: four pieces of work originally stopped in the middle because the usage ran out. The remaining ones lie as patches in
-`handover/patches/`, made against commit `de9aaf5`, and what each was asked to do is in `handover/briefs/` (read `COMMON.md` first). Bring
-them in one after the other, in this order, each with its own check, commit and push:
-
-    git apply --3way --index handover/patches/night.patch     # solve conflicts, npm test, the gate, look at the pages, commit
-
-| Patch | State | What is left |
-|---|---|---|
-| `night.patch` | `src/core/night.ts`, `src/brain/night.ts`, 13 tests pass | Types and neighbouring tests, the Mac and PC program staying awake, the iPad's part (`handover/briefs/night.md`), the pages |
-
-Nobody but their makers has read these four. Read them for mistakes before they go live, above all addresses anybody can call, what runs
-commands, and what is stored about people. After each merge delete its patch.
-
-Then: Winglet (first row below), then the iPad build and its release, which carries all of `ios/`.
+**Start here.** The four patches have been integrated in order. The feature briefs and API contracts remain in `handover/`. Tonight is available by voice and on the web (`docs/NIGHT.md`). The device queue is documented in `handover/contract-night.md`. Next are Winglet and the iPad build. Check for new notes before pushing.
 
 | What | Where | What is left |
 |---|---|---|
@@ -128,7 +115,5 @@ Then: Winglet (first row below), then the iPad build and its release, which carr
 - The new page on computers hasn't been tried in Safari or Firefox.
 - Nobody has seen the newest iPad build on a real iPad except the owner.
 - The Mac program is tried on Intel Macs; the build for Apple chips is made but not tried on one.
-- `may: ["buy"]` for an agent lets it pay without asking (`agent_create`, `agent_change`, the agent route), while `docs/LEAD.md` says spending is never
-  allowed for good. Decide for the paper: always ask.
 - What counts as private for the free AI is a word list (`src/core/gauge.ts`) and can miss something.
 - There is no App Store version: that needs a paid developer account and the owner's yes.

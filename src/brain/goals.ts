@@ -33,9 +33,11 @@ export class Goals {
     const g = this.on(a.id); if (!g) return ""; const left = g.until ? g.until - Date.now() : 0;
     return `YOU ARE LOCKED IN on one thing: “${g.what}”. This is round ${g.runs + 1} of at most ${g.most}${g.until ? `, and it ends ${this.w.sayMoment(g.until)}` : ""}${g.idle ? "; the last round moved nothing, so go about it differently" : ""}. You go on by yourself after this round, nobody has to ask, so don't stop to report. Put the parts on my_list with how you will know each is done, do the next one whole, check it and close it with what shows it. Ask the owner only what nobody else can answer, and do the rest meanwhile. When all of it is done: my_goal done, with what shows it. When nothing is left that you can do: my_goal stuck, with what they would have to do.${g.runs + 1 >= g.most || left > 0 && left < 20 * 60_000 ? " THIS IS THE LAST ROUND: finish what you have and say plainly what is done and what is missing." : ""}`;
   }
-  /** A round is over. True: the next one has started. */
-  after(a: Agent, outcome: Outcome, steps: number, answer: string): boolean {
-    const g = this.get(a.id); if (!g || g.state !== "on" && (g.ended ?? 0) < Date.now() - 6 * 3_600_000) return false; const w = this.w, tell = (kind: "done" | "needs", title: string, body: string) => w.notices.add({ kind, title, body: body.slice(0, 280), agent: a.slug, key: `goal:${a.slug}:${g.since}`, urgent: true });
+  /** More time and rounds, or less of both: `until` now makes this round the last. */
+  longer(id: number, until: number, more = 0) { const g = this.on(id); if (g) this.put(id, { ...g, until, most: g.most + more }); }
+  /** A round is over. True: the next one has started. `quiet`: whoever asked tells the owner about it later. */
+  after(a: Agent, outcome: Outcome, steps: number, answer: string, quiet = false): boolean {
+    const g = this.get(a.id); if (!g || g.state !== "on" && (g.ended ?? 0) < Date.now() - 6 * 3_600_000) return false; const w = this.w, tell = (kind: "done" | "needs", title: string, body: string) => quiet ? 0 : w.notices.add({ kind, title, body: body.slice(0, 280), agent: a.slug, key: `goal:${a.slug}:${g.since}`, urgent: true });
     if (g.state === "done" || g.state === "stuck") { if (!g.told) { this.put(a.id, { ...g, runs: g.runs + 1, told: true }); tell(g.state === "done" ? "done" : "needs", g.state === "done" ? `${a.name} got it done` : `${a.name} is stuck`, g.state === "done" ? answer || g.said : g.said); } return false; }
     if (g.state !== "on") return false;
     const n: Goal = { ...g, runs: g.runs + 1, idle: steps < 2 && outcome !== "asked" ? g.idle + 1 : 0 }, over = (said: string, kind: "done" | "needs", title: string) => { this.put(a.id, { ...n, state: "over", said, ended: Date.now(), told: true }); tell(kind, title, answer || said); return false; };
