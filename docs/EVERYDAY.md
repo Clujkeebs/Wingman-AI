@@ -91,6 +91,17 @@ Tap one and it opens large, with the others a tap away. On a wide screen that ha
 gives it an address and never overwrites another page; until then its address can't be guessed. Paper things come as a PDF, posts
 as a picture. Where a fact is missing it says so in brackets instead of making one up. No photos: there is no picture model here.
 
+## Sites that know you
+
+"How much did I sell on eBay this week?" The first time, eBay's own page comes up and you sign in there; your password goes to eBay only.
+From then on Wingman and your agents look things up and do things on that site as you, out of sight, while you do something else. They
+ask before they buy, send or delete. Settings, Apps and accounts, Sites shows where you are signed in and signs you out.
+
+## Louder, darker, pause
+
+"Turn it down", "volume 30", "make the screen brighter", "pause the music": done at once by the app itself (`core/dials.ts`,
+`Dials.swift`), and what it says is what the device has afterwards.
+
 ## Ask all my AIs
 
 "Ask all my AIs which laptop I should get." Your Claude, your ChatGPT and every AI you added a key for get the same question at

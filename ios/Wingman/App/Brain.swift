@@ -9,6 +9,8 @@ struct PendingConfirm: Identifiable, Equatable {
     var expiresAt: Date?
     /// The agent that asks, and its name.
     var agent = "", from = ""
+    /// Your yes can hold for good: this agent then sends or posts without asking.
+    var always = false
     /// The question without the name in front, for the agent's own page.
     var plain: String {
         guard !from.isEmpty, text.hasPrefix(from + ":") else { return text }
@@ -20,7 +22,7 @@ struct PendingConfirm: Identifiable, Equatable {
     init?(_ e: [String: Any]) {
         guard let id = e["id"] as? String, let text = e["text"] as? String else { return nil }
         self.init(id: id, text: text, because: e["because"] as? [String] ?? [], expiresAt: (e["expiresAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) })
-        agent = e["agent"] as? String ?? ""; from = e["from"] as? String ?? ""
+        agent = e["agent"] as? String ?? ""; from = e["from"] as? String ?? ""; always = e["always"] as? Bool ?? false
     }
     /// What waits on the server for days joins what is here, and what was answered elsewhere goes. The rest lives in the socket alone.
     static func merged(_ now: [PendingConfirm], server: [PendingConfirm]) -> [PendingConfirm] {
@@ -652,10 +654,10 @@ final class Brain: ObservableObject {
     }
     /// Words while you are still talking. In private mode they stay here like everything else.
     func partial(_ text: String) { if !LocalAnswer.on { send(["type": "partial", "text": text]) } }
-    func answer(_ c: PendingConfirm, _ ok: Bool) {
+    func answer(_ c: PendingConfirm, _ ok: Bool, always: Bool = false) {
         Task {
             do {
-                let response = try await SharedConfig.post("/v1/confirm", ["id": c.id, "ok": ok])
+                let response = try await SharedConfig.post("/v1/confirm", ["id": c.id, "ok": ok, "always": always])
                 confirms.removeAll { $0.id == c.id }
                 if response["ok"] as? Bool != true { notice = "That approval already expired or was answered." }
             } catch { notice = "Approval not confirmed. " + error.localizedDescription }

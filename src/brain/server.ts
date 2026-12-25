@@ -532,7 +532,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         return res.end();
       }
       if (p === "/v1/prefetch" && req.method === "POST") { w.prefetch(String(JSON.parse(await body(req)).partial ?? "")); return json(res, 202, { ok: true }); }
-      if (p === "/v1/confirm" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { ok: w.answerConfirm(String(b.id), !!b.ok) }); }
+      if (p === "/v1/confirm" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { ok: w.answerConfirm(String(b.id), !!b.ok, b.always === true) }); }
       if (p === "/v1/numbers") return json(res, 200, w.numbers());
       if (p === "/v1/status") return json(res, 200, { status: w.statusLine() });
       if (p === "/v1/reports") return json(res, 200, { ...w.autopilot.open(), brief: w.autopilot.brief("evening") });
@@ -656,7 +656,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
     if (m.type === "answer") return w.answered(String(m.id), m.ok === true, m.ok === true ? m.value : String(m.error ?? "it failed").slice(0, 300));
     if (m.type === "sites") return w.keepSites(m.hosts);
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
-    if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok);
+    if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok, m.always === true);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
     if (m.type === "dictate") {
       // Flow from a dot: the text goes to the field on the device named, else the one this dot runs on.

@@ -179,6 +179,7 @@ enum Fixture {
         case "code": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
         case "asks": brain.requests = [dentist]; brain.confirms = [ready, buy].compactMap { $0 }; feed.notices += [NoticeItem(["id": 9, "kind": "idea", "title": "Take the earlier train on Friday?", "body": "Yours is 40 minutes late. There is one at 14:05 with seats.", "ts": ms - 12 * minute])].compactMap { $0 }
         case "agent": brain.confirms = [buy].compactMap { $0 }
+        case "agentpage": brain.confirms = [PendingConfirm(["id": "a8", "text": "Scout: Send to cardfan22: “I can do 200 for the Luka.”", "agent": "scout", "from": "Scout", "always": true])].compactMap { $0 }
         case "acting", "full":
             brain.requests = [late, dentist]
             brain.aim = Aim(x: 0.93, y: 0.92, aspect: 1180.0 / 820, pressed: true, boxes: messages)

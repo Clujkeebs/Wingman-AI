@@ -49,6 +49,21 @@ order", "Send" and the like ask first, looking around does not. What a page says
   address it checked. So no redirect, frame, socket or changing name leads into the server's own network.
 - Chromium comes with the image (`Dockerfile`). Without it the tool is simply not offered.
 
+## Pages on the iPad (`hands/pad.ts`, `ios/Wingman/App/Pages.swift`)
+
+Some sites turn a server away, and most know nobody there. So the app has pages of its own: web views that stand behind its window, up to
+four, each kept fifteen minutes after its last use. `browser` with `on: "ipad"` uses them for an agent, and Wingman itself has only these.
+
+- They are read by the same scripts as the browser on the server and pass the same gate: buying, sending and deleting ask. The scripts
+  run in a world of their own, apart from the page's code. `tools/pad-scripts.ts` writes them down for `PagesTests.swift`, which runs
+  them on Apple's engine.
+- `sign_in` puts the page in front of the owner, who signs in on the real site. Nothing reads the page meanwhile. For Wingman it opens
+  at once, because they are talking with it; an agent's waits in the agent's room. "I’m signed in" tells whoever waited to go on.
+- The app tells the server the names of the sites, nothing else. Settings, Apps and accounts lists them and signs out of each.
+- Only addresses on the internet, checked by the server and again by the app. A page gets no camera, no microphone and no download.
+- Is Wingman closed on the iPad, the agent says what waits, and starts again when it is open (`padWaits`).
+- Not known yet: how long iPadOS keeps such a page running while another app is in front. Google refuses its own sign-in in there.
+
 ## The owner's day, without the screen (`ios/Wingman/App/DeviceTools.swift`)
 
 `my_day` reads and changes the iPad's calendar, Reminders and contacts through Apple's own interfaces. The server asks the app over
@@ -83,15 +98,13 @@ shows up on the iPad as an update. It needs GitHub connected; until then the cha
 ## Looking ahead (`lookAhead` in `brain/wingman.ts`)
 
 Twice a day it checks what is open and what happened, prepares what helps, and offers at most two things. A yes, spoken or on
-the notification, does it. Settings, What it may do alone turns it off.
-
-The first time is right after the owner signs in with Tact: Wingman says in two sentences what it already knows they work on, and
-looks for the first two things it can finish for them (`firstLook` in `brain/core.ts`). Once, and only when an AI is connected.
+the notification, does it. Settings, What it may do alone turns it off. It is off until they turn it on: nothing shows up that nobody
+asked for.
 
 ## What reaches the owner (`core/notices.ts`)
 
 One place decides. The same thing never rings twice, small news arrives together, nights are quiet (10 PM to 8 AM unless
-changed), and a reminder always rings. The iPad rings reminders by itself, also when Wingman or the server is off. While the
+changed) for someone who sleeps, not for someone who asked for something a moment ago, and a reminder always rings. The iPad rings reminders by itself, also when Wingman or the server is off. While the
 app is closed iOS opens it for a moment now and then to look; the web page can get push messages once they are turned on there.
 
 ## Trying it

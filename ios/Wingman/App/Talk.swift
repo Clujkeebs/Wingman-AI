@@ -34,6 +34,8 @@ struct Question: Identifiable {
     /// Answers to pick from, instead of yes and no.
     var options: [String] = []
     var choose: (String) -> Void = { _ in }
+    /// Yes, and from now on without asking.
+    var always: (() -> Void)?
 
     @MainActor static func all(_ brain: Brain, _ feed: HomeFeed) -> [Question] {
         let pressing = brain.pressing.map { c in confirm(c, brain, feed) }
@@ -59,7 +61,8 @@ struct Question: Identifiable {
     @MainActor static func confirm(_ c: PendingConfirm, _ brain: Brain, _ feed: HomeFeed) -> Question {
         let agent = feed.agents.first { $0.slug == c.agent && !c.agent.isEmpty }
         return Question(id: c.id, from: agent?.name ?? (c.from.isEmpty ? "Wingman" : c.from), agent: agent, text: Answer.asked(c.plain), detail: c.because.joined(separator: " "),
-                        yes: Answer.yes(c.plain), no: "Not yet", expires: c.lasting ? nil : c.expiresAt, accept: { brain.answer(c, true) }, refuse: { brain.answer(c, false) })
+                        yes: Answer.yes(c.plain), no: "Not yet", expires: c.lasting ? nil : c.expiresAt, accept: { brain.answer(c, true) }, refuse: { brain.answer(c, false) },
+                        always: c.always ? { brain.answer(c, true, always: true) } : nil)
     }
 }
 
@@ -93,6 +96,12 @@ struct QuestionBlock: View {
                 ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
                     .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
                 if q.options.isEmpty { HStack(spacing: 10) { yes(52); no(52) } } else { picks }
+                if let always = q.always {
+                    Button { Haptics.tick(); withAnimation(Spring.answer) { always() } } label: {
+                        Text("Yes, and don’t ask again").font(.callout.weight(.semibold)).foregroundStyle(kin.t2).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(Pressed()).padding(.vertical, -6)
+                }
             }
             .padding(20)
         }

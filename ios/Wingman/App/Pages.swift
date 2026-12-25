@@ -12,7 +12,9 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         var id: String { page + host }
     }
     /// The one in front of you now.
-    @Published var showing: Want?
+    @Published var showing: Want? { didSet { if showing == nil { google = false } } }
+    /// You chose to sign in with Google, which may refuse that inside another app.
+    @Published private(set) var google = false
     /// What agents wait for, until you open it from their page.
     @Published private(set) var wants: [Want] = []
     /// Where you signed in, newest first.
@@ -76,14 +78,18 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         if let why = failed[page] { throw Problem("The page didn’t open: " + why) }
         return state(view, nil)
     }
-    /// Until it has loaded and stood still for a moment, and never for long.
+    /// Until its words stand still, and never for long. Many pages go on loading advertisements for ever, so being done counts only when it comes.
     private func settle(_ view: WKWebView, first: Int) async {
         try? await Task.sleep(for: .milliseconds(first))
-        var still = 0
-        for _ in 0..<120 {
-            still = view.isLoading ? 0 : still + 1
-            if still >= 4 { return }
-            try? await Task.sleep(for: .milliseconds(100))
+        var last = "", same = 0
+        for _ in 0..<40 {
+            let said = try? await view.callAsyncJavaScript("return document.readyState === 'loading' || !document.body ? '' : String(document.body.innerText.length)", arguments: [:], in: nil, contentWorld: Self.world)
+            let now = said as? String ?? ""
+            same = !now.isEmpty && now == last ? same + 1 : 0
+            last = now
+            if same >= 1, !view.isLoading { return }
+            if same >= 4, now != "0" { return }
+            try? await Task.sleep(for: .milliseconds(300))
         }
     }
 
@@ -206,6 +212,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .cancel }
+        if url.host() == "accounts.google.com", navigationAction.targetFrame?.isMainFrame != false, showing != nil { google = true }
         if url.scheme == "about" || (url.scheme == "blob" || url.scheme == "data") && navigationAction.targetFrame?.isMainFrame == false { return .allow }
         return Self.may(url) && !navigationAction.shouldPerformDownload ? .allow : .cancel
     }
@@ -264,6 +271,10 @@ struct SignInPage: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
             Rectangle().fill(Palette.line).frame(height: 1)
+            if pages.google {
+                Text("Google often refuses its sign-in inside other apps. If it does, use your password for \(want.host) instead.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.card)
+            }
             PageWindow(page: want.page).ignoresSafeArea(.container, edges: .bottom)
         }
         .foregroundStyle(Palette.ink).background { Palette.page.ignoresSafeArea() }
@@ -310,8 +321,12 @@ struct PageRoom: View {
 struct SitesSection: View {
     @ObservedObject private var pages = Pages.shared
     @State private var typed = ""
+    private static let known = [("eBay", "ebay.com"), ("Instagram", "instagram.com"), ("Facebook", "facebook.com"), ("Amazon", "amazon.com"), ("LinkedIn", "linkedin.com")]
     var body: some View {
         Section {
+            if pages.sites.isEmpty {
+                ForEach(Self.known, id: \.1) { name, site in Button(name) { pages.visit(site) }.foregroundStyle(Palette.ink) }
+            }
             ForEach(pages.sites, id: \.self) { site in
                 HStack {
                     Text(site)

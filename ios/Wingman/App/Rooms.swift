@@ -324,6 +324,7 @@ struct AgentMenu: View {
             Button(paused ? "Wake it up" : "Pause", systemImage: paused ? "play" : "pause") { Task { _ = await chat.change(["paused": !paused]) } }
             if !own { Button("Change its name or job", systemImage: "pencil") { chat.panel = .edit } }
             Button("What it learned", systemImage: "graduationcap") { chat.panel = .learned }
+            if chat.agent?.free == true { Button("Ask me before it sends", systemImage: "hand.raised") { Task { _ = await chat.change(["may": [String]()]) } } }
             if let code = chat.agent?.page { Link(destination: code) { Label("Its code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right") } }
             if !own, !able.isEmpty {
                 Menu("Thinks with", systemImage: "cpu") {

@@ -128,7 +128,7 @@ const openIt = (a: { site: string } | { app: string }): Lane => {
   return { lane: "direct", steps: [{ tool: "open_site", args: { name, url: SITE[a.site] } }], say: `Opening ${name}.` };
 };
 
-const YES = /^(?:(?:yes|yeah|yep|yup|yea|sure|ok|okay|approved?|allow(?: it)?|go ahead|go for it|do it|confirm(?:ed)?|correct|please do|absolutely|sounds good|that's (?:right|fine|ok)|it's (?:fine|ok))(?:,? (?:please|go ahead|do it|that's fine|sure|yes|wingman))*)$/;
+const YES = /^(?:(?:yes|yeah|yep|yup|yea|sure|ok|okay|approved?|allow(?: it)?|go ahead|go for it|do it|confirm(?:ed)?|correct|please do|absolutely|sounds good|that's (?:right|fine|ok)|it's (?:fine|ok)|always)(?:,? (?:please|go ahead|do it|that's fine|sure|yes|wingman|(?:and )?(?:always|every time|from now on|you don't have to ask|(?:don't|never|stop) ask(?:ing)?(?: me)?(?: again| any ?more| every time)?)))*)$/;
 const NO = /^(?:no|nope|nah|don't|do not|no thanks|no thank you|deny|decline|not now|don't do (?:it|that)|no don't|not that|leave it|skip it)$/;
 /** He takes back what was just done or asked for. */
 export const CORRECTS = /^(?:no\b|nope\b|wait\b|not (?:that|this|the)\b|wrong\b|that's (?:wrong|not)|i (?:said|meant)\b|actually\b|instead\b|stop\b)/i;
