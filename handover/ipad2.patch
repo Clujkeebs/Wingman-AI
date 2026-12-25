@@ -1,3 +1,39 @@
+diff --git a/.github/workflows/ios.yml b/.github/workflows/ios.yml
+index 53519c8..3736e72 100644
+--- a/.github/workflows/ios.yml
++++ b/.github/workflows/ios.yml
+@@ -137,26 +137,27 @@ jobs:
+         include:
+           - part: phone
+             device: iPhone 16 Pro
+-            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais screen things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew
++            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais screen things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew board goal table tips vault pay
+           - part: ipad   # 820x1180
+             device: iPad Air 11-inch (M3)
+-            scenes: home asks empty agent quiet code new making full listen lock locked settings use computers ais things today strip hud door mail mini cards written photos looksroom eyes noting notes group newgroup agentdetails crew
++            scenes: home asks empty agent quiet code new making full listen lock locked settings use computers ais things today strip hud door mail mini cards written photos looksroom eyes noting notes group newgroup agentdetails crew board goal table tips vault pay
+           - part: ipad-landscape
+             device: iPad Air 11-inch (M3)
+             size: 1180x820
+-            scenes: home asks empty agent quiet code new making acting full listen answer locked ais screen connections alone more computers things today strip mail mini tact files cards looksroom eyes undo try pick signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore birds crew
++            scenes: home asks empty agent quiet code new making acting full listen answer locked ais screen connections alone more computers things today strip mail mini tact files cards looksroom eyes undo try pick signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore birds crew board goal table tips vault pay
+           - part: ipad-small   # Stage Manager windows
+             device: iPad Air 11-inch (M3)
+             scenes: >-
+               home@620x680 asks@620x680 agent@620x680 full@620x680 locked@620x680 ais@620x680
+               home@380x480 asks@380x480 agent@380x480 full@380x480 settings@380x480 use@380x480 mail@380x480 new@380x480 new@620x680 things@620x680 cards@620x680
+               group@620x680 group@380x480 newgroup@380x480 agentdetails@620x680 agentdetails@380x480 crew@380x480
++              board@620x680 board@380x480 goal@620x680 table@380x480 tips@380x480 vault@620x680
+           - part: ipad-large-text
+             look: light
+             device: iPad Air 11-inch (M3)
+             text: accessibility-large
+             scenes: >-
+-              home asks empty agent new full answer ais asks@380x480 home@1180x820 agent@1180x820 things@1180x820 mini cards group agentdetails newgroup crew
++              home asks empty agent new full answer ais asks@380x480 home@1180x820 agent@1180x820 things@1180x820 mini cards group agentdetails newgroup crew board board@1180x820 goal tips vault pay
+     steps:
+       - uses: actions/download-artifact@v4
+         with: { name: Wingman-simulator }
 diff --git a/handover/contract-more.md b/handover/contract-more.md
 new file mode 100644
 index 0000000..553f980
@@ -80,6 +116,168 @@ index 0000000..553f980
 +
 +## Paper
 +Settings has at the bottom two quiet links: "Privacy" (publicUrl/privacy) and "Terms" (publicUrl/terms).
+diff --git a/ios/Tests/BoardTests.swift b/ios/Tests/BoardTests.swift
+new file mode 100644
+index 0000000..d36c614
+--- /dev/null
++++ b/ios/Tests/BoardTests.swift
+@@ -0,0 +1,156 @@
++// The board, being locked in, tables, tips, usage, and cards: what the server says about them, and what is checked before a card is kept.
++import SwiftUI
++import XCTest
++@testable import Wingman
++
++@MainActor
++final class BoardTests: XCTestCase {
++    /// As it comes over the wire: a yes is a number there too.
++    private func json(_ text: String) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) }
++
++    // MARK: The board
++
++    func testARowOfTheBoard() throws {
++        let row = try XCTUnwrap(BoardRow(json(#"""
++        {"slug":"scout","name":"Scout","bird":{"shape":"owl","kin":"cobalt"},"state":"blocked","task":"Compare prices","now":null,"progress":{"done":9,"all":7},"needs":"Buy it for $479?","ask":"a12",
++         "next":"goes on by itself, round 3 of 12","last":{"at":1766650000000,"text":"It dropped."},"files":[{"id":3,"name":"Prices.csv"},{"name":"no id"}],"waiting":2,"locked":true,"ai":null,"since":null}
++        """#)))
++        XCTAssertEqual(row.state, .blocked); XCTAssertEqual(row.ask, "a12"); XCTAssertEqual(row.now, ""); XCTAssertNil(row.since)
++        XCTAssertEqual(row.done, 7, "never more than there is"); XCTAssertEqual(row.files.count, 1); XCTAssertEqual(row.waiting, 2); XCTAssertTrue(row.locked)
++        XCTAssertEqual(row.saidAt, Date(timeIntervalSince1970: 1_766_650_000))
++    }
++
++    func testARowFromAnotherVersion() {
++        XCTAssertNil(BoardRow(["name": "Nobody"]))
++        let bare = BoardRow(["slug": "a", "name": "A", "state": "dreaming"])
++        XCTAssertEqual(bare?.state, .idle, "an unknown word is nothing to act on"); XCTAssertEqual(bare?.all, 0); XCTAssertEqual(bare?.files.count, 0)
++    }
++
++    func testTheLineAboveTheTalk() {
++        func row(_ state: String, needs: String = "") -> BoardRow { BoardRow(["slug": UUID().uuidString, "name": "A", "state": state, "needs": needs])! }
++        XCTAssertEqual(BoardRow.sum([row("running"), row("running", needs: "Buy it?")]), "1 working, 1 needs you", "one that asked and goes on needs you too")
++        XCTAssertEqual(BoardRow.sum([row("failed", needs: "No internet")]), "", "that is why it stopped, not a question")
++        XCTAssertEqual(BoardRow.sum([row("blocked"), row("running"), row("running"), row("idle")]), "2 working, 1 needs you")
++        XCTAssertEqual(BoardRow.sum([row("blocked"), row("blocked")]), "2 need you")
++        XCTAssertEqual(BoardRow.sum([row("done"), row("idle")]), "")
++    }
++
++    // MARK: Locked in
++
++    func testAGoalSaysHowFarItIsAndHowItEnded() throws {
++        let now = Date(timeIntervalSince1970: 1_766_650_000), ms = now.timeIntervalSince1970 * 1000
++        let on = try XCTUnwrap(AgentGoal(["what": "Find one", "state": "on", "runs": 2, "most": 12]))
++        XCTAssertEqual(on.line(now: now), "Round 3 of 12"); XCTAssertNil(on.end(now: now))
++        XCTAssertEqual(AgentGoal(["what": "Find one", "state": "on", "runs": 12, "most": 12])?.line(now: now), "Round 12 of 12")
++        XCTAssertTrue(try XCTUnwrap(AgentGoal(["what": "Find one", "state": "on", "runs": 0, "most": 3, "until": ms + 3_600_000])).line(now: now).hasPrefix("Round 1 of 3, until "))
++        let done = AgentGoal(["what": "Find one", "state": "done", "said": "It is in the table Prices.", "ended": ms - 3_600_000])
++        XCTAssertEqual(done?.end(now: now), "Got it done: It is in the table Prices."); XCTAssertNil(done?.end(now: now.addingTimeInterval(86_400)), "for a day")
++        XCTAssertNil(AgentGoal(nil)); XCTAssertNil(AgentGoal(["state": "on"]))
++    }
++
++    func testOpenThingsComeFirst() {
++        let rows: [[String: Any]] = [["id": 1, "what": "a", "state": "done"], ["id": 2, "what": "b", "state": "dropped"], ["id": 3, "what": "c", "state": "open"], ["id": 4, "what": "d"]]
++        XCTAssertEqual(GoalItem.sorted(rows.compactMap(GoalItem.init)).map(\.id), [3, 4, 1, 2])
++    }
++
++    func testHowItsDoing() {
++        XCTAssertEqual(AgentHow(["days": 30, "runs": 27, "done": 25, "failed": 2, "fixed": 1])?.line, "27 runs in 30 days, 25 done, you put 1 right")
++        XCTAssertEqual(AgentHow(["days": 30, "runs": 1, "done": 1, "fixed": 0])?.line, "1 run in 30 days, 1 done")
++        XCTAssertNil(AgentHow(["days": 30, "runs": 0]), "nothing to say")
++    }
++
++    // MARK: Tables
++
++    func testATableAndItsNumbers() throws {
++        let day = 86_400_000.0
++        let rows = (0..<5).map { "{\"at\":\(1_766_000_000_000 + Double($0) * day),\"cells\":[\"Shop\",\(500 - $0),\($0 % 2 == 0),null]}" }.joined(separator: ",")
++        let table = try XCTUnwrap(TableData(json("{\"name\":\"Prices\",\"columns\":[\"Store\",\"Price\",\"In stock\",\"Note\"],\"total\":812,\"rows\":[\(rows)]}")))
++        XCTAssertEqual(table.numbers, [1], "a yes is no number"); XCTAssertEqual(table.rows[0].cells[2], .yes(true)); XCTAssertEqual(table.rows[1].cells[2].text, "No"); XCTAssertEqual(table.rows[0].cells[3], .none)
++        XCTAssertTrue(table.timed); XCTAssertEqual(table.total, 812)
++        let line = try XCTUnwrap(table.line(1))
++        XCTAssertFalse(line.bars); XCTAssertEqual(line.series.points.map(\.y), [500, 499, 498, 497, 496]); XCTAssertEqual(Set(line.series.points.map(\.x)).count, 5)
++    }
++
++    func testRowsOfOneMomentStandByTheirNames() throws {
++        func table(_ names: [String]) -> TableData? { TableData(["columns": ["Store", "Price"], "rows": names.enumerated().map { ["at": 1_766_000_000_000.0, "cells": [$0.element, 10.5 + Double($0.offset)] as [Any]] as [String: Any] }]) }
++        let shops = try XCTUnwrap(table(["A", "B", "C", "D"]))
++        XCTAssertFalse(shops.timed); XCTAssertEqual(shops.line(1)?.bars, true)
++        XCTAssertNil(table(["A", "A", "C", "D"])?.line(1), "two points with one name would lie over each other"); XCTAssertNil(table(["A", "B", "C"])?.line(1), "three are read faster than drawn")
++        XCTAssertEqual(TableData.Cell.number(2026).text, "2026")
++        XCTAssertEqual(TableData(["columns": ["a", "b"], "rows": [["cells": ["x"]]]])?.rows.first?.cells.count, 2, "a short row is filled up")
++    }
++
++    // MARK: Messages and tips
++
++    func testAMessageThatWaits() {
++        let base: [String: Any] = ["id": 1, "ts": 1_766_000_000_000.0, "text": "And two more stores"]
++        let waits = AgentMessage(base.merging(["who": "owner", "state": "waits", "told": "Check two more stores."]) { $1 })
++        XCTAssertEqual(waits?.waits, true); XCTAssertEqual(waits?.told, "Check two more stores.")
++        XCTAssertEqual(AgentMessage(base.merging(["who": "owner", "told": "And two more stores"]) { $1 })?.told, "", "the same words are nothing to show")
++        XCTAssertEqual(AgentMessage(base.merging(["who": "agent", "state": "waits"]) { $1 })?.waits, false)
++    }
++
++    func testTipsFromAPost() {
++        let card: [String: Any] = ["kind": "tips", "id": 4, "from": "Kim on X", "to": NSNull(), "tips": [["n": 1, "rule": "Begin with the number.", "why": "Faster."], ["n": 2, "rule": ""]]]
++        XCTAssertEqual(ShownCard(["id": 9, "card": card])?.what, Offer(card).map { ShownCard.What.tips($0) }); XCTAssertEqual(Offer(card)?.tips.count, 1); XCTAssertNil(Offer(card)?.kept)
++        XCTAssertEqual(Offer(card.merging(["kept": [Int]()]) { $1 })?.kept, []); XCTAssertNil(Offer(["id": 4, "tips": [[String: Any]]()]))
++        XCTAssertTrue(LearnSheet.link("https://x.com/kim/status/1")); XCTAssertFalse(LearnSheet.link("look: https://x.com/kim")); XCTAssertFalse(LearnSheet.link("Be brief."))
++    }
++
++    // MARK: Usage, things online, apps to install
++
++    func testUsage() throws {
++        let u = UsageInfo(try json(#"{"plan":{"name":"Plan","day":{"used":141,"resets":1766650000000},"week":null},"today":[],"agents":[{"slug":"a","name":"A","runs":2,"tokens":5},{"slug":"b","name":"B","runs":1,"tokens":9},{"slug":"c","name":"C","runs":0,"tokens":0}],"tact":{"used":3,"limit":10,"unlimited":true},"limited":null}"#))
++        XCTAssertEqual(u.day?.used, 1); XCTAssertNil(u.week); XCTAssertNil(u.tact); XCTAssertEqual(u.most, "Most today: B with 1 run, then A with 2"); XCTAssertFalse(u.empty)
++        XCTAssertTrue(UsageInfo([:]).empty)
++    }
++
++    func testAutoAndFree() {
++        XCTAssertNil(AutoPick(nil)); XCTAssertEqual(AutoPick(["on": true, "last": (0..<5).map { ["ai": "A\($0)", "what": "x", "why": ""] } as [[String: Any]]])?.last.count, 3)
++        XCTAssertEqual(AiPreset(["id": "kilo", "name": "Free AI", "free": true, "note": "Read this."])?.note, "Read this."); XCTAssertEqual(AiPreset(["id": "x", "name": "X"])?.free, false)
++    }
++
++    func testWhatIsOnline() {
++        let row: [String: Any] = ["slug": "shop", "name": "Shop", "url": "https://shop.example/a", "people": 12, "rows": 340, "data": true]
++        XCTAssertEqual(OnlineThing(row)?.line, "12 people have an account, 340 entries"); XCTAssertEqual(OnlineThing(row)?.address, "shop.example/a")
++        XCTAssertNil(OnlineThing(row.merging(["url": "javascript:alert(1)"]) { $1 }))
++        let file: [String: Any] = ["id": 1, "name": "App.ipa"]
++        XCTAssertNotNil(ShelfFile(file.merging(["install": "sidestore://install?url=x"]) { $1 })?.install); XCTAssertNil(ShelfFile(file.merging(["install": "https://bad.example"]) { $1 })?.install, "only SideStore installs"); XCTAssertNil(ShelfFile(file)?.install)
++        XCTAssertEqual(GroupItem(["slug": "p", "name": "Scout and Echo", "pair": true])?.pair, true); XCTAssertEqual(GroupItem(["slug": "p", "name": "P"])?.pair, false)
++    }
++
++    // MARK: Logins and cards
++
++    func testALogin() {
++        XCTAssertEqual(Login.site(" https://www.eBay.com/signin?x=1 "), "ebay.com"); XCTAssertEqual(Login.site("shop.example"), "shop.example"); XCTAssertEqual(Login.site("ebay"), "ebay")
++        let l = Login(["id": 3, "site": "ebay.com", "user": "k…@example.com", "allow": "whatever", "password": "never read"])
++        XCTAssertEqual(l?.id, "3"); XCTAssertEqual(l?.allow, .ask, "what isn’t known asks"); XCTAssertNil(l?.used); XCTAssertFalse("\(l!)".contains("never read"))
++        XCTAssertNil(Login(["id": 3]))
++    }
++
++    /// These are the numbers card companies print in their own manuals.
++    func testOneWrongDigitShows() {
++        for good in ["4242 4242 4242 4242", "5555555555554444", "378282246310005", "6011-1111-1111-1117", "3530111333300000"] { XCTAssertTrue(CardCheck.luhn(good), good) }
++        for bad in ["4242 4242 4242 4241", "4242424242424224", "", "4242", "0000 0000 0000 0000", "42424242424242424242424"] { XCTAssertFalse(CardCheck.luhn(bad), bad) }
++    }
++
++    func testWhichCardItIs() {
++        for (n, brand) in [("4242", "Visa"), ("5105", "Mastercard"), ("2221", "Mastercard"), ("2720", "Mastercard"), ("3782", "American Express"), ("6011", "Discover"), ("3530", "JCB"), ("3056", "Diners Club"), ("6200", "UnionPay"), ("9999", "Card")] { XCTAssertEqual(CardCheck.brand(n), brand, n) }
++        XCTAssertEqual(CardCheck.spaced("4242424242424242"), "4242 4242 4242 4242"); XCTAssertEqual(CardCheck.spaced("378282246310005"), "3782 822463 10005"); XCTAssertEqual(CardCheck.spaced("4242 4"), "4242 4")
++        XCTAssertTrue(CardCheck.code("123", brand: "Visa")); XCTAssertFalse(CardCheck.code("12a", brand: "Visa")); XCTAssertFalse(CardCheck.code("1234", brand: "Visa")); XCTAssertTrue(CardCheck.code("1234", brand: "American Express"))
++    }
++
++    func testACardHoldsUntilTheEndOfItsMonth() throws {
++        let calendar = Calendar(identifier: .gregorian), now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12)))
++        func check(_ s: String) -> CardCheck.Expiry { CardCheck.expiry(s, now: now, calendar: calendar) }
++        XCTAssertEqual(check("12/26"), .good(month: 12, year: 2026)); XCTAssertEqual(check("11/26"), .over); XCTAssertEqual(check("0128"), .good(month: 1, year: 2028)); XCTAssertEqual(check("9 / 2028"), .good(month: 9, year: 2028)); XCTAssertEqual(check("01/2020"), .over)
++        for bad in ["13/28", "00/28", "", "12", "1/2/28", "abc", "12/99", "12/028"] { XCTAssertEqual(check(bad), .wrong, bad) }
++    }
++
++    func testACardNeverPrintsItself() {
++        let card = CardSecret(number: "4242424242424242", month: 9, year: 2028, name: "Sam", zip: "02139")
++        var out = ""
++        dump(card, to: &out)
++        for text in ["\(card)", String(reflecting: card), String(describing: [card]), out] { XCTAssertFalse(text.contains("4242"), text); XCTAssertFalse(text.contains("Sam"), text) }
++    }
++}
 diff --git a/ios/Wingman/App/AgentGoal.swift b/ios/Wingman/App/AgentGoal.swift
 new file mode 100644
 index 0000000..b9323e2
@@ -455,7 +653,7 @@ index 0000000..b9323e2
 +    }
 +}
 diff --git a/ios/Wingman/App/AgentPanel.swift b/ios/Wingman/App/AgentPanel.swift
-index 35e8bbb..049dc8b 100644
+index 35e8bbb..9960f31 100644
 --- a/ios/Wingman/App/AgentPanel.swift
 +++ b/ios/Wingman/App/AgentPanel.swift
 @@ -15,9 +15,9 @@ struct AgentPanel: View {
@@ -490,7 +688,7 @@ index 35e8bbb..049dc8b 100644
  
      var body: some View {
          VStack(spacing: 24) {
-+            GoalPart(agent: agent, chat: chat)
++            if chat.locks || !chat.items.isEmpty { GoalPart(agent: agent, chat: chat) }
              if let routines = chat.routines { list(routines) }
 +            if !chat.tables.isEmpty { TablesPart(chat: chat) { open = .table($0) } }
              if let notes = chat.notes { list(notes) }
@@ -500,7 +698,7 @@ index 35e8bbb..049dc8b 100644
          }
      }
 diff --git a/ios/Wingman/App/Ais.swift b/ios/Wingman/App/Ais.swift
-index f23e41e..5b6e075 100644
+index f23e41e..7e83bde 100644
 --- a/ios/Wingman/App/Ais.swift
 +++ b/ios/Wingman/App/Ais.swift
 @@ -2,19 +2,36 @@
@@ -558,7 +756,7 @@ index f23e41e..5b6e075 100644
          list = (r["list"] as? [[String: Any]] ?? []).compactMap(OwnAi.init)
          presets = (r["presets"] as? [[String: Any]] ?? []).compactMap(AiPreset.init)
          roles = (r["roles"] as? [String: Any] ?? [:]).compactMapValues { $0 as? Int }
-+        auto = AutoPick(r["auto"] as? [String: Any])
++        if r["auto"] != nil { auto = AutoPick(r["auto"] as? [String: Any]) } // not every answer has it
 +    }
 +    func pick(_ on: Bool) {
 +        auto?.on = on // the switch moves at once
@@ -616,21 +814,34 @@ index f23e41e..5b6e075 100644
      }
      private var device: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
      private func role(_ title: String, _ id: String, _ list: [OwnAi]) -> some View {
-@@ -147,7 +202,7 @@ private struct AddAi: View {
+@@ -143,7 +198,8 @@ private struct AddAi: View {
+     @State private var name = ""
+     @Environment(\.dismiss) private var dismiss
+     private var chosen: AiPreset? { ais.presets.first { $0.id == preset } }
+-    private var ready: Bool { !ais.busy && (preset == "other" ? !url.isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
++    private var free: Bool { chosen?.free == true }
++    private var ready: Bool { !ais.busy && (free || (preset == "other" ? !url.isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) }
      var body: some View {
          Listing {
              Section {
--                Picker("Service", selection: $preset) { ForEach(ais.presets) { Text($0.name).tag($0.id) } }
-+                Picker("Service", selection: $preset) { ForEach(ais.presets.filter { !$0.free }) { Text($0.name).tag($0.id) } }
-                 if preset == "other" {
+@@ -152,9 +208,9 @@ private struct AddAi: View {
                      TextField("https://my-server.com/v1", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                      TextField("Name", text: $name)
+                 }
+-                SecureField("Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
++                SecureField(free ? "Key, if you have one" : "Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                 if let link = chosen?.keys { Link("Get a key", destination: link) }
+-            } footer: { Footnote(preset == "elevenlabs" ? "Its voices show up under Voice. Every spoken answer then uses your ElevenLabs credits." : "The key is checked and kept on your server. It is never shown again or given to a model.") }
++            } footer: { Footnote(free ? chosen?.note ?? "" : preset == "elevenlabs" ? "Its voices show up under Voice. Every spoken answer then uses your ElevenLabs credits." : "The key is checked and kept on your server. It is never shown again or given to a model.") }
+             Section {
+                 Button(ais.busy ? "Checking" : "Add") { Task { if await ais.add(preset, key: key, url: url, name: name) { key = ""; dismiss() } } }.disabled(!ready)
+                 if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
 diff --git a/ios/Wingman/App/Board.swift b/ios/Wingman/App/Board.swift
 new file mode 100644
-index 0000000..aa39d56
+index 0000000..4d78278
 --- /dev/null
 +++ b/ios/Wingman/App/Board.swift
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,316 @@
 +// Who does what, at one glance: what each agent is on, how far it is, what blocks it, and what comes next. Beside the talk with
 +// Wingman in a wide window, else a sheet. Looking never disturbs: nothing here sends an agent anything.
 +import QuickLook
@@ -655,6 +866,8 @@ index 0000000..aa39d56
 +    let waiting: Int
 +    let locked: Bool, since: Date?
 +    var id: String { slug }
++    /// It needs you. One that asked and goes on with other work does too.
++    var held: Bool { state == .blocked || state == .running && !needs.isEmpty }
 +
 +    init?(_ row: [String: Any]) {
 +        guard let slug = row["slug"] as? String, let name = row["name"] as? String else { return nil }
@@ -674,7 +887,7 @@ index 0000000..aa39d56
 +    }
 +    /// "2 working, 1 needs you". Empty when nobody is at it.
 +    static func sum(_ rows: [BoardRow]) -> String {
-+        let busy = rows.filter { $0.state == .running }.count, held = rows.filter { $0.state == .blocked }.count
++        let held = rows.filter(\.held).count, busy = rows.filter { $0.state == .running && !$0.held }.count
 +        let parts = [busy == 0 ? "" : "\(busy) working", held == 0 ? "" : held == 1 ? "1 needs you" : "\(held) need you"]
 +        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
 +    }
@@ -846,6 +1059,7 @@ index 0000000..aa39d56
 +                head
 +                if !row.task.isEmpty { Text(Self.flat(row.task)).font(.callout).lineLimit(2) }
 +                if !line.isEmpty { Text(line).font(.subheadline).foregroundStyle(tone).lineLimit(row.state == .blocked ? 4 : 2).contentTransition(.opacity) }
++                if row.held, row.state == .running { Text(Self.flat(row.needs)).font(.subheadline).foregroundStyle(Palette.holdText).lineLimit(4) }
 +                if row.all > 0 { far.padding(.top, 3) }
 +                ForEach(foot, id: \.self) { Text($0).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2) }
 +            }
@@ -881,7 +1095,8 @@ index 0000000..aa39d56
 +        case .blocked: return Self.flat(row.needs.isEmpty ? "Waits for your answer" : row.needs)
 +        case .running: return doing
 +        case .queued: return "Starts when there is a place free"
-+        case .failed, .done: return Self.flat(row.said)
++        case .failed: return Self.flat(row.needs.isEmpty ? row.said : row.needs) // why it stopped
++        case .done: return Self.flat(row.said)
 +        case .paused, .idle: return ""
 +        }
 +    }
@@ -894,7 +1109,8 @@ index 0000000..aa39d56
 +    }
 +    private var foot: [String] {
 +        let letters = row.waiting == 0 ? "" : row.waiting == 1 ? "Reads your message when it’s done with this" : "Reads your \(row.waiting) messages when it’s done with this"
-+        return [Self.flat(row.next), letters].filter { !$0.isEmpty }
++        let next = Self.flat(row.next)
++        return [next.prefix(1).uppercased() + next.dropFirst(), letters].filter { !$0.isEmpty }
 +    }
 +    private func choice(_ c: PendingConfirm) -> some View {
 +        HStack(spacing: 8) {
@@ -943,16 +1159,18 @@ index 0000000..aa39d56
 +    }
 +}
 diff --git a/ios/Wingman/App/Brain.swift b/ios/Wingman/App/Brain.swift
-index aa5d89f..c9d8f10 100644
+index aa5d89f..b3cba4a 100644
 --- a/ios/Wingman/App/Brain.swift
 +++ b/ios/Wingman/App/Brain.swift
-@@ -413,7 +413,8 @@ final class Brain: ObservableObject {
+@@ -413,7 +413,10 @@ final class Brain: ObservableObject {
          case "notice":
              HomeFeed.shared.soon()
              if let n = NoticeItem(e) { Notify.shared.notice(n, job: e["job"] as? Int, several: (e["more"] as? Int ?? 0) > 0, ids: e["ids"] as? [Int] ?? [n.id]) }
 -        case "agents", "groups", "reminders": HomeFeed.shared.soon()
 +        case "agents", "groups": HomeFeed.shared.soon(); Board.shared.soon()
 +        case "reminders": HomeFeed.shared.soon()
++        case "vault": Task { await Logins.shared.load() }
++        case "hosted": Task { await Online.shared.load() }
          case "ask": // the server wants something from this device's own calendar, reminders or contacts
              guard let id = e["id"] as? String, let what = e["do"] as? String else { return }
              let args = e["args"] as? [String: Any] ?? [:], window = CommandWindow()
@@ -1062,7 +1280,7 @@ index 29c6cb1..413aec8 100644
          case "eyes": try await Eyes.shared.obey(text("do"), a); return "ok"
          case "events":
 diff --git a/ios/Wingman/App/Feed.swift b/ios/Wingman/App/Feed.swift
-index eab406f..fe03aae 100644
+index eab406f..3e8ef9e 100644
 --- a/ios/Wingman/App/Feed.swift
 +++ b/ios/Wingman/App/Feed.swift
 @@ -62,7 +62,7 @@ final class HomeFeed: ObservableObject {
@@ -1070,7 +1288,7 @@ index eab406f..fe03aae 100644
          agents = []; groups = []; notices = []; reminders = []; work = []; busy = []
          lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
 -        MiniApps.shared.list = []; Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
-+        MiniApps.shared.list = []; Board.shared.forget(); Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
++        MiniApps.shared.list = []; Board.shared.forget(); Logins.shared.forget(); Usage.shared.forget(); Online.shared.take([]); Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
          Stage.shared.drafts = [:]; Stage.shared.photo = nil
      }
  
@@ -1444,7 +1662,7 @@ index f509839..65845bf 100644
  struct AgentTop: View {
      let agent: AgentItem, page: Page
 diff --git a/ios/Wingman/App/Shelf.swift b/ios/Wingman/App/Shelf.swift
-index 7cd13bb..294a178 100644
+index 7cd13bb..6ed4f23 100644
 --- a/ios/Wingman/App/Shelf.swift
 +++ b/ios/Wingman/App/Shelf.swift
 @@ -7,12 +7,16 @@ import UniformTypeIdentifiers
@@ -1464,10 +1682,11 @@ index 7cd13bb..294a178 100644
          if type.hasPrefix("image/") { return "photo.fill" }
          if type.hasPrefix("video/") { return "film.fill" }
          if type.hasPrefix("audio/") { return "waveform" }
-@@ -80,6 +84,18 @@ struct FileRow: View {
+@@ -80,7 +84,19 @@ struct FileRow: View {
      @ObservedObject private var shelf = Shelf.shared
      @State private var shown: URL?
      var body: some View {
+-        Button { Task { shown = await shelf.local(file) } } label: {
 +        if let install = file.install {
 +            HStack(spacing: 8) {
 +                row
@@ -1480,9 +1699,10 @@ index 7cd13bb..294a178 100644
 +        if !(await UIApplication.shared.open(link)) { Brain.shared.notice = "SideStore isn’t on this device. Its guide: sidestore.io" }
 +    }
 +    private var row: some View {
-         Button { Task { shown = await shelf.local(file) } } label: {
++        Button { Task { if let install = file.install { await put(install) } else { shown = await shelf.local(file) } } } label: {
              HStack(spacing: 16) {
                  Group { if shelf.loading.contains(file.id) { Spinner(size: 22) } else { Image(systemName: file.icon).font(.title3).foregroundStyle(Palette.signal) } }.frame(width: 44, height: 52).background(Palette.you, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                 VStack(alignment: .leading, spacing: 1) {
 @@ -273,7 +289,11 @@ struct GiveKey: View {
      let place: Place
      @State private var photos = false
@@ -2018,10 +2238,10 @@ index 0000000..0060b14
 +}
 diff --git a/ios/Wingman/App/Usage.swift b/ios/Wingman/App/Usage.swift
 new file mode 100644
-index 0000000..c4eac4e
+index 0000000..32ffb59
 --- /dev/null
 +++ b/ios/Wingman/App/Usage.swift
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,93 @@
 +// How much of your plan is used, and who used it: two thin bars and one line.
 +import SwiftUI
 +
@@ -2080,6 +2300,7 @@ index 0000000..c4eac4e
 +        guard !Fixture.on, SharedConfig.configured, let r = try? await SharedConfig.get("/v1/usage") as? [String: Any] else { return }
 +        take(r)
 +    }
++    func forget() { now = nil }
 +}
 +
 +struct UsageBars: View {
@@ -2088,7 +2309,7 @@ index 0000000..c4eac4e
 +    var short = false
 +    var body: some View {
 +        VStack(alignment: .leading, spacing: 14) {
-+            if let day = info.day { bar("Today", day) }
++            if let day = info.day { bar("Today’s window", day) }
 +            if let week = info.week { bar("This week", week) }
 +            if let l = info.limited { line("\(l.ai) is used up" + (l.until.map { " until " + AgentItem.said($0, now: Fixture.now ?? Date()) } ?? "") + ".", strong: true) }
 +            if !short {
@@ -2116,10 +2337,10 @@ index 0000000..c4eac4e
 +}
 diff --git a/ios/Wingman/App/Vault.swift b/ios/Wingman/App/Vault.swift
 new file mode 100644
-index 0000000..291c8f5
+index 0000000..fa9c24d
 --- /dev/null
 +++ b/ios/Wingman/App/Vault.swift
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,363 @@
 +// Settings, "Logins and cards", and the page that asks before a card is used. Logins lie locked on your own server, and no answer of it
 +// ever has a password in it. Cards are in Wallet.swift. These pages cover themselves the moment Wingman is no longer in front, so the
 +// picture iOS takes for its app switcher shows nothing of them.
@@ -2180,6 +2401,7 @@ index 0000000..291c8f5
 +        do { try await SharedConfig.delete("/v1/vault/" + l.id); problem = "" } catch { problem = error.localizedDescription }
 +        await load()
 +    }
++    func forget() { list = nil; problem = "" }
 +}
 +
 +// MARK: - Covered
@@ -2209,6 +2431,7 @@ index 0000000..291c8f5
 +struct VaultPage: View {
 +    @ObservedObject private var logins = Logins.shared
 +    @ObservedObject private var wallet = Wallet.shared
++    @ObservedObject private var feed = HomeFeed.shared
 +    @State private var adding: Adding?
 +    private enum Adding: String, Identifiable { case login, card; var id: String { rawValue } }
 +
@@ -2239,8 +2462,8 @@ index 0000000..291c8f5
 +    private var cards: some View {
 +        Section {
 +            ForEach(wallet.cards) { c in CardRow(card: c) }
-+            Button("Add a card") { adding = .card }
-+        } header: { Text("Cards") } footer: { Footnote("Cards stay on this \(Wallet.device). Each payment asks for your face.") }
++            if !feed.guest { Button("Add a card") { adding = .card } }
++        } header: { Text("Cards") } footer: { Footnote(feed.guest ? "Cards only work with a server of your own. You are a guest on this one." : "Cards stay on this \(Wallet.device). Each payment asks for your face.") }
 +    }
 +}
 +
@@ -2371,10 +2594,11 @@ index 0000000..291c8f5
 +        NavigationStack {
 +            Listing {
 +                Section {
-+                    // Somebody else may see this screen: then the number is only dots.
++                    // The screen is being shared or recorded: then the card is only dots.
 +                    if seen { SecureField("Card number", text: $number).keyboardType(.numberPad) }
 +                    else { TextField("Card number", text: $number).keyboardType(.numberPad).textContentType(.creditCardNumber).onChange(of: number) { _, now in let s = CardCheck.spaced(now); if s != now { number = s } } }
-+                    TextField("Expires, like 09/28", text: $expiry).keyboardType(.numbersAndPunctuation).textContentType(.creditCardExpiration)
++                    if seen { SecureField("Expires, like 09/28", text: $expiry).keyboardType(.numbersAndPunctuation) }
++                    else { TextField("Expires, like 09/28", text: $expiry).keyboardType(.numbersAndPunctuation).textContentType(.creditCardExpiration) }
 +                    TextField("Name on the card", text: $name).textContentType(.creditCardName).textInputAutocapitalization(.words).autocorrectionDisabled()
 +                    TextField("ZIP or postal code", text: $zip).textContentType(.postalCode).textInputAutocapitalization(.characters).autocorrectionDisabled()
 +                } footer: { Footnote("It stays in this \(Wallet.device)’s Keychain and never moves to another device. The security code on the back is never kept: you type it for each payment.") }
@@ -2518,10 +2742,10 @@ index 0f13f9c..e36e106 100644
          case "voice": VoicePage()
 diff --git a/ios/Wingman/App/Wallet.swift b/ios/Wingman/App/Wallet.swift
 new file mode 100644
-index 0000000..4d5f55f
+index 0000000..4432916
 --- /dev/null
 +++ b/ios/Wingman/App/Wallet.swift
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,225 @@
 +// Your cards. They stay in this device's own Keychain and need you in front of it: iOS gives one out only after your face, your finger or
 +// your passcode. A card goes to your server for the one payment you just said yes to, and never otherwise. The security code is not kept
 +// anywhere: you type it each time. Nothing here writes to a log, to the clipboard or to a file.
@@ -2640,9 +2864,11 @@ index 0000000..4d5f55f
 +    /// What the server asks for. `have` says which cards there are, never their numbers.
 +    func run(_ a: [String: Any]) async throws -> Any {
 +        func text(_ key: String) -> String { (a[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
++        let guest = HomeFeed.shared.guest // somebody else's server: it hears nothing of your cards
 +        switch text("do") {
-+        case "have": load(); return cards.map(\.row)
++        case "have": load(); return guest ? [] : cards.map(\.row)
 +        case "pay":
++            guard !guest else { throw Problem("Cards only work with a server of your own.") }
 +            load()
 +            guard !cards.isEmpty else { throw Problem("No card is kept on this \(Self.device).") }
 +            guard !text("host").isEmpty, !text("amount").isEmpty else { throw Problem("A payment needs the shop’s address and the amount.") }

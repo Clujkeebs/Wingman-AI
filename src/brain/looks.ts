@@ -119,7 +119,7 @@ export class LooksRoom {
   async online(id: string, i: number, name?: string): Promise<{ url: string; looks: Looks }> {
     const { l, html } = this.one(id, i); if (l.shape !== "page") throw new Error("Only a page can go online. Take this one as a PDF.");
     const want = siteName(name?.trim() || l.online || l.site) || "page"; let site = want; for (let n = 2; site !== l.online && existsSync(join(this.w.dataDir, "sites", site)); n++) site = `${want.slice(0, 44).replace(/-+$/, "")}-${n}`; // never over a page that is there
-    await publishSite(this.w.dataDir, site, { html }); this.save({ ...l, picked: i, online: site }); this.w.audit.log("owner", "site.publish", site, "from a design"); return { url: `${this.w.publicUrl}/s/${site}/`, looks: this.get(id)! };
+    await publishSite(this.w.dataDir, site, { html }); this.save({ ...l, picked: i, online: site }); this.w.online.published(site, "me"); this.w.audit.log("owner", "site.publish", site, "from a design"); return { url: `${this.w.publicUrl}/s/${site}/`, looks: this.get(id)! };
   }
   /** As a file to print or send: a PDF, or a picture for a post. */
   async paper(id: string, i: number): Promise<Kept> {

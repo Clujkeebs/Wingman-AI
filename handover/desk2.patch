@@ -82,7 +82,7 @@ index 0000000..553f980
 +Settings has at the bottom two quiet links: "Privacy" (publicUrl/privacy) and "Terms" (publicUrl/terms).
 diff --git a/web/accounts.js b/web/accounts.js
 new file mode 100644
-index 0000000..9ec7276
+index 0000000..18c3900
 --- /dev/null
 +++ b/web/accounts.js
 @@ -0,0 +1,73 @@
@@ -90,7 +90,7 @@ index 0000000..9ec7276
 +import { api, S } from "./api.js";
 +import { clock, dayOf, h, icon, link, moment, span, sure } from "./dom.js";
 +import { face } from "./faces.js";
-+import { dim, load, meter, page, part, segment, SETTINGS, toggle, tryIt } from "./page.js";
++import { dim, load, maybe, meter, page, part, segment, SETTINGS, toggle, tryIt } from "./page.js";
 +import { note } from "./talk.js";
 +
 +const all = () => S.home?.agents ?? [], when = t => dayOf(t) === "today" ? `at ${clock(t)}` : moment(t).startsWith("Tomorrow") ? `tomorrow at ${clock(t)}` : `on ${new Date(t).toLocaleDateString(undefined, { weekday: "long" })}`;
@@ -132,7 +132,7 @@ index 0000000..9ec7276
 +      l.length ? part("Yours", h("div", { class: "box" }, h("ul", { class: "rows" }, l.map(a => mine(a, v))))) : null, has && free.note ? dim(free.note) : null,
 +      h("details", { class: "others", open: held || !!open?.startsWith?.("add-") }, h("summary", {}, "Add one with your own key", icon("down", 16)), h("div", { class: "box" }, h("ul", { class: "rows" }, v.presets.filter(p => !p.free).map(p => more(p, v)))))].filter(Boolean));
 +  }
-+  void again(); return page("AIs", act, SETTINGS, box, usage(act));
++  void again(); return page("AIs", act, SETTINGS, box, maybe("/v1/usage", usage(act)));
 +}
 +
 +// ---------- logins ----------
@@ -397,7 +397,7 @@ index 61c9cde..6fd059a 100644
  }
  /* a narrow one: first the list, then one talk, as in any app for messages */
 diff --git a/web/desk.js b/web/desk.js
-index c0d10ef..f2e770e 100644
+index c0d10ef..52420f3 100644
 --- a/web/desk.js
 +++ b/web/desk.js
 @@ -1,16 +1,17 @@
@@ -454,10 +454,11 @@ index c0d10ef..f2e770e 100644
 +  const wing = rowOf("wing", !at.agent && !at.group && !at.fresh, [state, busy], () => { const b = row({}, mark(WING, { size: 36, state: busy ? "working" : "still" }), "Wingman", ["", said(state)]); b.classList.add("wingman"); return b; });
    const rows = all.map(a => { const l = line(a), f = faceOf(a, all), time = a.status === "working" && a.since ? span(Date.now() - a.since) : "", st = questions(a.slug).length ? "asks" : stateOf(a); return rowOf(`a-${a.slug}`, at.agent === a.slug, [a.name, a.status, l, time, st, f], () => { const b = row({ agent: a.slug }, face(a, all, { size: 36, dot: false }), a.name, l, time, ["asks", "news"].includes(st) ? st : ""); return hold(b, () => agentMenu(b, agentOf(a.slug) ?? a, act)); }); });
 -  const groups = (S.groups ?? []).map(g => { const l = groupLine(g), in_ = members(g).slice(0, 2).map(a => [faceOf(a, all), a.status === "paused"]); return rowOf(`g-${g.slug}`, at.group === g.slug, [g.name, l, g.unseen > 0, groupAsks(g), in_], () => { const b = row({ group: g.slug }, pair(g, all, { size: 27 }), g.name, l, "", groupAsks(g) ? "asks" : g.unseen ? "news" : ""); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }); });
+-  if (!ui.side.children.length) ui.side.append(h("button", { class: "find", type: "button", onclick: find }, icon("search", 17), h("span", {}, "Find"), h("kbd", {}, KEY)), h("div", { class: "people" }), h("div", { class: "ends" }, h("button", { class: "pill things", type: "button", onclick: () => room(isThings(at.room?.kind) ? null : { kind: "things" }) }, icon("grid", 18), h("span", {}, "My things")), h("button", { class: "round cog", type: "button", "aria-label": "Settings", title: "Settings", onclick: () => room(SET.has(at.room?.kind) ? null : { kind: "settings" }) }, icon("gear", 20))));
+-  sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length ? [title("groups", "Groups")] : []), ...groups, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
 +  const two = (S.groups ?? []).filter(g => g.pair).map(g => rowOf(`p-${g.slug}`, at.group === g.slug, pairLine(g), () => { const b = h("button", { class: "who pairs", type: "button", onclick: () => go({ group: g.slug }) }, h("small", {}, pairLine(g))); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }));
 +  const groups = (S.groups ?? []).filter(g => !g.pair).map(g => { const l = groupLine(g), in_ = members(g).slice(0, 2).map(a => [faceOf(a, all), a.status === "paused"]); return rowOf(`g-${g.slug}`, at.group === g.slug, [g.name, l, g.unseen > 0, groupAsks(g), in_], () => { const b = row({ group: g.slug }, pair(g, all, { size: 27 }), g.name, l, "", groupAsks(g) ? "asks" : g.unseen ? "news" : ""); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }); });
-   if (!ui.side.children.length) ui.side.append(h("button", { class: "find", type: "button", onclick: find }, icon("search", 17), h("span", {}, "Find"), h("kbd", {}, KEY)), h("div", { class: "people" }), h("div", { class: "ends" }, h("button", { class: "pill things", type: "button", onclick: () => room(isThings(at.room?.kind) ? null : { kind: "things" }) }, icon("grid", 18), h("span", {}, "My things")), h("button", { class: "round cog", type: "button", "aria-label": "Settings", title: "Settings", onclick: () => room(SET.has(at.room?.kind) ? null : { kind: "settings" }) }, icon("gear", 20))));
--  sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length ? [title("groups", "Groups")] : []), ...groups, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
++  if (!ui.side.children.length) ui.side.append(h("button", { class: "find", type: "button", onclick: find }, icon("search", 17), h("span", {}, "Find"), h("kbd", {}, KEY)), h("div", { class: "people" }), h("div", { class: "ends" }, h("button", { class: "pill things", type: "button", onclick: () => room(at.room?.kind === "things" ? null : { kind: "things" }) }, icon("grid", 18), h("span", {}, "My things")), h("button", { class: "round cog", type: "button", "aria-label": "Settings", title: "Settings", onclick: () => room(at.room?.kind === "settings" ? null : { kind: "settings" }) }, icon("gear", 20))));
 +  sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length + two.length ? [title("groups", "Groups")] : []), ...groups, ...two, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
    const k = at.room?.kind; ui.side.querySelector(".things").classList.toggle("on", isThings(k)); ui.side.querySelector(".cog").classList.toggle("on", SET.has(k));
  }
@@ -639,7 +640,7 @@ index 0000000..8b09af2
 +export const IOS = /iP(?:hone|ad|od)/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1;
 +export const installer = f => !f?.install ? null : IOS && /^sidestore:\/\//.test(f.install) ? h("a", { class: "pill quiet", href: f.install }, "Install") : null;
 diff --git a/web/panel.js b/web/panel.js
-index e7bf567..1dcdfa7 100644
+index e7bf567..4eec201 100644
 --- a/web/panel.js
 +++ b/web/panel.js
 @@ -4,20 +4,17 @@ import { api, changed, homeNow, loadAgent, S } from "./api.js";
@@ -665,7 +666,7 @@ index e7bf567..1dcdfa7 100644
  const flip = (label, on, set) => h("input", { type: "checkbox", role: "switch", "aria-label": label, checked: on, onchange: e => set(e.target.checked) });
  
  // ---------- what can be done with it, here and in the small menu in the list ----------
-@@ -61,7 +58,7 @@ export function agentPanel({ slug, tab, live: on }, act) {
+@@ -61,10 +58,10 @@ export function agentPanel({ slug, tab, live: on }, act) {
    const redraw = { details, computer, more }[tab](); box.redraw = () => { top(); redraw(); }; box.redraw(); return box;
  
    function details() {
@@ -673,7 +674,11 @@ index e7bf567..1dcdfa7 100644
 +    const routines = h("ul", { class: "rows" }), notes = h("ul", { class: "rows" }), apps = h("ul", { class: "rows" }), wait = h("i", { class: "spin" }), hoursOnly = h("div", {}), job = work(slug, act);
      const now = () => S.agents.get(slug), again = () => loadAgent(slug).catch(() => {}), name = agentOf(slug)?.name ?? "it";
      const one = part("Routines", h("div", { class: "box" }, routines, adder("Check prices every Monday at 9", "Add a routine", async t => { const { routine } = await api(`${path}/routines`, { body: { say: t } }); now()?.routines?.push(routine); draw(); void again(); })));
-     const two = part("What it remembers", h("div", { class: "box" }, notes, adder(`Tell ${name} something to remember`, `Tell ${name} something to remember`, async t => { const { note: n } = await api(`${path}/notes`, { body: { text: t } }); now()?.notes?.unshift(n); draw(); void again(); }, "Keep")));
+-    const two = part("What it remembers", h("div", { class: "box" }, notes, adder(`Tell ${name} something to remember`, `Tell ${name} something to remember`, async t => { const { note: n } = await api(`${path}/notes`, { body: { text: t } }); now()?.notes?.unshift(n); draw(); void again(); }, "Keep")));
++    const two = part("What it remembers", h("div", { class: "box" }, notes, adder("Tell it something to remember", `Tell ${name} something to remember`, async t => { const { note: n } = await api(`${path}/notes`, { body: { text: t } }); now()?.notes?.unshift(n); draw(); void again(); }, "Keep")));
+     const three = part("Apps it may use", h("div", { class: "box" }, apps));
+     const change = (r, more) => tryIt(async () => { const had = { ...r }; Object.assign(r, more); draw(); try { const x = await api(`${path}/routines/${r.id}`, { method: "PATCH", body: more }); Object.assign(r, x.routine ?? {}); } catch (e) { Object.assign(r, had); throw e; } finally { draw(); } homeNow(); void again(); });
+     const routine = r => {
 @@ -85,13 +82,13 @@ export function agentPanel({ slug, tab, live: on }, act) {
      };
      const app = x => h("li", {}, h("div", { class: "line" }, h("b", {}, x.name), segment(`May it use ${x.name}?`, [["all", "Yes"], ["read", "Only look"], ["off", "No"]], x.use, use => tryIt(async () => { const had = x.use; x.use = use; try { await api(path, { method: "PATCH", body: { apps: { [x.id]: use } } }); } catch (e) { x.use = had; draw(); throw e; } }))));

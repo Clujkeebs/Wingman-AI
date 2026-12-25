@@ -30,6 +30,7 @@ import { Tact, TACT_ENDPOINT, type TactRun } from "../core/tact.js";
 import { GitHubSignIn } from "../core/github.js";
 import { clear, expireCleared, purgeTests, review, undo, type Kind } from "../core/review.js";
 import { listSites } from "./sites.js";
+import { Online } from "./online.js";
 import { LockIn, spell, USUAL, type Ask } from "../core/lockin.js";
 import { Ais, ROLES, type Ai, type Role } from "../core/ais.js";
 import { Lessons } from "../core/lessons.js";
@@ -170,7 +171,7 @@ export type Event =
   | { type: "report"; kind: string; text: string; proof?: string; project?: string }
   /** Something worth a buzz. `more`: how many others it stands for. `job`: the reminder it belongs to, which the app may have shown already. */
   | { type: "notice"; id: number; /** The newest notice this one stands for. */ upto?: number; ids?: number[]; kind: Notice["kind"]; title: string; body: string; agent?: string; idea?: boolean; /** Answers to a question, to pick from. */ options?: string[]; job?: number; more?: number; /** The notes it is about. */ notes?: string }
-  | { type: "agents" } | { type: "vault" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
+  | { type: "agents" } | { type: "vault" } | { type: "hosted" } | { type: "devices" } | { type: "reminders" } | { type: "ais" } | { type: "lock"; lock: ReturnType<Wingman["lockView"]> }
   | { type: "connect" | "linked"; service: string }
   | { type: "tact" | "mail" | "minis" | "whens" | "groups" | "hire" | "doors" }
   | { type: "notes" | "looks"; id: string }
@@ -224,6 +225,8 @@ export class Wingman {
   /** Set in tests. */
   sharpener?: typeof import("./think.js").think;
   /** What an agent keeps in tables, what it is locked in on, and what they learn from posts the owner sends. */
+  /** Pages that lie online, with their database and accounts. */
+  readonly online = new Online(this);
   /** Logins they keep for their agents. */
   readonly vault: Vault;
   readonly tables: Tables; readonly goals = new Goals(this); readonly tips = new Tips(this);
@@ -2007,7 +2010,7 @@ export class Wingman {
     const file = join(dir, `wingman-${day}.db`);
     rmSync(file, { force: true });
     this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-    for (const old of readdirSync(dir).filter(f => /^wingman-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().slice(0, -7)) rmSync(join(dir, old), { force: true });
+    this.online.backup(day, dir); for (const re of [/^wingman-\d{4}-\d{2}-\d{2}\.db$/, /^hosted-\d{4}-\d{2}-\d{2}\.db$/]) for (const old of readdirSync(dir).filter(f => re.test(f)).sort().slice(0, -7)) rmSync(join(dir, old), { force: true });
     return file;
   }
   /** Real health: the database answers and we know whether the brain can think. */
@@ -2703,6 +2706,8 @@ export class Wingman {
     const a = this.agents.get(scope.replace(/^agent-/, "")), host = await this.pad.hand(scope, a?.slug ?? "", why.replace(/\s+/g, " ").trim().slice(0, 160)); this.audit.log(a ? `autopilot:${scope}` : "claude", "page.signin", host);
     return `They see ${host} on their iPad and do it themselves; passwords never reach you. ${a ? `End your run with QUESTION: asking them to sign in at ${host} in your room in Wingman.` : "Say in one sentence that the page is open for them to sign in."} You hear when they are done, and go on then.`;
   }
+  /** Something about one person's account on a page of theirs: that is asked. */
+  siteAsk(slug: string, kind: "grant" | "delete", text: string, scope: string, taint: Taint): Promise<Decision> { return this.decide({ action: "site_data", text, mutates: true, tainted: taint.on, effects: [kind], source: scope === "me" ? this.currentSource : "agent", key: createHash("sha256").update(text).digest("hex").slice(0, 32), place: `site:${slug}` }, scope, { text, doing: kind === "grant" ? "giving out a new password" : "removing them" }); }
   /** Signs an agent in with a login they keep for exactly this site. The model hears whether it worked, never what was typed. */
   async login(scope: string, which: string | undefined, taint: Taint): Promise<{ seen: Seen; say: string }> {
     const seen = this.web.seen(scope); let at: URL; try { at = new URL(seen!.url); } catch { throw new Error("Open the sign-in page of the site first."); }
@@ -3401,7 +3406,7 @@ const ranSay = (name: string, said: string) => { const back = said.match(/\nIt g
 const OPENS = /^(?:open_app|open_site|open_url|run_shortcut)$/;
 /** The part that looks ahead is Wingman itself, so it is not in the list of his agents. */
 export const LOOKOUT = "looking-ahead";
-const KEEP_KV = ["sites:%", "agents:last", "groups:last", "screen:%", "mailbox", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
+const KEEP_KV = ["sites:%", "site:%", "agents:last", "groups:last", "screen:%", "mailbox", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
 const LOOKOUT_ROLE = `You are the part of Wingman that looks ahead for the owner. A few times a day you check what is going on in their world and decide whether anything is worth telling them now. Look at what they work on and what is still open (Tact), then at whatever services are linked: mail that needs an answer, today's calendar, orders, builds and sites that broke, money coming in, their agents.
 Reading is free; change nothing on your own. When something could be prepared, prepare it first (find the number, write the draft, check the page) so that all they have to say is yes. Then call suggest, at most once, with the words you read copied exactly (an offer that stands on nothing you read is refused), only for things they would thank you for: something that breaks, runs out or earns money today; an answer they are waiting for; a thing they asked for that you can finish now. Not general advice, not reminders to "check" something, nothing you told them before.
 End with NOTHING NEW, unless they said yes to something and you did it: then say the result.`;
@@ -3434,7 +3439,7 @@ export function buildSystem(w: Wingman) {
     w.sites.length ? `They are signed in on browser's pages at: ${w.sites.slice(0, 20).join(", ")}.` : "",
     w.mail.linked ? "Their mail is read for them in the background, with replies ready. Use the mail tool for what waits, to change a reply, and to send one." : "",
     "When they want something designed (a page, a flyer, a sign, an invitation, a post, a slide), or versions to choose from, call looks: several finished designs appear side by side in about a minute.",
-    "To put a page online, build it and call publish_site (no keys needed); it returns the live URL.",
+    "To put a page online, build it and call publish_site (no keys needed); it returns the live URL. When it has to keep something or people sign in there, site_data gives it a database and accounts.",
     "You have a real computer: Bash, git, node, python, the web, and the services linked below. Never claim something is done without proof. If something is missing, say exactly which one, and call needs_you with the one thing the owner must do.",
     "When the owner states a durable fact about themself or how they want things, call remember.",
     team.length ? `The owner's agents now: ${team.map(a => `${a.name} (${a.kind === "code" ? `coding${a.repo ? ` on ${a.repo}` : ""}` : a.role.slice(0, 80)})`).join("; ")}.` : "The owner has no agents yet.",

@@ -152,6 +152,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
     const p = url.pathname;
     try {
       if (p === "/health") { const h = w.brainHealth(); return json(res, h.db ? 200 : 503, { ok: h.db, ...h, uptime_s: Math.round((Date.now() - started) / 1000), ipad: w.relay.connected ? "relay" : "away", paused: w.paused }); }
+      if (p.startsWith("/s/") && p.includes("/api/") && await w.online.serve(req, res, url, place(req), tries, most => body(req, most))) return;
       if (p.startsWith("/s/") && req.method === "GET") {
         if (/^\/s\/[a-z0-9-]+$/.test(p)) { res.writeHead(301, { location: p + "/" }); return res.end(); }
         const f = siteFile(w.dataDir, p);
@@ -555,6 +556,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         return json(res, 200, w.web.where(scope));
       } }
+      if (p === "/v1/hosted" && req.method === "GET") return json(res, 200, w.online.list());
+      { const m = p.match(/^\/v1\/hosted\/([a-z0-9-]{1,48})$/); if (m && req.method === "DELETE") return w.online.offline(m[1]!) ? json(res, 200, { ok: true }) : json(res, 404, { error: "That page is offline already." }); }
       // Logins for their agents. Nothing here gives a password back.
       if (p === "/v1/vault" && req.method === "GET") return json(res, 200, { items: w.vault.list() });
       if (p === "/v1/vault" && req.method === "POST") { const b = z.object({ site: z.string().max(300), user: z.string().max(200), password: z.string().max(500), label: z.string().max(60).optional(), code: z.string().max(500).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Site, name and password, please." }); try { const id = w.vault.add({ ...b.data, code: b.data.code?.trim() || undefined }); w.audit.log("owner", "login.kept", siteOf(b.data.site)); w.emit({ type: "vault" }); return json(res, 200, { id }); } catch (e: any) { return json(res, 400, { error: e.message }); } }
