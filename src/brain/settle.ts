@@ -12,7 +12,7 @@ const clock = (h: number) => h === 12 ? "noon" : h === 0 || h === 24 ? "midnight
 export const nightWords = (q: string) => { const m = q.match(/^(\d+)-(\d+)$/); return m ? `from ${clock(Number(m[1]))} to ${clock(Number(m[2]))}` : ""; };
 
 /** Null: it is about something that isn't here, so somebody who knows more looks at it. */
-export async function settle(w: Wingman, a: Wish, task: number | null): Promise<{ ok: boolean; say: string } | null> {
+export async function settle(w: Wingman, a: Wish, task: number | null, /** A model passed it on: then what lets go of a question asks for a yes. */ passed = false): Promise<{ ok: boolean; say: string } | null> {
   const yes = (say: string) => ({ ok: true, say }), db = w.db, keep = (keys: string[], say: string, rules: number[] = []) => w.back.note({ on: "set", kv: keys.map(k => [k, kvGet(db, k) ?? null]), rules: rules.map(id => [id, w.rules.isActive(id)]) }, say, task);
   switch (a.what) {
     case "night": {
@@ -32,13 +32,15 @@ export async function settle(w: Wingman, a: Wish, task: number | null): Promise<
     case "ask": {
       const fixed = a.kinds.filter(k => k === "buy" || k === "post"), free = a.kinds.filter(k => k !== "buy" && k !== "post"), always = fixed.length === 2 ? "Spending money and posting in public I always ask about" : fixed[0] === "buy" ? "Spending money I always ask about" : "Posting in public I always ask about";
       const rules = w.rules.about(free); if (!a.on) {
-        if (!free.length) return yes(`${always}. That stays.`); keep(["ask:level"], `I ask before I ${or(free.map(k => DOES[k]))} again.`, rules); for (const id of rules) w.rules.setActive(id, false); w.setAskLevel("big");
-        return yes(`I ${free.map(k => DOES[k]).join(" and ")} without asking now. When something I read looks wrong, I still ask.${fixed.length ? ` ${always}.` : ""}`);
+        if (!free.length) return yes(`${always}. That stays.`); const all = !w.lenient; if (passed && await w.askConfirm(`${free.map(k => DOES[k]).join(" and ").replace(/^./, c => c.toUpperCase())} without asking you from now on?`, [], false, undefined, ["grant"]) !== "approved") return { ok: false, say: "Okay, I keep asking." };
+        keep(["ask:level"], `I ask before I ${or(free.map(k => DOES[k]))} again.`, rules); for (const id of rules) w.rules.setActive(id, false); w.setAskLevel("big");
+        return yes(`I ${free.map(k => DOES[k]).join(" and ")} without asking now. When something I read looks wrong, I still ask.${all ? " For the rest I only ask about big things again." : ""}${fixed.length ? ` ${always}.` : ""}`);
       }
       if (free.length) { keep(["ask:level"], "I ask as before.", rules); for (const id of rules) w.rules.setActive(id, true); w.setAskLevel("everything"); return yes(`I ask before I ${or(a.kinds.map(k => DOES[k]))} anything now.`); } return yes(`${always} already.`);
     }
     case "asking": {
       if (a.more === !w.lenient) return yes(a.more ? "I ask before everything that lasts already." : "I only ask about big things already: money, access, posts in public, and sending or deleting when you didn't just ask for it. Say “stop asking before you send” to end that too.");
+      if (passed && !a.more && await w.askConfirm("Only ask you about big things from now on?", [], false, undefined, ["grant"]) !== "approved") return { ok: false, say: "Okay, I keep asking." };
       keep(["ask:level"], a.more ? "I only ask about big things again." : "I ask before every send or delete again."); w.setAskLevel(a.more ? "everything" : "big"); return yes(a.more ? "I ask before every send, post and delete now. Looking and opening things needs no question." : "I only ask about big things now: money, access and posts in public, and before I send or delete something you didn't just ask for.");
     }
     case "ahead": if (w.proactive === a.on) return yes(a.on ? "I'm looking ahead for you already." : "I only do what you ask already."); keep(["proactive"], a.on ? "I only do what you ask again." : "I look ahead for you again."); w.setProactive(a.on); return yes(a.on ? "I'll look at what is going on a few times a day, and offer to help when something is worth it." : "I only do what you ask now.");

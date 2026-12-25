@@ -44,9 +44,9 @@ test("what needs a yes is theirs to say, but money and posts in public always do
   assert.equal(await say("undo"), "I ask before I send again."); assert.equal(sends(), "confirm"); assert.equal(await say("stop asking me before you buy things"), "Spending money I always ask about. That stays."); assert.equal(buys(), "confirm"); assert.equal(await say("you can post without asking me"), "Posting in public I always ask about. That stays.");
   assert.match(await say("ask me before you do anything"), /^I ask before every send, post and delete now\./); assert.equal(w.lenient, false); await say("undo"); assert.equal(w.lenient, true);
 });
-test("an agent may do more or less alone, and what it waits for is answered with it", async () => {
+test("an agent may do more or less alone, and what it asked before still needs its own yes", async () => {
   const { w, say } = rig(); w.makeAgent({ name: "Scout", role: "Answers buyers." }); const scout = () => w.agents.get("scout"); w.agents.ask(1, "k1", "Scout: Send “200 is fine” to cardfan22?", ["send"]); w.agents.set(1, { status: "waiting" });
-  assert.equal(await say("let Scout send messages without asking me"), "Scout may send without asking now."); assert.deepEqual(scout().may, ["send"]); assert.equal(w.agents.openAsks().length, 0); assert.equal(await say("Scout should ask me before it sends anything"), "Scout asks before it sends now."); assert.deepEqual(scout().may, []); assert.equal(await say("undo"), "Scout asks as before."); assert.deepEqual(scout().may, ["send"]);
+  assert.equal(await say("let Scout send messages without asking me"), "Scout may send without asking now. What it asked before still waits for your answer."); assert.deepEqual(scout().may, ["send"]); assert.equal(w.agents.openAsks().length, 1); assert.equal(scout().status, "waiting"); assert.equal(await say("Scout should ask me before it sends anything"), "Scout asks before it sends now."); assert.deepEqual(scout().may, []); assert.equal(await say("undo"), "Scout asks as before."); assert.deepEqual(scout().may, ["send"]);
   assert.equal(await say("let scout buy stuff without asking"), "Scout always asks before spending money. That stays."); assert.deepEqual(scout().may, ["send"]); w.cancelQueued(1);
 });
 test("signing out and forgetting", async () => {

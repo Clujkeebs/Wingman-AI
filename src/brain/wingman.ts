@@ -638,9 +638,13 @@ export class Wingman {
   /** A rule in their own words. One that holds Wingman back is theirs to make in a sentence. One that lets go of a question asks for a yes. */
   async setRule(said: string, match: Match, effect: Effect, task: number | null): Promise<string> {
     const text = said.replace(/^(?:new rule|rule|please)[: ]+/i, "").replace(/\s+/g, " ").trim().replace(/[.!]+$/, "").replace(/^\p{L}/u, c => c.toUpperCase());
-    if (effect === "allow" && await this.askConfirm(`From now on: “${text}”?`, ["It lets something happen without a question."], false, undefined, ["grant"]) !== "approved") return "Okay, I keep asking.";
+    if (effect === "allow") {
+      if (match.effects?.some(e => e === "buy" || e === "post")) return "Spending money and posting in public I always ask about. That stays."; if (match.note) return "I can't tell that apart from everything else, so I keep asking. “Stop asking before you send” ends it for all of them.";
+      if (await this.askConfirm(`From now on: “${text}”?`, ["It lets something happen without a question."], false, undefined, ["grant"]) !== "approved") return "Okay, I keep asking.";
+    }
     const id = this.rules.add(text, match, effect); this.back.note({ on: "set", kv: [], rules: [[id, false]] }, "That rule is gone.", task); this.audit.log("owner", "rule.add", text, effect); this.refreshWarm();
-    return effect === "block" ? "Okay, I never do that. My agents know it too." : effect === "confirm" ? "Okay, I ask you first." : "Okay, that needs no question any more.";
+    // A promise only where code holds it. A name or a condition may not be there to see, and then it rests on everybody knowing the rule.
+    const sure = !match.note && !match.all?.length; return effect === "allow" ? "Okay, that needs no question any more." : match.note && !/\bask\b/i.test(text) ? "Okay, I'll keep to that. My agents know it too." : effect === "block" ? sure ? "Okay, I never do that, and neither do my agents." : "Okay, I'll keep to that. My agents know it too." : sure ? "Okay, I ask you first." : "Okay, I'll ask you about that first. My agents know it too.";
   }
   dropRule(id: number, task: number | null): string {
     const text = this.rules.text(id); if (!text) throw new Error("there is no such rule"); if (this.rules.fixed(id)) throw new Error("that one always stays: money, access, public posts and passwords need the owner every time");
@@ -683,7 +687,7 @@ export class Wingman {
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
-      question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(this.crew.near(newest?.id)), minis: this.minis.list().map(m => ({ slug: m.slug, title: m.spec.title })), knownApp: n => !!h.knows(n),
+      question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(newest?.id), minis: this.minis.list().map(m => ({ slug: m.slug, title: m.spec.title })), knownApp: n => !!h.knows(n),
       dials: this.has("dial"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
@@ -1154,7 +1158,7 @@ export class Wingman {
       case "team": {
         const a = this.agents.get(lane.agent);
         if (!a) return this.quick(lane.goal, task, onText);
-        this.tellAgent(a, lane.text); this.showAgent(a.slug, task); this.crew.meant(a.slug, task);
+        this.tellAgent(a, lane.text); this.showAgent(a.slug, task); this.crew.meant(a.slug, task, true);
         return { ...none, ok: true, say: `Told ${a.name}.` };
       }
       case "self": return { ...none, ok: true, say: lane.op === "undo" ? await this.undoImprovement() : this.improve(lane.text) };
@@ -1382,7 +1386,7 @@ export class Wingman {
   /** Said aloud, and under it each one that works or waits, live. */
   whoDoesWhat(who = "", task: number | null = null): string {
     const open = this.agents.openAsks(), all = this.agentList().filter(a => !a.own || a.status !== "idle"), see = (a: (typeof all)[number]): Working => ({ name: a.name, status: a.status, step: a.step, asks: open.find(x => x.agent === this.agents.get(a.slug)?.id)?.text.split("\n")[0]!.replace(`${a.name}: `, "") ?? (a.status === "waiting" ? a.last?.text : null), last: a.last, unseen: a.unseen, failed: a.failed, until: a.until ? this.sayMoment(a.until) : null, next: a.next ? this.sayMoment(a.next).replace(/^(?=[A-Z][a-z]+day\b)/, "on ") : null });
-    const one = who && who !== "all" ? all.find(a => a.name.toLowerCase() === who.toLowerCase()) : null; if (one) { this.crew.meant(one.slug, task); this.showAgent(one.slug, task); return tellOne(see(one)); }
+    const one = who && who !== "all" ? all.find(a => a.name.toLowerCase() === who.toLowerCase()) : null; if (!one && who === "all") this.crew.meantAll(task); if (one) { this.crew.meant(one.slug, task, true); this.showAgent(one.slug, task); return tellOne(see(one)); }
     for (const a of all.filter(a => a.status === "waiting" || a.status === "working").slice(0, 4)) this.showAgent(a.slug, task);
     return tellDoing(all.map(see), who ? [] : [...this.running.values()].filter(r => r.lane !== "control").map(r => r.text), !who);
   }
@@ -2351,26 +2355,34 @@ export class Wingman {
   scheduleAgent(a: Agent, schedule: string | null, task?: string) {
     const all = (schedule ?? "").split(",").map(s => s.trim()).filter(Boolean);
     for (const s of all) if (!/^(?:daily|weekdays|weekly (?:sun|mon|tue|wed|thu|fri|sat)) \d\d?:\d\d$|^every \d+ ?(?:m|min|h|hr|d)$/i.test(s)) throw new Error(`"${s}" is not a schedule. Use daily 08:30, weekdays 08:30, weekly mon 08:30 or every 4h.`);
-    this.db.prepare("update jobs set active=0 where kind='agent' and json_extract(spec,'$.agent')=?").run(a.id);
+    this.db.prepare("update jobs set active=0 where kind='agent' and json_extract(spec,'$.agent')=? and json_extract(spec,'$.once') is null").run(a.id);
     const tz = this.ownerZone() ?? undefined;
     for (const s of all) this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: task ?? a.task ?? a.role, timezone: tz }), s, nextRun(s, Date.now(), tz));
     this.agents.set(a.id, { schedule: all.join(", ") || null, ...(task ? { task } : {}) });
   }
+  /** One run each, still to come: when. */
+  onceOf(id: number): number[] { return (this.db.prepare("select next_at from jobs where kind='agent' and active=1 and json_extract(spec,'$.agent')=? and json_extract(spec,'$.once') is not null order by next_at").all(id) as any[]).map(r => Number(r.next_at)); }
+  dropOnce(id: number) { this.db.prepare("update jobs set active=0 where kind='agent' and json_extract(spec,'$.agent')=? and json_extract(spec,'$.once') is not null").run(id); }
+  /** It asked something and has no answer yet. */
+  asksOwner(id: number): boolean { return this.agents.openAsks().some(x => x.agent === id) || !!safeJson(kvGet(this.db, `agent:options:${id}`) ?? "")?.q && this.agents.messages(id, 6).filter(m => m.who !== "note").at(-1)?.who === "agent"; }
   pauseAgent(a: Agent, on: boolean, until?: number) {
-    this.agents.set(a.id, { status: on ? "paused" : "idle" }); if (on && until) kvSet(this.db, `agent:until:${a.id}`, String(until)); else this.db.prepare("delete from kv where k=?").run(`agent:until:${a.id}`);
+    if (!on && this.agents.byId(a.id)?.status !== "paused") return; // it is awake: what it does or waits for stays as it is
+    this.agents.set(a.id, { status: on ? "paused" : this.asksOwner(a.id) ? "waiting" : "idle" }); if (on && until) kvSet(this.db, `agent:until:${a.id}`, String(until)); else this.db.prepare("delete from kv where k=?").run(`agent:until:${a.id}`);
     if (on) for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id);
     else if (this.agents.hasNew(a.id)) this.startAgent(a, "resumed");
     this.audit.log("owner", on ? "agent.pause" : "agent.resume", a.slug); this.emit({ type: "agents" });
   }
   /** For good, at once. */
-  removeAgent(a: Agent) { this.endAgent(a); this.forgetAgent(a.id, a.slug); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
+  removeAgent(a: Agent) { this.endAgent(a); this.forgetAgent(a.id, a.slug); this.shelve(a.slug, a.id); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
   /** Nothing of it runs or waits any more. */
-  endAgent(a: Agent) { this.closeAsks(a, ""); const at = `agent-${a.slug}`; void this.web.close(at); void this.pad.close(at); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); }
+  endAgent(a: Agent) { this.closeAsks(a, ""); const at = `agent-${a.slug}`; void this.web.close(at); void this.pad.close(at); this.pauseAgent(a, true); this.scheduleAgent(a, null); this.dropOnce(a.id); endAll(a); }
+  /** Its folder moves out of the way of a new agent of that name, and back when it comes back. */
+  shelve(slug: string, id: number, back = false) { const at = join(this.dataDir, "work", `agent-${slug}`), away = join(this.dataDir, "work", `gone-agent-${id}`); try { if (!back && existsSync(at)) { rmSync(away, { recursive: true, force: true }); renameSync(at, away); } else if (back && existsSync(away)) { rmSync(at, { recursive: true, force: true }); renameSync(away, at); } } catch (e: any) { this.log(`folder of ${slug}: ${e.message}`); } }
   /** Where it is signed in, what it learned and what it was warned about. */
-  forgetAgent(id: number, slug: string) { void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); }
+  forgetAgent(id: number, slug: string) { void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); this.db.prepare("delete from kv where k=?").run(`notify:ring:${slug}`); }
   agentBusy(id: number): boolean { return !!this.db.prepare("select 1 from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").get(id); }
   /** Ends what it does or asks right now. It stays, with its hours. */
-  stopAgent(a: Agent) { this.closeAsks(a, ""); kvSet(this.db, `agent:options:${a.id}`, "null"); this.agents.readAll(a.id); for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id); this.agents.set(a.id, { status: "idle" }); this.audit.log("owner", "agent.stop", a.slug); this.emit({ type: "agents" }); }
+  stopAgent(a: Agent) { this.closeAsks(a, ""); kvSet(this.db, `agent:options:${a.id}`, "null"); for (const k of ["pad:waits", "github:waits"]) this.db.prepare("delete from kv where k=?").run(`${k}:${a.id}`); this.agents.readAll(a.id); for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id); this.agents.set(a.id, { status: "idle" }); this.audit.log("owner", "agent.stop", a.slug); this.emit({ type: "agents" }); }
   /** One run at that moment, besides its hours. */
   runAgentAt(a: Agent, at: number) { this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: a.task ?? a.role, once: true }), "off", at); this.audit.log("owner", "agent.later", a.slug, new Date(at).toISOString()); this.emit({ type: "agents" }); }
   /** Something the owner shared in from another app. What they wrote with it is the job; what they shared is what it is about. */

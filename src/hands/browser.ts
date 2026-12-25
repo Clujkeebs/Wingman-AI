@@ -136,7 +136,7 @@ export class Browsers {
     const now = this.waking.get(scope) ?? this.open(scope, l.url).finally(() => this.waking.delete(scope)); this.waking.set(scope, now); await now; return true;
   }
   private async tab(scope: string): Promise<Tab> {
-    const had = this.tabs.get(scope); if (had && !had.page.isClosed()) { had.at = Date.now(); return had; }
+    const had = this.tabs.get(scope); if (had && !had.page.isClosed()) { had.at = Date.now(); return had; } await this.closing.get(scope); // its sign-ins are still being written
     // One that nobody is using makes room, the longest idle first. Its sign-ins are kept.
     while (this.tabs.size >= TABS) await this.close([...this.tabs].sort((a, b) => Number(this.busy(a[0])) - Number(this.busy(b[0])) || a[1].at - b[1].at)[0]![0]);
     this.starting++; try { return await this.fresh(scope); } finally { this.starting--; }

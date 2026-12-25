@@ -30,8 +30,8 @@ export function room(u: string, minis: readonly { slug: string; title: string }[
 }
 /** "Delete my card sales app": the slugs of the small apps that go. A title of one word needs "my" or "app", because it may be anything. */
 export function clearing(u: string, minis: readonly { slug: string; title: string }[]): string[] | null {
-  const m = u.toLowerCase().replace(/[’]/g, "'").replace(/[.!?,]+$/g, "").replace(/\s+/g, " ").trim().match(/^(?:(?:please|can you|could you|will you|would you|now|okay|ok|hey) )*(?:delete|remove|get rid of|trash|erase|ditch|scrap|throw away|i don't (?:need|want)) (.{2,60}?)(?: (?:please|now|for me|anymore|any more|completely|for good))*$/); if (!m || !minis.length) return null;
-  const said = m[1]!; if (/^(?:all|every(?: one)?)(?: of)? (?:my |the )?(?:(?:small|little|mini) apps?|apps you (?:made|built))$/.test(said)) return minis.map(a => a.slug);
+  const m = u.toLowerCase().replace(/[’]/g, "'").replace(/[.!?,]+$/g, "").replace(/\s+/g, " ").trim().match(/^(?:(?:please|can you|could you|will you|would you|now|okay|ok|hey) )*(?:delete|remove|get rid of|trash|erase|ditch|scrap|throw away) (.{2,60}?)(?: (?:please|now|for me|completely|for good))*$|^(?:(?:okay|ok|hey|now) )*i (?:don't|do not) (?:need|want) (.{2,60}?) (?:anymore|any more|any longer)$/); if (!m || !minis.length) return null;
+  const said = (m[1] ?? m[2])!; if (/^(?:all|every(?: one)?)(?: of)? (?:my |the )?(?:(?:small|little|mini) apps?|apps you (?:made|built))$/.test(said)) return minis.map(a => a.slug);
   const sure = /^(?:my|our) | (?:app|list|tracker)$/.test(said), k = flat(said.replace(/^(?:my|the|our) /, "")), short = flat(said.replace(/^(?:my|the|our) /, "").replace(/ (?:app|list|tracker)$/, "")), hit = minis.filter(a => { const t = flat(a.title), s = flat(a.title.replace(/ (?:app|list|tracker)$/i, "")); return (t === k || t === short || s === short) && (sure || / /.test(a.title)); });
   return hit.length === 1 ? [hit[0]!.slug] : null;
 }

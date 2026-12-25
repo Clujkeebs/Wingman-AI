@@ -18,6 +18,8 @@ export interface Card { id: number; text: string; match: Match; effect: Effect; 
 export interface Match { action?: string[]; app?: string[]; words?: string[]; amount_over?: number; any_mutation?: boolean; effects?: EffectKind[];
   /** Everything that is named has to be there: "never send anything to my boss" is about sending, and only to the boss. */
   every?: boolean; all?: string[];
+  /** Nothing code can check for sure: it is told to everybody who works for the owner, and matches nothing here. */
+  note?: boolean;
   /** Does not hold when the owner just asked for exactly this one thing. */
   unless_asked?: boolean }
 
@@ -82,15 +84,15 @@ export class Rules {
     // Characters nobody sees can split a word, so the words are looked for with and without them.
     const seen = hay.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, ""), has = (w: string) => { const word = new RegExp(`\\b${w}\\b`, "i"); return word.test(hay) || word.test(seen); };
     let effect: Effect = "allow";
-    const because: string[] = [];
+    const because: string[] = [], first = new Set(DEFAULT_CARDS.map(c => c.text)); let own = false, freed = false;
     const bump = (e: Effect, why: string) => { because.push(why); if (e === "block" || (e === "confirm" && effect === "allow")) effect = e; };
     for (const c of this.list()) {
       const m = c.match;
       let hit = false;
-      if (m.unless_asked && f.asked && !f.tainted) continue;
+      if (m.note || m.unless_asked && f.asked && !f.tainted) continue;
       if (m.every) {
-        const app = (f.app ?? "").toLowerCase(), more = m.amount_over !== undefined && f.amount_usd !== undefined && f.amount_usd <= m.amount_over;
-        if (!more && (!m.effects?.length || m.effects.some(e => effects.includes(e))) && (!m.app?.length || m.app.some(a => app.includes(a.toLowerCase()) || has(a.toLowerCase()))) && (m.all ?? []).every(has)) bump(c.effect, c.text);
+        const less = m.amount_over !== undefined && f.amount_usd !== undefined && f.amount_usd <= m.amount_over, one = (w: string) => { const x = w.replace(/ies$/, "y").replace(/(?<=\w{3})s$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), re = new RegExp(`\\b(?:${x}(?:s|es)?|${x.replace(/y$/, "ies")})\\b`, "i"); return re.test(hay) || re.test(seen); };
+        if (!less && m.effects?.some(e => effects.includes(e)) && (!m.app?.length || m.app.some(a => APPS[a]?.test(hay)))  && (m.all ?? []).every(one)) { if (c.effect === "allow") freed = true; else { bump(c.effect, c.text); own = true; } }
         continue;
       }
       if (m.any_mutation) hit = true;
@@ -99,8 +101,10 @@ export class Rules {
       if (m.words?.some(has)) hit = true;
       if (m.effects?.some(e => effects.includes(e))) hit = true;
       if (m.amount_over !== undefined && f.amount_usd !== undefined && f.amount_usd > m.amount_over) hit = true;
-      if (hit) bump(c.effect, c.text);
+      if (hit) { bump(c.effect, c.text); if (!first.has(c.text)) own = true; }
     }
+    // The owner let go of exactly this question. It never covers money, public posts, access, or another rule of theirs.
+    if (freed && !own && (effect as Effect) === "confirm" && !f.tainted && effects.length && effects.every(e => e === "send" || e === "delete")) { effect = "allow"; because.length = 0; }
     if (f.tainted && !(f.named && !effects.length)) bump("confirm", "this turn read content that tried to give instructions");
     // An agent's tools are judged by what they do, and one that nobody can place is "unclear" already.
     if (f.source !== "owner" && f.source !== "agent" && RISK_WORDS.some(w => hay.includes(w) || seen.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");
@@ -108,13 +112,18 @@ export class Rules {
   }
 }
 
-/** The owner's words as a rule that code can check: what kind of action, about whom or what, in which app, from which amount on. */
+/** Apps people name in a rule, and how they show up in an action: by name or by the name of their maker's bundle. */
+const APPS: Record<string, RegExp> = { tiktok: /tiktok|musically/i, instagram: /instagram|burbn/i, insta: /instagram|burbn/i, twitter: /twitter|tweet|atebits|\bx\.com/i, x: /twitter|tweet|atebits|\bx\.com/i, facebook: /facebook/i, messenger: /messenger/i, whatsapp: /whatsapp/i, slack: /slack|chatlyio|tinyspeck/i, discord: /discord/i, telegram: /telegra(?:m|ph)/i, snapchat: /snapchat|picaboo/i, threads: /threads|barcelona/i, linkedin: /linkedin/i, reddit: /reddit/i, youtube: /youtube/i, pinterest: /pinterest/i, signal: /signal/i, imessage: /mobilesms|imessage/i, messages: /mobilesms|imessage/i, gmail: /gmail/i, ebay: /ebay/i, amazon: /amazon/i, etsy: /etsy/i, mercari: /mercari/i, venmo: /venmo/i, paypal: /paypal/i };
+const VERBS: [EffectKind, string][] = [["send", "send|text|e-?mail|mail|message|reply|respond|write|contact|dm"], ["post", "post|publish|tweet|share|sharing"], ["delete", "delete|deleting|remove|removing|erase|erasing"], ["buy", "buy|order|pay|purchase|purchasing|spend"]], SMALL = new Set("a an the any anything anyone anybody my me i to for of on in at with from or and that this it them stuff things something someone somebody people money ever please first app online out else new more than over dollars bucks texts messages emails e-mails mails mail posts orders publicly public".split(" "));
+/** The owner's words as a rule. Code checks it only when nothing in the sentence is left over: what kind of action, about whom or what, in
+ *  which app, over which amount. "Never text anyone after ten" has a condition, "never give up" no action: such a rule is told, not checked. */
 export function ruleFromWords(text: string): { match: Match; effect: Effect } {
-  const t = text.toLowerCase().replace(/[’]/g, "'"), effect: Effect = /never ask|don't ask|without asking|just do/.test(t) ? "allow" : /\bask\b/.test(t) ? "confirm" : /\bnever\b|don't ever|do not ever|\bblock\b/.test(t) ? "block" : "confirm";
-  const amount = t.match(/\$\s?(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?) (?:dollars|bucks)/), kinds = ([["send", /\b(?:send|text|e-?mail|mail|message|reply|respond|write|contact|dm)(?:s|ing)?\b/], ["post", /\b(?:post|publish|tweet|shar(?:e|ing))(?:s|ing)?\b/], ["delete", /\b(?:delet(?:e|ing)|remov(?:e|ing)|eras(?:e|ing))s?\b/], ["buy", /\b(?:buy|order|pay|purchas(?:e|ing)|spend)(?:s|ing)?\b/]] as [EffectKind, RegExp][]).filter(k => k[1].test(t)).map(k => k[0]);
-  const apps = [...t.matchAll(/\b(?:in|on|open(?:ing)?|us(?:e|ing)|touch(?:ing)?) (?:the )?([a-z][a-z0-9 ]{1,20}?)(?: app)?(?= (?:without|over|for|to|and|or|at|when|after|before)\b|[.,!]|$)/g)].map(m => m[1]!.trim()).filter(a => !/^(?:my|the|a|it|anything|something|weekends?|weekdays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|public|behalf|line)\b/.test(a)).slice(0, 2);
-  const stop = new Set("always never ask me before let you do the a an to in on my any anything rule new over more than and or for app without asking just dont don't ever i it is are be not of with from your please first something everything that this them they him her one all at if when send sending text texting texts email emailing emails e-mail mail mails mailing message messaging messages reply replying respond write writing contact post posting posts publish tweet share sharing delete deleting remove removing erase buy buying order ordering pay paying purchase purchasing spend spending money open opening use using touch touching dollars bucks out online".split(" "));
-  const words = t.replace(/\$\s?\d+(\.\d+)?|\d+ (?:dollars|bucks)/g, "").replace(/[^a-z' ]/g, " ").split(/\s+/).filter(x => x.length > 2 && !stop.has(x) && !apps.some(a => a.split(" ").includes(x))).slice(0, 4);
-  const match: Match = { every: true, ...(kinds.length ? { effects: kinds } : {}), ...(words.length ? { all: words } : {}), ...(apps.length ? { app: apps } : {}), ...(amount ? { amount_over: Number(amount[1] ?? amount[2]) } : {}) };
-  return { match: Object.keys(match).length > 1 ? match : { any_mutation: true }, effect };
+  const t = text.toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, " ").replace(/[.!]+$/, "").replace(/^(?:new rule|rule)[: ]+/, "").trim();
+  const lets = /^(?:never|don't|do not) ask\b/.test(t) || !/^(?:never|don't|do not)\b/.test(t) && /\bwithout asking\b/.test(t), asks = !lets && (/\bask\b/.test(t) || /\bwithout asking\b/.test(t)), effect: Effect = lets ? "allow" : asks ? "confirm" : /^(?:never|don't|do not|no)\b/.test(t) ? "block" : "confirm";
+  let left = ` ${t.replace(/^(?:please |always )*(?:never |don't |do not )?ask(?: me)?(?: first)?(?: (?:before|when(?:ever)?|about|to))?\b/, "").replace(/^(?:never|don't ever|do not ever|don't|do not|always|you may|you can)\b/, "").replace(/\bwithout asking(?: me)?(?: first)?\b/, "").trim()} `;
+  const amount = left.match(/ (?:(?:over|more than|above) )?(?:\$ ?(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?) (?:dollars|bucks)) /); if (amount) left = left.replace(amount[0], " ");
+  const kinds = VERBS.filter(([, v]) => new RegExp(` (?:${v})(?:s|es|ing|ting)? `).test(left)).map(([k]) => k), apps: string[] = []; for (const [, v] of VERBS) left = left.replace(new RegExp(`(?<= )(?:${v})(?:s|es|ing|ting)? `), "");
+  left = left.replace(/ (?:on|in|from|to|with|through|via|using) (?:my |the )?([a-z]+)(?: app)?(?= )/g, (all, a) => { if (!APPS[a]) return all; apps.push(a); return " "; });
+  const words = left.trim().split(/\s+/).filter(w => w && !SMALL.has(w)), sure = kinds.length > 0 && words.length <= 3 && words.every(w => /^[a-z][a-z'-]*$/.test(w)) && !words.some(w => /^(?:after|before|until|till|unless|except|when|while|if|during|without|about|because|only|not|no|but|then|so|like|late|early|night|morning|evening|weekends?|weekdays?|\w+day|today|tomorrow|twice|again|before|between|every|who|which|what|where)$/.test(w));
+  return sure ? { match: { every: true, effects: kinds, ...(words.length ? { all: words } : {}), ...(apps.length ? { app: apps } : {}), ...(amount ? { amount_over: Number(amount[1] ?? amount[2]) } : {}) }, effect } : { match: { note: true }, effect };
 }
