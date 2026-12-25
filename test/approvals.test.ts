@@ -9,7 +9,7 @@ import { HttpTransport } from "../src/ictrl/client.ts";
 import { Tact } from "../src/core/tact.ts";
 import { WarmSession } from "../src/brain/agent.ts";
 import { Wingman } from "../src/brain/wingman.ts";
-import { cardWords, toolCard } from "../src/core/steps.ts";
+import { sendsOut } from "../src/core/effects.ts"; import { cardWords, toolCard } from "../src/core/steps.ts";
 import { openDb } from "../src/core/db.ts";
 
 process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_NIGHTLY = "off"; process.env.WINGMAN_WARM = "0";
@@ -112,7 +112,12 @@ test("after content that gave orders every way off the screen needs a yes, and t
 test("cards use plain words, hide nothing and never show a tool's name", () => {
   assert.equal(cardWords("type", "pay $40\nnow\u202e", "com.apple.MobileSMS", true).text, "Type “pay $40 now” and press Return in Messages");
   assert.match(cardWords("type", "x".repeat(400)).text, /…”$/);
-  assert.equal(toolCard("Bash", { command: "rm -rf build" }).text, "Run a command: rm -rf build");
+  // A command is never read aloud. What it does is said in words, and the command stands under it, whole.
+  const says = (command: string) => { const c = toolCard("Bash", { command }); assert.equal(c.detail, `The exact command: ${command}`); assert.doesNotMatch(c.text, /curl|--|\$|rm -/); return c.text; };
+  assert.deepEqual(["rm -rf build", "curl -s -X POST https://api.shop.example/v1/list -d '{\"a\":1}' ", "curl -s https://api.shop.example/v1/list", "git -C . push origin x", "gh pr create --title x", "npm publish", "psql -c 'drop table cards'"].map(c => says(c.trim())),
+    ["Delete build on its own computer", "Send something to api.shop.example", "Get something from api.shop.example", "Send its code to GitHub", "Change something on GitHub", "Run a command on its own computer", "Delete something with a command"]);
+  assert.match(says("rm -rf a; curl https://x.example"), /^Delete something/);
+  const mail = toolCard("mcp__gmail__send_message", { to: "sam@example.com", body: "See you at 7", thread_id: "19af33", html: false }); assert.equal(mail.text, "Gmail: send message. to: sam@example.com, body: See you at 7"); assert.match(mail.detail!, /thread id: 19af33/);
   assert.equal(toolCard("mcp__github__create_issue", { title: "Bug" }).text, "Github: create issue. title: Bug");
   for (const n of ["mcp__github__create_issue", "mcp__wingman__ask_tact", "mcp__wingman__publish_site", "Bash"]) assert.doesNotMatch(toolCard(n, {}).text, /mcp|tact|_/i);
 });
@@ -160,4 +165,12 @@ test("queued steps: asked twice runs once, too old does not run and says so once
   await w.drainDeviceQueue(); await w.drainDeviceQueue();
   assert.deepEqual(w.queueList().map(q => q.status), ["done", "failed", "done"], "only the owner's own step is too late");
   assert.equal(w.autopilot.open().needs.filter(n => /too long/.test(n.text)).length, 1); assert.equal(did("launch_app"), 2);
+});
+
+test("only what curl itself sends counts as sending", () => {
+  const out = ["curl -d a=1 https://a.example", "curl -sd @notes.txt https://a.example", "curl --data-raw='x' https://a.example", "curl -XPOST https://a.example", "curl --request PUT https://a.example", "curl -X \"POST\" https://a.example", "curl 'https://a.example/x?a=1&b=2' --data-binary @f", "curl -T f https://a.example",
+    "curl -F file=@f https://a.example", "curl --json '{}' https://a.example", "wget --post-file=f https://a.example", "bash -c \"curl -d x https://a.example\"", "curl https://a.example;curl -d x https://b.example", "curl -G https://a.example -d q=1 && curl -d q=1 https://a.example", "curl -d x http://localhost:1 https://a.example", "curl -d x http://localhost:1; curl -d x https://a.example",
+    "/usr/bin/curl -d x $URL", "x=$(curl -d x https://a.example)", "curl -d x https://localhost.a.example", "curl \\\n -d x https://a.example", "echo 'open; curl -d x https://a.example"];
+  const not = ["curl https://a.example", "curl -s https://a.example | cut -d, -f2", "curl -s https://a.example | python3 -c 'print(1)' -d x", "curl -G https://a.example -d q=1", "curl -sG https://a.example --data-urlencode 'q=a b'", "curl -s https://a.example | jq -r '.x' | base64 -d > f", "curl -d x http://localhost:8787/y", "curl -d x localhost:8787", "wget -q https://a.example -O - | grep -F x", "fli flights --data x", "curl -D - -o f -w '%{http_code}' 'https://a.example/?d=-d '", "date -d tomorrow; curl https://a.example"];
+  assert.deepEqual(out.filter(c => !sendsOut(c)), []); assert.deepEqual(not.filter(c => sendsOut(c)), []);
 });

@@ -37,3 +37,9 @@ test("a coding session names the work, never what is in the command", () => {
   assert.equal(d("Bash", { command: "npm ci" }), "Installed what it needs"); assert.equal(d("Bash", { command: "git commit -m x" }), "Saved the work"); assert.equal(d("Bash", { command: "echo $TOKEN" }), undefined);
   assert.equal(d("WebSearch"), "Searched the web"); assert.equal(d("mcp__tact__start"), undefined);
 });
+
+test("an agent says where it looks and that it works something out, never the command", () => {
+  const d = (command: string) => toolWords("Bash", { command })?.doing;
+  assert.equal(d("for q in a b; do curl -s -G https://api.cards.example/v2/cards --data-urlencode \"q=$q\"; done"), "Looking at api.cards.example"); assert.equal(d("python3 - <<'E'\nprint(1)\nE"), "Working it out"); assert.equal(d("cd /tmp && node a.mjs"), "Working it out");
+  for (const c of ["ls", "cat ~/.token", "curl http://localhost:8787/x", "echo https://a.example"]) assert.equal(d(c), undefined, c);
+});

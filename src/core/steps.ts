@@ -1,4 +1,6 @@
 // The only place that turns a tool call into words for the owner. Everything it does not know is hidden.
+import { sendsOut } from "./effects.js";
+
 export interface OwnerStep { phase: "doing" | "done" | "quiet"; text: string }
 export interface Words { doing: string; done: string }
 export const QUIET: OwnerStep = { phase: "quiet", text: "Working" };
@@ -44,6 +46,10 @@ export function toolWords(name: string, input: any = {}, target?: string): Words
   if (name === "WebSearch") return both("Searching the web", "Searched the web");
   if (name === "WebFetch") { const h = site(input?.url); return h ? both(`Reading ${h}`, `Read ${h}`) : both("Reading a page", "Read a page"); }
   // Only what leads somewhere is named: what is tapped or typed on a page stays there.
+  if (name === "Bash") { // where it looks, or that it works something out; never the command
+    const c = String(input?.command ?? ""), h = /\b(?:curl|wget|requests|urllib|fetch|httpx)\b/.test(c) ? goesTo(c) : ""; if (h) return both(`Looking at ${h}`, `Looked at ${h}`);
+    return /^\s*(?:cd \S+ && )?(?:python3?|node|npx|tsx|bc|awk|jq)\b/.test(c) ? both("Working it out", "Worked it out") : null;
+  }
   if (name === "mcp__wingman__browser") { const h = input?.do === "open" ? site(input?.url) : ""; return h ? both(`Opening ${h}`, `Opened ${h}`) : input?.do === "attach" ? both("Adding a picture", "Added a picture") : input?.do === "read" || input?.do === "scroll" ? both("Reading the page", "Read the page") : /^(?:click|type|press)$/.test(input?.do) ? both("Working on the page", "Worked on the page") : null; }
   if (name === "mcp__wingman__dial") return null;
   if (name === "mcp__wingman__publish_site") return both("Putting the page online", "Put the page online");
@@ -112,8 +118,8 @@ export class StepWatch {
   }
 }
 
-/** What a card asks. `doing` finishes the sentence "I stopped before …". */
-export interface Card { text: string; doing: string }
+/** What a card asks. `doing` finishes the sentence "I stopped before …". `detail` stands under it, word for word, and is never said aloud. */
+export interface Card { text: string; doing: string; detail?: string }
 /** Card text shows what will really happen: whole, up to a limit that is visible, with nothing hidden in it. */
 const plain = (raw: unknown, max = 300) => { const s = String(raw ?? "").replace(/[\n\r\t]+/g, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim(); return s.length > max ? s.slice(0, max - 1) + "…" : s; };
 const lower = (s: string) => s[0]!.toLowerCase() + s.slice(1);
@@ -157,10 +163,25 @@ export function effectCard(does: string[], target: string | undefined, app: stri
   }
   return null;
 }
+/** Where a command goes, by the first address in it. Not this computer itself. */
+const goesTo = (c: string) => { const h = site(c.match(/https?:\/\/[^\s"'`<>|;)]+/)?.[0]); return /^(?:localhost|127\.|0\.0\.0\.0|\[)/.test(h) ? "" : h; };
+/** What a command would do, in words anyone understands. The command itself stands under it. */
+function commandCard(raw: unknown): Card {
+  const c = plain(raw), to = goesTo(String(raw ?? "")), detail = c ? `The exact command: ${c}` : undefined, card = (text: string, doing: string): Card => ({ text, doing, ...(detail ? { detail } : {}) });
+  const gone = c.match(/^(?:sudo )?rm (?:-\S+ )*([^;&|]+)$/)?.[1]?.trim();
+  if (gone) return card(`Delete ${plain(gone, 80)} on its own computer`, "deleting files");
+  if (/\brm\s+-|\b(?:drop|truncate)\s+(?:table|database)|\bdelete\s+from\b|-X\s*DELETE|\bshred\b|\bmkfs/i.test(c)) return card(`Delete something${to ? ` at ${to}` : " with a command"}`, "deleting something");
+  if (/\bgit\b.*\bpush\b/.test(c)) return card("Send its code to GitHub", "sending the code");
+  if (/\bgh\s/.test(c)) return card("Change something on GitHub", "changing something on GitHub");
+  if (to) return card(sendsOut(String(raw)) ? `Send something to ${to}` : `Get something from ${to}`, `contacting ${to}`);
+  return card("Run a command on its own computer", "running a command");
+}
+/** What people read in a service's question. The rest of it, numbers and switches, stands under it. */
+const TELLS = /^(?:to|cc|bcc|recipients?|recipient_email|attendees|channel|subject|title|name|text|body|message|message_body|content|comment|caption|description|summary|amount|price|total|currency|quantity|date|start|end|when|repo|branch|path|url)$/i;
 /** The question before an agent tool runs. */
 export function toolCard(name: string, input: any): Card {
+  if (name === "Bash") return commandCard(input?.command);
   const about = plain(input && typeof input === "object" ? Object.entries(input).filter(([k]) => !(k === "id" && "title" in input)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ") : input);
-  if (name === "Bash") return { text: `Run a command: ${plain(input?.command)}`, doing: "running a command" };
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) return { text: `Change the file ${plain(input?.file_path ?? input?.notebook_path)}`, doing: "changing a file" };
   const [, server, tool] = name.match(/^mcp__(.+?)__(.+)$/) ?? [, "", name], words = tool!.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase().trim();
   if (server === "wingman") {
@@ -169,5 +190,6 @@ export function toolCard(name: string, input: any): Card {
     return { text: `${what}${about ? `. ${about}` : ""}`, doing: known ? lower(known.doing) : "doing that" };
   }
   const service = server ? server.replace(/[_-]+/g, " ").replace(/\b(mcp|server)\b/gi, "").trim() : "";
-  return { text: `${service ? `${service[0]!.toUpperCase() + service.slice(1)}: ` : ""}${words}${about ? `. ${about}` : ""}`, doing: service ? `changing something in ${service[0]!.toUpperCase() + service.slice(1)}` : "doing that" };
+  const some = input && typeof input === "object" ? Object.entries(input).filter(([k, v]) => TELLS.test(k) && v !== "" && v != null) : [], short = some.length && some.length < Object.keys(input).length ? plain(some.map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ")) : about;
+  return { text: `${service ? `${service[0]!.toUpperCase() + service.slice(1)}: ` : ""}${words}${short ? `. ${short}` : ""}`, ...(short !== about ? { detail: `All of it: ${about}` } : {}), doing: service ? `changing something in ${service[0]!.toUpperCase() + service.slice(1)}` : "doing that" };
 }

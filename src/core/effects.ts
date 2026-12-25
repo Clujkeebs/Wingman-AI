@@ -225,6 +225,40 @@ function effectsSeen(d: Doing): Effect[] {
   }
 }
 
+/** The single commands of a line, each cut into its words the way a shell does it. Null when a quote stays open. */
+function shellWords(line: string): string[][] | null {
+  const all: string[][] = [[]]; let word = "", inside = false, quote = "";
+  const push = () => { if (inside) all.at(-1)!.push(word); word = ""; inside = false; };
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote) { if (ch === quote) quote = ""; else if (ch === "\\" && quote === '"' && i + 1 < line.length) word += line[++i]; else word += ch; }
+    else if (ch === "'" || ch === '"') { quote = ch; inside = true; }
+    else if (ch === "\\" && i + 1 < line.length) { if (line[++i] !== "\n") { word += line[i]; inside = true; } }
+    else if (/[;|&()`\n]/.test(ch)) { push(); all.push([]); }
+    else if (/\s/.test(ch)) push();
+    else { word += ch; inside = true; }
+  }
+  push(); return quote ? null : all.filter(c => c.length);
+}
+/** Does a command send something to a server, and not only ask it for a page? Only what belongs to curl or wget itself counts: `cut -d,` further on is not it.
+ *  With curl's -G the fields go into the address, so that is a look as well. */
+export function sendsOut(line: string, depth = 0): boolean {
+  if (!/\b(?:curl|wget)\b/.test(line)) return false;
+  const all = shellWords(line);
+  if (!all || depth > 3) return /-X\s*(?:POST|PUT|PATCH)|\s(?:-d|--data\S*|-F|--form\S*|--json|--post-\S+)[\s=]/i.test(line);
+  return all.some(words => {
+    const at = words.findIndex(w => /(?:^|\/)(?:curl|wget)$/.test(w)), own = at < 0 ? [] : words.slice(at + 1);
+    // `bash -c "curl …"`: the command is inside of a word.
+    if (words.some((w, i) => /\s/.test(w) && /\b(?:curl|wget)\s/.test(w) && (at < 0 || i < at) && sendsOut(w, depth + 1))) return true;
+    if (at < 0) return false;
+    // To this computer itself is not out, when nothing else is called with it.
+    const to = own.filter(w => /^https?:\/\/|^(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/]|$)/i.test(w)); if (to.length && to.every(w => /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/?]|$)/i.test(w))) return false;
+    const has = (re: RegExp) => own.some(w => re.test(w)), method = own.map((w, i) => w.match(/^(?:-[a-zA-Z]*X|--(?:request|method)=?)(.*)$/) ? w.replace(/^(?:-[a-zA-Z]*X|--(?:request|method)=?)/, "") || own[i + 1] || "" : "").find(Boolean) ?? "";
+    if (/^(?:post|put|patch|delete)$/i.test(method) || has(/^(?:-T|--upload-file|-F|--form|--json|--post-(?:data|file)|--body-(?:data|file))/)) return true;
+    return has(/^(?:-[a-zA-Z#]*d|--data)/) && !has(/^(?:-[a-zA-Z]*G[a-zA-Z]*|--get)$/);
+  });
+}
+
 /** A tool of a connected service: its own name says what it does. The words in its input are content. What only reads or
  *  keeps the owner's own things in order runs freely; a name that says neither is unclear, and unclear asks. */
 const VERB: [RegExp, EffectKind][] = [
@@ -242,7 +276,7 @@ export function toolEffects(name: string, input?: any): Effect[] {
     const c = clean(String(input?.command ?? ""));
     if (/\brm\s+-[a-z]*[rf]\w*\s+(?:\/|~|\$HOME|\.\.|\*)|\bgit\s+push\b.*(?:--force|-f\b|--delete)|\b(?:drop|truncate)\s+(?:table|database)|\bdelete\s+from\b|\bshred\b|\bmkfs|-X\s*DELETE|\b(?:railway|vercel|netlify|gh)\b.*\b(?:delete|remove|rm|down|destroy)\b/i.test(c)) return [{ kind: "delete", why: "the command deletes something" }];
     if (/\b(?:sendmail|mail\s+-s|twilio)\b|\bgh\s+(?:pr|issue|release)\s+(?:comment|create|merge|close)\b|\bgh\s+api\b.*-X\s*(?:POST|PUT|PATCH)/i.test(c)) return [{ kind: "post", why: "the command writes to others" }];
-    if (/\bcurl\b/.test(c) && /-X\s*(?:POST|PUT|PATCH)|\s(?:-d|--data\S*|-F|--form\S*|--json)\s/i.test(c) && !/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)/i.test(c)) return [{ kind: "unclear", why: "the command sends data out" }];
+    if (sendsOut(String(input?.command ?? ""))) return [{ kind: "unclear", why: "the command sends data out" }];
     return [];
   }
   const m = name.match(/^(?:mcp__)?(.+?)__(.+)$/);

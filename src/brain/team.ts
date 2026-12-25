@@ -19,6 +19,7 @@ const sh = promisify(execFile);
 /** The repository is private and GitHub is not linked yet. */
 export const NEEDS_GITHUB = "GitHub is needed";
 export const scopeOf = (a: Pick<Agent, "slug">) => `agent-${a.slug}`;
+export const NOT_NEEDED = /^\W*NOT NEEDED\W*$/im;
 export const NOTHING = /^\W*NOTHING NEW\W*$/im;
 /** The owner's repository name in any form he may say or paste it. */
 export const repoName = (s: string) => s.trim().match(/(?:github\.com[/:])?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/)?.[1] ?? null;
