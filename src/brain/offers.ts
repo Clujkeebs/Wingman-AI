@@ -14,6 +14,7 @@ export function offers(w: Wingman): Offer[] {
   if (w.canSee && (w.has("web", "ipad") || w.has("web", "iphone"))) add("Right now", "List this card on eBay for 45 dollars", "Hold it up while you say it. It fills in the listing with the picture, and asks before it goes up");
   if (screen) { add("Right now", "What's on my screen, and what should I do here?", "It looks and says what it thinks"); }
   add("Right now", "Set a timer for ten minutes", "It rings over every app");
+  if (w.photos.there) add("Right now", "Delete my screenshots older than a month", "It finds them, and iOS asks you once");
   if (w.canHear) add("Right now", "Take notes of this meeting", "It listens along. After it you get the short version and the to-dos");
   if (w.canSee) add("Right now", "What am I holding?", "It opens the camera and looks. Ask about anything in front of you");
   if (w.canWatch) add("Right now", "Keep an eye on this and tell me when the water boils", "The camera stays on it, and it calls you");

@@ -49,6 +49,8 @@ export function toolWords(name: string, input: any = {}, target?: string): Words
   if (name === "mcp__wingman__publish_site") return both("Putting the page online", "Put the page online");
   if (name === "mcp__wingman__looks") return input?.do === "make" ? both("Planning the designs", "Planned the designs") : input?.do === "change" ? both("Changing the design", "Changed the design") : input?.do === "paper" ? both("Making the file", "Made the file") : null;
   if (name === "mcp__wingman__notes" && /^(?:find|list)$/.test(input?.do)) return both("Looking in your notes", "Looked in your notes");
+  if (name === "mcp__wingman__photos") return input?.do === "delete" ? both("Deleting photos", "Deleted what you allowed") : input?.do === "list" ? both("Reading your photos", "Read your photos") : both("Looking through your photos", "Looked through your photos");
+  if (name === "mcp__wingman__your_voice") return both("Changing how I talk", "Changed how I talk");
   if (name === "mcp__wingman__make_app") return input?.changes ? both("Changing the app", "Changed the app") : both("Making the app", "Made the app");
   if (name === "mcp__wingman__when") return input?.do === "add" ? both("Setting that up", "Set that up") : input?.do === "remove" ? both("Taking that off", "Took that off") : null;
   if (name === "mcp__wingman__app_data" && /^(?:add|set|remove)$/.test(input?.do)) return both("Writing it down", "Wrote it down");

@@ -14,7 +14,7 @@ struct ShownCard: Identifiable, Equatable {
     struct Said: Equatable { let name: String, model: String, text: String, why: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String)
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String), photos([String], count: Int)
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -59,6 +59,9 @@ struct ShownCard: Identifiable, Equatable {
         case "mini": return words(c["slug"]).isEmpty ? nil : .mini(words(c["slug"]))
         case "mail": return words(c["thread"]).isEmpty ? nil : .mail(words(c["thread"]))
         case "file": return (c["id"] as? Int).map { .file($0) }
+        case "photos":
+            let ids = c["ids"] as? [String] ?? []
+            return ids.isEmpty ? nil : .photos(ids, count: max(ids.count, c["count"] as? Int ?? 0))
         default: return nil
         }
     }
@@ -156,6 +159,7 @@ struct CardView: View {
             case .tries(let list): TryCard(list: list)
             case .looks(let id): LooksCard(id: id)
             case .agent(let slug): AgentLine(slug: slug)
+            case .photos(let ids, let count): PhotosCard(ids: ids, count: count)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

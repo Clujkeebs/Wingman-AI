@@ -319,6 +319,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       // The camera: a list that writes itself while they hold things up.
       if (p === "/v1/eyes" && req.method === "GET") return json(res, 200, { list: w.eyes.view() });
       if (p === "/v1/eyes" && req.method === "POST") { const b = z.object({ about: z.string().max(400).default(""), app: z.string().max(60).default(""), watch: z.string().trim().max(300).optional() }).parse(JSON.parse(await body(req))); if (b.watch) { const s = w.eyes.watch(b.watch); return json(res, 200, { id: s.id, what: s.what }); } return json(res, 200, w.eyes.view(w.eyes.start(b.about, b.app))); }
+      { const m = p.match(/^\/v1\/photos\/([0-9a-f-]{36})\/(\d{1,2})$/); if (m && req.method === "POST") { const jpg = await rawBody(req, 6_000_001).catch(() => null); if (!jpg || !isJpeg(jpg)) return json(res, 400, { error: "I can't read that picture." }); return w.photos.take(m[1]!, Number(m[2]), jpg) ? json(res, 200, { ok: true }) : json(res, 410, { error: "Nobody waits for it any more." }); } }
       { const m = p.match(/^\/v1\/eyes\/([0-9a-f-]{36})\/(show|check|end)$/); if (m && req.method === "POST") {
         if (m[2] === "end") return json(res, 200, { say: w.eyes.unwatch(m[1]!) ? "" : await w.eyes.end(m[1]!) });
         const jpg = await rawBody(req, 2_500_001).catch(() => null); if (!jpg || !isJpeg(jpg)) return json(res, 400, { error: "I can't read that picture." });

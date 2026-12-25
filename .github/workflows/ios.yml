@@ -102,6 +102,10 @@ jobs:
           import sys, json
           devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
           print([x for x in devs if x['name'].startswith('iPad')][-1]['udid'])")
+          # Its own photos, without the question nobody could answer here.
+          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b > /dev/null
+          APP=$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app); xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant photos "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" || true
           xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
             || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; exit 1; }
 
@@ -121,10 +125,10 @@ jobs:
         include:
           - part: phone
             device: iPhone 16 Pro
-            scenes: home asks empty agent quiet code new making full listen answer long locked settings more ais screen things today strip bubble door mail mini cards looksroom eyes undo try pick connections signpage agentpage noting notes
+            scenes: home asks empty agent quiet code new making full listen answer long locked settings more ais screen things today strip bubble door mail mini cards photos looksroom eyes undo try pick connections signpage agentpage noting notes
           - part: ipad   # 820x1180
             device: iPad Air 11-inch (M3)
-            scenes: home asks empty agent quiet code new making full listen lock locked settings ais things today strip hud door mail mini cards looksroom eyes noting notes
+            scenes: home asks empty agent quiet code new making full listen lock locked settings ais things today strip hud door mail mini cards photos looksroom eyes noting notes
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820

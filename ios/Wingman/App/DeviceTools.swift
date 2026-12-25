@@ -8,7 +8,7 @@ import UIKit
 enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
-    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice"]
+    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos"]
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 
@@ -27,6 +27,7 @@ enum DeviceTools {
         case "open": return await Opener.open(a["urls"] as? [String] ?? [], name: text("name"))
         case "web": return try await Pages.shared.run(a)
         case "around": return try await Around.run(a)
+        case "photos": return try await Library.run(a)
         case "dial": return try await Dials.turn(text("turn"), a)
         case "eyes": try await Eyes.shared.obey(text("do"), a); return "ok"
         case "events":

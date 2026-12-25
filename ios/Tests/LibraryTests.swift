@@ -1,0 +1,58 @@
+import Photos
+import Vision
+import XCTest
+@testable import Wingman
+
+/// The simulator may use its photos without asking: the workflow allows it before these run.
+@MainActor
+final class LibraryTests: XCTestCase {
+    private func allowed() throws { try XCTSkipUnless(PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized, "photos aren’t allowed here") }
+    private func add(_ words: String) async throws {
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { c in
+            UIColor.white.setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+            (words as NSString).draw(at: CGPoint(x: 60, y: 240), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 84), .foregroundColor: UIColor.black])
+        }
+        try await PHPhotoLibrary.shared().performChanges { _ = PHAssetChangeRequest.creationRequestForAsset(from: picture) }
+    }
+
+    func testAWordIsLookedForUnderApplesNames() {
+        XCTAssertEqual(Gaze.words("the red Cars"), ["red", "car"])
+        XCTAssertEqual(Gaze.words("my puppy"), ["dog"])
+        XCTAssertEqual(Gaze.names(for: ["dog"], among: ["dog", "hot_dog", "hunting_dog", "cat"]), ["dog", "hunting_dog"])
+        XCTAssertTrue(Gaze.names(for: ["charizard"], among: ["dog", "cat"]).isEmpty)
+    }
+    func testDaysComeAsTheServerWritesThem() {
+        XCTAssertEqual(Library.day("2026-12-19T05:00:00.000Z"), Library.day("2026-12-19T05:00:00Z"))
+        XCTAssertNil(Library.day(""))
+    }
+    func testACardOfPhotosIsRead() {
+        let card = ShownCard(["id": 1, "card": ["kind": "photos", "ids": ["a", "b"], "count": 26]])
+        XCTAssertEqual(card?.what, .photos(["a", "b"], count: 26))
+        XCTAssertNil(ShownCard(["id": 1, "card": ["kind": "photos", "ids": []]]))
+    }
+    func testTheyAreFoundByKindAndDay() async throws {
+        try allowed()
+        for kind in ["photo", "screenshot", "video", "selfie", "favorite"] { // a rule iOS doesn’t know would end the app here
+            XCTAssertGreaterThanOrEqual(Library.matching(["from": "2020-01-01T00:00:00.000Z", "to": "2099-01-01T00:00:00.000Z"], kind: kind).count, 0, kind)
+        }
+        try await add("Hello")
+        let last = try await Library.run(["do": "find", "kind": "photo", "last": 1]) as? [String: Any], item = (last?["items"] as? [[String: Any]])?.first
+        XCTAssertEqual(last?["count"] as? Int, 1)
+        XCTAssertLessThan(abs((item?["at"] as? Double ?? 0) / 1000 - Date().timeIntervalSince1970), 120)
+        let old = try await Library.run(["do": "find", "kind": "photo", "to": "1990-01-01T00:00:00.000Z"]) as? [String: Any]
+        XCTAssertEqual(old?["count"] as? Int, 0)
+        let id = try XCTUnwrap(item?["id"] as? String), asset = try XCTUnwrap(PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject)
+        let big = await PhotoTaker.picture(asset, side: 1800, whole: true)
+        XCTAssertGreaterThan(big?.size.width ?? 0, 500)
+    }
+    func testWhatIsWrittenInOneIsFound() async throws {
+        try allowed()
+        try await add("Charizard 4/102")
+        let ask = VNRecognizeTextRequest(), blank = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 60)).image { _ in }
+        try XCTSkipIf((try? VNImageRequestHandler(cgImage: XCTUnwrap(blank.cgImage)).perform([ask])) == nil, "this simulator can’t read pictures")
+        let said = try await Library.run(["do": "find", "about": "charizard"]) as? [String: Any]
+        XCTAssertGreaterThan(said?["looked"] as? Int ?? 0, 0)
+        XCTAssertEqual(said?["count"] as? Int, 1)
+    }
+}

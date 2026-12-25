@@ -191,6 +191,8 @@ enum Fixture {
             [cards(1, ["kind": "facts", "items": [["label": "Sold in December", "value": "$1,284", "trend": "up", "note": "$310 more than November"], ["label": "Still to ship", "value": "3"]]]),
              cards(2, ["kind": "table", "title": "Best sellers", "columns": ["Card", "Sold", "Profit"], "rows": [["Charizard", "4", "$212"], ["Blastoise", "6", "$148"], ["Mew", "3", "$96"]]]),
              cards(3, ["kind": "checklist", "title": "Boston, 3 days", "items": ["Waterproof boots", "Hat, gloves, scarf", "2 sweaters", "Phone charger", "ID and tickets"]], ["ticked": [0, 3]])].forEach { Cards.shared.take($0) }
+        case "photos": brain.requests = [done("e", "Show me my photos from last weekend", "26 photos from last weekend.", 40, task: 90)]
+            Cards.shared.take(cards(1, ["kind": "photos", "ids": (0..<26).map { "p\($0)" }, "count": 26]))
         case "eyes": brain.requests = [done("e", "What is this and what is it worth?", "That’s a first edition Charizard from the 1999 Base Set. In this shape they sell for around 900 dollars; have it graded before you sell.", 40)]
         case "looks", "looksroom": brain.requests = [done("l", "Make me three versions of a page for our table at the card show", "Here are three. Tap one to open it, or tell me what to change.", 60, task: 90)]
             let three: [[String: Any]] = [["name": "Wax Pack", "note": "Loud like a wrapper you tear open", "state": "ready", "v": 2, "page": "https://example.com/l/x/0"], ["name": "Graded", "note": "The whole show in a sealed slab", "state": "ready", "v": 2, "page": "https://example.com/l/x/1"], ["name": "Corner Booth", "note": "A floor map leads people to you", "state": "making", "v": 1]]

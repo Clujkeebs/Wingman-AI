@@ -121,6 +121,15 @@ What is asked every day and means one thing only is done in a moment, without an
 thinking about goes to the AI as before. `src/core/around.ts`, `agenda.ts`, `reach.ts`, `sums.ts`, `clock.ts`, `finds.ts`. Rates are those of the
 European Central Bank, coins those of Coinbase's public page; both hear which two, never how much or who asks.
 
+## Your photos
+
+"Show me my photos from last weekend", "find the photo with the wifi password", "how many screenshots do I have", "delete my screenshots older than
+a month". The iPad looks for them itself, also for what is in a picture or written in it; your server hears how many there are and when they
+were taken. Before anything is deleted, iOS asks you once, and for 30 days it lies in Recently Deleted.
+
+"List the last photo I took on eBay for 45 dollars", "put my last ten photos into my Cards app": only those pictures go to your server, and it
+forgets them after ten minutes, except the ones that belong to an entry. `src/core/photos.ts`, `src/brain/photos.ts`, `Library.swift`.
+
 ## Its voice
 
 "Change your voice", then "another one", "go back" or "keep it". "Sound deeper", "use a woman's voice", "talk with a British accent", "talk

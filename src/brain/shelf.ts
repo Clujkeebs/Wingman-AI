@@ -25,7 +25,9 @@ export interface Tries { kind: "try"; title: string; items: { say: string; what:
 export interface LooksCard { kind: "looks"; id: string }
 /** Who took it on. The app draws what that agent is doing right now, so this only names it. */
 export interface AgentCard { kind: "agent"; slug: string }
-export type Card = z.infer<typeof Card> | Voices | Tries | LooksCard | AgentCard;
+/** Photos of theirs. They lie on the device, which draws them; this only names them. */
+export interface PhotosCard { kind: "photos"; ids: string[]; count: number }
+export type Card = z.infer<typeof Card> | Voices | Tries | LooksCard | AgentCard | PhotosCard;
 export interface Shown { id: number; card: Card; state: any }
 export interface Kept { id: number; name: string; type: string; size: number; from: string | null; ts: number }
 
