@@ -12,3 +12,6 @@ func again(exe string) {
 	_ = c.Start()
 	os.Exit(0)
 }
+
+func host()                   { run() }
+func home0(exe string) string { return exe }

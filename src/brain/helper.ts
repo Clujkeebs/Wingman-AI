@@ -19,8 +19,11 @@ main() {
   want=$(curl -fsSL "${RELEASES}sums.txt" | awk -v f="$f" '$2 == f || $2 == "*" f { print $1 }')
   have=$(shasum -a 256 "$d/new" | awk '{ print $1 }')
   if [ -z "$want" ] || [ "$want" != "$have" ]; then rm -f "$d/new"; echo "It didn't arrive whole. Paste the line once more."; exit 1; fi
-  chmod 755 "$d/new"; mv -f "$d/new" "$d/wingman"
-  "$d/wingman" join "${url}" "${ticket}"
+  chmod 755 "$d/new"; to=wingman
+  # The Mac gave its permissions to the program that is there already. It stays, and runs the new version inside.
+  if [ -x "$d/wingman" ]; then to=newer; fi
+  mv -f "$d/new" "$d/$to"
+  "$d/$to" join "${url}" "${ticket}"
 }
 main
 `;

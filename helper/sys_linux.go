@@ -77,3 +77,7 @@ func onlyOne() (func(), error) {
 	}
 	return func() { f.Close() }, nil
 }
+func installedNames() []string { return nil }
+
+func place(name string) string     { return filepath.Join(home(), name) }
+func concealed(i os.FileInfo) bool { return false }

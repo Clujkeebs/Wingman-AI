@@ -702,7 +702,7 @@ export class Wingman {
     // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
     const last = this.back.last(), newest = this.db.prepare("select id, ts, lane from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number; lane: string } | undefined;
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, timed: just && !this.mail.holding() ? this.timed() : undefined, door: this.doors.asked, desk: { here: this.computers.here, shown: newest?.lane === "desk" ? this.computers.shown : [] }, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, timed: just && !this.mail.holding() ? this.timed() : undefined, door: this.doors.asked, desk: { here: this.computers.here, shown: newest?.lane === "desk" ? this.computers.shown : [], known: this.computers.knows }, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(newest?.id), minis: this.minis.list().map(m => ({ slug: m.slug, title: m.spec.title })), knownApp: n => !!h.knows(n),
       dials: this.has("dial"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
@@ -924,10 +924,11 @@ export class Wingman {
     const doneMs = performance.now() - t0; this.turnAt = Date.now();
     this.running.delete(task); this.refused.delete(task);
     if (lane.lane !== "control") this.fgs.delete(own);
-    this.db.prepare("update tasks set done_ms=?, ok=?, tokens_in=?, model=?, error=?, reply=? where id=?").run(doneMs, ok ? 1 : 0, tokens, model, error ?? (ok ? null : redactPrivate(say ?? "", false).slice(0, 300)), redactPrivate(say ?? "", false).slice(0, 4000), task);
+    this.db.prepare("update tasks set done_ms=?, ok=?, tokens_in=?, model=?, error=?, reply=? where id=?").run(doneMs, ok ? 1 : 0, tokens, model, error ?? (ok ? null : redactPrivate(say ?? "", false).slice(0, 300)), lane.lane === "desk" && lane.ask.do === "pasted" && ok ? "I told you what is on its clipboard." : redactPrivate(say ?? "", false).slice(0, 4000), task);
     this.log(`task #${task} ${lane.lane} ${ok ? "ok" : "FAILED"} via ${model} in ${doneMs.toFixed(0)}ms${ok ? "" : `: ${(error ?? say).slice(0, 200)}`}`);
     // An answer that came from a page talking to machines is not carried into the next request, where it would pass as his own talk.
-    this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
+    // What stood on the screen or the clipboard of their computer was read out, not said by Wingman.
+    this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : lane.lane === "desk" && ok && /^(?:look|pasted|apps)$/.test(lane.ask.do) ? lane.ask.do === "pasted" ? "(told them what is on their clipboard)" : asData("their computer's screen", say ?? "").text : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
     if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish", "desk"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
@@ -1164,7 +1165,7 @@ export class Wingman {
       case "desk": {
         // Without the program, a browser on that computer still opens what lies on the web.
         if (!this.computers.there && this.desk.getStore() && lane.ask.do === "open" && !lane.ask.file) { const to = onTheWeb({ tool: "open_app", args: { app: lane.ask.what } }) ?? onTheWeb({ tool: "open_url", args: { url: /^https:/i.test(lane.ask.what) ? lane.ask.what : `https://${lane.ask.what}` } }); if (to && !/ /.test(new URL(to).hostname) && /\./.test(new URL(to).hostname)) { this.pagesHere.set(task, to); return { ...none, ok: true, say: `Here is [${lane.ask.what}](${to}).` }; } }
-        return { ...none, ...await this.computers.do(lane.ask, task, this.focus.getStore()?.signal) };
+        const { ask, goal } = lane; return { ...none, ...await this.computers.meant(goal, () => this.computers.do(ask, task, this.focus.getStore()?.signal)) };
       }
       case "amend": { const say = await this.setAnew(lane.at, task).catch(e => { this.log(`amend: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "offers": {
@@ -2698,9 +2699,10 @@ export class Wingman {
 
   /** Files on their own computer. An agent reaches them when its owner spoke of that computer to it, or once they said yes. */
   mayUseComputer(a: Agent, what: string): Decision {
-    const theirs = /\b(?:on|in|from|off|to|onto) (?:my|the|our) (?:\w+ )?(?:computer|mac(?:book)?|pc|laptop|imac)\b|\bmy (?:computer|mac(?:book)?|pc|laptop)(?:'s)?\b/i;
+    // They asked for it: a verb of looking, and that computer. "Never touch my computer" is the opposite, and "a case for my macbook" is neither.
+    const theirs = (t: string) => /\b(?:watch|look|check|find|read|get|go through|sort|search|keep an eye|monitor|scan|open|collect|use|see|list|track|put|save|send)\b[^.!?\n]*\b(?:on|in|from|to|onto) (?:my|our) (?:\w+ )?(?:computer|mac(?:book)?|pc|laptop|imac)\b/i.test(t) && !/\b(?:never|don't|do not|not|without|stop|except|leave|no)\b/i.test(t.replace(/[’]/g, "'"));
     if (kvGet(this.db, `agent:pc:${a.id}`) === "1") return { allow: true }; if (this.agentTaint(a).on) return { allow: false, reason: "Something you read tried to give orders. Go on without their computer." };
-    if (this.agents.messages(a.id, 40).some(m => m.who === "owner" && theirs.test(m.text))) { kvSet(this.db, `agent:pc:${a.id}`, "1"); return { allow: true }; }
+    if (this.agents.messages(a.id, 40).some(m => m.who === "owner" && theirs(m.text))) { kvSet(this.db, `agent:pc:${a.id}`, "1"); return { allow: true }; }
     const word = this.computers.word(), ask = this.agents.ask(a.id, "computer", `${a.name}: Look at files on your ${word}?\nWhat it wants there: ${what.replace(/\s+/g, " ").slice(0, 300)}`, []); this.agents.set(a.id, { status: "waiting" });
     this.notices.add({ kind: "needs", title: `${a.name} wants to look at files on your ${word}`, body: what.slice(0, 200), agent: a.slug, approval: `a${ask.id}`, key: `ask:${ask.id}` });
     return { allow: false, reason: "The owner is being asked whether you may. Go on with what does not need it; their answer comes as a message." };

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,17 +113,47 @@ func TestNothingPrivateAndNothingThatRuns(t *testing.T) {
 			}
 		}
 	}
-	for _, p := range []string{"~/Downloads/setup.exe", "~/Downloads/run.command"} {
-		if _, bad := ask(t, "open", args{"path": p}); !strings.Contains(bad, "program") {
-			t.Errorf("open %q: %q", p, bad)
+	for _, n := range []string{"setup.exe", "run.command", "report.pyz", "report.msc", "x.appref-ms", "x.msixbundle", "x.wsb", "x.xlsb", "x.dotm", "x.alfredworkflow", "a.out", "python3.11", "tool", "page.html", "x.svg", "x.webloc", "x.unknown"} {
+		put(t, h, "Downloads/"+n, "x")
+		if _, bad := ask(t, "open", args{"path": "~/Downloads/" + n}); !strings.Contains(bad, "opened by you") {
+			t.Errorf("open %q: %q", n, bad)
 		}
 	}
-	for _, p := range []string{"~", "~/Documents", "~/Desktop"} {
+	for _, n := range []string{"Tool.app", "Deploy.workflow", "Pane.prefPane"} {
+		_ = os.MkdirAll(filepath.Join(h, "Downloads", n), 0o755)
+		if _, bad := ask(t, "open", args{"path": "~/Downloads/" + n}); bad == "" {
+			t.Errorf("open %q was allowed", n)
+		}
+	}
+	// What opens doors, under all its names. And what only sounds like it.
+	for _, n := range []string{"github-recovery-codes.txt", "Backup-codes-me.txt", "discord_backup_codes.txt", "seed-phrase.txt", "recovery-key.txt", "mnemonic.txt", "client_secret_12.json", "new_user_credentials.csv", "AuthKey_AB12.p8", "accessKeys.csv", "private key.txt", "my api key.txt", "github_token.txt", "release.keystore", "lastpass_export.csv", "bitwarden_export_2026.json", "logins.csv", "secrets.yaml", "Pässwörter.kdbx", "cookies.sqlite", "real.key", "my_passwords.xlsx", "Wallet backup.txt"} {
+		put(t, h, "Documents/"+n, "-----BEGIN")
+		if _, bad := ask(t, "read", args{"path": "~/Documents/" + n}); !strings.Contains(bad, "private") {
+			t.Errorf("read %q: %q", n, bad)
+		}
+	}
+	put(t, h, "Documents/innocent.txt", "notes\n-----BEGIN RSA PRIVATE KEY-----\nMII")
+	for _, what := range []string{"read", "send"} {
+		if _, bad := ask(t, what, args{"path": "~/Documents/innocent.txt", "to": strings.Repeat("a", 24)}); !strings.Contains(bad, "private") {
+			t.Errorf("%s: a key by what is in it: %q", what, bad)
+		}
+	}
+	for _, n := range []string{"Cookies for the bake sale.docx", "Secret Santa list.xlsx", "Token economy.pdf", "Talk.key", "Seed catalog 2026.pdf", "Keyboard manual.pdf", "Login page design.png", "Invoice 3:14.pdf"} {
+		if runtime.GOOS == "windows" && strings.Contains(n, ":") {
+			continue
+		}
+		put(t, h, "Pictures/"+n, "PK")
+		if _, bad := ask(t, "open", args{"path": "~/Pictures/" + n}); bad != "" {
+			t.Errorf("open %q: %q", n, bad)
+		}
+	}
+	f.took()
+	for _, p := range []string{"~", "~/Documents", "~/Desktop", "~/Desktop/Cards", "~/Library/Mobile Documents/com~apple~CloudDocs"} {
 		if _, bad := ask(t, "bin", args{"path": p}); bad == "" {
 			t.Errorf("bin %q was allowed", p)
 		}
 	}
-	for _, u := range []string{"file:///etc/passwd", "javascript:alert(1)", "ms-settings:privacy", "x-apple.systempreferences:x", "shell:startup", "search-ms:query=x", "https://a b", "https://x\n", "ssh://x", "vbscript:x", "ms-msdt:/id", "https://x\" & calc"} {
+	for _, u := range []string{"file:///etc/passwd", "javascript:alert(1)", "ms-settings:privacy", "x-apple.systempreferences:x", "shell:startup", "search-ms:query=x", "https://a b", "https://x\n", "ssh://x", "vbscript:x", "ms-msdt:/id", "https://x\" & calc", "steam://rungameid/440", "raycast://script-commands/deploy", "obsidian://new?file=x&overwrite=true", "cursor://x/mcp/install?a", "vscode://x", "slack://x"} {
 		if _, bad := ask(t, "open", args{"url": u}); bad == "" {
 			t.Errorf("open %q was allowed", u)
 		}
@@ -135,10 +166,19 @@ func TestNothingPrivateAndNothingThatRuns(t *testing.T) {
 	if s := f.took(); s != "" {
 		t.Errorf("something was done all the same: %s", s)
 	}
-	for _, what := range []string{"run", "exec", "shell", "delete", "write", "type", "click"} {
+	for _, what := range []string{"run", "exec", "shell", "delete", "write"} {
 		if _, bad := ask(t, what, args{"path": "~/Documents/plan.txt", "text": "x"}); !strings.Contains(bad, "doesn't know") {
 			t.Errorf("%s: %q", what, bad)
 		}
+	}
+}
+
+func put(t *testing.T, h, p, s string) {
+	t.Helper()
+	at := filepath.Join(h, filepath.FromSlash(p))
+	_ = os.MkdirAll(filepath.Dir(at), 0o755)
+	if err := os.WriteFile(at, []byte(s), 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -151,7 +191,7 @@ func names(m map[string]any) string {
 }
 
 func TestFilesAreFoundReadAndOpened(t *testing.T) {
-	f, _ := setup(t)
+	f, h := setup(t)
 	if m, bad := ask(t, "find", args{"words": "invoice march"}); bad != "" || names(m) != "~/Documents/Invoice March.pdf, ~/Documents/Taxes/invoice march old.pdf" {
 		t.Errorf("%v %s", m, bad)
 	}
@@ -166,6 +206,20 @@ func TestFilesAreFoundReadAndOpened(t *testing.T) {
 	}
 	if m, _ := ask(t, "find", args{"words": "trip"}); names(m) != "~/Library/Mobile Documents/com~apple~CloudDocs/Trip.pages" {
 		t.Errorf("%v", m)
+	}
+	// However an é is written, by them or by the disk.
+	put(t, h, "Documents/Re\u0301sume\u0301 2026.pdf", "%PDF")
+	for _, w := range []string{"résumé", "resume", "re\u0301sume\u0301"} {
+		if m, _ := ask(t, "find", args{"words": w}); !strings.Contains(names(m), "2026.pdf") {
+			t.Errorf("%q: %v", w, m)
+		}
+	}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		_ = os.Chmod(filepath.Join(h, "Desktop"), 0)
+		if m, _ := ask(t, "find", args{"words": "charizard"}); len(m["denied"].([]any)) != 1 {
+			t.Errorf("it doesn't say where it couldn't look: %v", m)
+		}
+		_ = os.Chmod(filepath.Join(h, "Desktop"), 0o755)
 	}
 	for _, w := range []string{"password", "id_ed25519", "server pem", "cookies", "wallet"} {
 		if m, _ := ask(t, "find", args{"words": w}); names(m) != "" {
@@ -190,6 +244,81 @@ func TestFilesAreFoundReadAndOpened(t *testing.T) {
 		if got := f.took(); err != nil || got != want {
 			t.Errorf("%s: %s %v", in, got, err)
 		}
+	}
+}
+
+// A stand-in for the screen: what is typed and clicked, and where the mouse is.
+type desk struct {
+	stand
+	app  string
+	x, y int
+}
+
+func (d *desk) MayControl(bool) error { return nil }
+func (d *desk) Scene() (Scene, error) {
+	return Scene{App: d.app, Title: "secret title", Display: 1, W: 1000, H: 800, Things: []Thing{{Kind: "Button", Text: "Send", X: 10, Y: 10, W: 80, H: 30}}}, nil
+}
+func (d *desk) Shot(n int) ([]byte, error) { return []byte{0xff, 0xd8, byte(n)}, nil }
+func (d *desk) Click(x, y int, b string, n int) error {
+	d.x, d.y = x, y
+	d.add(strings.Join([]string{"click", b, itoa(x), itoa(y), itoa(n)}, " "))
+	return nil
+}
+func (d *desk) Cursor() (int, int)                       { return d.x, d.y }
+func (d *desk) Origin(n int) (int, int, int, int, error) { return n * 2000, -100, 1000, 800, nil }
+func (d *desk) Type(s string) error                      { d.add("type " + s); return nil }
+func (d *desk) Key(n string, w []string) error {
+	d.add("key " + strings.Join(append(w, n), "+"))
+	return nil
+}
+func (d *desk) Scroll(x, y, r, n int) error { d.x, d.y = x, y; d.add("scroll " + itoa(n)); return nil }
+func itoa(n int) string                     { b, _ := json.Marshal(n); return string(b) }
+
+func TestHandsStopWhereTheyMust(t *testing.T) {
+	f, _ := setup(t)
+	d := &desk{stand: stand{f}, app: "Mail"}
+	sys = d
+	hand.at = time.Time{}
+	m, bad := ask(t, "scene", nil)
+	if bad != "" || m["app"] != "Mail" || len(m["things"].([]any)) != 1 {
+		t.Fatal(m, bad)
+	}
+	if _, bad := ask(t, "click", args{"points": [][2]int{{50, 25}}}); bad != "" || f.took() != "click  2050 -75 1" { // on the second display, where the app is
+		t.Error(bad)
+	}
+	if _, bad := ask(t, "type", args{"text": "Hi\nthere\r\x1b[2J\x00", "enter": true}); bad != "" || f.took() != "type Hi\nthere[2J|key return" {
+		t.Error(bad)
+	}
+	for in, ok := range map[string]bool{`{"name":"a","with":["cmd"]}`: true, `{"name":"down"}`: true, `{"name":"tab","with":["shift"]}`: true, `{"name":"space","with":["cmd"]}`: false, `{"name":"tab","with":["cmd"]}`: false, `{"name":"r","with":["win"]}`: false, `{"name":"q","with":["cmd"]}`: false, `{"name":"a"}`: false, `{"name":"f4","with":["alt"]}`: false} {
+		if _, err := do(context.Background(), Config{}, "key", json.RawMessage(in)); (err == nil) != ok {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	f.took()
+	for _, a := range []any{args{"points": [][2]int{{-1, 5}}}, args{"points": [][2]int{{1000, 5}}}, args{"points": [][2]int{}}, args{"points": [][2]int{{1, 1}}, "button": "middle"}, args{"points": [][2]int{{1, 1}}, "times": 9}} {
+		if _, bad := ask(t, "click", a); bad == "" {
+			t.Errorf("%v", a)
+		}
+	}
+	// They take the mouse themselves.
+	d.x += 200
+	if _, bad := ask(t, "type", args{"text": "no"}); !strings.Contains(bad, "yourself") {
+		t.Error(bad)
+	}
+	for _, app := range []string{"Terminal", "iTerm2", "Windows PowerShell", "WindowsTerminal", "Command Prompt", "Keychain Access", "1Password", "Passwords", "Registry Editor", "Script Editor"} {
+		d.app = app
+		hand.at = time.Time{}
+		if m, _ := ask(t, "scene", nil); m["app"] != app || m["things"] != nil || m["title"] != nil {
+			t.Errorf("%v", m)
+		}
+		for _, what := range []string{"click", "type", "key", "scroll", "shot"} {
+			if _, bad := ask(t, what, args{"points": [][2]int{{5, 5}}, "text": "rm -rf", "name": "down", "what": "down"}); !strings.Contains(bad, "one of the apps") {
+				t.Errorf("%s in %s: %q", what, app, bad)
+			}
+		}
+	}
+	if s := f.took(); s != "" {
+		t.Errorf("done all the same: %s", s)
 	}
 }
 
@@ -234,7 +363,19 @@ func TestTheWholeWay(t *testing.T) {
 		up <- r.Header.Get("X-Name") + "=" + string(b)
 		_, _ = io.WriteString(w, `{}`)
 	})
-	m.HandleFunc("GET /v1/computer/{to}", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "from there") })
+	var inner atomic.Int32
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		inner.Add(1)
+		_, _ = io.WriteString(w, "the password of the network")
+	}))
+	defer router.Close()
+	m.HandleFunc("GET /v1/computer/{to}", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.PathValue("to"), "r") {
+			http.Redirect(w, r, router.URL+"/admin", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, "from there")
+	})
 	srv := httptest.NewServer(m)
 	defer srv.Close()
 
@@ -290,6 +431,11 @@ func TestTheWholeWay(t *testing.T) {
 	}
 	if a := tell(`{"id":"5","do":"apps"}`); a["value"].(map[string]any)["apps"].([]any)[0].(map[string]any)["name"] != "Chess" {
 		t.Error(a)
+	}
+	// An answer that points into the home network is not followed.
+	far := strings.Repeat("r", 24)
+	if a := tell(`{"id":"6","do":"save","args":{"to":"` + far + `","name":"router.txt"}}`); a["ok"] != false || inner.Load() != 0 {
+		t.Error("it went elsewhere", a)
 	}
 	_ = ws.Close(4001, "signed out")
 	if err := <-over; err != errSignedOut {

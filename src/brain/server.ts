@@ -132,7 +132,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   /** After a body that was cut off, the connection is of no more use. */
   const failed = (res: ServerResponse, e: any, say: string) => { if (res.headersSent) return void res.end(); const big = e?.message === "body too large"; if (big) res.setHeader("connection", "close"); json(res, big ? 413 : 500, { error: big ? "That is too much at once." : say }); };
   /** Their computers: which are in, let one in, sign one out. "me" is the one that asks. */
-  const live = new Set<number>(); // programs on computers that are there right now
+  const live = new Map<number, number>(); // programs on computers that are there right now, and how many lines each has: a new one may come before the old one ends
   const doors = async (req: IncomingMessage, res: ServerResponse, p: string, person: number): Promise<unknown> => {
     res.setHeader("cache-control", "no-store"); const me = door(req)?.id ?? null, view = () => json(res, 200, { list: w.doors.list(person).map(d => ({ id: d.id, name: d.name, made: d.made, last: d.last, ...(d.id === me ? { me: true } : {}), ...(d.kind === "helper" ? { helper: true, on: live.has(d.id), ...(d.beside != null && d.beside === me ? { here: true } : {}) } : {}) })), page: `${w.publicUrl}/app` });
     if (p === "/v1/doors" && req.method === "GET") return view();
@@ -223,7 +223,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         // Sign-ins that come back, pages they published and their webhooks: their own process checks each of them itself.
         const own = p.match(/^\/p\/(\d+)(\/(?:oauth\/callback|s\/|l\/|hooks\/|mcp\/wingman\/).*)$/);
-        if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); return people.pass(q, req, res, own[2]! + url.search, undefined, true); }
+        if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); mark(req, null); return people.pass(q, req, res, own[2]! + url.search, undefined, true); }
         const g = authed(req, url) ? null : guest(req, url);
         if (g) {
           mark(req, door(req));
@@ -697,7 +697,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
     const d = door(req); if (d) { const look = () => { if (!w.doors.has(d.id)) socket.destroy(); }, off = w.on(e => { if (e.type === "doors") look(); }), t = setInterval(look, 15_000); t.unref(); socket.on("close", () => { off(); clearInterval(t); }); }
     if (url.pathname === "/v1/computer") {
       const no = () => { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); }, h = inner ? null : helper(req), id = inner ? authed(req, url) ? num(req.headers["x-wingman-door"]) : null : h?.id ?? null; if (id === null || req.headers.origin !== undefined) return no();
-      if (h) { const look = () => { if (!w.doors.has(h.id)) socket.destroy(); }, off = w.on(e => { if (e.type === "doors") look(); }), t = setInterval(look, 15_000); t.unref(); live.add(h.id); socket.on("close", () => { off(); clearInterval(t); live.delete(h.id); w.emit({ type: "doors" }); }); }
+      if (h) { const look = () => { if (!w.doors.has(h.id)) socket.destroy(); }, off = w.on(e => { if (e.type === "doors") look(); }), t = setInterval(look, 15_000); t.unref(); live.set(h.id, (live.get(h.id) ?? 0) + 1); socket.on("close", () => { off(); clearInterval(t); const n = (live.get(h.id) ?? 1) - 1; if (n > 0) live.set(h.id, n); else live.delete(h.id); w.emit({ type: "doors" }); }); }
       if (h?.person) { const g = people?.byId(h.person); if (!g) return no(); mark(req, h); return void people!.tunnel(g, req, socket, head).catch(() => socket.destroy()); }
       return void wss.handleUpgrade(req, socket, head, ws => { ws.on("error", () => {}); w.computers.attach(ws, id, inner ? num(req.headers["x-wingman-beside"]) : h!.beside); });
     }

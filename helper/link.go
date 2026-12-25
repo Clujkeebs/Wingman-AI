@@ -14,6 +14,9 @@ import (
 	"github.com/coder/websocket"
 )
 
+// own talks to their server and to nothing else: an answer that points elsewhere, into the home network for example, is not followed.
+var own = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 var errSignedOut = errors.New("signed out")
 var errRestart = errors.New("a new version starts")
 
@@ -29,7 +32,7 @@ func connect(ctx context.Context, c Config) error {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
 	dial, stop := context.WithTimeout(ctx, 20*time.Second)
-	ws, r, err := websocket.Dial(dial, strings.Replace(c.Server, "http", "ws", 1)+"/v1/computer", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Door " + c.Key}, "User-Agent": {"WingmanComputer/" + Version}}})
+	ws, r, err := websocket.Dial(dial, strings.Replace(c.Server, "http", "ws", 1)+"/v1/computer", &websocket.DialOptions{HTTPClient: own, HTTPHeader: http.Header{"Authorization": {"Door " + c.Key}, "User-Agent": {"WingmanComputer/" + Version}}})
 	stop()
 	if err != nil {
 		if r != nil && r.StatusCode == http.StatusUnauthorized {

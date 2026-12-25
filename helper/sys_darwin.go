@@ -20,9 +20,10 @@ var sys System = mac{}
 func hide(*exec.Cmd) {}
 func attach()        {}
 
-// script runs a few fixed lines in JavaScript for Automation. What was said goes in as arguments.
+// script runs a few fixed lines in JavaScript for Automation. What was said goes in as arguments, behind a fixed word: the program that runs it
+// reads everything that begins with "-" right after its lines as an option, and an option can be another line.
 func script(limit time.Duration, code string, args ...string) (string, error) {
-	return tool(limit, "", "/usr/bin/osascript", append([]string{"-l", "JavaScript", "-e", code}, args...)...)
+	return tool(limit, "", "/usr/bin/osascript", append([]string{"-l", "JavaScript", "-e", code, "wingman"}, args...)...)
 }
 
 func (mac) Name() string {
@@ -32,7 +33,7 @@ func (mac) Name() string {
 	return "Mac"
 }
 func (mac) Can() []string {
-	return []string{"bin", "apps", "quit", "look", "volume", "media", "lock", "sleep", "copy", "pasted", "note"}
+	return []string{"bin", "apps", "quit", "look", "volume", "media", "lock", "sleep", "copy", "pasted", "note", "scene", "shot", "click", "type", "key", "scroll"}
 }
 
 func installed() map[string]string {
@@ -104,20 +105,26 @@ func (m mac) Quit(name string) (string, error) {
 		return "", errors.New(name + " isn't open")
 	}
 	// The app is asked, as with Command-Q. What isn't saved makes it ask back.
-	_, err = script(10*time.Second, running+`const k=o.find(x=>x.name===a[0]); if(k) $.NSRunningApplication.runningApplicationWithProcessIdentifier(k.pid).terminate; }`, n)
+	_, err = script(10*time.Second, running+`const k=o.find(x=>x.name===a[1]); if(k) $.NSRunningApplication.runningApplicationWithProcessIdentifier(k.pid).terminate; }`, n)
 	return n, err
 }
 func (mac) Bin(p string) error {
-	s, err := script(20*time.Second, `ObjC.import("Foundation"); function run(a){ return $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(a[0]), $(), $()) ? "yes" : "no" }`, p)
+	s, err := script(20*time.Second, `ObjC.import("Foundation"); function run(a){ return $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(a[1]), $(), $()) ? "yes" : "no" }`, p)
 	if err == nil && s != "yes" {
 		err = errors.New("it couldn't be moved to the Trash")
 	}
 	return err
 }
-func (mac) Look() ([][]byte, error) {
+func mayLook() error {
 	s, _ := script(10*time.Second, `ObjC.import("CoreGraphics"); function run(){ if($.CGPreflightScreenCaptureAccess()) return "yes"; $.CGRequestScreenCaptureAccess(); return "no" }`)
 	if strings.TrimSpace(s) == "no" {
-		return nil, errors.New("your Mac doesn't let Wingman see the screen yet: allow it in System Settings, Privacy & Security, Screen & System Audio Recording")
+		return errors.New("your Mac doesn't let Wingman see the screen yet: allow it in System Settings, Privacy & Security, Screen & System Audio Recording")
+	}
+	return nil
+}
+func (mac) Look() ([][]byte, error) {
+	if err := mayLook(); err != nil {
+		return nil, err
 	}
 	dir, err := os.MkdirTemp("", "wingman-look-")
 	if err != nil {
@@ -181,7 +188,7 @@ func (m mac) Media(what string) error {
 		}
 	}
 	code := map[string]string{"playpause": "16", "next": "17", "previous": "18"}[what]
-	_, err := script(10*time.Second, `ObjC.import("AppKit"); function run(a){ for(const d of [10,11]){ const e=$.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(14,{x:0,y:0},d<<8,0,0,$(),8,(Number(a[0])<<16)|(d<<8),-1); $.CGEventPost(0,e.CGEvent) } }`, code)
+	_, err := script(10*time.Second, `ObjC.import("AppKit"); function run(a){ for(const d of [10,11]){ const e=$.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(14,{x:0,y:0},d<<8,0,0,$(),8,(Number(a[1])<<16)|(d<<8),-1); $.CGEventPost(0,e.CGEvent) } }`, code)
 	return err
 }
 func (mac) Lock() error {
@@ -203,10 +210,14 @@ func (mac) Copy(t string) error {
 	return err
 }
 func (mac) Pasted() (string, error) {
+	// Password managers mark what they put there.
+	if s, _ := script(5*time.Second, `ObjC.import("AppKit"); function run(){ const t=$.NSPasteboard.generalPasteboard.types; for(let i=0;i<t.count;i++) if(/Concealed|Transient/.test(ObjC.unwrap(t.objectAtIndex(i)))) return "secret"; return "" }`); s == "secret" {
+		return "", errSecret
+	}
 	return tool(5*time.Second, "", "/usr/bin/pbpaste", "-Prefer", "txt")
 }
 func (mac) Notify(title, text string) error {
-	_, err := tool(10*time.Second, "", "/usr/bin/osascript", "-e", "on run a", "-e", "display notification (item 2 of a) with title (item 1 of a)", "-e", "end run", title, text)
+	_, err := tool(10*time.Second, "", "/usr/bin/osascript", "-e", "on run a", "-e", "display notification (item 3 of a) with title (item 2 of a)", "-e", "end run", "wingman", title, text)
 	return err
 }
 
@@ -229,6 +240,9 @@ func startAtLogin(on bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	if first := filepath.Join(ownDir(), "wingman"); filepath.Base(exe) == "newer" { // see host
+		exe = first
 	}
 	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 	plist := `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>` + label + `</string><key>ProgramArguments</key><array><string>` + esc.Replace(exe) + `</string><string>run</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ProcessType</key><string>Interactive</string><key>LimitLoadToSessionType</key><string>Aqua</string></dict></plist>`
@@ -258,4 +272,25 @@ func onlyOne() (func(), error) {
 		return nil, err
 	}
 	return func() { f.Close() }, nil
+}
+
+func installedNames() []string {
+	var l []string
+	for n := range installed() {
+		l = append(l, n)
+	}
+	return l
+}
+
+func place(name string) string {
+	if name == "Videos" {
+		name = "Movies"
+	}
+	return filepath.Join(home(), name)
+}
+
+// concealed: hidden in the Finder.
+func concealed(i os.FileInfo) bool {
+	s, ok := i.Sys().(*syscall.Stat_t)
+	return ok && s.Flags&0x8000 != 0
 }

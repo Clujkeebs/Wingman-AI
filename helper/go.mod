@@ -4,8 +4,10 @@ go 1.26.0
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/ebitengine/purego v0.11.3
 	github.com/kbinani/screenshot v0.0.0-20250624051815-089614a94018
 	golang.org/x/image v0.49.0
+	golang.org/x/text v0.45.0
 )
 
 require (

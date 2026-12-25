@@ -4,8 +4,10 @@ import { dial } from "./dials.js";
 
 export interface Sought { words: string; kind?: "pdf" | "picture" | "video" | "sound" | "spreadsheet" | "presentation" | "document" | "folder"; days?: number; /** Only the newest one is meant. */ last?: true; /** "~/Downloads" */ folder?: string }
 export type DeskAsk = { do: "open"; what: string; file?: Sought; /** Number of one that was shown. */ shown?: number } | { do: "send" | "bin"; file: Sought; what: string; shown?: number } | { do: "find"; file: Sought; what: string }
-  | { do: "save"; what: string } | { do: "list"; folder: string } | { do: "quit"; app: string } | { do: "apps" } | { do: "look"; ask: string; show?: true } | { do: "volume"; to?: number; by?: number; mute?: boolean } | { do: "media"; what: "playpause" | "next" | "previous" } | { do: "lock" } | { do: "sleep" } | { do: "pasted" } | { do: "how" } | { do: "cant"; what: string };
-export interface DeskCtx { /** They sit at a computer that Wingman may use. */ here?: boolean; /** Files that were shown a moment ago, as they were listed. */ shown?: readonly string[] }
+  | { do: "save"; what: string } | { do: "list"; folder: string } | { do: "quit"; app: string } | { do: "apps" } | { do: "look"; ask: string; show?: true } | { do: "volume"; to?: number; by?: number; mute?: boolean } | { do: "media"; what: "playpause" | "next" | "previous" } | { do: "lock" } | { do: "sleep" } | { do: "pasted" } | { do: "how" } | { do: "cant"; what: string } | { do: "folder"; folder: string };
+export interface DeskCtx { /** They sit at a computer that Wingman may use. */ here?: boolean; /** Files that were shown a moment ago, as they were listed. */ shown?: readonly string[]; /** Is this the name of an app there, or of a site? */ known?: (name: string) => boolean }
+/** Which of theirs, when they say it. */
+export type Which = "mac" | "pc" | undefined;
 
 const PC = "(?:computer|mac(?: ?book)?(?: (?:air|pro|mini|studio))?|imac|pc|laptop|desktop computer|windows (?:computer|pc|laptop|machine))", MINE = `(?:my |the |this |our )(?:other |work |home |own )?${PC}`;
 const POLITE = /^(?:(?:please|can you|could you|will you|would you|now|okay|ok|hey|and|then|just|go ahead and|i want you to|i need you to)[, ]+)+/;
@@ -27,19 +29,29 @@ export function sought(said: string): Sought | null {
   out.words = s.replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\b(?:the|my|a|an)\b/g, " ").replace(/\s+/g, " ").trim();
   return out.words || out.kind || out.folder || out.last || out.days ? out : null;
 }
+/** Both sides the same way: what they say loses its last dots and its "please", and a name of theirs may have a narrow space or a curly mark in it. */
+const evened = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[“”"]/g, "").replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "").replace(/,? (?:please|for me|right now|now|to me|over|here)$/, "").trim();
 const named = (what: string, shown: readonly string[] = []): number | undefined => {
-  const w = what.toLowerCase().replace(/[“”".]+$/g, "").trim(), i = shown.findIndex(n => n.toLowerCase() === w || n.toLowerCase().replace(/\.[a-z0-9]{1,5}$/, "") === w); if (i >= 0) return i;
+  const w = evened(what), i = shown.findIndex(n => evened(n) === w || evened(n.replace(/\.[A-Za-z0-9]{1,5}$/, "")) === w); if (i >= 0) return i;
   const n = ["first", "second", "third", "fourth", "fifth"].findIndex(x => new RegExp(`^(?:the )?${x}(?: (?:one|file))?$`).test(w)); if (n >= 0 && n < shown.length) return n; return /^(?:the )?last one$/.test(w) && shown.length ? shown.length - 1 : /^(?:it|that|this|that one|this one|that file|the file)$/.test(w) && shown.length === 1 ? 0 : undefined;
 };
 const FILEY = /\b(?:files?|pdfs?|documents?|docs?|spread ?sheets?|folders?|invoices?|receipts?|downloads?|presentations?|slide ?decks?|resumes?|contracts?|excel files?|screen ?shots?)\b/;
 
+/** Something on that computer is meant, whatever it is: "turn on dark mode on my mac". */
+export const aboutPc = (said: string): boolean => new RegExp(`\\b(?:on|from|off|in|to|onto) ${MINE}\\b(?!'s? (?:screen|case|charger|battery|price))`, "i").test(said.replace(/[’]/g, "'")) && !/\b(?:connect|sign|log)\b/i.test(said);
+export const which = (said: string): Which => /\b(?:mac(?: ?book)?|imac)\b/i.test(said) ? "mac" : /\b(?:pc|windows (?:computer|laptop|machine))\b/i.test(said) ? "pc" : undefined;
+
 export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
+  // A tap on one of the files that were listed: exactly its name, whatever it looks like.
+  const tap = ctx.shown?.length ? said.trim().match(/^(Open|Send me|Delete): ([\s\S]+)$/) : null, hit = tap ? ctx.shown!.indexOf(tap[2]!) : -1; if (tap && hit >= 0) { const what = ctx.shown![hit]!, file = { words: what }; return tap[1] === "Open" ? { do: "open", what, shown: hit } : { do: tap[1] === "Delete" ? "bin" : "send", file, what, shown: hit }; }
   const raw = said.replace(/[’]/g, "'").replace(/\s+/g, " ").trim().replace(/[.!?]+$/, ""); if (raw.length > 300) return null;
   const low = raw.toLowerCase(), u = low.replace(POLITE, "").replace(/,? (?:please|for me|right now|now)$/, ""), orig = raw.slice(low.indexOf(u) < 0 ? 0 : low.indexOf(u)); let m: RegExpMatchArray | null;
   // One of the files that were just listed.
   if (ctx.shown?.length && (m = u.match(/^(open|show me|show|send me|send|get me|get|give me|delete|trash)(?::)? (.+?)(?: (?:to me|over|here))?$/))) { const i = named(m[2]!, ctx.shown); if (i !== undefined) { const what = ctx.shown[i]!, file = { words: what }; return /^(?:delete|trash)$/.test(m[1]!) ? { do: "bin", file, what, shown: i } : /^(?:open|show)/.test(m[1]!) ? { do: "open", what, shown: i } : { do: "send", file, what, shown: i }; } }
   if (new RegExp(`^(?:(?:how (?:do|can) (?:i|you)|can (?:i|you)|i want to|let me) )?(?:let (?:you|wingman) (?:use|control|see|onto)|(?:use|control|take over|work on)|give (?:you|wingman) (?:access to|control (?:of|over))) ${MINE}$`).test(low.replace(/^please /, "").replace(/,? please$/, ""))) return { do: "how" };
 
+  // "How do I clean my laptop screen" is a question about computers, not something to do on theirs.
+  if (/^(?:how (?:do|does|did|to|much|many|long|old|can i|come)|show me how|tell me how|teach me|why (?:is|does|did) my|where can i|what(?:'s| is) the best)\b/.test(u)) return null;
   // The machine itself.
   if (new RegExp(`^lock ${MINE}(?:'s screen| screen)?$`).test(u) || ctx.here && /^lock (?:the|my|this) screen$/.test(u)) return { do: "lock" };
   if (new RegExp(`^(?:put|send) ${MINE} to sleep$|^(?:sleep|suspend) ${MINE}$`).test(u)) return { do: "sleep" };
@@ -53,7 +65,7 @@ export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
   if ((m = u.match(new RegExp(`^look at ${MINE} and (.+)$`)))) return { do: "look", ask: m[1]! };
 
   // Something of here goes there.
-  if ((m = u.match(new RegExp(`^(?:put|save|send|copy|move|drop|download|transfer|get) (?!me |us )(.+?) (?:on|to|onto|over to|down to) ${MINE}$`)))) { const what = orig.slice(u.indexOf(m[1]!), u.indexOf(m[1]!) + m[1]!.length); return /\b(?:sleep|text|message)\b/.test(m[1]!) ? null : { do: "save", what }; }
+  if ((m = u.match(new RegExp(`^(?:put|save|send|copy|move|drop|transfer) (?!me |us )(.+?) (?:on|to|onto|over to|down to) ${MINE}$`)))) { const what = orig.slice(u.indexOf(m[1]!), u.indexOf(m[1]!) + m[1]!.length); return /\b(?:sleep|text|message|link|address|url|this page|that page)\b/.test(m[1]!) ? null : { do: "save", what }; }
 
   // "On my computer" is said, or they sit at it.
   const at = u.match(new RegExp(`^(.+?),? (on|from|off|in) ${MINE}$`)) ?? null, first = at ? null : u.match(new RegExp(`^on ${MINE},? (.+)$`)), on = !!(at || first), core = at ? at[1]! : first ? first[1]! : u, from = at?.[2] === "from" || at?.[2] === "off", own = u.replace(new RegExp(`\\b${MINE}(?:'s)?\\b`), "the"), about = own !== u;
@@ -70,14 +82,19 @@ export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
   // Said to be done with its mouse and keys. Nothing here may do it on the iPad instead.
   if (on && (m = core.match(/^(type|click|press|tap|scroll|drag|double[- ]click|right[- ]click|fill (?:in|out))\b/))) return { do: "cant", what: m[1]!.replace(/^fill.*/, "type").replace(/^(?:double|right)[- ]/, "") };
   if (/^(?:what(?:'s| is| apps? (?:is|are)| do i have| have i got)|which apps? (?:is|are)|what programs are) (?:currently )?(?:open|running)(?: right now)?$/.test(core)) return { do: "apps" };
+  if ((m = core.match(/^(?:open|show me|show|go to)(?: up)? (?:my |the )?(downloads?|desktop|documents|pictures|movies|videos|music) folder$/))) return { do: "folder", folder: FOLDERS[m[1]!]! };
   if ((m = core.match(/^(?:what(?:'s| is| are| files are)|show me(?: what's)?|show|list|open)(?: (?:in|on))? (?:the files (?:in|on) )?(?:my |the )?(downloads?|desktop|documents|pictures|movies|videos)(?: folder)?$/)) && !(m[0].startsWith("open") || !on && /^(?:pictures|videos)$/.test(m[1]!))) return { do: "list", folder: FOLDERS[m[1]!]! };
   if ((m = core.match(/^(?:quit|close|exit|force quit)(?: out of)? (.+)$/)) && (on || core.startsWith("quit"))) return /^(?:it|this|that|everything|all.*)$/.test(m[1]!) ? null : { do: "quit", app: say(m[1]!).replace(/^(?:the|my) /i, "").replace(/ app$/i, "") };
   if ((m = core.match(/^(?:delete|trash|throw (?:away|out)|remove|bin) (.+)$/)) && on) { const f = sought(m[1]!); return f && (f.words || f.last) ? { do: "bin", file: f, what: say(m[1]!) } : null; }
+  if (/^send (?!me\b|us\b|over\b|the\b|my\b|a\b|an\b|this\b|that\b|it\b|those\b|all\b)\S+ (?:the|my|a|an|this|that|those|all) /.test(core)) return null; // to somebody else
   if ((m = core.match(/^(?:send|give|bring|fetch|grab|get|copy|pull|transfer|download|hand)(?: me| over| us)? (.+?)(?: over| to (?:me|you|here|this|my ipad|the ipad|my iphone|my phone))?$/)) && (from || on && /^(?:send|fetch|grab|bring|pull)/.test(core) && !/ to (?!me|you|here|this|my i|the i|my phone)/.test(core))) { const f = sought(m[1]!); return f ? { do: "send", file: f, what: say(m[1]!) } : null; }
   if ((m = core.match(/^(?:find|look for|search for|locate|where(?:'s| is| are)|where did i (?:put|save)|do i (?:still )?have)(?: me)? (.+)$/)) && (on || FILEY.test(m[1]!) && /^(?:find|where|locate|look for)/.test(core) && !/\b(?:online|on the (?:web|internet)|near|template|for sale)\b/.test(core))) { const f = sought(m[1]!); return f ? { do: "find", file: f, what: say(m[1]!) } : null; }
   if ((m = core.match(on ? /^(?:open|launch|start|bring up|pull up|show me|show|go to|switch to|run|play)(?: up)? (.+)$/ : /^(?:open|launch|switch to|bring up|pull up)(?: up)? (.+)$/))) {
     const what = say(m[1]!).replace(/^(?:the|my) (?=\S+ app$)/i, "").replace(/ app$/i, ""); if (/\band\b.+\b(?:type|write|click|send|make|create|search|find|tell)\b/.test(m[1]!) || /^(?:it|this|that|them|those|up)$/.test(m[1]!)) return null;
-    const f = FILEY.test(m[1]!) || /\.[a-z0-9]{2,5}$/.test(m[1]!) && !/\.(?:com|org|net|io|app|dev|ai|co|gov|edu|us|tv|me)$/.test(m[1]!) ? sought(m[1]!) : null; return { do: "open", what, ...(f ? { file: f } : {}) };
+    const f = FILEY.test(m[1]!) || /\.[a-z0-9]{2,5}$/.test(m[1]!) && !/\.(?:com|org|net|io|app|dev|ai|co|gov|edu|us|tv|me)$/.test(m[1]!) ? sought(m[1]!) : null;
+    // Sitting there without saying so, only what is there by that name counts: "pull up my schedule" and "switch to Spanish" are something else.
+    if (!on && !f && !ctx.known?.(what) && !/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?$/i.test(what)) return null; if (!on && f && /^(?:the |my |an? )?(?:e-?mails?|messages?|texts?|notes?)\b/.test(m[1]!)) return null; if (/\band\b/.test(m[1]!) && /\b(?:it|them|then)\b/.test(m[1]!)) return null;
+    return { do: "open", what, ...(f ? { file: f } : {}) };
   }
   return null;
 }

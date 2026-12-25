@@ -81,7 +81,7 @@ func join(at, ticket string) error {
 	}
 	name := sys.Name()
 	body, _ := json.Marshal(map[string]string{"ticket": ticket, "name": name, "os": runtime.GOOS})
-	r, err := http.Post(s+"/door/helper", "application/json", strings.NewReader(string(body)))
+	r, err := own.Post(s+"/door/helper", "application/json", strings.NewReader(string(body)))
 	if err != nil {
 		return errors.New("your Wingman server can't be reached. Check the internet connection")
 	}
@@ -118,7 +118,7 @@ func main() {
 		}
 		say("Wingman can use this computer now. You can close this window.")
 	case "run":
-		run()
+		host()
 	case "off":
 		_ = startAtLogin(false)
 		if c, err := load(); err == nil {
@@ -185,7 +185,7 @@ func leave(c Config) {
 		return
 	}
 	r.Header.Set("Authorization", "Door "+c.Key)
-	if a, err := http.DefaultClient.Do(r); err == nil {
+	if a, err := own.Do(r); err == nil {
 		a.Body.Close()
 	}
 }

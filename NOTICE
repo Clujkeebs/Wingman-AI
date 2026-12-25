@@ -90,7 +90,8 @@ The program on a Mac or PC (helper/)
 - coder/websocket (https://github.com/coder/websocket), Copyright Coder Technologies, ISC License.
 - kbinani/screenshot (https://github.com/kbinani/screenshot), MIT License, and lxn/win (https://github.com/lxn/win), Copyright The win
   Authors, BSD 3-Clause. In the Windows build only.
-- golang.org/x/image, golang.org/x/sys and the Go standard library, Copyright The Go Authors, BSD 3-Clause.
+- ebitengine/purego (https://github.com/ebitengine/purego), Copyright The Ebitengine Authors, Apache License 2.0. In the Mac build only.
+- golang.org/x/image, golang.org/x/text, golang.org/x/sys and the Go standard library, Copyright The Go Authors, BSD 3-Clause.
   All unchanged. Their full texts are in helper/LICENSES.txt and in the program itself (`wingman licenses`).
 
 Models on the device

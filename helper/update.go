@@ -34,7 +34,14 @@ func get(ctx context.Context, u string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	a, err := http.DefaultClient.Do(r)
+	// GitHub hands its files out from a second address of its own.
+	c := &http.Client{CheckRedirect: func(q *http.Request, via []*http.Request) error {
+		if len(via) > 5 || q.URL.Scheme != "https" || !strings.HasSuffix(q.URL.Hostname(), ".githubusercontent.com") && q.URL.Hostname() != "github.com" {
+			return errors.New("the new version isn't there")
+		}
+		return nil
+	}}
+	a, err := c.Do(r)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +90,7 @@ func update(ctx context.Context) error {
 	if old, err := os.ReadFile(exe); err == nil && sha256.Sum256(old) == sha256.Sum256(b) {
 		return errors.New("this is the newest version")
 	}
+	exe = home0(exe)
 	next, was := exe+".new", exe+".old"
 	if err := os.WriteFile(next, b, 0o755); err != nil {
 		return err
@@ -96,7 +104,7 @@ func update(ctx context.Context) error {
 		return errors.New("the new version doesn't start here")
 	}
 	_ = os.Remove(was)
-	if err := os.Rename(exe, was); err != nil {
+	if err := os.Rename(exe, was); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := os.Rename(next, exe); err != nil {

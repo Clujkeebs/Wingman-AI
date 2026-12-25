@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"image/jpeg"
 	"math"
 	"os"
 	"os/exec"
@@ -16,8 +14,6 @@ import (
 	"unsafe"
 
 	"github.com/kbinani/screenshot"
-	"golang.org/x/image/draw"
-	"image"
 )
 
 type windows struct{}
@@ -70,7 +66,7 @@ func (windows) Name() string {
 	return line(n, 60)
 }
 func (windows) Can() []string {
-	return []string{"bin", "apps", "quit", "look", "volume", "media", "lock", "sleep", "copy", "pasted", "note"}
+	return []string{"bin", "apps", "quit", "look", "volume", "media", "lock", "sleep", "copy", "pasted", "note", "scene", "shot", "click", "type", "key", "scroll"}
 }
 
 func start(what, args string) error {
@@ -245,13 +241,64 @@ func (windows) Quit(name string) (string, error) {
 	}
 	return n, nil
 }
+
+// shell is what Windows Explorer itself uses to move things.
+type shell struct {
+	hwnd     uintptr
+	do       uint32
+	from, to *uint16
+	flags    uint16
+	aborted  int32
+	names    uintptr
+	title    *uint16
+}
+
 func (windows) Bin(p string) error {
-	_, err := power(40*time.Second, `Add-Type -AssemblyName Microsoft.VisualBasic; if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,'OnlyErrorDialogs','SendToRecycleBin') } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,'OnlyErrorDialogs','SendToRecycleBin') }`, "p", p)
+	from, err := syscall.UTF16FromString(p)
 	if err != nil {
+		return errArgs
+	}
+	from = append(from, 0)
+	// Silent, except when it is too large for the bin and would be gone for good: then Windows asks on the screen.
+	op := shell{do: 3, from: &from[0], flags: 0x40 | 0x10 | 0x4 | 0x400 | 0x4000}
+	if r, _, _ := shell32.NewProc("SHFileOperationW").Call(uintptr(unsafe.Pointer(&op))); r != 0 || op.aborted != 0 {
+		return errors.New("it couldn't be moved to the Recycle Bin")
+	}
+	if _, err := os.Lstat(p); err == nil {
 		return errors.New("it couldn't be moved to the Recycle Bin")
 	}
 	return nil
 }
+
+var known = map[string]guid{
+	"Desktop":   {0xB4BFCC3A, 0xDB2C, 0x424C, [8]byte{0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41}},
+	"Documents": {0xFDD39AD0, 0x238F, 0x46AF, [8]byte{0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7}},
+	"Downloads": {0x374DE290, 0x123F, 0x4565, [8]byte{0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B}},
+	"Pictures":  {0x33E28130, 0x4E1E, 0x4676, [8]byte{0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB}},
+	"Music":     {0x4BD8D571, 0x6D19, 0x48D3, [8]byte{0xBE, 0x97, 0x42, 0x22, 0x20, 0x08, 0x0E, 0x43}},
+	"Videos":    {0x18989B1D, 0x99B5, 0x455B, [8]byte{0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC}},
+}
+
+// place is where a folder really is. OneDrive takes Desktop, Documents and Pictures over on many PCs.
+func place(name string) string {
+	if g, ok := known[name]; ok && os.Getenv("WINGMAN_COMPUTER_DIR") == "" {
+		var p *uint16
+		if r, _, _ := shell32.NewProc("SHGetKnownFolderPath").Call(uintptr(unsafe.Pointer(&g)), 0, 0, uintptr(unsafe.Pointer(&p))); r == 0 && p != nil {
+			n, _, _ := kernel32.NewProc("lstrlenW").Call(uintptr(unsafe.Pointer(p)))
+			s := syscall.UTF16ToString(unsafe.Slice(p, n))
+			_, _, _ = ole32.NewProc("CoTaskMemFree").Call(uintptr(unsafe.Pointer(p)))
+			return s
+		}
+	}
+	return filepath.Join(home(), name)
+}
+
+// concealed: hidden in the Explorer.
+func concealed(i os.FileInfo) bool {
+	d, ok := i.Sys().(*syscall.Win32FileAttributeData)
+	return ok && (d.FileAttributes&2 != 0 || d.FileAttributes&4 != 0 && !i.IsDir())
+}
+
 func (windows) Look() ([][]byte, error) {
 	var out [][]byte
 	for i := range min(4, screenshot.NumActiveDisplays()) {
@@ -259,15 +306,8 @@ func (windows) Look() ([][]byte, error) {
 		if err != nil {
 			continue
 		}
-		var pic image.Image = m
-		if w, h := m.Bounds().Dx(), m.Bounds().Dy(); w > 1800 {
-			s := image.NewRGBA(image.Rect(0, 0, 1800, h*1800/w))
-			draw.ApproxBiLinear.Scale(s, s.Bounds(), m, m.Bounds(), draw.Src, nil)
-			pic = s
-		}
-		var b bytes.Buffer
-		if jpeg.Encode(&b, pic, &jpeg.Options{Quality: 70}) == nil {
-			out = append(out, b.Bytes())
+		if b, err := small(m, 1800, 70); err == nil {
+			out = append(out, b)
 		}
 	}
 	if len(out) == 0 {
@@ -372,7 +412,18 @@ func (windows) Copy(t string) error {
 	_, err := power(20*time.Second, `if ($t -eq '') { $t = ' ' }; Set-Clipboard -Value $t`, "t", t)
 	return err
 }
-func (windows) Pasted() (string, error) { return power(20*time.Second, `Get-Clipboard -Raw`) }
+func (windows) Pasted() (string, error) {
+	// Password managers mark what they put there.
+	for _, f := range []string{"ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"} {
+		n, _ := syscall.UTF16PtrFromString(f)
+		if id, _, _ := user32.NewProc("RegisterClipboardFormatW").Call(uintptr(unsafe.Pointer(n))); id != 0 {
+			if r, _, _ := user32.NewProc("IsClipboardFormatAvailable").Call(id); r != 0 {
+				return "", errSecret
+			}
+		}
+	}
+	return power(20*time.Second, `Get-Clipboard -Raw`)
+}
 func (windows) Notify(title, text string) error {
 	_, err := power(20*time.Second, `[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1);$n=$x.GetElementsByTagName('text');$n.Item(0).AppendChild($x.CreateTextNode($title))|Out-Null;$n.Item(1).AppendChild($x.CreateTextNode($text))|Out-Null;[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))`, "title", title, "text", text)
 	return err
@@ -410,4 +461,13 @@ func onlyOne() (func(), error) {
 		return nil, errors.New("already running")
 	}
 	return func() { _, _, _ = kernel32.NewProc("CloseHandle").Call(h) }, nil
+}
+
+func installedNames() []string {
+	var l []string
+	m, _ := startMenu()
+	for n := range m {
+		l = append(l, n)
+	}
+	return l
 }

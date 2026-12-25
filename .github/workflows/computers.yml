@@ -21,10 +21,24 @@ jobs:
       - name: Tests
         working-directory: helper
         run: go vet ./... && go test -count=1 ./...
+      # A person allows this once in System Settings. Here nobody can click it, so it is written down as allowed: for the tests, and for the
+      # program where the pasted line puts it.
+      - name: Allow the mouse and keys on this Mac
+        if: runner.os == 'macOS'
+        run: |
+          cd helper && go test -c -o "$RUNNER_TEMP/real.test" . && mkdir -p "$HOME/.wingman"
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            sudo sqlite3 "$db" "select sql from sqlite_master where name='access'" | head -30 || true
+            for p in "$RUNNER_TEMP/real.test" "$HOME/.wingman/wingman"; do for s in kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServicePostEvent; do
+              sudo sqlite3 "$db" "insert or replace into access(service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags,last_modified) values('$s','$p',1,2,4,1,'UNUSED',0,strftime('%s','now'))" || echo "NOT PROVEN: $s in $db"
+            done; done
+          done
+          echo "WINGMAN_REAL_HANDS=1" >> "$GITHUB_ENV"
       - name: Its own apps, screen, clipboard and bin
         working-directory: helper
         env: { WINGMAN_REAL: "1", WINGMAN_REAL_SHOT: "${{ runner.temp }}/screen.jpg" }
-        run: go test -count=1 -v -run ForReal ./...
+        shell: bash
+        run: if [ "$RUNNER_OS" = macOS ]; then "$RUNNER_TEMP/real.test" -test.count=1 -test.v -test.run ForReal; else go test -count=1 -v -run ForReal ./...; fi
       - name: The whole way
         shell: bash
         run: |

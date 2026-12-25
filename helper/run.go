@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"strings"
@@ -64,3 +65,5 @@ func closest(said string, there []string) string {
 	}
 	return best
 }
+
+func decode(s string, to any) error { return json.Unmarshal([]byte(s), to) }

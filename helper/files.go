@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const most = 40 << 20 // what Wingman keeps of one file
@@ -34,18 +36,55 @@ type File struct {
 
 var errAway = errors.New("that place stays private: keys, passwords and what programs keep for themselves are never touched")
 
-// secret are names of files that open doors.
-var secret = regexp.MustCompile(`(?i)^(id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|key|p12|pfx|kdbx?|keychain(-db)?|ppk|jks|gpg|asc|ovpn|mobileprovision|rdp|agilekeychain|1pux)|authorized_keys|known_hosts|credentials?(\..*)?|secrets?(\..*)?|.*(wallet|seed ?phrase|recovery ?(key|phrase|codes?)|passwords?|passwort).*|login data|cookies.*|logins\.json|key\d\.db)$`)
+var errSecret = errors.New("what is on the clipboard is marked as a password, so I leave it alone")
 
-// programs start something when they are opened.
-var programs = regexp.MustCompile(`(?i)\.(app|command|tool|sh|bash|zsh|fish|csh|py|pyw|rb|pl|js|jse|mjs|vbs?|vbe|wsf|wsh|ps1|psm1|bat|cmd|com|exe|msi|msix|appx|msp|scr|pif|cpl|hta|lnk|url|reg|inf|jar|jnlp|gadget|pkg|mpkg|dmg|iso|img|vhdx?|workflow|scpt|scptd|applescript|action|terminal|desktop|run|appimage|deb|rpm|webloc|inetloc|fileloc|settingcontent-ms|library-ms|search-ms|chm|xll|docm|xlsm|pptm|configprofile|mobileconfig|prefpane|saver|kext|plugin|osax|qlgenerator|mdimporter|service)$`)
+// opens are endings of files that open doors.
+var opens = regexp.MustCompile(`(?i)\.(pem|p8|p12|pfx|kdbx?|keychain|keychain-db|ppk|jks|keystore|gpg|asc|ovpn|mobileprovision|rdp|agilekeychain|1pux|1pif|cer|der|crt|csr)$`)
 
-func runs(p string) bool {
-	if programs.MatchString(p) {
+// told are names that say so. They are looked at in lower case, with one space for whatever stands between the words.
+var told = regexp.MustCompile(`^id (rsa|dsa|ecdsa|ed25519)|^authorized keys|^known hosts|credentials?\b|\b(backup|recovery|2fa|mfa|two factor|authenticator|emergency) ?(codes?|keys?|phrases?|kit)\b|\bseed ?(phrases?|words?|backup)\b|\bmnemonic|\b(client|app|api|oauth) secrets?\b|^secrets?( (keys?|json|ya?ml|txt|env|toml))?$|\b(api|access|private|secret|ssh|auth|encryption|license) ?keys?\b|^authkey |\b(access|auth|api|github|gitlab|bearer|refresh|bot|session|personal) ?tokens?\b|^tokens?( (txt|json|csv|env))?$|bitwarden|lastpass|1password|dashlane|keepass|nordpass|proton ?pass|\bpasswords?\b|passwort|\bpasscodes?\b|\bpass ?phrases?\b|\bwallet\b|\bkeystore\b|^log ?ins?( (csv|json|txt|xlsx))?$|^login data|^cookies( (txt|sqlite|json|db|binarycookies))?$|^key\d db$|^\.?netrc|^\.?htpasswd`)
+var between = regexp.MustCompile(`[-_. ]+`)
+
+func secret(name string) bool {
+	if opens.MatchString(name) {
 		return true
 	}
+	// AccessKeys, apiKey: two words written as one
+	return told.MatchString(strings.TrimSpace(between.ReplaceAllString(flatten(name), " ")))
+}
+
+// keynote: a presentation and a private key have the same ending. A presentation is a folder or a zip.
+func keynote(p string) bool {
 	i, err := os.Stat(p)
-	return err != nil || runtime.GOOS != "windows" && i.Mode().IsRegular() && i.Mode()&0o111 != 0 && filepath.Ext(p) == ""
+	if err != nil || i.IsDir() {
+		return err == nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 2)
+	n, _ := io.ReadFull(f, b)
+	return n == 2 && string(b) == "PK"
+}
+
+// paper are the documents that are a folder on a Mac.
+var paper = regexp.MustCompile(`(?i)\.(pages|numbers|key|rtfd)$`)
+
+// shown are files that something is looked at or listened to with. Nothing in them starts by itself. What isn't here isn't opened.
+var shown = regexp.MustCompile(`(?i)\.(pdf|jpe?g|png|heic|heif|gif|webp|tiff?|bmp|psd|ai|raw|dng|cr[23]|nef|arw|mp4|mov|m4v|avi|mkv|webm|mp3|m4a|wav|aac|flac|aiff?|ogg|xlsx?|numbers|csv|tsv|ods|pptx?|key|odp|docx?|pages|txt|md|rtf|rtfd|odt|log|json|xml|ya?ml|epub|srt|zip|fig|sketch|xd|stl|step|stp|obj|gpx|kml|vcf|ics)$`)
+
+func shows(p string) bool {
+	i, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	if i.IsDir() { // a real folder, not a program or a plug-in that is one
+		e := filepath.Ext(p)
+		return paper.MatchString(p) || !regexp.MustCompile(`[A-Za-z]`).MatchString(e)
+	}
+	return i.Mode().IsRegular() && shown.MatchString(p)
 }
 
 func real(p string) (string, error) { return filepath.EvalSymlinks(p) }
@@ -87,10 +126,24 @@ func allowed(p string) bool {
 		if part == "." {
 			continue
 		}
-		if strings.HasPrefix(part, ".") || secret.MatchString(part) || strings.Contains(part, ":") {
+		if strings.HasPrefix(part, ".") || secret(part) || runtime.GOOS == "windows" && strings.Contains(part, ":") {
 			return false
 		}
 		if l := strings.ToLower(part); i == 0 && (l == "library" || l == "appdata" || l == "application data" || l == "local settings" || l == "ntuser.dat" || strings.HasPrefix(l, "ntuser")) {
+			return false
+		}
+	}
+	return !strings.EqualFold(filepath.Ext(p), ".key") || keynote(p)
+}
+
+// open to be seen: nothing on the way there is hidden.
+func plainly(p string) bool {
+	h, err := real(home())
+	if err != nil {
+		return false
+	}
+	for ; len(p) > len(h) && p != drive(h); p = filepath.Dir(p) {
+		if i, err := os.Lstat(p); err != nil || concealed(i) {
 			return false
 		}
 	}
@@ -103,9 +156,14 @@ func mine(p string) (string, error) {
 		return "", errArgs
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		p = filepath.Join(home(), filepath.FromSlash(strings.ReplaceAll(p[1:], `\`, "/")))
-		if runtime.GOOS != "windows" {
-			p = filepath.Clean(p)
+		rest := strings.Trim(p[1:], "/")
+		if runtime.GOOS == "windows" {
+			rest = strings.Trim(strings.ReplaceAll(rest, `\`, "/"), "/")
+		}
+		first, more, _ := strings.Cut(rest, "/")
+		p = filepath.Join(home(), filepath.FromSlash(rest))
+		if at := place(first); first != "" && at != filepath.Join(home(), first) {
+			p = filepath.Join(at, filepath.FromSlash(more))
 		}
 	}
 	if !filepath.IsAbs(p) {
@@ -115,10 +173,17 @@ func mine(p string) (string, error) {
 	if err != nil {
 		return "", errors.New("there is no such file on this computer")
 	}
-	if !allowed(r) {
+	if !allowed(r) || !plainly(r) {
 		return "", errAway
 	}
 	return r, nil
+}
+
+// keyIn looks whether a file that is read or sent is a private key under another name.
+func keyIn(f *os.File) bool {
+	b := make([]byte, 4096)
+	n, _ := f.ReadAt(b, 0)
+	return bytes.Contains(b[:n], []byte("PRIVATE KEY-----")) || bytes.Contains(b[:n], []byte("PRIVATE KEY BLOCK-----"))
 }
 
 var kinds = map[string]*regexp.Regexp{
@@ -133,8 +198,17 @@ var kinds = map[string]*regexp.Regexp{
 }
 var skip = map[string]bool{"node_modules": true, "vendor": true, "venv": true, "__pycache__": true, "Pods": true, "DerivedData": true, "target": true, "build": true, "dist": true}
 
+// flatten is lower case without accents, however they are written: a Mac stores "é" as two signs.
+func flatten(s string) string {
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, norm.NFKD.String(s)))
+}
 func flat(s string) string {
-	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ")
+	return strings.Join(strings.FieldsFunc(flatten(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ")
 }
 
 // find looks through their own folders for a few seconds. What fits the words best comes first, and of those the newest.
@@ -157,6 +231,8 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 	}
 	var hits []hit
 	over, seen, all := time.Now().Add(6*time.Second), 0, true
+	var denied []string
+	done := map[string]bool{} // folders that are looked at by themselves
 	look := func(root string) {
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if seen++; seen&255 == 0 && (time.Now().After(over) || ctx.Err() != nil) || seen > 600_000 {
@@ -164,6 +240,9 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 				return filepath.SkipAll
 			}
 			if err != nil {
+				if errors.Is(err, fs.ErrPermission) && strings.Count(short(p), string(os.PathSeparator)) < 2 {
+					denied = append(denied, filepath.Base(p))
+				}
 				if d != nil && d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -171,6 +250,11 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 			}
 			if p == root {
 				return nil
+			}
+			if d.IsDir() {
+				if i, err := d.Info(); err != nil || concealed(i) {
+					return filepath.SkipDir
+				}
 			}
 			if !allowed(p) || d.IsDir() && skip[d.Name()] {
 				if d.IsDir() {
@@ -184,6 +268,9 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 					return filepath.SkipDir
 				}
 				return nil
+			}
+			if done[p] { // looked at already
+				return filepath.SkipDir
 			}
 			if d.IsDir() && !pack && kind != "" && kind != "folder" || kind == "folder" && !d.IsDir() || re != nil && !re.MatchString(d.Name()) {
 				return after()
@@ -208,7 +295,7 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 				s = 0
 			}
 			i, err := d.Info()
-			if err != nil || days > 0 && time.Since(i.ModTime()) > time.Duration(days)*24*time.Hour {
+			if err != nil || concealed(i) || days > 0 && time.Since(i.ModTime()) > time.Duration(days)*24*time.Hour {
 				return after()
 			}
 			if strings.TrimSpace(n) == strings.Join(want, " ") {
@@ -219,16 +306,16 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 		})
 	}
 	// What people save lies here most of the time, so it is looked at before the time is up.
-	firsts := []string{"Desktop", "Downloads", "Documents"}
-	for _, f := range firsts {
-		if p, err := real(filepath.Join(h, f)); err == nil && allowed(p) {
+	for _, f := range []string{"Desktop", "Downloads", "Documents"} {
+		if p, err := real(place(f)); err == nil && allowed(p) && !done[p] {
+			done[p] = true
 			look(p)
 		}
 	}
 	if rest, err := os.ReadDir(h); err == nil {
 		for _, d := range rest {
 			p := filepath.Join(h, d.Name())
-			if d.IsDir() && allowed(p) && d.Name() != "Desktop" && d.Name() != "Downloads" && d.Name() != "Documents" {
+			if d.IsDir() && allowed(p) && !done[p] {
 				look(p)
 			}
 		}
@@ -246,7 +333,7 @@ func find(ctx context.Context, said, kind string, days int) (any, error) {
 	for _, x := range hits[:min(len(hits), 20)] {
 		out = append(out, x.f)
 	}
-	return map[string]any{"files": out, "found": len(hits), "all": all}, nil
+	return map[string]any{"files": out, "found": len(hits), "all": all, "denied": denied}, nil
 }
 
 // list says what is in a folder, the newest first.
@@ -268,7 +355,7 @@ func list(folder string) (any, error) {
 		if !allowed(at) {
 			continue
 		}
-		if i, err := d.Info(); err == nil {
+		if i, err := d.Info(); err == nil && !concealed(i) {
 			out = append(out, File{short(at), d.Name(), i.Size(), i.ModTime().UnixMilli(), d.IsDir()})
 		}
 	}
@@ -287,6 +374,9 @@ func read(p string) (any, error) {
 		return nil, errors.New("that file can't be opened")
 	}
 	defer f.Close()
+	if keyIn(f) {
+		return nil, errAway
+	}
 	b, err := io.ReadAll(io.LimitReader(f, 200_000))
 	if err != nil {
 		return nil, errors.New("that file can't be read")
@@ -313,6 +403,9 @@ func upload(ctx context.Context, c Config, to, p string) (any, error) {
 		return nil, errors.New("that file can't be opened")
 	}
 	defer f.Close()
+	if keyIn(f) {
+		return nil, errAway
+	}
 	r, err := http.NewRequestWithContext(ctx, "POST", c.Server+"/v1/computer/"+to, f)
 	if err != nil {
 		return nil, err
@@ -321,7 +414,7 @@ func upload(ctx context.Context, c Config, to, p string) (any, error) {
 	r.Header.Set("Authorization", "Door "+c.Key)
 	r.Header.Set("Content-Type", "application/octet-stream")
 	r.Header.Set("X-Name", url.PathEscape(filepath.Base(p)))
-	a, err := http.DefaultClient.Do(r)
+	a, err := own.Do(r)
 	if err != nil {
 		return nil, errors.New("the file didn't get through")
 	}
@@ -353,7 +446,7 @@ func download(ctx context.Context, c Config, to, name string) (string, error) {
 		return "", err
 	}
 	r.Header.Set("Authorization", "Door "+c.Key)
-	a, err := http.DefaultClient.Do(r)
+	a, err := own.Do(r)
 	if err != nil || a.StatusCode != 200 {
 		if a != nil {
 			a.Body.Close()
@@ -361,7 +454,7 @@ func download(ctx context.Context, c Config, to, name string) (string, error) {
 		return "", errors.New("the file didn't get through")
 	}
 	defer a.Body.Close()
-	dir := filepath.Join(home(), "Downloads")
+	dir := place("Downloads")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}

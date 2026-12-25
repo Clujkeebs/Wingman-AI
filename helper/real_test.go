@@ -114,10 +114,167 @@ func TestForReal(t *testing.T) {
 		}
 		_ = sys.SetVolume(v, m)
 	}
+	if runtime.GOOS == "darwin" { // nothing that is said becomes a line of the script
+		mark := filepath.Join(home(), "wingman-owned")
+		for _, x := range [][2]string{{"-e", `property x : do shell script "touch ` + mark + `"`}, {"-l", "JavaScript"}, {"--", "-e"}} {
+			_ = sys.Notify(x[0], x[1])
+			_, _ = script(5*time.Second, `function run(a){ return a.length }`, x[0], x[1])
+		}
+		if _, err := os.Stat(mark); err == nil {
+			t.Fatal("a title was run")
+		}
+		if s, err := script(5*time.Second, `function run(a){ return a.slice(1).join("|") }`, "-e", "x"); err != nil || s != "-e|x" {
+			t.Fatalf("what was said arrives changed: %q %v", s, err)
+		}
+	}
 	if err := sys.Notify("Wingman", "It's “$x” \"done\""); err != nil {
 		t.Logf("NOT PROVEN notification: %v", err)
 	}
 	if err := sys.Media("playpause"); err != nil {
 		t.Logf("NOT PROVEN media key: %v", err)
 	}
+}
+
+// Reading the screen, the mouse and the keys, in a real app.
+func TestHandsForReal(t *testing.T) {
+	app := map[string]string{"darwin": "TextEdit", "windows": "Notepad"}[runtime.GOOS]
+	if os.Getenv("WINGMAN_REAL") == "" || app == "" {
+		t.Skip("only where it may")
+	}
+	s, err := screen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MayControl(false); err != nil {
+		if os.Getenv("WINGMAN_REAL_HANDS") != "" {
+			t.Fatal(err)
+		}
+		t.Skipf("NOT PROVEN hands: %v", err)
+	}
+	p := filepath.Join(home(), "Documents", "Wingman hands.txt")
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, []byte("first line"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(p)
+	if err := sys.OpenFile(p); err != nil {
+		t.Fatal(err)
+	}
+	see := func() Scene {
+		v, err := scene()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(Scene)
+	}
+	var v Scene
+	var field *Thing
+	for range 30 {
+		time.Sleep(700 * time.Millisecond)
+		v = see()
+		for i := range v.Things {
+			if x := &v.Things[i]; strings.EqualFold(v.App, app) && (x.Kind == "TextView" || x.Kind == "TextField") && strings.Contains(x.Value+x.Text, "first line") {
+				field = x
+			}
+		}
+		if field != nil {
+			break
+		}
+	}
+	if field == nil {
+		t.Fatalf("the text isn't seen: %+v", v)
+	}
+	t.Logf("%s, %q, %dx%d on display %d, %d things, for example %+v", v.App, v.Title, v.W, v.H, v.Display, len(v.Things), v.Things[:min(6, len(v.Things))])
+	if b, err := s.Shot(v.Display); err != nil || len(b) < 4000 {
+		t.Logf("NOT PROVEN picture: %v", err)
+	}
+	if err := click([][2]int{{field.X + field.W/2, field.Y + field.H/2}}, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	words := "Hällo — it's “me” 🙂 $x `y`"
+	if err := keys(words+"\nsecond", false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	for _, k := range []string{"a", "c"} {
+		if err := key(k, []string{"cmd"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	got, err := sys.Pasted()
+	if err != nil || !strings.Contains(got, words) || !strings.Contains(got, "second") || !strings.Contains(got, "first line") {
+		t.Fatalf("typed: %q %v", got, err)
+	}
+	// A menu opens, is read, and closes again.
+	menu := func(want string) *Thing {
+		for range 12 {
+			v = see()
+			for i := range v.Things {
+				if x := &v.Things[i]; strings.HasPrefix(x.Text, want) && (x.Kind == "MenuItem" || x.Kind == "Button" || x.Kind == "MenuButton") {
+					return x
+				}
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		return nil
+	}
+	if f := menu("File"); f == nil {
+		t.Fatalf("no File menu: %+v", v.Things)
+	} else if err := click([][2]int{{f.X + f.W/2, f.Y + f.H/2}}, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if x := menu("Save"); x == nil {
+		t.Fatalf("the open menu isn't seen: %+v", v.Things)
+	} else {
+		t.Logf("in the menu: %+v", *x)
+	}
+	if err := key("escape", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := scroll("down", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	// The person takes the mouse: nothing more is done.
+	ox, oy, _, _, _ := s.Origin(v.Display)
+	_ = s.Click(ox+field.X+field.W/2+60, oy+field.Y+field.H/2+20, "", 1)
+	if err := keys("no", false); err != errTaken {
+		t.Fatalf("their mouse: %v", err)
+	}
+	for _, x := range [][2]int{{-5, 10}, {99999, 10}} {
+		if err := click([][2]int{x}, "", 1); err == nil {
+			t.Fatal("a place outside")
+		}
+	}
+	for _, k := range [][]string{{"space", "cmd"}, {"tab", "cmd"}, {"r", "win"}, {"f4", "alt"}, {"q", "cmd"}, {"a"}} {
+		if err := key(k[0], k[1:]); err != errArgs {
+			t.Fatalf("%v: %v", k, err)
+		}
+	}
+	// Where commands are typed, nothing is seen and nothing is typed.
+	_ = os.Remove(p)
+	if runtime.GOOS == "darwin" {
+		if _, err := sys.OpenApp("Terminal"); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := start("cmd.exe", ""); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		time.Sleep(500 * time.Millisecond)
+		if v = see(); closed.MatchString(v.App) {
+			break
+		}
+	}
+	if !closed.MatchString(v.App) || len(v.Things) != 0 || v.Title != "" {
+		t.Fatalf("a place for commands: %+v", v)
+	}
+	if err := keys("echo no", true); err == nil || !strings.Contains(err.Error(), "don't type") {
+		t.Fatalf("typed a command: %v", err)
+	}
+	if _, err := shot(); err == nil {
+		t.Fatal("looked into it")
+	}
+	_, _ = sys.Quit(v.App)
 }

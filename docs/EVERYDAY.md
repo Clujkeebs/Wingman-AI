@@ -232,12 +232,14 @@ on my Mac", "lock my computer". Sitting at the page on that computer, leave "on 
 ("make an agent that watches the downloads folder on my computer"): find, read, take a copy and put one into Downloads, nothing else. When
 you didn't speak of your computer to it, it asks once.
 
-It connects outward to your server and to nothing else, with a key that opens only this. It can't type, click or run commands. It sees your
-own folders without what is hidden, without what programs keep for themselves, and without anything that looks like a key, a password or a
-wallet; what is thrown away goes to the bin, after a yes. Programs and scripts are opened by you, never from here. The line works once and
-for ten minutes. A new version comes from this project's releases and is run only when its sum is right. "Sign my computers out" takes it off,
-and so does `~/.wingman/wingman off` (on Windows `& "$env:LOCALAPPDATA\Wingman\wingman.exe" off`). On a Mac the first look at the screen, and
-the first look into Documents or Downloads, asks for permission there. `helper/`, `src/brain/computers.ts`, `src/core/desk.ts`.
+It connects outward to your server and to nothing else, with a key that opens only this. It runs no commands. It sees your own folders
+without what is hidden, without what programs keep for themselves, and without anything that looks like a key, a password or a wallet, by its
+name or by what is in it; what is thrown away goes to the bin, one file at a time and after a yes. It opens documents, pictures, films, music
+and folders; programs and scripts are opened by you. The mouse and the keys stop as soon as you move the mouse yourself, and Terminal,
+PowerShell and the apps that keep passwords are neither read nor typed into. The line works once and for ten minutes. A new version comes from
+this project's releases and is run only when its sum is right. "Sign my computers out" takes it off, and so does `~/.wingman/wingman off`
+(on Windows `& "$env:LOCALAPPDATA\Wingman\wingman.exe" off`). A Mac asks you once for each: files in Documents and Downloads, the screen,
+the mouse and keys. `helper/`, `src/brain/computers.ts`, `src/core/desk.ts`.
 
 ## Settings, said
 

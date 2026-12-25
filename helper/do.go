@@ -39,12 +39,12 @@ type System interface {
 	Notify(title, text string) error
 }
 
-var always = []string{"open", "find", "list", "read", "send", "save", "update"}
+var always = []string{"open", "installed", "find", "list", "read", "send", "save", "update"}
 
 func abilities() []string { return append(append([]string{}, always...), sys.Can()...) }
 
 var errArgs = errors.New("that can't be done like this")
-var scheme = regexp.MustCompile(`^(?i)(https?|mailto|tel|sms|facetime|spotify|music|itms|itms-apps|zoommtg|msteams|slack|discord|notion|figma|obsidian|vscode|cursor|linear|things|raycast|calshow|maps|steam|whatsapp|tg)$`)
+var scheme = regexp.MustCompile(`^(?i)(https?|mailto|tel|sms|facetime|facetime-audio|spotify|music|maps)$`)
 
 // web takes an address that only shows something. Settings, scripts, files and programs have schemes of their own, and none of them is here.
 func web(raw string) (string, error) {
@@ -69,7 +69,11 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 	var a struct {
 		App, URL, Path, Words, Kind, Folder, Name, Text, Title, To, What string
 		Days, Volume, By                                                 int
-		Mute, Open, Set                                                  bool
+		Mute, Open, Set, Enter                                           bool
+		Points                                                           [][2]int
+		Button                                                           string
+		Times, X, Y                                                      int
+		With                                                             []string
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -90,8 +94,8 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 			if err != nil {
 				return nil, err
 			}
-			if runs(p) {
-				return nil, errors.New("that is a program or a script, and those are opened by you")
+			if !shows(p) {
+				return nil, errors.New("from here I open documents, pictures, music, films and folders. The rest is opened by you")
 			}
 			return map[string]string{"opened": short(p)}, sys.OpenFile(p)
 		default:
@@ -106,6 +110,8 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 		return find(ctx, a.Words, a.Kind, a.Days)
 	case "list":
 		return list(a.Folder)
+	case "installed":
+		return map[string]any{"apps": installedNames()}, nil
 	case "read":
 		p, err := mine(a.Path)
 		if err != nil {
@@ -123,7 +129,7 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 		if err != nil {
 			return nil, err
 		}
-		if a.Open && !runs(p) {
+		if a.Open && shows(p) {
 			_ = sys.OpenFile(p)
 		}
 		return map[string]string{"path": short(p)}, nil
@@ -132,8 +138,8 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 		if err != nil {
 			return nil, err
 		}
-		if i, err := os.Stat(p); err != nil || i.IsDir() && strings.Count(short(p), string(os.PathSeparator)) < 2 {
-			return nil, errors.New("a whole folder like that isn't thrown away from here")
+		if i, err := os.Stat(p); err != nil || i.IsDir() && !paper.MatchString(p) {
+			return nil, errors.New("only single files are thrown away from here, never a whole folder")
 		}
 		return map[string]string{"binned": short(p)}, sys.Bin(p)
 	case "apps":
@@ -152,6 +158,18 @@ func do(ctx context.Context, c Config, what string, raw json.RawMessage) (any, e
 			return nil, err
 		}
 		return map[string]any{"screens": l}, nil // base64 by itself
+	case "scene":
+		return scene()
+	case "shot":
+		return shot()
+	case "click":
+		return nil, click(a.Points, a.Button, a.Times)
+	case "type":
+		return nil, keys(a.Text, a.Enter)
+	case "key":
+		return nil, key(a.Name, a.With)
+	case "scroll":
+		return nil, scroll(a.What, a.X, a.Y)
 	case "volume":
 		if !a.Set {
 			v, m, err := sys.Volume()

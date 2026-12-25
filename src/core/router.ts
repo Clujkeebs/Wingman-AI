@@ -14,7 +14,7 @@ import { photos, type Photos } from "./photos.js";
 import { begun, hushed, plainly, unlike } from "./plainly.js";
 import { reach, type Reach } from "./reach.js";
 import { amend, type Timed } from "./amend.js";
-import { deskWords, type DeskAsk } from "./desk.js";
+import { aboutPc, deskWords, type DeskAsk } from "./desk.js";
 import { doorWords, type DoorAsk } from "./doorway.js";
 import { duration, when } from "./when.js";
 import { AGAIN, chance, rings, type Rings } from "./rings.js";
@@ -119,7 +119,7 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   /** A computer shows six digits right now. */
   door?: boolean;
   /** Their own computer: they sit at one that Wingman may use, and the files of the last answer. */
-  desk?: { here: boolean; shown: readonly string[] };
+  desk?: { here: boolean; shown: readonly string[]; known?: (name: string) => boolean };
   /** The last answer set something with a time, so "make that noon" is about it. */
   timed?: Timed;
   /** Wingman is writing along in the room. */
@@ -282,6 +282,8 @@ export function eyesWords(said: string, on: boolean, sees = false): { op: "open"
 /** The whole sentence first. Only when no rule knew it, it is looked at again without what people say around a request. A model always hears every word. */
 export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const l = found(utterance, ctx);
+  // What is to happen on their Mac or PC never happens on the iPad instead. What the quick way doesn't know, the model does, with that computer as a tool.
+  if (!ctx.teaching && /^(?:screen|direct|dial|flow|photos|voice|around|reach|local)$/.test(l.lane) && aboutPc(unwake(utterance))) return { lane: "quick", goal: utterance.trim(), say: "" };
   // What is said about their agents or the small apps they made here is never something to do on the screen.
   return l.lane === "screen" && !ctx.teaching && (ctx.crew?.agents.length && ABOUT_AGENTS(ctx.crew).test(utterance) || ctx.minis?.length && ABOUT_MINIS(ctx.minis).test(utterance)) ? { lane: "quick", goal: l.goal, say: "" } : l;
 }
