@@ -33,6 +33,7 @@ test("taking notes is asked for in many ways, and other notes are not meant", ()
   for (const s of ["start notes", "take meeting notes", "write down everything they say", "write down what he's saying", "listen and take notes", "Start note-taking", "take notes for this meeting"]) assert.equal((route(s, {}) as any).op, "start", s);
   for (const s of ["make notes for my presentation", "write notes for my class about photosynthesis", "listen to the last call", "write down my next appointment", "record my workout session", "record my presentation", "write down everything I need for the trip"]) assert.notEqual(route(s, {}).lane, "notes", s);
   for (const s of ["stop the meeting notes", "stop taking notes and summarize it", "the meeting's over", "class is over", "The lecture has ended.", "that's it", "we're done here", "stop writing"]) assert.equal((route(s, { notes: true }) as any).op, "stop", s);
+  for (const s of ["stop recording and delete it", "stop the notes and text Lena that I'm coming"]) assert.equal(route(s, { notes: true }).lane, "quick", s);
   for (const s of ["my speech is done", "stop listening to this podcast", "that's it", "class is over"]) assert.notEqual((route(s, s === "that's it" || s === "class is over" ? {} : { notes: true }) as any).lane, "notes", s);
 });
 
@@ -89,7 +90,7 @@ test("when a meeting they took notes of starts again it offers to write along, o
   assert.equal(await w.notes.offer(next), false, "no app here that could listen"); w.canDo({}, "ipad", ["notes"], (o: any) => { sent.push(o); setImmediate(() => w.answered(o.id, true, "started")); });
   assert.equal(await w.notes.offer(next), true); assert.equal(await w.notes.offer(next + 5 * 60_000), false, "asked once"); const n = w.notices.list(5).find(x => x.kind === "idea")!; assert.match(n.title, /^Standup with Lena is starting/); assert.equal(n.key, "notes:start:Standup with Lena");
   day = [{ title: "Dentist", start: new Date(next + 3_600_000).toISOString(), end: new Date(next + 7_200_000).toISOString() }]; assert.equal(await w.notes.offer(next + 3_600_000), false, "never for something new");
-  assert.equal(w.acceptIdea(n.id), true); await new Promise(r => setTimeout(r, 10)); assert.deepEqual(sent[0].args, { do: "start", title: "Standup with Lena" }); assert.equal(w.agents.get("looking-ahead"), null, "nobody else has to do it");
+  w.db.prepare("update notices set ts=? where id=?").run(Date.now() - 40 * 60_000, n.id); assert.equal(w.acceptIdea(n.id), false, "that meeting is over"); w.db.prepare("update notices set ts=?, seen=0, taken=0 where id=?").run(Date.now(), n.id); assert.equal(w.acceptIdea(n.id), true); await new Promise(r => setTimeout(r, 10)); assert.deepEqual(sent[0].args, { do: "start", title: "Standup with Lena" }); assert.equal(w.agents.get("looking-ahead"), null, "nobody else has to do it");
 });
 
 test("handed to a helper: the order is the owner's, what was said is only data, and a second writing keeps it", async () => {
@@ -124,11 +125,14 @@ test("found by name, by what was said, or the one that goes on right now", async
 
 test("asking for it reaches the app on the device that asked, and its reason comes back", async () => {
   const { w } = make(), sent: any[] = []; let r = await w.handle("take notes of the budget meeting"); assert.equal(r.ok, false); assert.match(r.say, /app isn't open/);
-  for (const d of ["ipad", "iphone"]) w.canDo({ d }, d, ["notes"], (o: any) => { sent.push([d, o]); setImmediate(() => o.args.do === "pause" ? w.answered(o.id, false, "Nothing is running.") : w.answered(o.id, true, {})); });
+  let no = (_d: string, what: string) => what === "pause"; for (const d of ["ipad", "iphone"]) w.canDo({ d }, d, ["notes"], (o: any) => { sent.push([d, o]); setImmediate(() => no(d, o.args.do) ? w.answered(o.id, false, "Nothing is running.") : w.answered(o.id, true, {})); });
   r = await w.handle("take notes of the budget meeting"); assert.ok(r.ok); assert.match(r.say, /listening/); assert.equal(sent[0][0], "ipad"); assert.deepEqual(sent[0][1].args, { do: "start", title: "Budget meeting" });
   w.notes.put(id, { at: Date.now(), from: 0, lines: talk, secs: 40, on: true }); r = await w.handle("pause the notes"); assert.equal(r.ok, false); assert.equal(r.say, "Nothing is running."); r = await w.handle("the meeting is over"); assert.ok(r.ok); assert.equal(sent.at(-1)[1].args.do, "stop");
   // The short words mean the notes too, and "take notes" always asks the device: it may have been paused, or gone since.
   const last = async (s: string) => { const n = sent.length, r = await w.handle(s); await new Promise(r => setTimeout(r, 5)); return [r.say, ...sent.slice(n).map(x => x[1].args.do)]; };
+  assert.deepEqual(await last("pause"), ["Paused new runs. Active runs can finish.", "pause", "pause"], "no device takes notes, so it is about the helpers"); await w.handle("resume autopilot"); no = d => d === "ipad"; // the iPhone on the table does
+  assert.deepEqual(await last("pause"), ["Your notes are paused.", "pause", "pause"], "asked on another device it still reaches the one that listens"); no = () => false; w.notes.put(id, { at: Date.now(), from: 4, lines: [], secs: 41, on: true });
+  assert.deepEqual(await last("pause autopilot"), ["Paused new runs. Active runs can finish."], "that names the helpers"); assert.deepEqual(await last("resume"), ["Resuming."], "and lifting it leaves paused notes alone");
   assert.deepEqual(await last("pause"), ["Your notes are paused.", "pause"]); assert.equal(w.paused, false, "only the notes"); assert.deepEqual(await last("resume"), ["Writing along again.", "resume"]); assert.deepEqual((await last("take notes")).slice(1), ["start"]); assert.deepEqual((await last("stop")).slice(1), ["stop"]); assert.deepEqual((await last("stop everything")).slice(1), ["stop"]); await w.handle("resume");
 });
 

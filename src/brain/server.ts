@@ -155,7 +155,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": JOIN_CSP, "referrer-policy": "no-referrer", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return void res.end(joinPage(people.invited(j[1]!)?.name ?? null, w.publicUrl));
         }
         // Sign-ins that come back, pages they published and their webhooks: their own process checks each of them itself.
-        const own = p.match(/^\/p\/(\d+)(\/(?:oauth\/callback|s\/|hooks\/|mcp\/wingman\/).*)$/);
+        const own = p.match(/^\/p\/(\d+)(\/(?:oauth\/callback|s\/|l\/|hooks\/|mcp\/wingman\/).*)$/);
         if (own) { const q = people.list().find(x => x.id === Number(own[1]) && x.joined && !x.blocked); if (!q) return json(res, 404, { error: "not found" }); return people.pass(q, req, res, own[2]! + url.search, undefined, true); }
         const g = authed(req, url) ? null : guest(req, url);
         if (g) {

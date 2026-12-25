@@ -2,7 +2,7 @@
 // beside it, and the arrow leads back to the day.
 import SwiftUI
 
-enum Corner: Hashable { case day, mail, mini(String), files, tact, notes, note(String) }
+enum Corner: Hashable { case day, mail, mini(String), files, tact, notes, note(String), looks(String) }
 
 /// A round key in a room.
 struct RoundKey: View {
@@ -48,6 +48,7 @@ struct CornerRoom: View {
         case .files: FilesRoom(page: page)
         case .tact: TactRoom(page: page)
         case .notes: NotesRoom(page: page)
+        case .looks(let id): LooksRoom(id: id, page: page).id(id)
         case .note(let id): NotePage(id: id, page: page).id(id)
         case .day: EmptyView()
         }

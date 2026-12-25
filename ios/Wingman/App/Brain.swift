@@ -278,7 +278,7 @@ final class Brain: ObservableObject {
                     }
                 case .success(let msg):
                     if !self.connected {
-                        Task { await self.recover(); await self.restore(); await HomeFeed.shared.load() }
+                        Task { await self.recover(); await self.restore(); await HomeFeed.shared.load(); LooksDesk.shared.reload() }
                         // Notifications are this app's job while it is connected, if iOS lets it.
                         Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed(), "can": DeviceTools.can]) }
                     }
@@ -426,7 +426,9 @@ final class Brain: ObservableObject {
             if let id = e["service"] as? String { Services.shared.finish(id) }
             HomeFeed.shared.wants = ""; HomeFeed.shared.soon()
             Task { await Services.shared.load() }
-        case "card": Cards.shared.take(e)
+        case "card":
+            Cards.shared.take(e)
+            if let card = e["card"] as? [String: Any], card["kind"] as? String == "looks", let id = card["id"] as? String { LooksDesk.shared.newest = id }
         case "back": if let task = e["task"] as? Int { Cards.shared.undo(task: task, e["id"] as? Int) }
         case "mail": HomeFeed.shared.soon(); Task { await Post.shared.load() }
         case "looks": if let id = e["id"] as? String { LooksDesk.shared.changed(id) }

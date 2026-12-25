@@ -105,6 +105,7 @@ enum Fixture {
         case "noting": seedLive(); stage.corner = .note("live")
         case "notes": stage.corner = .note("n1")
         case "notelist": stage.corner = .notes
+        case "looksroom": stage.corner = .looks("x")
         case "review": stage.page = "review"; stage.at = .settings
         default: break
         }
@@ -169,7 +170,7 @@ enum Fixture {
             [cards(1, ["kind": "facts", "items": [["label": "Sold in December", "value": "$1,284", "trend": "up", "note": "$310 more than November"], ["label": "Still to ship", "value": "3"]]]),
              cards(2, ["kind": "table", "title": "Best sellers", "columns": ["Card", "Sold", "Profit"], "rows": [["Charizard", "4", "$212"], ["Blastoise", "6", "$148"], ["Mew", "3", "$96"]]]),
              cards(3, ["kind": "checklist", "title": "Boston, 3 days", "items": ["Waterproof boots", "Hat, gloves, scarf", "2 sweaters", "Phone charger", "ID and tickets"]], ["ticked": [0, 3]])].forEach { Cards.shared.take($0) }
-        case "looks": brain.requests = [done("l", "Make me three versions of a page for our table at the card show", "Here are three. Tap one to open it, or tell me what to change.", 60, task: 90)]
+        case "looks", "looksroom": brain.requests = [done("l", "Make me three versions of a page for our table at the card show", "Here are three. Tap one to open it, or tell me what to change.", 60, task: 90)]
             let three: [[String: Any]] = [["name": "Wax Pack", "note": "Loud like a wrapper you tear open", "state": "ready", "v": 2, "page": "https://example.com/l/x/0"], ["name": "Graded", "note": "The whole show in a sealed slab", "state": "ready", "v": 2, "page": "https://example.com/l/x/1"], ["name": "Corner Booth", "note": "A floor map leads people to you", "state": "making", "v": 1]]
             LooksDesk.shared.take(["id": "x", "title": "Card show table", "shape": "page", "items": three, "picked": 0])
             Cards.shared.take(cards(1, ["kind": "looks", "id": "x"]))

@@ -70,6 +70,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   back?: "now" | "maybe";
   /** Wingman is writing along in the room. */
   notes?: boolean;
+  /** Designs were shown a moment ago, so "the second one" is one of them. */
+  looks?: boolean;
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -146,7 +148,7 @@ const ROOM = "(?:meeting|class|lecture|lesson|seminar|call|phone call|conversati
 export function notesWords(said: string, on: boolean): { op: "start" | "stop" | "pause" | "resume"; title: string } | null {
   const t = said.replace(/[.!?]+$/, "").replace(/’/g, "'").replace(/^(?:(?:please|okay|ok|now|and|can you|could you|will you|would you|i want you to|i need you to)[, ]+)+/i, "").replace(/(?:[, ]+(?:please|now|for me|right now))+$/i, "").trim(), is = (re: string) => new RegExp(`^${re}$`, "i").test(t);
   if (on) {
-    if (is(`(?:stop|end|finish|quit)(?: (?:taking|with|writing|the|my|these|this|down|meeting|class|lecture))* ?(?:notes?|note[- ]taking|recording|listening(?: (?:in|along|to (?:the|this) ${ROOM}))?|writing(?: (?:along|down|it down|everything down))?)(?:,? and .{3,80})?`) || is(`(?:(?:the|this) )?${ROOM}(?:'s| is| has)(?: now)? (?:over|done|finished|ended)`) || is("(?:that's|that is) (?:it|all)(?: (?:for|with) the notes)?") || is("we(?:'re| are) (?:done|finished)(?: here)?")) return { op: "stop", title: "" };
+    if (is(`(?:stop|end|finish|quit)(?: (?:taking|with|writing|the|my|these|this|down|meeting|class|lecture))* ?(?:notes?|note[- ]taking|recording|listening(?: (?:in|along|to (?:the|this) ${ROOM}))?|writing(?: (?:along|down|it down|everything down))?)(?:,? and (?:summari[sz]e|write (?:it|them|that) up|(?:give|send|show) me (?:the |a )?(?:notes|summary|short version))(?: it| them)?)?`) || is(`(?:(?:the|this) )?${ROOM}(?:'s| is| has)(?: now)? (?:over|done|finished|ended)`) || is("(?:that's|that is) (?:it|all)(?: (?:for|with) the notes)?") || is("we(?:'re| are) (?:done|finished)(?: here)?")) return { op: "stop", title: "" };
     if (is("(?:pause|hold)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)")) return { op: "pause", title: "" };
     if (is("(?:resume|continue|go on(?: with)?|keep)(?: (?:taking|the|my|with))* ?(?:notes?|recording|listening)")) return { op: "resume", title: "" };
   }
@@ -202,7 +204,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if (undo && (ctx.back === "now" || !ctx.active)) return ctx.back === "now" ? { lane: "back", say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
   if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
-  if (!ctx.teaching) { const n = notesWords(said, !!ctx.notes); if (n) return { lane: "notes", ...n, say: "" }; }
+  if (!ctx.teaching) { const n = notesWords(said, !!ctx.notes); if (n) return { lane: "notes", ...n, say: "" }; if (ctx.notes && notesWords(said.replace(/,? and .*$/i, ""), true)?.op === "stop") return { lane: "quick", goal: utterance.trim(), say: "" }; } // "stop the notes and text Lena": both
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };
   if ((m = u.match(/^(?:(?:go |start )?work(?:ing)? on|run|start|kick off) (?:the |my )?(?:project )?(.+?) (?:project )?(?:right )?now$/)) || (m = u.match(/^run (?:the |my )?project (.+)$/))) return { lane: "project", op: "run", name: m[1], say: "On it." };
@@ -281,6 +283,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   // Big requests are not routed by keyword: the main Claude session decides whether to do it now or hand it off.
   const goal = utterance.trim(), screen = (guess?: boolean): Lane => ({ lane: "screen", goal, say: "On it.", ...(guess ? { guess } : {}) }), quick: Lane = { lane: "quick", goal, say: "" };
   if (/\b(?:agents?|bots?|coding session|claude code|codex|repo|repository|codebase|pull request)\b/.test(u) && /\b(?:make|create|start|set up|build|new|spin up|give me|launch|have|run|stop|pause|resume|delete|remove|change|how|what|which|show|list|status|tell|ask|open a|fix|work on|continue)\b/.test(u)) return quick;
+  // The button under a design, and what is said about the ones on the page.
+  if (/^change [“"][^”"]+[”"]:/i.test(goal) || (ctx.looks && /\b(?:first|second|third|fourth|last|middle) (?:one|version|design|page|flyer|poster|sign|slide|post|card|invitation|menu)\b|\b(?:version|design|number) (?:one|two|three|four|[1-4])\b/.test(u))) return quick;
   if (BIG.test(u) && !(ctx.active && ACT.test(bare))) return DEVICE.test(u) ? screen() : quick;
   if (WRITES.test(bare) && !POINTS.test(bare)) return DEVICE.test(u) ? screen() : quick;
   if (DEVICE.test(u) && !ASKS.test(bare)) return screen();

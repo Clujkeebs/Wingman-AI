@@ -34,6 +34,10 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         ], intentIdentifiers: []), UNNotificationCategory(identifier: "idea", actions: [
             UNNotificationAction(identifier: "do", title: "Do it", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "no", title: "No thanks", options: [.destructive]),
+        ], intentIdentifiers: [], options: .customDismissAction), UNNotificationCategory(identifier: "offer", actions: [
+            // The microphone only starts with Wingman in front.
+            UNNotificationAction(identifier: "do", title: "Take notes", options: [.authenticationRequired, .foreground]),
+            UNNotificationAction(identifier: "no", title: "No thanks", options: [.destructive]),
         ], intentIdentifiers: [], options: .customDismissAction), UNNotificationCategory(identifier: "agent", actions: [reply], intentIdentifiers: [], options: .customDismissAction),
         // iOS says when one of these is swiped away: news you never open stops ringing.
         UNNotificationCategory(identifier: "news", actions: [], intentIdentifiers: [], options: .customDismissAction)]
@@ -44,11 +48,12 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     func allowed() async -> Bool { await center.notificationSettings().authorizationStatus != .denied }
 
     /// What shows while Wingman is in front too.
-    static func shows(category: String, active: Bool) -> Bool { !active || category.hasPrefix("pick-") || ["approval", "idea", "agent", "remind", "news"].contains(category) }
+    static func shows(category: String, active: Bool) -> Bool { !active || category.hasPrefix("pick-") || ["approval", "idea", "offer", "agent", "remind", "news"].contains(category) }
 
     /// How a notice shows: an offer has Do it, an agent can be answered.
     static func category(_ n: NoticeItem, several: Bool) -> String {
         if several { return "news" }
+        if n.idea, n.notes.hasPrefix("start:") { return "offer" }
         return n.idea ? "idea" : n.kind == "remind" ? "remind" : n.agent.isEmpty ? "news" : "agent"
     }
 
@@ -209,6 +214,9 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             else if action != UNNotificationDismissActionIdentifier { _ = try? await SharedConfig.post("/v1/notices/\(id)/opened", timeout: 5) }
             switch action {
             case UNNotificationDismissActionIdentifier: _ = try? await SharedConfig.post("/v1/notices/\(id)/dismissed"); return
+            case "do" where notes.hasPrefix("start:"): // this device is in the room, whichever one the server would pick
+                Notes.shared.follow(notes)
+                _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
             case "do":
                 let r = try await SharedConfig.post("/v1/notices/\(id)/do")
                 if r["ok"] as? Bool != true { tell("That didn’t start", "Ask Wingman for it instead.") }
@@ -217,7 +225,7 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
                 _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
             case "no": _ = try await SharedConfig.post("/v1/notices/\(id)/dismissed")
             case UNNotificationDefaultActionIdentifier:
-                if !notes.isEmpty { Notes.shared.follow(notes); break }
+                if !notes.isEmpty { Notes.shared.follow(notes); if notes.hasPrefix("start:") { _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]]) }; break }
                 // An offer, or several at once, are on Home. An agent opens only when you have it.
                 if !agent.isEmpty, !HomeFeed.shared.has(agent) { await HomeFeed.shared.load() }
                 HomeFeed.shared.wanted = HomeFeed.shared.has(agent) ? agent : ""

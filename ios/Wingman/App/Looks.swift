@@ -1,11 +1,12 @@
-// Several finished designs of one thing, side by side: a page, a flyer, a post. They fill in while they are being made. Tap one
-// to open it for real, have it changed, put it online or get it as a PDF.
+// Several finished designs of one thing: a page, a flyer, a post. Under the answer they stand side by side and fill in while
+// they are being made. A tap opens the big room, where one of them is large and the others are a tap away.
 import SwiftUI
 
 struct LookSet: Equatable {
     struct One: Equatable, Identifiable {
         let id: Int, name: String, note: String, state: String, version: Int, page: URL?
-        var ready: Bool { state == "ready" || (state == "making" && version > 1) }
+        /// There is something to see: finished, or being changed.
+        var there: Bool { state == "ready" || (state == "making" && version > 1) }
     }
     let id: String, title: String, shape: String, picked: Int?, url: URL?, items: [One]
     init?(_ r: [String: Any]) {
@@ -16,13 +17,13 @@ struct LookSet: Equatable {
             One(id: i, name: x["name"] as? String ?? "", note: x["note"] as? String ?? "", state: x["state"] as? String ?? "ready", version: x["v"] as? Int ?? 1, page: (x["page"] as? String).flatMap { URL(string: $0) })
         }
     }
-    /// How high for its width, and how wide it stands in the row.
-    var form: (ratio: CGFloat, width: CGFloat) {
+    /// How wide for its height.
+    var ratio: CGFloat {
         switch shape {
-        case "sheet": return (1000.0 / 1414, 230)
-        case "square": return (1, 270)
-        case "slide": return (1280.0 / 720, 380)
-        default: return (1180.0 / 1475, 250)
+        case "sheet": return 1000.0 / 1414
+        case "square": return 1
+        case "slide": return 1280.0 / 720
+        default: return 1180.0 / 1475
         }
     }
     var paper: String { shape == "square" ? "Save the picture" : "Save as PDF" }
@@ -33,24 +34,42 @@ final class LooksDesk: ObservableObject {
     static let shared = LooksDesk()
     @Published private(set) var sets: [String: LookSet] = [:]
     @Published private(set) var busy: Set<String> = []
+    /// Cleared on the server.
+    @Published private(set) var gone: Set<String> = []
+    /// The one you look at, for each set.
+    @Published private var aimed: [String: Int] = [:]
+    /// Just begun, because you asked: the big room opens by itself where there is one.
+    @Published var newest: String?
+    /// Shown somewhere, so worth keeping up to date.
+    private var wanted: Set<String> = []
     private static let kept = NSCache<NSString, UIImage>()
 
     func load(_ id: String) async {
-        guard !Fixture.on, let r = try? await SharedConfig.get("/v1/looks/\(id)") as? [String: Any] else { return }
-        take(r)
+        wanted.insert(id)
+        guard !Fixture.on else { return }
+        do { if let r = try await SharedConfig.get("/v1/looks/\(id)") as? [String: Any] { take(r) } }
+        catch { if sets[id] == nil, error.localizedDescription.contains("gone") { gone.insert(id) } }
     }
     func take(_ r: [String: Any]) { if let s = LookSet(r), sets[s.id] != s { withAnimation(Spring.answer) { sets[s.id] = s } } }
     /// Something about it changed on the server.
-    func changed(_ id: String) { if sets[id] != nil { Task { await load(id) } } }
+    func changed(_ id: String) { if wanted.contains(id) { Task { await load(id) } } }
+    /// The link was down, and what was finished meanwhile was never heard of.
+    func reload() { for id in wanted where !gone.contains(id) { Task { await load(id) } } }
+
+    func aim(_ set: String, _ one: Int) { withAnimation(Spring.answer) { aimed[set] = one } }
+    /// The one you tapped, else the one you took, else the first that is there.
+    func shown(_ s: LookSet) -> LookSet.One? {
+        let i = aimed[s.id] ?? s.picked ?? s.items.first(where: \.there)?.id ?? 0
+        return s.items.first { $0.id == i } ?? s.items.first
+    }
 
     func picture(_ set: String, _ one: LookSet.One) async -> UIImage? {
         let key = "\(set)/\(one.id)/\(one.version)" as NSString
         if let there = Self.kept.object(forKey: key) { return there }
-        if Fixture.on { return nil }
-        guard one.ready, let data = try? await SharedConfig.bytes("/v1/looks/\(set)/\(one.id)?v=\(one.version)") else { return nil }
-        let small = await Task.detached(priority: .utility) { UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 800, height: 1100)) ?? UIImage(data: data) }.value
-        if let small { Self.kept.setObject(small, forKey: key) }
-        return small
+        guard !Fixture.on, one.there, let data = try? await SharedConfig.bytes("/v1/looks/\(set)/\(one.id)?v=\(one.version)") else { return nil }
+        let ready = await Task.detached(priority: .utility) { UIImage(data: data)?.preparingForDisplay() }.value
+        if let ready { Self.kept.setObject(ready, forKey: key) }
+        return ready
     }
     func act(_ set: String, _ one: Int, _ what: String) {
         Haptics.tick()
@@ -67,84 +86,110 @@ final class LooksDesk: ObservableObject {
     }
 }
 
+/// All of them at once under the answer, small. A tap opens the one in the big room.
 struct LooksCard: View {
     let id: String
     @ObservedObject private var desk = LooksDesk.shared
-    @State private var aimed: Int?
-    @Environment(\.openURL) private var openURL
-
     var body: some View {
         Group {
             if let s = desk.sets[id] {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     if !s.title.isEmpty { Text(s.title).headline3().accessibilityAddTraits(.isHeader) }
-                    row(s)
-                    if let i = aimed ?? s.picked, let one = s.items.first(where: { $0.id == i }), one.ready { actions(s, one) }
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(s.items) { one in
+                            Button { desk.aim(s.id, one.id); Stage.shared.show(.looks(s.id)) } label: { LookTile(set: s, one: one, on: false) }.buttonStyle(Pressed()).disabled(one.state == "failed")
+                        }
+                    }
                 }
-            } else { HStack(spacing: 12) { Spinner(); Text("Designs").foregroundStyle(Palette.ink2) } }
+            } else if desk.gone.contains(id) { Text("These designs are gone.").font(.callout).foregroundStyle(Palette.ink2) }
+            else { HStack(spacing: 12) { Spinner(); Text("Designs").foregroundStyle(Palette.ink2) } }
         }
         .task(id: id) { await desk.load(id) }
     }
-    private func row(_ s: LookSet) -> some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(s.items) { one in
-                    Button { aim(one) } label: { LookTile(set: s, one: one, on: (aimed ?? s.picked) == one.id) }.buttonStyle(Pressed()).disabled(!one.ready)
+}
+
+private struct LookPicture: View {
+    let set: LookSet, one: LookSet.One
+    var radius: CGFloat = 14
+    var ring = false
+    @State private var picture: UIImage?
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Color.clear.aspectRatio(set.ratio, contentMode: .fit)
+            .overlay(alignment: .top) { inside }
+            .background(Palette.raised).clipShape(shape)
+            .overlay { shape.strokeBorder(ring ? Palette.accent : Palette.line, lineWidth: ring ? 3 : 1) }
+            .task(id: "\(one.id)/\(one.version)/\(one.state)") {
+                if !one.there { picture = nil }
+                // A picture that didn't come through is asked for again while you look.
+                while one.there, !Task.isCancelled {
+                    if let new = await LooksDesk.shared.picture(set.id, one) { picture = new; return }
+                    if Fixture.on { return }
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
                 }
             }
-            .padding(.vertical, 3).padding(.horizontal, 3)
-        }
-        .scrollIndicators(.hidden).scrollClipDisabled()
     }
-    private func aim(_ one: LookSet.One) {
-        Haptics.tick()
-        withAnimation(Spring.answer) { aimed = one.id }
+    @ViewBuilder private var inside: some View {
+        if let picture {
+            Image(uiImage: picture).resizable().scaledToFill().opacity(one.state == "making" ? 0.35 : 1).overlay { if one.state == "making" { Spinner(size: 28) } }
+        } else if one.state == "failed" { Text("Didn’t work out").font(.footnote).multilineTextAlignment(.center).foregroundStyle(Palette.ink2).padding(8).frame(maxHeight: .infinity) }
+        else if Fixture.on, one.there { FixtureLook(which: one.id) }
+        else { Spinner(size: 28).frame(maxHeight: .infinity) }
+    }
+}
+
+private struct LookTile: View {
+    let set: LookSet, one: LookSet.One, on: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LookPicture(set: set, one: one, ring: on)
+            Text(one.name).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(on ? Palette.ink : Palette.ink2)
+        }
+        .frame(maxWidth: set.shape == "slide" ? 260 : 190).contentShape(Rectangle())
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(one.name). \(one.note)").accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// One of them large, the others a tap away.
+struct LooksRoom: View {
+    let id: String, page: Page
+    @ObservedObject private var desk = LooksDesk.shared
+    @Environment(\.openURL) private var openURL
+    var body: some View {
+        CornerPage(title: desk.sets[id]?.title ?? "Designs", page: page) { EmptyView() } content: {
+            if let s = desk.sets[id], let one = desk.shown(s) {
+                if s.items.count > 1 {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(s.items) { x in Button { Haptics.tick(); desk.aim(s.id, x.id) } label: { LookTile(set: s, one: x, on: x.id == one.id) }.buttonStyle(Pressed()) }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: 460, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(one.note).font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    if one.there { actions(s, one) }
+                    Button { if let p = one.page { openURL(p) } } label: { LookPicture(set: s, one: one, radius: 20) }.buttonStyle(Pressed()).disabled(!one.there).accessibilityLabel("Open \(one.name)")
+                }
+            } else { Text(desk.gone.contains(id) ? "These designs are gone." : "Designs").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2) }
+        }
+        .task(id: id) { await desk.load(id) }
     }
     private func actions(_ s: LookSet, _ one: LookSet.One) -> some View {
         let online = s.url != nil && s.picked == one.id
         return VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    if let page = online ? s.url : one.page { Button { openURL(page) } label: { QuietLabel(text: "Open", filled: true) } }
-                    if s.shape == "page" { if !online { Button { desk.act(s.id, one.id, "online") } label: { QuietLabel(text: "Put it online") } } } else { Button { desk.act(s.id, one.id, "paper") } label: { QuietLabel(text: s.paper) } }
+                    if let p = online ? s.url : one.page { Button { openURL(p) } label: { QuietLabel(text: "Open", filled: true) } }
+                    if s.shape != "page" { Button { desk.act(s.id, one.id, "paper") } label: { QuietLabel(text: s.paper) } }
+                    else if online, let url = s.url { ShareLink(item: url) { QuietLabel(text: "Send the address") } }
+                    else { Button { desk.act(s.id, one.id, "online") } label: { QuietLabel(text: "Put it online") } }
                     Button { Stage.shared.edit("Change “\(one.name)”: ") } label: { QuietLabel(text: "Change it") }
-                    if online, let url = s.url { ShareLink(item: url) { QuietLabel(text: "Send the address") } }
                 }
-                .buttonStyle(Pressed()).disabled(desk.busy.contains(s.id))
+                .buttonStyle(Pressed()).disabled(desk.busy.contains(s.id) || one.state == "making")
             }
             .scrollIndicators(.hidden)
-            Text(online ? "It’s online. Anyone with the address can see it." : s.shape == "page" ? "Only you have this address, until you put it online." : one.note).font(.footnote).foregroundStyle(Palette.ink2)
+            if s.shape == "page" { Text(online ? "It’s online. Anyone with the address can see it." : "Only you have this address, until you put it online.").font(.footnote).foregroundStyle(Palette.ink2) }
         }
-    }
-}
-
-private struct LookTile: View {
-    let set: LookSet, one: LookSet.One, on: Bool
-    @State private var picture: UIImage?
-    var body: some View {
-        let form = set.form, shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        VStack(alignment: .leading, spacing: 8) {
-            Color.clear.frame(width: form.width, height: form.width / form.ratio)
-                .overlay(alignment: .top) { inside }
-                .background(Palette.raised).clipShape(shape)
-                .overlay { shape.strokeBorder(on ? Palette.accent : Palette.line, lineWidth: on ? 3 : 1) }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(one.name).font(.body.weight(.semibold))
-                Text(one.note).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(width: form.width, alignment: .leading)
-        }
-        .contentShape(Rectangle())
-        .task(id: "\(one.version)\(one.state)") { if let new = await LooksDesk.shared.picture(set.id, one) { picture = new } }
-        .accessibilityElement(children: .combine).accessibilityLabel("\(one.name). \(one.note)").accessibilityAddTraits(on ? .isSelected : [])
-    }
-    @ViewBuilder private var inside: some View {
-        if let picture {
-            Image(uiImage: picture).resizable().scaledToFill().opacity(one.state == "making" ? 0.4 : 1)
-                .overlay { if one.state == "making" { Spinner(size: 30) } }
-        } else if one.state == "failed" { Text("This one didn’t work out").font(.callout).foregroundStyle(Palette.ink2).padding(20).frame(maxHeight: .infinity) }
-        else if Fixture.on { FixtureLook(which: one.id) }
-        else { Spinner(size: 30).frame(maxHeight: .infinity) }
     }
 }
 

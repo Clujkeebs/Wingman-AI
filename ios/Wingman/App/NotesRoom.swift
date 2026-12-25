@@ -172,13 +172,14 @@ struct FinishedPage: View {
     @State private var every = false
     @State private var naming = false
     @State private var name = ""
+    private var waiting: String { notes.problem.isEmpty ? Notes.safe : notes.problem }
     private var note: Note? { notes.whole[id] ?? notes.list.first { $0.id == id } }
 
     var body: some View {
         CornerPage(title: "", page: page, back: .notes) {
             if let n = note { menu(n) }
         } content: {
-            if let n = note { all(n) } else { Text(notes.busy.contains(id) ? "Sending the words to your server" : "These notes are gone.").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2) }
+            if let n = note { all(n) } else { Text(notes.busy.contains(id) ? "Sending the words to your server" : notes.waits(id) ? waiting : "These notes are gone.").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2) }
         }
         .task(id: id) {
             await notes.open(id)
@@ -226,7 +227,7 @@ struct FinishedPage: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 if n.state != "held", n.state != "on" { Spinner() }
-                Text(NoteWork.line(n)).font(.body.weight(.medium)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(n.state == "on" && notes.waits(n.id) ? waiting : NoteWork.line(n)).font(.body.weight(.medium)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }
             if n.state == "held" { Button { notes.again(n.id) } label: { QuietLabel(text: "Try again", filled: true) }.buttonStyle(Pressed()) }
         }

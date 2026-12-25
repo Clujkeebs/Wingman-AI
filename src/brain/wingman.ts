@@ -606,7 +606,7 @@ export class Wingman {
     // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
     const last = this.back.last(), newest = this.db.prepare("select id, ts from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number } | undefined;
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
       recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
@@ -891,7 +891,7 @@ export class Wingman {
     let already: string[] = []; // steps a replay did before the screen stopped fitting
     switch (lane.lane) {
       case "local": return this.quick(lane.goal, task, onText); // answered in handleOn
-      case "control": return { ...none, ok: true, say: this.control(lane.op) || lane.say };
+      case "control": return { ...none, ok: true, say: await this.control(lane.op, /\bautopilot\b/i.test(this.saidFor(task) ?? "")) || lane.say };
       case "flow": {
         if (lane.op !== "type") { this.setFlowEntry(lane.op === "dictionary" ? "dictionary" : "snippets", lane.key, lane.value); return { ...none, ok: true, say: lane.say }; }
         const r = await this.flow(lane.text, { submit: lane.submit });
@@ -1146,13 +1146,14 @@ export class Wingman {
   private stopRequests() { this.fg.abort(); for (const c of this.fgs) c.abort(); }
   private interruptWarm() { this.warm?.interrupt(); for (const s of this.retiring) s.interrupt(); }
   /** "Stop" also ends the listening, and "pause" in the middle of a meeting means that. */
-  private quietRoom(op: "stop" | "pause" | "resume"): boolean { if (!this.notes.live()) return false; void this.noting(op).then(r => { if (!r.ok) this.log(`notes ${op}: ${r.say}`); }); return true; }
-  private control(op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold" | "yes" | "no"): string {
+  private async quietRoom(op: "stop" | "pause" | "resume"): Promise<boolean> { return !!this.notes.live() && (await this.noting(op)).ok; }
+  /** `auto`: they named Autopilot, so it is not about the notes. */
+  private async control(op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold" | "yes" | "no", auto = false): Promise<string> {
     switch (op) {
       case "yes": case "no": return ""; // answered before it became a task
-      case "stop": this.dropHandoffs(); this.dropWaiting(); this.endLesson(); this.stopRequests(); this.interruptWarm(); return "Cancelled.";
-      case "kill":
-        this.quietRoom("stop"); this.dropHandoffs(); this.dropWaiting(); this.endLesson();
+      case "stop": this.looks.stop(); this.dropHandoffs(); this.dropWaiting(); this.endLesson(); this.stopRequests(); this.interruptWarm(); return "Cancelled.";
+      case "kill": {
+        const room = !!this.notes.live(), quiet = this.quietRoom("stop"); this.looks.stop(); this.dropHandoffs(); this.dropWaiting(); this.endLesson();
         this.stopRequests(); this.kill.abort(); this.kill = new AbortController(); this.shipping?.abort();
         this.interruptWarm();
         for (const id of [...this.confirms.keys()]) this.closeConfirm(id, "stopped");
@@ -1160,10 +1161,11 @@ export class Wingman {
         // Device work may be half done, so it ends here. Other work resumes from its checkpoint.
         this.db.prepare("update queue set status=case when needs_device=1 then 'cancelled' else 'queued' end where status='running'").run();
         this.audit.log("owner", "kill-switch", "stopped everything");
-        return "Stopped everything. Autopilot is paused until you say resume.";
-      case "pause": if (this.quietRoom("pause")) return "Your notes are paused."; kvSet(this.db, "paused", "1"); return "Paused new runs. Active runs can finish.";
+        return `Stopped everything.${room && !await quiet ? " I couldn't reach the device that takes your notes, so look if it still listens." : ""} Autopilot is paused until you say resume.`;
+      }
+      case "pause": if (!auto && await this.quietRoom("pause")) return "Your notes are paused."; kvSet(this.db, "paused", "1"); return "Paused new runs. Active runs can finish.";
       case "resume":
-        if (this.quietRoom("resume") && !this.paused) return "Writing along again.";
+        if (!auto && !this.paused && await this.quietRoom("resume")) return "Writing along again.";
         kvSet(this.db, "paused", "0");
         for (const d of this.devices.values()) if (d.relay.connected) void this.drainDeviceQueue(d.name).catch(e => this.log("drain: " + e.message));
         this.tick().catch(() => {});
@@ -2185,7 +2187,7 @@ export class Wingman {
     return { agent: a.slug, name: a.name };
   }
   /** Something to look at or pick from, under the answer it belongs to. */
-  show(card: ShownCard, by: { task?: number | null; agent?: Agent | null }) { const s = this.shelf.show(card, { task: by.task, agent: by.agent?.id }); this.emit({ type: "card", id: s.id, task: by.task ?? null, agent: by.agent?.slug ?? null, card, state: {} }); return s.id; }
+  show(card: ShownCard, by: { task?: number | null; agent?: Agent | null }) { const task = by.task ?? (by.agent ? null : this.parentTask.getStore() ?? null), s = this.shelf.show(card, { task, agent: by.agent?.id }); this.emit({ type: "card", id: s.id, task, agent: by.agent?.slug ?? null, card, state: {} }); return s.id; }
   /** What the app shows: who they are, what they are doing, and what they said last. */
   agentView(a: Agent) {
     const last = this.agents.messages(a.id, 12).filter(m => m.who !== "note").at(-1), q = this.db.prepare("select id from queue where lane='agent' and status='running' and json_extract(task,'$.agent')=? order by id desc limit 1").get(a.id) as any;
@@ -2316,7 +2318,12 @@ export class Wingman {
   /** Listening to the room happens on the device, which says itself when it can't. */
   async noting(op: "start" | "stop" | "pause" | "resume", title = ""): Promise<{ ok: boolean; say: string }> {
     // Only the device knows if it really listens: it may be paused, or gone since.
-    let how: unknown; try { how = await this.onDeviceApp("notes", { do: op, title }, 12_000, this.device.name); } catch (e: any) { return { ok: false, say: e.message }; }
+    let how: unknown; try { how = await this.onDeviceApp("notes", { do: op, title }, op === "start" ? 12_000 : 4000, this.device.name); }
+    catch (e: any) {
+      // The notes may be taken on another device than the one that was spoken to. Only that one says yes.
+      const others = op === "start" ? [] : [...new Set([...this.apps_.values()].filter(a => a.can.includes("notes") && a.device !== this.device.name).map(a => a.device))], tried = await Promise.all(others.map(d => this.onDeviceApp("notes", { do: op, title }, 4000, d).then(() => true, () => false)));
+      if (!tried.includes(true)) return { ok: false, say: e.message };
+    }
     if (how === "already") return { ok: true, say: "I'm already writing along." }; if (op === "start" && how === "resumed") op = "resume";
     return { ok: true, say: { start: "I'm listening and writing along. Say stop taking notes when it's over.", stop: "Done. The short version is ready in a moment.", pause: "Paused. Say go on with the notes to carry on.", resume: "Writing along again." }[op] };
   }
@@ -2489,7 +2496,7 @@ export class Wingman {
   acceptIdea(id: number): boolean {
     const n = this.notices.get(id), a = n?.agent ? this.agents.get(n.agent) : this.agents.get(LOOKOUT);
     if (n?.kind === "idea" && n.key?.startsWith("notes:start:")) {
-      this.emit({ type: "confirm-closed", id: `n${id}` }); if (!this.notices.take(id)) return true;
+      this.emit({ type: "confirm-closed", id: `n${id}` }); if (Date.now() - n.ts > 30 * 60_000) { this.notices.see([id]); return false; } if (!this.notices.take(id)) return true; // that meeting is over
       void this.noting("start", n.key.slice(12)).then(r => { if (!r.ok) this.notices.add({ kind: "needs", title: "Tap here and I start the notes", body: r.say, key: n.key!, urgent: true }); }); return true;
     }
     if (!n || n.kind !== "idea" || !a) return false;
@@ -2677,7 +2684,7 @@ export class Wingman {
     if (!this.audience) this.pushOut?.({ title: n.title, body: n.body, url: n.agent ? `/app#agent=${n.agent}` : "/app", tag: `n${n.id}` });
   }
   /** How a piece of news is called when it is spoken of. */
-  private ringName(about: string) { return this.agents.get(about)?.name ?? (about === "mail" ? "Your mail" : about.startsWith("when:") ? this.whens.get(Number(about.slice(5)))?.spec.title ?? "That" : about); }
+  private ringName(about: string) { return this.agents.get(about)?.name ?? (about === "mail" ? "Your mail" : about === "notes" ? "News of your notes" : about === "offers" ? "The offer to take notes" : about === "looks" ? "News of your designs" : about.startsWith("when:") ? this.whens.get(Number(about.slice(5)))?.spec.title ?? "That" : about); }
   /** Opened or put away unread, on any device. */
   noticeDid(id: number, how: "opened" | "dismissed") {
     const about = this.notices.did(id, how); if (!about) return; const name = this.ringName(about); this.audit.log("wingman", "notify.hush", about);
@@ -2685,7 +2692,7 @@ export class Wingman {
   }
   /** "Don't ring for Scout", "ring for my mail". */
   ringFor(said: string, on: boolean): string {
-    const s = said.trim().toLowerCase(), a = this.agents.find(said), w = this.whens.list().find(x => x.spec.title.toLowerCase().includes(s)), about = /\bmail|replies\b/.test(s) ? "mail" : a ? a.slug : w ? `when:${w.id}` : null;
+    const s = said.trim().toLowerCase(), a = this.agents.find(said), w = this.whens.list().find(x => x.spec.title.toLowerCase().includes(s)), about = /\bmail|replies\b/.test(s) ? "mail" : a ? a.slug : w ? `when:${w.id}` : /\boffers?\b/.test(s) ? "offers" : /\bnotes?\b/.test(s) ? "notes" : /\bdesigns?\b/.test(s) ? "looks" : null;
     if (!about) throw new Error(`there is no agent, rule or mail called ${said}`); this.notices.setRings(about, on); return on ? `${this.ringName(about)} rings again` : `${this.ringName(about)} stays silent; questions and trouble still ring`;
   }
   /** When he last said something else to it, or got an answer. */

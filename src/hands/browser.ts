@@ -98,12 +98,14 @@ export class Browsers {
   }
 
   private launch(): Promise<Chrome> {
-    return this.chrome ??= this.gate.start().then(server => chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}),
+    if (this.chrome) return this.chrome;
+    const mine: Promise<Chrome> = this.gate.start().then(server => chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}),
       // Nothing goes past the gate: not this machine's own addresses, and not the calls a page can make beside its proxy.
       args: ["--disable-dev-shm-usage", "--disable-gpu", "--mute-audio", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp"], proxy: { server, bypass: "<-loopback>" },
       // It gets nothing of the brain's environment.
       env: Object.fromEntries(["PATH", "HOME", "TMPDIR"].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])) }))
-      .then(b => { b.on("disconnected", () => { this.chrome = null; for (const s of [...this.tabs.keys()]) { this.tabs.delete(s); this.onChange(s); } }); return b; }, e => { this.chrome = null; throw new Error(`The browser didn't start: ${String(e.message).split("\n")[0]}`); });
+      .then(b => { b.on("disconnected", () => { if (this.chrome !== mine) return; this.chrome = null; for (const s of [...this.tabs.keys()]) { this.tabs.delete(s); this.onChange(s); } }); return b; }, e => { if (this.chrome === mine) this.chrome = null; throw new Error(`The browser didn't start: ${String(e.message).split("\n")[0]}`); });
+    return this.chrome = mine;
   }
   private file(scope: string) { return join(this.dir, `${scope.replace(/[^a-z0-9-]/gi, "")}.json`); }
   private async allowed(url: string): Promise<boolean> { try { const u = new URL(url); return /^https?:$/.test(u.protocol) && !!await this.reach(u.hostname.replace(/^\[|\]$/g, "")); } catch { return false; } }
@@ -246,7 +248,7 @@ export class Browsers {
       const ctx = await (await this.launch()).newContext({ viewport: { width: size.width, height: window }, javaScriptEnabled: false, acceptDownloads: false, serviceWorkers: "block" });
       try {
         const page = await ctx.newPage(); page.setDefaultTimeout(15_000); await page.setContent(html, { waitUntil: "load", timeout: 15_000 }).catch(() => {}); await sleep(250);
-        return as === "pdf" ? await within(page.pdf({ width: `${size.width}px`, height: `${size.height}px`, printBackground: true, pageRanges: "1" }), 20_000, STUCK) : await within(page.screenshot({ type: "jpeg", quality: 78, ...(window < size.height ? { fullPage: true, clip: { x: 0, y: 0, ...size } } : {}) }), 15_000, STUCK);
+        return as === "pdf" ? await within(page.pdf({ width: `${size.width}px`, height: `${size.height}px`, printBackground: true, ...(window < size.height ? {} : { pageRanges: "1" }) }), 20_000, STUCK) : await within(page.screenshot({ type: "jpeg", quality: 78, ...(window < size.height ? { fullPage: true, clip: { x: 0, y: 0, ...size } } : {}) }), 15_000, STUCK);
       } finally { await within(ctx.close(), 8000, STUCK).catch(() => {}); }
     } finally { this.starting--; await this.rest(); }
   }

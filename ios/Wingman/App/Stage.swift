@@ -128,6 +128,7 @@ struct ShellView: View {
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var control = DeviceControl.shared
+    @ObservedObject private var looks = LooksDesk.shared
     @ObservedObject private var services = Services.shared
     @ObservedObject private var tact = TactDesk.shared
     @ObservedObject private var apps = MiniApps.shared
@@ -170,6 +171,12 @@ struct ShellView: View {
             guard let slug else { return }
             feed.wanted = nil
             if slug.isEmpty { toTalk() } else { stage.go(.agent(slug)) }
+        }
+        // Designs you just asked for fill in where they are large. Beside three columns there is room for that.
+        .onChange(of: looks.newest) { _, id in
+            guard let id else { return }
+            looks.newest = nil
+            if Page(width: window.width, height: window.height).three, stage.at == .wingman, stage.corner == .day { stage.show(.looks(id)) }
         }
         .onChange(of: feed.linking, initial: true) { _, _ in openLink() }
         .onChange(of: feed.agents.map(\.slug)) { _, now in if case .agent(let slug) = stage.at, !now.contains(slug), !Fixture.on { stage.go(.wingman) } }

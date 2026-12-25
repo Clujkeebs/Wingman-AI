@@ -136,8 +136,10 @@ struct HeardText {
     /// `ended` is true when the recognizer closed a stretch of speech (its result carried speechRecognitionMetadata).
     mutating func take(_ next: String, ended: Bool) {
         guard !next.isEmpty else { paused = paused || ended; return }
-        if HeardText.repeats(kept, next) { kept = "" } // it went back to the whole text
-        else if !now.isEmpty, !HeardText.continues(now, next), paused || HeardText.shrank(now, next) { kept = text }
+        // It went back to the whole text: that is about as long as everything so far.
+        if HeardText.repeats(kept, next), HeardText.words(next).count + 1 >= HeardText.words(text).count { kept = "" }
+        // After a pause only the same words again are the same stretch. One that merely opens alike is new.
+        else if !now.isEmpty, paused ? !HeardText.repeats(now, next) : !HeardText.continues(now, next) && HeardText.shrank(now, next) { kept = text }
         now = next
         paused = ended
     }
@@ -150,10 +152,11 @@ struct HeardText {
         return b.count >= a.count && zip(a, b).filter { $0 == $1 }.count * 2 >= a.count
     }
 
-    /// All of the old words again, give or take one in five.
+    /// All of the old words again, give or take one in five. "We should go" and "we should wait" only open alike: the last word is there too.
     private static func repeats(_ old: String, _ new: String) -> Bool {
         let a = words(old), b = words(new)
-        return !a.isEmpty && b.count >= a.count && zip(a, b).filter { $0 == $1 }.count * 5 >= a.count * 4
+        guard let last = a.last, b.count >= a.count, zip(a, b).filter({ $0 == $1 }).count * 5 >= a.count * 4 else { return false }
+        return b[max(0, a.count - 2)..<min(b.count, a.count + 1)].contains { $0 == last || (last.count > 3 && $0.prefix(3) == last.prefix(3)) }
     }
 
     /// Started again without saying so: a revision never drops from a sentence to a word.

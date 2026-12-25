@@ -35,7 +35,7 @@ final class NotesTests: XCTestCase {
         XCTAssertEqual(s.hear("That is a lot of", closed: false), [])
         XCTAssertEqual(s.tail, "", "the same one, a word shorter")
     }
-    func testShortWordsAreAboutTheNotes() {
+    @MainActor func testShortWordsAreAboutTheNotes() {
         for s in ["stop", "Stop everything."] { XCTAssertEqual(Notes.order(s), .all, s) }
         for s in ["stop taking notes", "Stop the meeting notes", "The meeting’s over.", "class is over", "please stop recording"] { XCTAssertEqual(Notes.order(s), .stop, s) }
         for s in ["pause", "hold on", "pause the notes"] { XCTAssertEqual(Notes.order(s), .pause, s) }
@@ -69,7 +69,7 @@ final class NotesTests: XCTestCase {
         XCTAssertEqual(NoticeItem(["id": 1, "title": "Your notes are ready", "notes": "abc"])?.notes, "abc")
         XCTAssertEqual(NoticeItem(["id": 1, "title": "Mail", "key": "mail"])?.notes, "")
     }
-    func testTheTimeStandsStillWhileItIsPaused() {
+    @MainActor func testTheTimeStandsStillWhileItIsPaused() {
         let start = Date(timeIntervalSince1970: 1000)
         var l = Notes.Live(id: "a", at: start, title: "", since: start)
         XCTAssertEqual(l.secs(start.addingTimeInterval(90)), 90)

@@ -115,7 +115,6 @@ final class Notes: ObservableObject {
         if let now = live {
             Stage.shared.show(.note(now.id))
             guard now.paused || now.deaf else { return "already" }
-            if !now.paused { pause() }
             try await resume()
             return "resumed"
         }
@@ -176,18 +175,20 @@ final class Notes: ObservableObject {
         case .stop: Task { await finish() }; return true
         case .all: Task { await finish() }; return false
         case .pause: Haptics.tick(); pause(); return true
-        case .resume: Task { do { if live?.paused == false { pause() }; try await resume() } catch { Brain.shared.notice = error.localizedDescription } }; return true
+        case .resume: Task { do { try await resume() } catch { Brain.shared.notice = error.localizedDescription } }; return true
         }
     }
     func pause() {
         guard var now = live, !now.paused else { return }
         now.before = now.secs(); now.since = nil; now.paused = true
-        Task { _ = await Voice.shared.note(false) }
+        Task { if live?.paused == true { _ = await Voice.shared.note(false) } } // it may go on again before this gets its turn
         live = now
     }
     func resume() async throws {
+        if live?.deaf == true { pause() }
         guard var now = live, now.paused else { return }
         guard !LocalAnswer.on else { throw Problem("Private is on, so the words couldn’t go to your server. Turn it off in Settings to go on.") }
+        _ = await Voice.shared.note(false) // a fresh start: after a lost microphone the old one is dead
         if let why = await Voice.shared.note(true) { throw Problem(why) }
         now.paused = false; now.since = Date(); now.deaf = false; now.silent = ""; wordAt = Date()
         live = now
@@ -284,7 +285,7 @@ final class Notes: ObservableObject {
             _ = try await Self.put(p, from: from, Array(p.lines.dropFirst(from)), on: false)
             Self.forget(p.id)
             problem = ""
-        } catch { problem = "Your notes are safe on this device. They go to your server as soon as it answers." }
+        } catch { problem = Self.safe }
     }
     /// What is still lying here: the connection was gone, or Wingman was closed in the middle of it.
     func bring() async {
@@ -294,6 +295,9 @@ final class Notes: ObservableObject {
         }
     }
 
+    /// Over, and still only on this device.
+    func waits(_ id: String) -> Bool { live?.id != id && FileManager.default.fileExists(atPath: Self.file(id).path) }
+    static let safe = "Your notes are safe on this device. They go to your server as soon as it answers."
     private static var folder: URL { URL.applicationSupportDirectory.appending(path: "notes") }
     private static func file(_ id: String) -> URL { folder.appending(path: id + ".json") }
     /// Readable after the first unlock: it is written while the iPad is locked, too.

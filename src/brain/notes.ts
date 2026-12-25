@@ -61,7 +61,7 @@ export class Notes {
     let n = this.get(id);
     if (!n) {
       if (o.from > 0) return { have: 0, state: "on" };
-      this.db.prepare("insert into notes(id,at,heard,title,named,state) values(?,?,?,?,?,'on')").run(id, o.at, Date.now(), (o.title ?? "").trim().slice(0, 80), o.title?.trim() ? 1 : 0);
+      this.db.prepare("insert into notes(id,at,heard,title,named,state) values(?,?,?,?,?,'on')").run(id, o.at, Date.now(), (o.title ?? "").trim().slice(0, 80), !o.title?.trim() ? 0 : this.db.prepare("select 1 from notes where named=2 and title=?").get(o.title.trim().slice(0, 80)) ? 2 : 1); // offered under the name in the calendar
       this.w.audit.log("owner", "notes.start", id.slice(0, 8)); if (!o.title?.trim()) void this.name(id, o.at); n = this.get(id)!;
     }
     if (o.from > n.lines.length) return { have: n.lines.length, state: n.state };
@@ -126,7 +126,7 @@ export class Notes {
   // ---------- the short version ----------
   /** Heartbeat: what was left lying when the server restarted, the device never came back, or no AI could answer. */
   tick(now = Date.now()) {
-    if (now < this.next) return; this.next = now + 60_000; void this.offer(now).catch(e => this.w.log(`notes offer: ${e.message}`));
+    if (now < this.next) return; this.next = now + 60_000; this.db.prepare("update notices set seen=1 where key like 'notes:start:%' and seen=0 and ts<?").run(now - 30 * 60_000); void this.offer(now).catch(e => this.w.log(`notes offer: ${e.message}`));
     if (this.db.prepare("select 1 from notes where state='hearing'").get()) void this.listen();
     for (const r of this.db.prepare("select id, state, heard, tries from notes where state in ('on','writing') or (state='held' and tries<8)").all() as any[]) {
       if (r.state === "on" && now - r.heard < ALONE) continue;

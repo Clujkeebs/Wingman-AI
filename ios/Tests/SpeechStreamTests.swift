@@ -91,6 +91,22 @@ final class SpeechStreamTests: XCTestCase {
         XCTAssertEqual(quiet.text, "go to my texts with", "it can start again without saying so")
     }
 
+    /// Two sentences that open alike are two sentences, however many words come at once.
+    func testANewSentenceThatOpensLikeTheLastOne() {
+        func said(_ sentences: [String], atOnce: Int) -> String {
+            var h = HeardText()
+            for s in sentences {
+                let words = s.split(separator: " ")
+                for n in stride(from: atOnce, to: words.count, by: atOnce) { h.take(words.prefix(n).joined(separator: " "), ended: false) }
+                h.take(s, ended: true)
+            }
+            return h.text
+        }
+        for pair in [["I think we should go.", "I think we should wait until Friday."], ["The budget is four hundred.", "The budget is four thousand for the hall."]] {
+            for n in 1...8 { XCTAssertEqual(said(pair, atOnce: n), pair.joined(separator: " "), "\(n) words at once") }
+        }
+    }
+
     func testACommandWithoutItsGreeting() {
         func command(_ parts: [(String, Bool)]) -> String? {
             var c = SpokenCommand(), woke = false

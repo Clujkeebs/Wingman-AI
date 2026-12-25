@@ -52,6 +52,17 @@ export class LooksRoom {
     const cut = await this.w.web.cutOff(html, SHAPES[shape], shape !== "page"); if (shape !== "page") return cut;
     return [...cut, ...(await this.w.web.cutOff(html, { width: 390, height: 844 }, false)).map(x => `${x} (on a phone)`)];
   };
+  private halt = new AbortController();
+  /** The last time one was made or changed: "the second one" is about them for a while. */
+  touched = 0;
+  /** "Stop": nothing more is drawn, and what was not finished never lands. */
+  stop() { this.halt.abort(); this.halt = new AbortController(); }
+  /** Changes to one design come one after the other, so each builds on the one before. */
+  private queue = new Map<string, Promise<unknown>>();
+  private async after<T>(key: string, job: () => Promise<T>): Promise<T> {
+    const mine = (this.queue.get(key) ?? Promise.resolve()).catch(() => {}).then(job); this.queue.set(key, mine);
+    try { return await mine; } finally { if (this.queue.get(key) === mine) this.queue.delete(key); }
+  }
   constructor(private w: Wingman) { this.db.exec("create table if not exists looks (id text primary key, at integer not null, title text not null, site text not null, shape text not null, what text not null, items text not null, picked integer, online text)");
     // A restart in the middle: what was there before is there, the rest has to be asked for again.
     for (const r of this.db.prepare("select id, items from looks where items like '%making%'").all() as any[]) this.db.prepare("update looks set items=? where id=?").run(JSON.stringify((JSON.parse(r.items) as Look[]).map((x, i) => x.state === "making" ? { ...x, state: this.html(r.id, i) ? "ready" : "failed" } : x)), r.id);
@@ -60,7 +71,7 @@ export class LooksRoom {
   private file(id: string, i: number, kind: "html" | "jpg") { return join(this.w.dataDir, "looks", id, `${i}.${kind}`); }
   get(id: string): Looks | null { const r = this.db.prepare("select * from looks where id=?").get(id) as any; return r ? { ...r, items: JSON.parse(r.items) } : null; }
   latest(): Looks | null { const r = this.db.prepare("select id from looks order by at desc, rowid desc limit 1").get() as any; return r ? this.get(r.id) : null; }
-  private save(l: Looks) { this.db.prepare("insert into looks(id,at,title,site,shape,what,items,picked,online) values(?,?,?,?,?,?,?,?,?) on conflict(id) do update set title=excluded.title, site=excluded.site, items=excluded.items, picked=excluded.picked, online=excluded.online").run(l.id, l.at, l.title, l.site, l.shape, l.what, JSON.stringify(l.items), l.picked, l.online); this.w.emit({ type: "looks", id: l.id }); }
+  private save(l: Looks) { this.touched = Date.now(); this.db.prepare("insert into looks(id,at,title,site,shape,what,items,picked,online) values(?,?,?,?,?,?,?,?,?) on conflict(id) do update set title=excluded.title, site=excluded.site, items=excluded.items, picked=excluded.picked, online=excluded.online").run(l.id, l.at, l.title, l.site, l.shape, l.what, JSON.stringify(l.items), l.picked, l.online); this.w.emit({ type: "looks", id: l.id }); }
   /** One of them changed while others were being made: only that one is written. */
   private put(id: string, i: number, o: Partial<Look>) { const l = this.get(id); if (!l?.items[i]) return; Object.assign(l.items[i]!, o); this.save(l); }
   html(id: string, i: number): string | null { const f = this.file(id, i, "html"); return /^[\w-]{20,30}$/.test(id) && Number.isInteger(i) && existsSync(f) ? readFileSync(f, "utf8") : null; }
@@ -68,54 +79,63 @@ export class LooksRoom {
 
   /** Starts them and gives back at once where they will appear. */
   async make(o: z.infer<typeof Make>, signal?: AbortSignal): Promise<{ looks: Looks; done: Promise<Looks> }> {
+    const stop = signal ? AbortSignal.any([signal, this.halt.signal]) : this.halt.signal, drawing = this.halt.signal;
     const about = this.w.aboutMe().slice(0, 5000), brief = `The client wants: ${o.what}\n\nWhat is known about the client. Use what belongs to this, and nothing private:\n${about || "nothing"}`;
-    const j = jsonOf(await this.think(this.w, WAYS, `${brief}\n\nMake ${o.count} way${o.count === 1 ? "" : "s"}. ${FIT[o.shape]}`, 60_000, signal)), ways = (Array.isArray(j?.ways) ? j.ways : []).filter((x: any) => typeof x?.plan === "string" && x.plan.length > 20).slice(0, o.count);
-    if (!ways.length) throw new Error("the designs could not be planned; try again");
+    const j = jsonOf(await this.think(this.w, WAYS, `${brief}\n\nMake ${o.count} way${o.count === 1 ? "" : "s"}. ${FIT[o.shape]}`, 60_000, stop)), ways = (Array.isArray(j?.ways) ? j.ways : []).filter((x: any) => typeof x?.plan === "string" && x.plan.length > 20).slice(0, o.count);
+    stop.throwIfAborted(); if (!ways.length) throw new Error("the designs could not be planned; try again");
     const id = randomBytes(16).toString("base64url"), title = String(j.title ?? "").trim().slice(0, 60) || "Designs", s = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
     const l: Looks = { id, at: Date.now(), title, site: siteName(title) || "page", shape: o.shape, what: o.what, picked: null, online: null, items: ways.map((x: any, i: number) => ({ name: s(x.name, 30) || `Version ${i + 1}`, note: s(x.note, 90), state: "making", v: 1 })) };
     mkdirSync(join(this.w.dataDir, "looks", id), { recursive: true, mode: 0o700 }); this.save(l); this.trim();
-    const done = Promise.all(ways.map((x: any, i: number) => this.draw(id, i, DRAW, `${brief}\n\nThe direction for this one: ${x.plan}\n\n${FIT[o.shape]}`))).then(() => this.get(id) ?? l);
+    const done = Promise.all(ways.map((x: any, i: number) => this.draw(id, i, DRAW, `${brief}\n\nThe direction for this one: ${x.plan}\n\n${FIT[o.shape]}`, drawing))).then(() => { drawing.throwIfAborted(); return this.get(id) ?? l; });
     return { looks: l, done };
   }
   /** Writes one, looks at it, and shows it. A second try when the first was no whole page. */
-  private async draw(id: string, i: number, how: string, ask: string): Promise<boolean> {
-    for (let n = 0; n < 2; n++) try {
-      let html = pageOf(await this.think(this.w, how, ask, 240_000, undefined, 16_000)); const l = this.get(id); if (!l) return false; if (!html) throw new Error("the answer was no whole page");
+  private async draw(id: string, i: number, how: string, ask: string, stop: AbortSignal): Promise<boolean> {
+    for (let n = 0; n < 2 && !stop.aborted; n++) try {
+      let html = pageOf(await this.think(this.w, how, ask, 240_000, stop, 16_000)); const l = this.get(id); if (!l) return false; if (!html) throw new Error("the answer was no whole page");
       // Looked over before the owner sees it. What is cut off goes back once, and the better of the two is shown.
       const cut = await this.check(html, l.shape).catch(() => []);
       if (cut.length) try {
-        const fixed = pageOf(await this.think(this.w, EDIT, `These words are cut off by an edge: ${cut.map(x => `“${x}”`).join(", ")}. Make them fit: smaller type, another line or more room. Nothing else changes.\n\nThe design now:\n${html}`, 240_000, undefined, 16_000));
+        const fixed = pageOf(await this.think(this.w, EDIT, `These words are cut off by an edge: ${cut.map(x => `“${x}”`).join(", ")}. Make them fit: smaller type, another line or more room. Nothing else changes.\n\nThe design now:\n${html}`, 240_000, stop, 16_000));
         if (fixed && (await this.check(fixed, l.shape).catch(() => cut)).length < cut.length) html = fixed;
       } catch (e: any) { this.w.log(`looks fix: ${e.message}`); }
-      const jpg = await this.render(html, l.shape); writeFileSync(this.file(id, i, "html"), html, { mode: 0o600 }); writeFileSync(this.file(id, i, "jpg"), jpg, { mode: 0o600 });
+      const jpg = await this.render(html, l.shape); stop.throwIfAborted(); writeFileSync(this.file(id, i, "html"), html, { mode: 0o600 }); writeFileSync(this.file(id, i, "jpg"), jpg, { mode: 0o600 });
       this.put(id, i, { state: "ready", v: (this.get(id)?.items[i]?.v ?? 0) + 1 }); return true;
-    } catch (e: any) { this.w.log(`looks: ${e.message}`); }
+    } catch (e: any) { if (!stop.aborted) this.w.log(`looks: ${e.message}`); }
     // One that was there before stays as it was.
     this.put(id, i, { state: this.html(id, i) ? "ready" : "failed" }); return false;
   }
   private one(id: string, i: number): { l: Looks; html: string } { const l = this.get(id), html = this.html(id, i); if (!l || !l.items[i]) throw new Error("Those designs are gone."); if (!html) throw new Error(l.items[i]!.state === "making" ? "That one isn't finished yet." : "That one didn't work out."); return { l, html }; }
   /** "Darker, and the prices first." It changes in its place. */
   async change(id: string, i: number, say: string): Promise<Looks> {
-    const { html } = this.one(id, i); this.put(id, i, { state: "making" });
-    if (!await this.draw(id, i, EDIT, `What the owner wants changed: ${say.trim().slice(0, 2000)}\n\nThe design now:\n${html}`)) throw new Error("That change didn't work, so it is as it was. Say it another way.");
-    const l = this.get(id)!; if (l.online && l.picked === i) await publishSite(this.w.dataDir, l.online, { html: this.html(id, i)! }); return l;
+    const stop = this.halt.signal; this.one(id, i);
+    return this.after(`${id}/${i}`, async () => {
+      stop.throwIfAborted(); const { html } = this.one(id, i); this.put(id, i, { state: "making" });
+      if (!await this.draw(id, i, EDIT, `What the owner wants changed: ${say.trim().slice(0, 2000)}\n\nThe design now:\n${html}`, stop)) throw new Error(stop.aborted ? "Stopped. The design is as it was." : "That change didn't work, so it is as it was. Say it another way.");
+      const l = this.get(id)!; if (l.online && l.picked === i) await publishSite(this.w.dataDir, l.online, { html: this.html(id, i)! }); return l;
+    });
   }
   /** Their tap, or their clear word: from here on anyone with the address can see it. */
   async online(id: string, i: number, name?: string): Promise<{ url: string; looks: Looks }> {
     const { l, html } = this.one(id, i); if (l.shape !== "page") throw new Error("Only a page can go online. Take this one as a PDF.");
-    const want = siteName(name?.trim() || l.online || l.site) || "page"; let site = want; for (let n = 2; site !== l.online && existsSync(join(this.w.dataDir, "sites", site)); n++) site = `${want}-${n}`; // never over a page that is there
+    const want = siteName(name?.trim() || l.online || l.site) || "page"; let site = want; for (let n = 2; site !== l.online && existsSync(join(this.w.dataDir, "sites", site)); n++) site = `${want.slice(0, 44).replace(/-+$/, "")}-${n}`; // never over a page that is there
     await publishSite(this.w.dataDir, site, { html }); this.save({ ...l, picked: i, online: site }); this.w.audit.log("owner", "site.publish", site, "from a design"); return { url: `${this.w.publicUrl}/s/${site}/`, looks: this.get(id)! };
   }
   /** As a file to print or send: a PDF, or a picture for a post. */
   async paper(id: string, i: number): Promise<Kept> {
     const { l, html } = this.one(id, i), pic = l.shape === "square", f = this.w.shelf.take(`${l.title}${l.items.length > 1 ? ` (${l.items[i]!.name})` : ""}.${pic ? "jpg" : "pdf"}`, pic ? await this.render(html, l.shape) : await this.render(html, l.shape, "pdf"), true);
-    this.save({ ...this.get(id)!, picked: i }); return f;
+    const now = this.get(id)!; this.save({ ...now, picked: now.online ? now.picked : i }); return f; // the one that is online stays the one
   }
   view(l: Looks) { const { what, ...rest } = l; return { ...rest, items: l.items.map((x, i) => ({ ...x, page: x.state === "failed" ? null : `${this.w.publicUrl}/l/${l.id}/${i}` })), url: l.online ? `${this.w.publicUrl}/s/${l.online}/` : null }; }
   /** Which one they mean: "the second", "the dark one", its name. */
   which(l: Looks, said: string | number): number {
-    if (typeof said === "number") return said - 1; const t = said.toLowerCase().trim(), n = ["first", "second", "third", "fourth"].findIndex(x => t.includes(x)); if (n >= 0) return n; if (/^\d$/.test(t)) return Number(t) - 1; if (/\blast\b/.test(t)) return l.items.length - 1;
+    if (typeof said === "number") return said - 1; const t = said.toLowerCase().trim(), named = l.items.findIndex(x => t.includes(x.name.toLowerCase())); if (named >= 0) return named; const n = ["first", "second", "third", "fourth"].findIndex(x => t.includes(x)); if (n >= 0) return n; if (/^\d$/.test(t)) return Number(t) - 1; if (/\blast\b/.test(t)) return l.items.length - 1;
     return l.items.findIndex(x => t.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(t));
+  }
+  /** The set and the one they mean. A name can be from an older set, a number is about the newest. */
+  mean(said?: string): { l: Looks; i: number } | null {
+    const l = this.latest(); if (!l) return null; if (!said) return { l, i: l.picked ?? (l.items.length === 1 ? 0 : -1) };
+    const t = said.toLowerCase(), all = (this.db.prepare("select id from looks order by at desc, rowid desc limit 10").all() as any[]).map(r => this.get(r.id)!), old = all.find(x => x.items.some(y => t.includes(y.name.toLowerCase()))) ?? l; return { l: old, i: this.which(old, said) };
   }
   private trim() { for (const r of this.db.prepare("select id from looks order by at desc, rowid desc limit -1 offset 40").all() as any[]) this.drop(r.id); }
   drop(id: string) { this.db.prepare("delete from looks where id=?").run(id); rmSync(join(this.w.dataDir, "looks", id), { recursive: true, force: true }); }

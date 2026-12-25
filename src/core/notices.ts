@@ -33,7 +33,7 @@ export interface NewNotice { kind: NoticeKind; title: string; body?: string; age
 
 const GAP = 5 * 60_000, SAME = 12 * 3_600_000, UNREAD = 4, SMALL = new Set<string>(["done", "idea"]);
 /** What a piece of news is about, for what may ring: the agent, or the first word of its key ("mail", "when:3"). */
-export const aboutOf = (n: { agent?: string | null; key?: string | null }): string => n.agent || (n.key?.match(/^(?:when:\d+|[a-z]+)/)?.[0] ?? "");
+export const aboutOf = (n: { agent?: string | null; key?: string | null }): string => n.agent || (n.key?.startsWith("notes:start:") ? "offers" : n.key?.match(/^(?:when:\d+|[a-z]+)/)?.[0] ?? "");
 
 export class Notices {
   /** Set by Wingman: a test run stays silent. */

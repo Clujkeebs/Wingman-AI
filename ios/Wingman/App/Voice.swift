@@ -646,7 +646,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             case .hush: Haptics.tick(); stopSpeaking(); return
             case .wake: ownWords = ""; stopSpeaking() // the words after the phrase are in this same stretch of listening
             }
-        } else if speaking, text.split(separator: " ").count >= 2 { stopSpeaking() }
+        } else if speaking, noting ? WakeWords.after(text) != nil : text.split(separator: " ").count >= 2 { stopSpeaking() } // in a room others talk too
         switch mode {
         case .wake:
             guard let after = spoken.woken() else {
@@ -680,6 +680,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             if !after.isEmpty { onPartial?(after) }
         case .command:
             let t = spoken.text
+            if noting, raw.isEmpty, !t.isEmpty { commandAt = Date() } // you may think first
             // In a room others go on talking. What you ask ends at the first pause or after a few seconds; the rest is theirs.
             if noting, finishing == nil, !t.isEmpty, ended || Date().timeIntervalSince(commandAt) > Voice.roomPatience {
                 show(t, others)
