@@ -389,7 +389,9 @@ enum PhotoCheck {
         try await Library.run(a.merging(["do": "find"]) { $1 }) as? [String: Any] ?? [:]
     }
     static func run() async {
-        note("permission \(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue)")
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        note("permission \(status.rawValue)")
+        guard status == .authorized else { note("end"); return }
         do {
             for kind in ["photo", "screenshot", "video", "selfie", "favorite"] { // a rule iOS doesn’t know would end the app here
                 note("ok \(kind): \(Library.matching(["from": "2000-01-01T00:00:00.000Z", "to": "2099-01-01T00:00:00.000Z"], kind: kind).count)")

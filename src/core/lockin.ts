@@ -105,24 +105,35 @@ export function lockWords(text: string, on: boolean, now: number, tz: string, re
     if (/^(?:let me|allow (?:it|this|that)|it's (?:okay |fine )?(?:for|part of) (?:work|this|it|my work)|i need (?:it|this|that)(?: for (?:work|this))?|this is (?:for )?work|leave it)$/.test(u)) return { op: "allow" };
     if ((m = u.match(/^(?:let me (?:use|open|go on|on)|allow|i need) (.+?)(?: for (?:work|this|it|my work|this session))?$/)) || (m = u.match(/^(.+?) is (?:fine|okay|ok|allowed|for work|part of (?:it|this|my work))$/))) { const app = eaterNamed(m[1]!, mine); if (app) return { op: "allow", app }; }
   }
+  const start = (said: string, usual: number | null = null): Ask | null => { const r = read(said, now, tz, mine); return r.ok ? { op: "start", goal: r.goal, ms: r.ms ?? (r.until ? null : usual), until: r.until, ...(r.avoid.length ? { avoid: r.avoid } : {}) } : null; };
+  /** Words that are also said in passing count only with a length or an end. */
+  const timed = (a: Ask | null): Ask | null => a?.op === "start" && (a.ms !== null || a.until !== null) ? a : null;
+  // "Stop distracting me for 20 minutes", "leave me alone until 5".
+  if ((m = kept.match(new RegExp(`^${LEAD}(?:stop (?:distracting|bothering|interrupting|disturbing) me|(?:don't|do not) (?:let (?:anyone|anything|anybody) )?(?:distract|bother|interrupt|disturb) me|leave me alone|no (?:distractions|interruptions)|i don't want to be (?:disturbed|interrupted|distracted)) (.+)$`, "i")))) return timed(start(m[1]!));
+  if (/^(?:(?:okay |ok )?it's )?(?:study|homework|focus|lock[- ]?in) time$/.test(u)) return start("");
+  // "Give me 20 minutes of focus", "an hour of quiet to study".
+  if ((m = kept.match(new RegExp(`^${LEAD}(?:give me |start |set )?(.+?) of (?:focus|quiet|peace and quiet|study|deep work|homework)(?: time)?(?: (.+))?$`, "i"))) && lengthAt(m[1]!.toLowerCase().split(" "))?.n === m[1]!.split(" ").length) return timed(start(`for ${m[1]} ${m[2] ?? ""}`.trim()));
+  // "Do my math homework for 30 minutes": the homework is what it is about.
+  if ((m = kept.match(new RegExp(`^${LEAD}(?:do |start |work on |finish )(?:my |the |some )?((?:[a-z]+ )?homework) ((?:for|until|till|til) .+)$`, "i")))) { const a = timed(start(m[2]!)); if (a?.op === "start") return { ...a, goal: a.goal || m[1]!.toLowerCase() }; }
   // "Keep me off Instagram for 45 minutes": locking in, said the other way round.
   if ((m = kept.match(new RegExp(`^${LEAD}((?:keep me (?:off|away from|out of)|block|don't let me (?:open|use|go on)|no) .+)$`, "i")))) {
     const said = m[1]!, at = said.search(/ (?:for|until|till|til|from) /i), r = read(at < 0 ? said : `${said.slice(at + 1)} ${said.slice(0, at)}`, now, tz, mine);
     return r.ok && r.avoid.length && !r.goal && (r.ms || r.until || /^(?:keep|don't)/i.test(said)) ? { op: "start", goal: "", ms: r.ms, until: r.until, avoid: r.avoid } : null;
   }
-  const start = (said: string, usual: number | null = null): Ask | null => { const r = read(said, now, tz, mine); return r.ok ? { op: "start", goal: r.goal, ms: r.ms ?? (r.until ? null : usual), until: r.until, ...(r.avoid.length ? { avoid: r.avoid } : {}) } : null; };
-  if ((m = kept.match(new RegExp(`^${LEAD}(?:lock(?:ed)?[ -]?in|get (?:locked in|in the zone)|go into (?:lock[ -]?in|deep work|focus) mode)(?: (.+))?$`, "i")))) return start(m[1] ?? "");
+  if ((m = kept.match(new RegExp(`^${LEAD}(?:lock(?:ed)?[ -]?in|lock me in|get (?:locked in|in the zone)|go into (?:lock[ -]?in|deep work|focus) mode)(?: (.+))?$`, "i")))) return start(m[1] ?? "");
   if ((m = kept.match(new RegExp(`^${LEAD}get to work(?: on (?!time)(.+))?$`, "i"))) && !/^i (?:need|have|gotta|got)/.test(u)) return start(m[1] ? `on ${m[1]}` : "");
   // "A quick 25 minute focus session on math". Before "session" there is a length or a plain word like "quick", and nothing else.
-  if ((m = kept.match(new RegExp(`^(${LEAD})((?:start|do|begin|set|have|run|make|give me|set up) )?((?:a|an|my|the) )?((?:${HOW} )*)(.*?) ?((?:${HOW} )*)(lock[- ]?in|focus|work|study|deep work|pomodoro|homework|writing|reading)(?: (session|block|sprint|timer|mode))?(?: (.+))?$`, "i")))) {
+  if ((m = kept.match(new RegExp(`^(${LEAD})((?:start|do|begin|set|have|run|make|give me|set up|put|put on|turn on) )?((?:a|an|my|the) )?((?:${HOW} )*)(.*?) ?((?:${HOW} )*)(lock[- ]?in|focus|work|study|deep work|pomodoro|homework|writing|reading)(?: (session|block|sprint|timer|mode))?(?: (.+))?$`, "i")))) {
     const len = m[5] ? lengthAt(m[5].toLowerCase().split(" ")) : null, asked = !!(m[1] || m[2] || m[3] || len), pomodoro = /pomodoro/i.test(m[7]!);
     if ((!m[5] || len?.n === m[5].split(" ").length) && (m[8] ? asked || /^(?:session|block|sprint)$/i.test(m[8]) || pomodoro : pomodoro)) return start([len ? `for ${m[5]}` : "", m[9] ?? ""].filter(Boolean).join(" "), pomodoro ? 25 * MIN : null);
+    // "Set a focus for 25 minutes", "focus mode for an hour", "I have to study until 6": without the word session, but with a time.
+    if ((!m[5] || len?.n === m[5].split(" ").length) && /^(?:focus|study|deep work|homework)$/i.test(m[7]!)) { const a = timed(start([len ? `for ${m[5]}` : "", (m[9] ?? "").replace(/^on(?= (?:for|until|till|til|so|to) |$)/i, "").trim()].filter(Boolean).join(" "))); if (a) return a; }
   }
   // "Focus" is also an iPadOS switch and an ordinary word, and "log in" is what a microphone makes of "lock in": they count with a time, "focus" also after "help me".
   if ((m = kept.match(new RegExp(`^(${LEAD})(focus|concentrate|log in)(?: (.+))?$`, "i")))) {
     const a = start(m[3] ?? ""); if (a?.op !== "start") return null;
-    const timed = a.ms !== null || a.until !== null;
-    if (/^log/i.test(m[2]!) ? timed && !/^(?:to|with|and|for) /i.test((m[3] ?? "").replace(/^(?:for|until|till) .*?(?= (?:to|with|and) |$)/i, "").trim()) : timed || /help me/i.test(m[1]!) || !!m[1] && !a.goal && !m[3]) return a;
+    const long = a.ms !== null || a.until !== null;
+    if (/^log/i.test(m[2]!) ? long && !/^(?:to|with|and|for) /i.test((m[3] ?? "").replace(/^(?:for|until|till) .*?(?= (?:to|with|and) |$)/i, "").trim()) : long || /help me/i.test(m[1]!) || !!m[1] && !a.goal && !m[3]) return a;
   }
   return null;
 }

@@ -40,5 +40,5 @@ export function voicing(u: string, on: boolean, names: readonly string[] = []): 
 export function voiced(v: Voicing, now: Voiced, was: Voiced): string {
   if (v.speak) return v.speak === "never" ? "From now on I only write." : v.speak === "always" ? "I read every answer out loud now." : "I talk again when you talk to me.";
   if (v.pace != null) return v.pace === "usual" ? "This is my usual speed." : now.pace === was.pace ? `That's as ${v.pace > 0 ? "fast" : "slow"} as I can talk.` : v.pace > 0 ? "I talk faster now." : "I talk slower now. Is this better?";
-  if (v.sort === "keep") return "Good, this one stays."; const name = now.voice.startsWith("mix:") ? "the one you mixed" : now.voice.startsWith("own:") ? "your own voice" : voiceName(now.voice); return v.name || v.sort === "usual" || v.sort === "back" ? `Back to ${name}.`.replace(/^Back to (?=\w+\.$)/, v.name ? "This is " : "Back to ") : `This is ${name}. Say "another one" to hear the next.`;
+  if (v.sort === "keep") return "Good, this one stays."; const name = now.voice.startsWith("mix:") ? "the one you mixed" : now.voice.startsWith("own:") ? "your own voice" : voiceName(now.voice) || "another voice"; return v.name || v.sort === "usual" || v.sort === "back" ? `Back to ${name}.`.replace(/^Back to (?=\w+\.$)/, v.name ? "This is " : "Back to ") : `This is ${name}. Say "another one" to hear the next.`;
 }
