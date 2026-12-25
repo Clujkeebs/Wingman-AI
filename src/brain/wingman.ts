@@ -12,7 +12,7 @@ import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
-import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, shellWords, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
+import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, toolEffects, atWorkHere, usesNetwork, type Effect as Does, type Doing } from "../core/effects.js";
 import { Recipes, intentKey, repeatable } from "../core/recipes.js";
 import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
@@ -597,21 +597,30 @@ export class Wingman {
     const does = mutates ? toolEffects(name, input) : [];
     // After a warning the owner answered with "go on", work that stays on the server goes on. Everything that leaves it asks, whatever rights the agent has.
     // They showed the picture and said what to do with it. What lands in their own files, calendar or lists can be taken back.
-    const soft = this.onlySaw(scope, taint), net = soft && name === "Bash" && !leaves(name, input) && this.usesNet(scope, String(input?.command ?? "")), out = leaves(name, input) || net;
+    const soft = this.onlySaw(scope, taint), net = soft && name === "Bash" && !leaves(name, input) && !this.staysHere(scope, String(input?.command ?? "")), out = leaves(name, input) || net || (soft && mutates && /^mcp__(?!wingman__|hands__|tact__)/.test(name));
     const doubt = taint.on && !(taint.shown && scope === "me" && atHome(name, input)) && (does.length > 0 || out || !(this.trusts(scope) || soft));
-    const r = mutates || (taint.on && out) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || out, tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: out, key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, net ? { ...toolCard(name, input), text: "Run a program that uses the internet" } : toolCard(name, input)) : { allow: true };
+    const r = mutates || (taint.on && out) ? await this.decide({ action: name.replace(/^mcp__/, ""), text, mutates: mutates || out, tainted: doubt, effects: does.map(e => e.kind), many: !taint.on && wantsMany(does, this.saidLately(scope)), asked: does.length > 0 && !taint.on && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), null, text)) && this.firstOf(scope, does.map(d => d.kind)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: out, key: scope.startsWith("agent-") ? createHash("sha256").update(name + JSON.stringify(input ?? {})).digest("hex").slice(0, 32) : undefined }, scope, net ? { ...toolCard(name, input), text: "Run a program that may use the internet" } : toolCard(name, input)) : { allow: true };
     if (mutates) this.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, `tool.${name}`, undefined, r.allow ? redactPrivate(text, false).slice(0, 160) : `denied: ${r.reason}`);
     return r;
   }
 
   /** Its mark comes from pictures alone. In a repository pictures are other people's, so a coding session is asked about as before. */
   private onlySaw(scope: string, taint: Taint): boolean { return !!taint.on && !!taint.seen && scope.startsWith("agent-") && this.agents.get(scope.slice(6))?.kind !== "code"; }
-  /** Does a command, or a program in the agent's folder that it runs, use the network? */
-  private usesNet(scope: string, command: string): boolean {
-    const net = (t: string) => /\b(?:requests|urllib\d?|urlopen|httpx|aiohttp|http\.client|socket|smtplib|ftplib|paramiko|axios|undici|XMLHttpRequest|WebSocket|net\.connect|https?\.(?:request|get))\b|\bfetch\s*\(|https?:\/\//i.test(t.replace(/https?:\/\/(?:www\.w3\.org|localhost|127\.0\.0\.1|fonts\.(?:googleapis|gstatic)\.com)\b/gi, "")); if (net(command)) return true;
-    const home = this.workdir(scope);
-    for (const w of (shellWords(command) ?? [command.split(/\s+/)]).flat().filter(w => /\.(?:py|[cm]?[jt]s|sh|rb|pl|php)$/i.test(w)).slice(0, 12)) for (const at of [resolve(home, w), ...command.matchAll(/\bcd\s+(\S+)/g)].map(x => typeof x === "string" ? x : resolve(home, x[1]!, w))) try { const s = statSync(at); if (s.isFile() && (s.size > 400_000 || net(readFileSync(at, "utf8")))) return true; } catch { /* not there: nothing runs */ }
-    return false;
+  /** Does a command provably do its work on this computer? When it starts a program, no text in the agent's folder may speak of the network: a program can use any of them. */
+  private staysHere(scope: string, command: string): boolean {
+    const does = atWorkHere(command); if (!does) return false; if (!does.runs.length) return true;
+    const home = this.workdir(scope), named = new Set(does.runs.filter(w => !w.startsWith("-") && w !== ".").map(w => resolve(home, w)));
+    for (const w of [...named, ...[...command.matchAll(/\bcd\s+["']?([^\s"';&|]+)/g)].map(m => resolve(home, m[1]!))]) if (w.startsWith("/") && w !== home && !w.startsWith(`${home}/`) && (existsSync(w) || !/\s/.test(w)) && !/^\/dev\/null$/.test(w)) return false;
+    let seen = 0; const look = (dir: string, deep: number): boolean => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const at = join(dir, e.name); if (e.isSymbolicLink()) { if (named.has(at)) return false; continue; }
+        if (e.isDirectory()) { if (!/^(?:node_modules|site-packages|\.git|\.cache|\.npm|\.venv|venv|__pycache__|\.claude|\.config|\.local)$/.test(e.name) && (deep > 6 || !look(at, deep + 1))) return false; continue; }
+        if (!e.isFile() || !named.has(at) && /\.(?:png|jpe?g|gif|webp|pdf|heic|mp[34]|wav|m4a|mov|zip|gz|ttf|otf|woff2?|docx|xlsx|pptx|html?|css|svg|md|csv|lock)$/i.test(e.name)) continue;
+        if (++seen > 300 || statSync(at).size > 400_000 || usesNetwork(readFileSync(at, "utf8"))) return false;
+      }
+      return true;
+    };
+    try { return look(home, 0); } catch { return false; }
   }
 
   proposeRule(text: string, match: Match, effect: Effect): number {

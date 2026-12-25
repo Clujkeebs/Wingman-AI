@@ -1,5 +1,5 @@
 // The only place that turns a tool call into words for the owner. Everything it does not know is hidden.
-import { hostsOf, sendsOut } from "./effects.js";
+import { hostsOf, sendsOut, talksTo } from "./effects.js";
 
 export interface OwnerStep { phase: "doing" | "done" | "quiet"; text: string }
 export interface Words { doing: string; done: string }
@@ -170,13 +170,16 @@ export function effectCard(does: string[], target: string | undefined, app: stri
 }
 /** What a command would do, in words anyone understands, all of it. The command itself stands under it. */
 function commandCard(raw: unknown): Card {
-  const c = plain(raw), line = String(raw ?? ""), hosts = hostsOf(line), to = hosts.length ? `${hosts.slice(0, 3).join(" and ")}${hosts.length > 3 ? " and others" : ""}` : "", does: [string, string][] = [];
-  const gone = c.match(/^(?:sudo )?rm (?:-\S+ )*([^;&|$`]+)$/)?.[1]?.trim();
+  const c = plain(raw), line = String(raw ?? ""), to = talksTo(line), all = (h: string[]) => h.length > 4 ? `${h.slice(0, 4).join(", ")} and ${h.length - 4} more` : h.length > 1 ? `${h.slice(0, -1).join(", ")} and ${h.at(-1)}` : h[0] ?? "", does: [string, string][] = [], out = sendsOut(line);
+  const gone = c.match(/^(?:sudo )?rm (?:-\S+ )*([^;&|$`]+)$/)?.[1]?.trim(), wipes = /-X\s*DELETE/i.test(line);
   if (gone) does.push([`Delete ${plain(gone, 80)} on its own computer`, "deleting files"]);
-  else if (/\brm\s+-|\b(?:drop|truncate)\s+(?:table|database)|\bdelete\s+from\b|-X\s*DELETE|\bshred\b|\bmkfs/i.test(line)) does.push([`Delete something${/-X\s*DELETE/i.test(line) && to ? ` at ${to}` : " with a command"}`, "deleting something"]);
-  if (/\bgit\b.*\bpush\b/.test(line)) does.push(["Send its code to GitHub", "sending the code"]);
+  else if (wipes || /\brm\s+-|\b(?:drop|truncate)\s+(?:table|database)|\bdelete\s+from\b|\bshred\b|\bmkfs/i.test(line)) does.push([`Delete something${wipes && (to.sends.length || to.looks.length) ? ` at ${all(to.sends.length ? to.sends : to.looks)}` : " with a command"}`, "deleting something"]);
+  if (/\bgit\b.*\bpush\b/.test(line)) { const there = line.match(/\bpush\b[^;&|\n]*?(?:https?:\/\/|ssh:\/\/|git@)(?:[^\s\/@]*@)?([\w.-]+)/)?.[1]; does.push([`Send its code to ${there && there !== "github.com" ? there : "GitHub"}`, "sending the code"]); }
   if (/(?:^|[\s;|&(`])gh\s/.test(line)) does.push(["Change something on GitHub", "changing something on GitHub"]);
-  if (sendsOut(line)) does.push([`Send something to ${to || "a place this command only works out while it runs"}`, "sending something"]); else if (to) does.push([`Get something from ${to}`, `contacting ${to}`]);
+  const later = "a place this command only works out while it runs";
+  if (out && !wipes || to.sends.length && !wipes) does.push([`Send something to ${[all(to.sends.length ? to.sends : to.unknown ? [] : [...to.talks, ...to.looks]), to.unknown || !to.sends.length && !to.looks.length && !to.talks.length ? later : ""].filter(Boolean).join(" and ")}`, "sending something"]);
+  if (!wipes && to.looks.length) does.push([`Get something from ${all(to.looks)}`, `contacting ${all(to.looks)}`]);
+  if (to.talks.length && !/\bgit\b.*\bpush\b/.test(line)) does.push([`Run a program that talks to ${all(to.talks)}`, "running a program"]);
   if (!does.length) does.push(["Run a command on its own computer", "running a command"]);
   return { text: does.map((d, i) => i ? lower(d[0]) : d[0]).join(", and "), doing: does[0]![1], ...(c ? { detail: `The exact command: ${c}` } : {}) };
 }

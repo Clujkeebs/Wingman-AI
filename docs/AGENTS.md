@@ -50,6 +50,8 @@ order", "Send" and the like ask first, looking around does not. What a page says
   those of agents at work or waiting last. When the agent waits for the owner, its page stays on the card and opens again on a tap.
 - Only public addresses. The browser goes out through `hands/gate.ts`, which looks up each name itself and connects to exactly the
   address it checked. So no redirect, frame, socket or changing name leads into the server's own network.
+- It can take a picture of a page, whole or as it stands, to judge how it looks. The picture is saved in its folder, to hand over.
+  Not where the owner typed something, and not of pages on their iPad.
 - Chromium comes with the image (`Dockerfile`). Without it only the pages on the iPad are left, and the tool says so.
 
 ## Pages on the iPad (`hands/pad.ts`, `ios/Wingman/App/Pages.swift`)
@@ -97,6 +99,12 @@ It goes on with the rest and asks once, on the iPad and in its conversation. The
 - Something it read that looks like orders is one question for the whole job. What leaves still asks after a yes, in the browser too:
   long addresses, addresses with a query on another site, and typing into a page.
 - Files in its own folder never ask.
+- A picture can't be read for orders. After it saw one, also its own, an agent's work in its folder goes on without an alarm, and what
+  reaches others asks each time: mail and posts even where they are allowed for good, commands and programs that use the network, long addresses.
+- A question is in words: who gets it, how much, every part of a command. The exact command stands under it and is never read aloud.
+  Looking something up with a command does not ask (`sendsOut` in `core/effects.ts`).
+- An agent that got there another way takes its question back. When it cannot go on, it asks one short thing.
+- Nothing is made up. A missing fact is left out or stands as a [blank], and a page with the usual stand-ins does not go online.
 
 ## Wingman changing itself (`brain/ship.ts`)
 

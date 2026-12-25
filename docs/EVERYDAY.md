@@ -41,7 +41,8 @@ has the same app. It is only the description, checked again on arrival, so it ca
 
 An answer can bring things to pick, a checklist, a table, numbers, a chart, a file, a mail or a small app. The brain sends a
 short description, the app draws it. Pictures are fetched by the brain, so a page never learns about your device. A agent's
-question comes with its answers as buttons, on the notification too. `src/brain/shelf.ts`, `ios/Wingman/App/Cards.swift`.
+question comes with its answers as buttons, on the notification too. What is written for you (a listing, a caption, a letter) stands on
+a card, whole, with Copy and Send, and is not read out. `src/brain/shelf.ts`, `ios/Wingman/App/Cards.swift`.
 
 ## Show it
 
@@ -113,6 +114,9 @@ What is asked every day and means one thing only is done in a moment, without an
 - Your lists: "Add milk, eggs and bread to my grocery list", "What's on my grocery list?", "Take eggs off my grocery list". They are the lists in
   Reminders, so whoever you share one with sees it too. One that isn't there yet is made.
 - People: "Call Nate", "FaceTime mom", "Text Lena I'm on my way". It opens ready to go, and the last tap is yours.
+- Timers, alarms and reminders: "Set a timer for ten minutes", "What alarms do I have?", "Cancel the pasta timer" (with several it asks
+  which), "Remember to buy milk", "Say that again", "Flip a coin". Say it the way you talk: "um", "like" and "real quick" cost no time.
+- One thing at a time: "Lock me in for an hour", "Give me 20 minutes of focus", "Stop distracting me until 5".
 - Sums: "What's 15 percent of 240?", "Split 86 dollars by 4 with a 20 percent tip", "How many ounces in a pound?"
 - Dates, times and prices: "What time is it in Tokyo?", "How many days until Christmas?", "When does it get dark?", "50 euros in dollars",
   "What's Bitcoin at?"

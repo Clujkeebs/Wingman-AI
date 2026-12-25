@@ -242,39 +242,85 @@ export function shellWords(line: string): string[][] | null {
   }
   push(); return quote ? null : all.filter(c => c.length);
 }
-const HOME = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/?]|$)/i, ADDRESS = /^https?:\/\/|^(?:[\w-]+\.)+[a-z]{2,}(?:[:\/?]|$)|^(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:\/]|$)|\$/i;
-/** Options of curl whose value is the next word, when it isn't stuck to them. */
-const WITH_VALUE = /^-[a-zA-Z#]*[AbcCdDeEFhHKmoPQrtTuUwxXyYz]$/, ALONE = /^--(?:silent|show-error|location|get|compressed|fail|fail-with-body|insecure|include|head|verbose|globoff|http1\.1|http2|ipv4|ipv6|no-progress-meter|progress-bar|remote-name|parallel|raw)$/;
-/** What belongs to each curl or wget in a line: its words, and where it goes. */
-function calls(line: string, depth = 0): { own: string[]; to: string[] }[] {
-  return (shellWords(line) ?? []).flatMap(words => {
-    const at = words.findIndex(w => /(?:^|\/)(?:curl|wget)$/.test(w)), own = at < 0 ? [] : words.slice(at + 1);
-    // `bash -c "curl …"`: the command is inside of a word.
-    const inner = depth > 3 ? [] : words.flatMap(w => /\s/.test(w) && /\b(?:curl|wget)\s/.test(w) ? calls(w, depth + 1) : []);
-    return at < 0 ? inner : [{ own, to: own.filter((w, i) => ADDRESS.test(w) && !/^(?:-[a-zA-Z#]*[oDc]|--(?:output|dump-header|cookie-jar))$/.test(own[i - 1] ?? "")) }, ...inner];
-  });
+/** This computer itself, and nothing that only looks like it: "localhost:80@evil.example" is somebody else. */
+const HOME = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d{1,5})?(?:[\/?][^@\s]*)?$/i;
+const KEYWORDS = /^(?:do|then|else|elif|if|while|until|!|time|\{|\})$/, base = (w = "") => w.split("/").at(-1)!;
+/** One command without the shell's own words and what is only set in front of it. */
+const bareCommand = (words: string[]) => { const w = [...words]; while (w.length && (KEYWORDS.test(w[0]!) || /^\w+=/.test(w[0]!))) w.shift(); return w; };
+/** Any sign that something is sent along. */
+const SIGNS = /(?:^|[\s"'=])(?:-X\s*["']?[a-zA-Z]|--(?:request|method)[ =]|-d|-[a-zA-Z#]*d(?=[\s@"']|$)|--data|-[a-zA-Z#]*[FTK](?=[\s@"']|$)|--form|--json|--upload-file|--config|--post-|--body-|-[a-zA-Z#]*H\s*["']?@)|\bcurl\b[^;|&\n]*\s-[a-zA-Z#]*[dFTK]/;
+/** curl's options: the ones that stand alone, and the ones with a harmless value. Every other one is not known here, and then it asks. */
+const LONE = /^--(?:silent|show-error|location|compressed|fail|fail-with-body|insecure|include|head|verbose|globoff|http1\.1|http2|ipv4|ipv6|no-progress-meter|progress-bar|remote-name|remote-header-name|no-buffer|get)$/, TAKES = /^--(?:max-time|connect-timeout|output|header|user-agent|referer|retry|retry-delay|write-out|range|cookie|cookie-jar|dump-header|user|max-redirs|limit-rate)$/;
+/** Is this curl provably only a look, or a talk with this computer itself? */
+function onlyLooks(own: string[]): boolean {
+  let get = false, data = false, sends = false; const at: string[] = [];
+  for (let i = 0; i < own.length; i++) {
+    const w = own[i]!;
+    if (w.startsWith("--")) {
+      const eq = w.indexOf("="), name = eq < 0 ? w : w.slice(0, eq), value = () => eq < 0 ? own[++i] ?? "" : w.slice(eq + 1);
+      if (LONE.test(name)) get ||= name === "--get"; else if (/^--data/.test(name)) { data = true; value(); } else if (name === "--request") sends ||= !/^(?:get|head)$/i.test(value());
+      else if (/^--(?:json|form|form-string|upload-file)$/.test(name)) { sends = true; value(); } else if (TAKES.test(name)) sends ||= value().startsWith("@"); else return false;
+    } else if (/^-./.test(w)) {
+      for (let k = 1; k < w.length; k++) {
+        const c = w[k]!; if (/[sSLfkivgNOJ#0-46]/.test(c) || c === "I") continue; if (c === "G") { get = true; continue; }
+        if (!/[AbcCdDeFHmorTuwXyYz]/.test(c)) return false;
+        const value = w.slice(k + 1) || (own[++i] ?? ""); if (c === "d") data = true; else if (c === "X") sends ||= !/^(?:get|head)$/i.test(value); else if (/[FT]/.test(c)) sends = true; else if (c === "H") sends ||= value.startsWith("@"); break;
+      }
+    } else if (!/^(?:\d*[<>]|&>)/.test(w)) at.push(w); else if (/[<>]$/.test(w)) i++; // where its output goes
+  }
+  return !sends && (!data || get) || at.length === 1 && HOME.test(at[0]!);
 }
-/** The hosts a command talks to, each once. Not this computer itself. */
-export function hostsOf(line: string): string[] {
-  const host = (w: string) => { try { return new URL(/^https?:/i.test(w) ? w : `https://${w}`).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
-  return [...new Set(calls(line).flatMap(c => c.to).filter(w => !HOME.test(w) && !w.startsWith("$")).map(host).filter(h => /^[\w.-]+\.[a-z\d-]{2,}$|^[\d.]+$/i.test(h)))];
-}
-/** Does a command send something to a server, and not only ask it for a page? Only what belongs to curl or wget itself counts: `cut -d,` further on is not it.
- *  With curl's -G the fields go into the address, so that is a look as well, as long as no file goes with it. Where a command is put together
- *  while it runs, nobody can say what belongs to what, and every sign of sending counts. */
+/** Programs with a -d or an -F of their own, which send nothing. */
+const OWN_D = /^(?:cut|base64|sort|tr|paste|jq|grep|sed|awk|gawk|head|tail|date|uniq|column|fold|test|\[|ls|mkdir|tar|zip|unzip|gzip|gunzip|diff|read|xxd|od|split|wc|cat|echo|printf|tee|python3?|node)$/;
+/** Does a command send something to a server, and not only ask it for a page? Asked the other way round: with any sign of sending in the line it does,
+ *  unless every single command in it is known and provably only looks. So `cut -d,` behind a curl is not it, and curl's -G, which puts the fields
+ *  into the address, is a look as long as no file can go with it. A line that is put together while it runs proves nothing. */
 export function sendsOut(line: string): boolean {
-  if (!/\b(?:curl|wget)\b/.test(line)) return false;
-  if ((!shellWords(line) || /\$\(|`|[<>]\(|\beval\b/.test(line)) && /-X\s*["']?(?:POST|PUT|PATCH)|--request[ =]["']?(?:POST|PUT|PATCH)|\s(?:-[a-zA-Z]*d|--data\S*|-F|--form\S*|--json|-T|--upload-file|--post-\S+)(?=[\s=@"']|$)/i.test(line)) return true;
-  return calls(line).some(({ own, to }) => {
-    if (to.length && to.every(w => HOME.test(w))) return false; // this computer itself
-    const has = (re: RegExp) => own.some(w => re.test(w)), method = own.map((w, i) => /^(?:-[a-zA-Z]*X|--(?:request|method)=?)/.test(w) ? w.replace(/^(?:-[a-zA-Z]*X|--(?:request|method)=?)/, "") || own[i + 1] || "" : "").filter(Boolean);
-    if (method.some(m => !/^(?:get|head|options)$/i.test(m)) || has(/^(?:-[a-zA-Z#]*[TFK]|--upload-file|--form|--json|--config|--post-(?:data|file)|--body-(?:data|file))/)) return true;
-    const data = own.flatMap((w, i) => { const m = w.match(/^(--data[a-z-]*)(?:=(.*))?$/s) ?? w.match(/^(-[a-zA-Z#]*?d)(.*)$/s); return m && (w.startsWith("--") || !/^-[a-zA-Z#]*[AbcCDeEhHKmoPQrtTuUwxXyYz].*d/.test(w)) ? [{ name: m[1]!, value: m[2] || own[i + 1] || "" }] : []; }); if (!data.length) return false;
-    // Only a -G that stands where an option stands. After -A it would be the name of a browser.
-    const asks = own.some((w, i) => /^(?:-[a-zA-Z]*G[a-zA-Z]*|--get)$/.test(w) && !/^-[a-zA-Z]*[AbcCdDeEFhHKmoPQrtTuUwxXyYz][a-zA-Z]*G/.test(w) && !WITH_VALUE.test(own[i - 1] ?? "") && !(/^--[a-z]/.test(own[i - 1] ?? "") && !own[i - 1]!.includes("=") && !ALONE.test(own[i - 1]!)));
-    return !asks || data.some(x => x.value.startsWith("@") || /urlencode/.test(x.name) && /^[^=]*@/.test(x.value));
+  if (!/\b(?:curl|wget)\b/.test(line) || !SIGNS.test(line)) return false;
+  const all = shellWords(line); if (!all || /\$[({]|`|[<>]\(|<<|\(\)|(?:^|\s)#/.test(line)) return true;
+  return !all.every(words => {
+    for (const w of words) if (/^\w+=/.test(w) && (SIGNS.test(` ${w.slice(w.indexOf("=") + 1)}`) || /\b(?:curl|wget)\b|@/.test(w))) return false; else if (/\s/.test(w) && /\b(?:curl|wget)\b/.test(w)) return false;
+    const w = bareCommand(words), first = base(w[0]); if (!w.length) return true; if (/^(?:eval|alias|set|source|\.|xargs|env|exec|parallel|nohup|function)$/.test(first)) return false; if (first === "curl") return onlyLooks(w.slice(1)) && (!line.includes("@") || !SIGNS.test(` ${w.join(" ")}`) || w.some(x => HOME.test(x)));
+    if (first === "wget") return !w.some(x => /^--(?:post-|body-|method)/.test(x)); return !/[$]/.test(first) && (OWN_D.test(first) || !SIGNS.test(` ${w.join(" ")}`));
   });
 }
+
+/** What a program needs to reach the network, in its own words or a command's. */
+const NETWORK = /\b(?:requests|urllib\d?|urlopen|httpx|aiohttp|http\.client|socket|smtplib|ftplib|paramiko|axios|undici|XMLHttpRequest|WebSocket|sendBeacon|net\.connect|https?\.(?:request|get)|curl|wget|scp|rsync|sftp|ncat|netcat|telnet|openssl|dig|nslookup|gsutil|rclone|pip3?|npm|npx|yarn|pnpm)\b|\bnc\s|\bfetch\s*\(|\/dev\/(?:tcp|udp)|\b(?:https?|ftp|wss?|s3|ssh|git):\/\/|\b[\w.-]+@[\w-]+\.[\w.]+:/i;
+export const usesNetwork = (text: string): boolean => NETWORK.test(text.replace(/https?:\/\/(?:www\.w3\.org|localhost|127\.0\.0\.1|fonts\.(?:googleapis|gstatic)\.com)\b/gi, ""));
+const LOCAL = /^(?:ls|cat|head|tail|wc|echo|printf|mkdir|cp|mv|rm|ln|touch|grep|egrep|sed|awk|sort|uniq|cut|tr|date|file|stat|pwd|cd|test|\[|true|false|find|tee|diff|du|df|tar|zip|unzip|gzip|gunzip|base64|sha256sum|md5sum|jq|xxd|od|column|fold|sleep|which|identify|convert|magick|mogrify|pdftoppm|pdftotext|pdfinfo|qpdf|gs|ffmpeg|ffprobe|for|done|fi|in|chromium|chromium-browser|chrome|google-chrome|weasyprint|wkhtmltopdf|libreoffice|soffice|pandoc|exit|export|chmod)$/, RUNS = /^(?:python3?|node|tsx|ruby|perl|bash|sh|php|Rscript)$/;
+/** A command that provably does its work on this computer. `runs`: it starts a program, so what lies in its folder has to be looked at, and the words are the files it names.
+ *  Null when nobody can say: another program, or one that is only put together while it runs. */
+export function atWorkHere(line: string): { runs: string[] } | null {
+  const all = shellWords(line); if (!all || usesNetwork(line) || /`|[<>]\(|\$\{|\s-(?:exec|execdir|ok|okdir)\b|\bsystem\s*\(/.test(line)) return null;
+  const runs: string[] = [];
+  for (const words of all) {
+    if (words.some(w => /\$\($|\$\(.*\s|\s.*\$\(/.test(w) && !/^\w*=?\$$/.test(w))) return null; const w = bareCommand(words), first = base(w[0]); if (!w.length || LOCAL.test(first)) continue;
+    if (RUNS.test(first) || /^\.{0,2}\/[\w./-]+$/.test(w[0]!)) runs.push(...(RUNS.test(first) ? w.slice(1) : w), "."); else return null;
+  }
+  return { runs };
+}
+
+/** Who a command talks to: what is sent somewhere, what only looks, and programs that do either. `unknown`: it goes where a variable says. */
+export function talksTo(line: string, depth = 0): { sends: string[]; looks: string[]; talks: string[]; unknown: boolean } {
+  const out = { sends: [] as string[], looks: [] as string[], talks: [] as string[], unknown: false }, add = (to: string[], h: string) => { h = h.replace(/^www\./, "").toLowerCase(); if (h && !/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?)$/.test(h) && !to.includes(h)) to.push(h); };
+  const linked = (t: string) => [...t.matchAll(/\b(?:https?|ftp|sftp|wss?|s3|ssh|git):\/\/(?:[^\s\/"'`<>|;)@]*@)?(\[[^\]]+\]|[^\s\/:"'`<>|;)?#,\\]+)/gi)].map(m => m[1]!).filter(h => !h.includes("$"));
+  const FILE = /\.(?:txt|json|html?|py|[cm]?[jt]s|csv|pdf|png|jpe?g|gif|webp|md|sh|xml|log|zip|gz|tar|db|sql|ya?ml|toml|css|svg|out|conf|cfg|ini|tmp|bak|lock|mp[34]|wav|docx|xlsx)$/i;
+  for (const words of shellWords(line) ?? [line.split(/\s+/)]) {
+    const w = bareCommand(words), first = base(w[0]).replace(/[<>].*$/, ""), web = /^(?:curl|wget)$/.test(first), other = /^(?:scp|rsync|sftp|ssh|nc|ncat|netcat|ftp|telnet|socat|openssl|aws|gsutil|rclone|dig|nslookup|host|ping)$/.test(first);
+    const sends = other || SIGNS.test(` ${words.join(" ")}`) && sendsOut(words.map(x => `'${x.replace(/'/g, "'\\''")}'`).join(" ")) || /^\$/.test(w[0] ?? "") && SIGNS.test(` ${w.join(" ")}`), to = sends ? out.sends : web ? out.looks : out.talks; const before = to.length;
+    w.forEach((x, i) => {
+      if (web && /^(?:-[a-zA-Z#]*[AbcDeHou]|--(?:output|referer|header|user-agent|cookie|cookie-jar|dump-header|user))$/.test(w[i - 1] ?? "")) return;
+      if (/\s/.test(x) && depth < 3 && /\b(?:curl|wget|scp|rsync|ssh|nc)\s/.test(x)) { const inner = talksTo(x, depth + 1); inner.sends.forEach(h => add(out.sends, h)); inner.looks.forEach(h => add(out.looks, h)); inner.talks.forEach(h => add(out.talks, h)); out.unknown ||= inner.unknown; return; }
+      linked(x).forEach(h => add(to, h)); if (/:\/\//.test(x) || !(web || other || /^\$/.test(w[0] ?? "")) || i === 0) return;
+      const m = x.match(/^(?:[\w.-]+@)?((?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?=[:\/?]|$)/i) ?? x.match(/@((?:[a-z\d-]+\.)+[a-z]{2,})(?=[:\/?]|$)/i); if (m && !FILE.test(m[1]!)) add(to, m[1]!);
+    });
+    if (sends && to.length === before) out.unknown = true;
+  }
+  return out;
+}
+/** Every host in a command, those something is sent to first. */
+export const hostsOf = (line: string): string[] => { const t = talksTo(line); return [...new Set([...t.sends, ...t.talks, ...t.looks])]; };
 
 /** A tool of a connected service: its own name says what it does. The words in its input are content. What only reads or
  *  keeps the owner's own things in order runs freely; a name that says neither is unclear, and unclear asks. */
