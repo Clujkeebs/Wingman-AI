@@ -1,9 +1,9 @@
 // What a finger expects: a long press for the small menu, a sheet that is pulled away, and a page that ends above the keyboard.
 
-/** Right click, the menu key, or a finger that rests on it. */
-export function hold(el, f) {
+/** Right click, the menu key, or a finger that rests on it. `finger`: only the finger, where a right click belongs to the browser. */
+export function hold(el, f, finger = false) {
   let at = 0, x = 0, y = 0, did = 0; const go = () => { if (performance.now() - did < 900) return; did = performance.now(); navigator.vibrate?.(8); f(); }, off = () => clearTimeout(at);
-  el.addEventListener("contextmenu", e => { e.preventDefault(); off(); go(); });
+  el.addEventListener("contextmenu", e => { if (finger && e.pointerType !== "touch") return; e.preventDefault(); off(); go(); });
   el.addEventListener("touchstart", e => { off(); if (e.touches.length > 1) return; x = e.touches[0].clientX; y = e.touches[0].clientY; at = setTimeout(go, 480); }, { passive: true });
   el.addEventListener("touchmove", e => { if (Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 9) off(); }, { passive: true });
   // The finger that opened the menu doesn't also open what is under it.

@@ -133,7 +133,7 @@ export class Groups {
   // ---------- for the app ----------
   view(g: Group) {
     const there = this.here(g), names = new Map(there.map(a => [a.id, a])), all = this.store.messages(g.id, 8), last = all.filter(m => m.who !== "note").at(-1) ?? all.at(-1), busy = there.filter(a => this.now.get(a.id) === g.id), asks = this.asks(g), steps = busy.map(a => `${a.name}: ${this.w.agentView(a).step ?? "Getting started"}`);
-    return { slug: g.slug, name: g.name, about: g.about, answers: g.answers, pair: this.isPair(g), lead: names.get(g.lead ?? 0)?.slug ?? there[0]?.slug ?? null, members: there.map(a => a.slug), asks: asks.length, status: asks.length || last?.who === "agent" && last.to.includes("you") ? "waiting" as const : busy.length || this.store.open(g.id).length ? "working" as const : "idle" as const,
+    return { slug: g.slug, name: g.name, about: g.about, answers: g.answers, pair: this.isPair(g), ...(this.isPair(g) ? { count: this.store.said(g) } : {}), lead: names.get(g.lead ?? 0)?.slug ?? there[0]?.slug ?? null, members: there.map(a => a.slug), asks: asks.length, status: asks.length || last?.who === "agent" && last.to.includes("you") ? "waiting" as const : busy.length || this.store.open(g.id).length ? "working" as const : "idle" as const,
       step: steps[0] ?? null, last: last ? { who: last.who, agent: this.w.agents.byId(last.agent ?? 0)?.slug ?? null, text: last.text.slice(0, 280), ts: last.ts } : null, unseen: this.store.unseen(g), at: g.at };
   }
   list() { return this.store.list().filter(g => this.here(g).length > (this.isPair(g) ? 1 : 0) && (!this.isPair(g) || Date.now() - g.at < 2 * 86_400_000)).map(g => this.view(g)); }

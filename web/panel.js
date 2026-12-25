@@ -4,20 +4,17 @@ import { api, changed, homeNow, loadAgent, S } from "./api.js";
 import { dayOf, h, icon, menu, moment, pop, sure, sureAt, sync } from "./dom.js";
 import { face, faceOf, keep, KINS, mark, NAMES, SHAPES } from "./faces.js";
 import { ground } from "./scene.js";
+import { part, segment } from "./page.js";
 import { note } from "./talk.js";
+import { work } from "./work.js";
 
 const agentOf = slug => S.home?.agents.find(a => a.slug === slug) ?? S.agents.get(slug), tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
-/** A part of a panel: its title, and a soft card with what is in it. */
-export const part = (title, ...kids) => h("section", { class: "part" }, title ? h("h2", {}, title) : null, kids);
 /** One field that adds something. What is wrong stands right under it. */
 function adder(hint, label, f, word = "Add") {
   const box = h("input", { placeholder: hint, "aria-label": label, autocomplete: "off", maxlength: 1000 }), go = h("button", { class: "pill main quiet", type: "submit", hidden: true }, word), bad = h("p", { class: "bad", role: "alert", hidden: true });
   box.addEventListener("input", () => { go.hidden = !box.value.trim(); bad.hidden = true; });
   return h("form", { class: "adder", onsubmit: async e => { e.preventDefault(); const t = box.value.trim(); if (!t || go.disabled) return; go.disabled = true; try { await f(t); box.value = ""; go.hidden = true; } catch (x) { bad.textContent = x.message; bad.hidden = false; } go.disabled = false; box.focus(); } }, h("div", { class: "row" }, icon("plus", 18), box, go), bad);
 }
-/** Two or three words to choose between, the arrow keys go from one to the next. */
-let choices = 0;
-export const segment = (label, l, now, set) => { const name = `s${choices++}`; return h("div", { class: "segment", role: "radiogroup", "aria-label": label }, l.map(([v, t]) => h("label", {}, h("input", { type: "radio", name, checked: v === now, onchange: () => set(v) }), h("span", {}, t)))); };
 const flip = (label, on, set) => h("input", { type: "checkbox", role: "switch", "aria-label": label, checked: on, onchange: e => set(e.target.checked) });
 
 // ---------- what can be done with it, here and in the small menu in the list ----------
@@ -61,10 +58,10 @@ export function agentPanel({ slug, tab, live: on }, act) {
   const redraw = { details, computer, more }[tab](); box.redraw = () => { top(); redraw(); }; box.redraw(); return box;
 
   function details() {
-    const routines = h("ul", { class: "rows" }), notes = h("ul", { class: "rows" }), apps = h("ul", { class: "rows" }), wait = h("i", { class: "spin" }), hoursOnly = h("div", {});
+    const routines = h("ul", { class: "rows" }), notes = h("ul", { class: "rows" }), apps = h("ul", { class: "rows" }), wait = h("i", { class: "spin" }), hoursOnly = h("div", {}), job = work(slug, act);
     const now = () => S.agents.get(slug), again = () => loadAgent(slug).catch(() => {}), name = agentOf(slug)?.name ?? "it";
     const one = part("Routines", h("div", { class: "box" }, routines, adder("Check prices every Monday at 9", "Add a routine", async t => { const { routine } = await api(`${path}/routines`, { body: { say: t } }); now()?.routines?.push(routine); draw(); void again(); })));
-    const two = part("What it remembers", h("div", { class: "box" }, notes, adder(`Tell ${name} something to remember`, `Tell ${name} something to remember`, async t => { const { note: n } = await api(`${path}/notes`, { body: { text: t } }); now()?.notes?.unshift(n); draw(); void again(); }, "Keep")));
+    const two = part("What it remembers", h("div", { class: "box" }, notes, adder("Tell it something to remember", `Tell ${name} something to remember`, async t => { const { note: n } = await api(`${path}/notes`, { body: { text: t } }); now()?.notes?.unshift(n); draw(); void again(); }, "Keep")));
     const three = part("Apps it may use", h("div", { class: "box" }, apps));
     const change = (r, more) => tryIt(async () => { const had = { ...r }; Object.assign(r, more); draw(); try { const x = await api(`${path}/routines/${r.id}`, { method: "PATCH", body: more }); Object.assign(r, x.routine ?? {}); } catch (e) { Object.assign(r, had); throw e; } finally { draw(); } homeNow(); void again(); });
     const routine = r => {
@@ -85,13 +82,13 @@ export function agentPanel({ slug, tab, live: on }, act) {
     };
     const app = x => h("li", {}, h("div", { class: "line" }, h("b", {}, x.name), segment(`May it use ${x.name}?`, [["all", "Yes"], ["read", "Only look"], ["off", "No"]], x.use, use => tryIt(async () => { const had = x.use; x.use = use; try { await api(path, { method: "PATCH", body: { apps: { [x.id]: use } } }); } catch (e) { x.use = had; draw(); throw e; } }))));
     const draw = () => {
-      const d = now(); wait.hidden = !!d; one.hidden = !d?.routines; two.hidden = !d?.notes; three.hidden = !d?.apps?.length; if (!d) return; /* What is being written in stays as it is, whatever comes in. */ const l = (x, make, open = false, edit = false) => ({ key: String(x.id), sig: edit ? "edit" : JSON.stringify([x, open]), make: () => make(x) });
+      const d = now(); wait.hidden = !!d; one.hidden = !d?.routines; two.hidden = !d?.notes; three.hidden = !d?.apps?.length; if (!d) return; job.draw(); /* What is being written in stays as it is, whatever comes in. */ const l = (x, make, open = false, edit = false) => ({ key: String(x.id), sig: edit ? "edit" : JSON.stringify([x, open]), make: () => make(x) });
       sync(routines, d.routines?.length ? d.routines.map(r => l(r, routine, at.routine === r.id, at.edit === r.id)) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It works when you ask.") }]);
       sync(notes, d.notes?.length ? d.notes.map(n => l(n, memory, false, at.note === n.id)) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It notes what you tell it and what it learns on the way.") }]);
       sync(apps, (d.apps ?? []).map(x => l(x, app)));
       hoursOnly.hidden = !!d.routines; const v = agentOf(slug), sig = JSON.stringify([v?.hours, v?.next]); if (!d.routines && hoursOnly.dataset.sig !== sig) { hoursOnly.dataset.sig = sig; hoursOnly.replaceChildren(part("When it works by itself", h("div", { class: "box" }, h("p", { class: "none" }, v?.hours ? `${v.hours[0].toUpperCase()}${v.hours.slice(1)}.${v.next ? ` Next: ${moment(v.next)}.` : ""}` : "Only when you ask."), h("button", { class: "line", type: "button", onclick: () => { act.side("more", "edit"); } }, icon("pen"), h("b", {}, "Change it"))))); }
     };
-    body.append(wait, hoursOnly, one, two, three); if (act.asked === "routine") { act.asked = null; setTimeout(() => one.querySelector(".adder input").focus(), 60); } return draw;
+    body.append(wait, job.goal, hoursOnly, one, job.tables, two, three, job.how); if (act.asked === "routine") { act.asked = null; setTimeout(() => one.querySelector(".adder input").focus(), 60); } return draw;
   }
 
   function computer() {

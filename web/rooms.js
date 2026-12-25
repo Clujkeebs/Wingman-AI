@@ -1,30 +1,34 @@
 // What opens beside the talk: the details of an agent or a group, everything that is yours, and the settings. One page at a time, each with a
 // way back.
+import { ACCOUNTS } from "./accounts.js";
 import { api, homeNow, S } from "./api.js";
+import { boardPanel } from "./board.js";
 import { copy, total } from "./cards.js";
-import { h, icon, link, moment, size, span } from "./dom.js";
+import { h, icon, link, moment, size, span, sure } from "./dom.js";
 import { groupPanel } from "./groups.js";
 import { HOW, install, way } from "./install.js";
+import { learnRoom } from "./learn.js";
+import { dim, installer, IOS, load, maybe, page, row, rows, SETTINGS, THINGS, toggle, tryIt } from "./page.js";
 import { agentPanel } from "./panel.js";
+import { tableRoom } from "./work.js";
 import { note } from "./talk.js";
 import { allowMic, setAloud, setVoice, speak, V } from "./voice.js";
 
-const page = (title, act, back, ...kids) => h("section", { class: "page", "aria-label": title }, h("header", {}, back ? h("button", { class: "round", type: "button", "aria-label": "Back", onclick: () => act.room(back) }, icon("back", 20)) : null, h("h1", {}, title), h("button", { class: "round shut", type: "button", "aria-label": "Close", onclick: () => act.room(null) }, icon("close", 18))), h("div", { class: "inside" }, kids));
-const dim = t => h("p", { class: "dim" }, t), rows = (...l) => h("ul", { class: "rows" }, l.flat().filter(Boolean)), row = (ic, title, side, go) => h("li", {}, h(go ? "button" : "div", { class: "line", ...(go ? { type: "button", onclick: go } : {}) }, ic ? icon(ic) : null, h("b", {}, title), side ? h("span", { class: "side" }, side) : null, go ? icon("next", 16) : null));
 /** What this is, in the words on the page. */
 const THIS = /Android|iPhone|iPod/.test(navigator.userAgent) && /Mobi/.test(navigator.userAgent) ? "phone" : matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches ? "tablet" : "computer";
-const THINGS = { kind: "things" }, SETTINGS = { kind: "settings" };
-/** Asks, and says in the page itself when that failed, with a way to try again. */
-function load(path, draw, box = h("div", { class: "loads" }, h("i", { class: "spin" }))) { const go = () => api(path).then(d => box.replaceChildren(...[draw(d, go)].flat(9).filter(Boolean)), e => box.replaceChildren(dim(e.message), h("button", { class: "pill", type: "button", onclick: go }, "Try again"))); void go(); return box; }
-const tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
-const toggle = (label, on, set, about) => h("label", { class: "line toggle" }, h("span", { class: "w" }, h("b", {}, label), about ? h("small", {}, about) : null), h("input", { type: "checkbox", role: "switch", checked: on, onchange: e => set(e.target.checked) }));
 
 export const ROOMS = {
-  agent: agentPanel, group: groupPanel,
+  agent: agentPanel, group: groupPanel, board: boardPanel, table: tableRoom, learn: learnRoom, ...ACCOUNTS,
   things(_r, act) {
     const open = k => () => act.room({ kind: k }), mail = S.home?.mail, own = (S.home?.reminders ?? []).filter(r => r.kind !== "lock");
-    return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
+    return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), maybe("/v1/hosted", row("globe", "Online", "", open("hosted"))), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
       S.minis.length ? [h("h2", {}, "Small apps"), h("div", { class: "minis" }, S.minis.map(m => h("button", { class: "mini", type: "button", onclick: () => act.room({ kind: "mini", slug: m.slug }) }, h("b", {}, m.title), m.totals[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : h("span", { class: "n" }, String(m.count)), h("small", {}, m.totals[0]?.label ?? "entries"))))] : null);
+  },
+  /** What they and their agents have put on the internet. */
+  hosted(_r, act) {
+    return page("Online", act, THINGS, load("/v1/hosted", (l, again) => l.length ? l.map(x => { const by = S.home?.agents.find(a => a.slug === x.by)?.name, has = [x.people ? `${x.people.toLocaleString()} ${x.people === 1 ? "person has" : "people have"} an account` : "", x.rows ? `${x.rows.toLocaleString()} ${x.rows === 1 ? "entry" : "entries"}` : ""].filter(Boolean).join(", ");
+      return h("div", { class: "box site" }, h("a", { class: "line", href: /^https?:/.test(x.url) ? x.url : undefined, target: "_blank", rel: "noopener noreferrer" }, icon("globe"), h("span", { class: "w" }, h("b", {}, x.name), h("small", {}, x.url.replace(/^https?:\/\//, "")), h("small", {}, [has, by ? `made by ${by}` : ""].filter(Boolean).join(", ") || `Since ${moment(x.at)}`)), icon("link", 16)),
+        sure("bin", "Take offline", `Nobody can open ${x.name} any more.${x.people || x.rows ? " What people entered goes with it." : ""}`, "Take offline", () => tryIt(async () => { await api(`/v1/hosted/${x.slug}`, { method: "DELETE" }); again(); }))); }) : dim("Nothing is online yet. Say “build me a page for my shop and put it online”.")));
   },
   /** Things to say that work right now, by what they are about. A tap puts one into the field. */
   ideas(_r, act) {
@@ -46,7 +50,7 @@ export const ROOMS = {
     }
   },
   files(_r, act) {
-    return page("Files", act, THINGS, load("/v1/files", (l, again) => l.length ? h("ul", { class: "todo kept" }, l.map(f => h("li", {}, icon("file"), h("span", { class: "w" }, h("b", {}, f.name), h("small", {}, `${f.from ? `${f.from}, ` : ""}${size(f.size)}, ${moment(f.ts)}`)), h("a", { class: "round", href: `/v1/files/${f.id}`, download: f.name, "aria-label": `Save ${f.name}` }, icon("load", 18)), h("button", { class: "round", type: "button", "aria-label": `Delete ${f.name}`, onclick: () => tryIt(async () => { await api(`/v1/files/${f.id}`, { method: "DELETE" }); again(); }) }, icon("bin", 18))))) : dim("What your agents make is here. To hand one over yourself, drop it anywhere on this page.")));
+    return page("Files", act, THINGS, load("/v1/files", (l, again) => l.length ? h("ul", { class: "todo kept" }, l.map(f => h("li", {}, icon("file"), h("span", { class: "w" }, h("b", {}, f.name), h("small", {}, `${f.from ? `${f.from}, ` : ""}${size(f.size)}, ${moment(f.ts)}`), f.install && !IOS ? h("small", {}, "Open this on your iPad to install it") : null), installer(f), h("a", { class: "round", href: `/v1/files/${f.id}`, download: f.name, "aria-label": `Save ${f.name}` }, icon("load", 18)), h("button", { class: "round", type: "button", "aria-label": `Delete ${f.name}`, onclick: () => tryIt(async () => { await api(`/v1/files/${f.id}`, { method: "DELETE" }); again(); }) }, icon("bin", 18))))) : dim("What your agents make is here. To hand one over yourself, drop it anywhere on this page.")));
   },
   notes(_r, act) {
     return page("Notes", act, THINGS, load("/v1/notes", l => l.length ? rows(l.map(n => row("note", n.title || "Notes", moment(n.at), () => act.room({ kind: "note", id: n.id })))) : dim("Say “take notes” on your iPad in a meeting or a class. The short version and the to-dos are here afterwards.")));
@@ -73,9 +77,10 @@ export const ROOMS = {
   // ---------- settings ----------
   settings(_r, act) {
     const open = k => () => act.room({ kind: k });
-    return page("Settings", act, null, rows(row("link", "Apps and accounts", "", open("apps")), row("hand", "What it may do alone", "", open("alone")), row("say", "Voice", "", open("voice")), row("desk", "Computers", "", open("computers"))), dim("Everything else is in Wingman on your iPad. You can also just say it: “be quiet at night”, “always ask before sending”."),
+    return page("Settings", act, null, rows(maybe("/v1/ais", row("brain", "AIs", "", open("ais"))), row("link", "Apps and accounts", "", open("apps")), maybe("/v1/vault", row("key", "Logins and cards", "", open("vault"))), row("hand", "What it may do alone", "", open("alone")), row("say", "Voice", "", open("voice")), row("desk", "Computers", "", open("computers"))), dim("Everything else is in Wingman on your iPad. You can also just say it: “be quiet at night”, “always ask before sending”."),
       way() ? h("div", { class: "box" }, h("div", { class: "line" }, icon("app"), h("span", { class: "w" }, h("b", {}, "Install Wingman"), h("small", {}, way() === "ask" ? "It gets its own window and its own icon." : HOW)), way() === "ask" ? h("button", { class: "pill quiet", type: "button", onclick: () => void install() }, "Install") : null)) : null,
-      h("p", {}, h("button", { class: "pill", type: "button", onclick: () => act.leave() }, `Sign this ${THIS} out`)));
+      h("p", {}, h("button", { class: "pill", type: "button", onclick: () => act.leave() }, `Sign this ${THIS} out`)),
+      h("p", { class: "paper" }, maybe("/privacy", h("a", { href: "/privacy", target: "_blank", rel: "noopener" }, "Privacy")), maybe("/terms", h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms"))));
   },
   apps(_r, act) {
     const find = h("input", { type: "search", placeholder: "Find an app", "aria-label": "Find an app" }); let all = [];

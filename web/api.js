@@ -2,7 +2,7 @@
 // the browser. The key of this computer is a cookie that no script can read, this one included.
 import { plain } from "./dom.js";
 
-export const S = { ready: false, online: false, home: null, turns: [], agents: new Map(), /** null: this brain knows no groups. */ groups: null, talks: new Map(), confirms: [], rules: [], live: new Map(), steps: new Map(), minis: [], guest: false, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
+export const S = { ready: false, online: false, home: null, turns: [], agents: new Map(), /** null: this brain knows no groups. */ groups: null, /** Who does what. null: not known, or this brain has no board. */ board: null, talks: new Map(), confirms: [], rules: [], live: new Map(), steps: new Map(), minis: [], guest: false, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
 const hears = new Set(); let due = 0;
 /** Called after anything changed, once for many changes. */
 export const onChange = f => { hears.add(f); return () => hears.delete(f); };
@@ -15,8 +15,10 @@ export async function api(path, { method, body, raw, headers, signal } = {}) {
   catch (e) { if (e.name === "AbortError") throw e; throw new Error("Wingman can't be reached. Check the internet connection."); }
   if (r.status === 401) { out(); throw new Out("This computer is signed out."); }
   const j = (r.headers.get("content-type") ?? "").includes("json") ? await r.json().catch(() => ({})) : r;
-  if (!r.ok) throw new Error(j.error || "That didn't work."); return j;
+  if (!r.ok) throw Object.assign(new Error(j.error || "That didn't work."), { status: r.status }); return j;
 }
+/** Whether the brain knows this at all. Asked once. */
+const knows = new Map(); export const have = path => { if (!knows.has(path)) knows.set(path, api(path).then(() => true, e => e.status !== 404)); return knows.get(path); };
 let out = () => {}; export const onOut = f => { out = f; };
 
 // ---------- the talk ----------
@@ -24,7 +26,7 @@ const mine = t => t.from === "you" || t.from === "elsewhere";
 /** What was asked and what became of it. A question without an answer that is not old is still being worked on. */
 function turnOf(r) {
   const had = S.turns.find(t => t.id === r.id), running = r.done_ms == null && !r.reply && Date.now() - r.ts < 20 * 60_000 && r.ok == null;
-  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, steps: had?.steps ?? S.steps.get(r.id) ?? [], voice: had?.voice, here: had?.here, pictures: had?.pictures };
+  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, steps: had?.steps ?? S.steps.get(r.id) ?? [], told: r.told, voice: had?.voice, here: had?.here, pictures: had?.pictures };
 }
 export async function loadTurns(n = 40) {
   const rows = await api(`/v1/tasks?n=${n}`), here = rows.filter(r => mine(r) && r.text && !(r.lane === "control" && !r.reply)).map(turnOf).reverse(), known = new Set(here.map(t => t.id));
@@ -36,6 +38,10 @@ export async function loadGroup(slug) { const g = await api(`/v1/groups/${slug}?
 let homeAt = 0; const homeSoon = () => { clearTimeout(homeAt); homeAt = setTimeout(() => loadHome().catch(() => {}), 120); };
 const laterAt = new Map(), later = (key, f) => { clearTimeout(laterAt.get(key)); laterAt.set(key, setTimeout(() => f().catch(() => {}), 200)); };
 const agentSoon = slug => later(`a:${slug}`, async () => { if (watching.agent === slug) await loadAgent(slug); }), groupSoon = slug => later(`g:${slug}`, async () => { if (watching.group === slug) await loadGroup(slug); });
+/** The board is asked for again after something changed, at most once a second, and only while it is looked at. */
+let boardAt = 0, boardDue = 0, noBoard = false; export const looksAtBoard = { now: () => false };
+export async function loadBoard() { if (noBoard) return; boardAt = Date.now(); try { S.board = await api("/v1/board"); soon("board"); } catch (e) { if (e.status === 404) noBoard = true; } }
+export const boardSoon = () => { if (noBoard || boardDue || document.hidden || !looksAtBoard.now()) return; boardDue = setTimeout(() => { boardDue = 0; void loadBoard(); }, Math.max(150, 1000 - (Date.now() - boardAt))); };
 /** Whose talk is open: an agent's, a group's, or neither. */
 let watching = {}; export const watch = who => { watching = who ?? {}; }; const watchedSoon = () => { if (watching.agent) agentSoon(watching.agent); if (watching.group) groupSoon(watching.group); };
 
@@ -71,7 +77,7 @@ function hear(e) {
       if (e.qid) { const a = S.home?.agents.find(x => x.run === e.qid); if (a) { a.step = w; const o = S.agents.get(a.slug); if (o) (o.steps ??= []).at(-1) !== w && o.steps.push(w); } } soon("step"); break;
     }
     case "card": if (e.agent && watching.agent === e.agent) agentSoon(e.agent); else if (e.task) { const t = S.turns.find(x => x.id === e.task); if (t && !t.cards.some(c => c.id === e.id)) t.cards = [...t.cards, { id: e.id, card: e.card, state: e.state ?? {} }]; soon("talk"); } break;
-    case "confirm": case "confirm-closed": case "agents": case "reminders": case "lock": case "notice": case "mail": case "groups": homeSoon(); watchedSoon(); if (e.type === "mail") soon("mail"); break;
+    case "confirm": case "confirm-closed": case "agents": case "reminders": case "lock": case "notice": case "mail": case "groups": homeSoon(); watchedSoon(); boardSoon(); if (e.type === "mail") soon("mail"); break;
     case "minis": homeSoon(); soon("minis"); break;
     case "rule-proposed": S.rules = [...S.rules.filter(r => r.id !== e.id), e]; soon("rules"); break;
     case "back": { const t = S.turns.find(x => x.id === e.task); if (t) t.back = e.id; soon("talk"); break; }
@@ -88,7 +94,7 @@ export function connect() {
   sock.onmessage = m => { let e; try { e = JSON.parse(m.data); } catch { return; } hear(e); };
   sock.onclose = () => { if (ws !== sock) return; S.online = false; soon("online"); beat = setTimeout(() => { api("/v1/home").then(h => { S.home = h; connect(); }, e => { if (!(e instanceof Out)) { wait = Math.min(wait * 1.7, 15_000); sock.onclose(); } }); }, wait); };
 }
-export const refresh = () => Promise.all([loadHome(), loadTurns(), watching.agent ? loadAgent(watching.agent) : null, watching.group ? loadGroup(watching.group) : null]).catch(() => {});
+export const refresh = () => Promise.all([loadHome(), looksAtBoard.now() ? loadBoard() : null, loadTurns(), watching.agent ? loadAgent(watching.agent) : null, watching.group ? loadGroup(watching.group) : null]).catch(() => {});
 export function hangUp() { clearTimeout(beat); if (ws) { ws.onclose = null; ws.close(); ws = null; } S.ready = false; }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.ready) { if (ws?.readyState !== 1) connect(); else void refresh(); } });
 
@@ -96,4 +102,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && S.
 export async function answer(id, ok, always = false) { S.confirms = S.confirms.filter(c => c.id !== id); soon("home"); try { await api("/v1/confirm", { body: { id, ok, ...(always ? { always: true } : {}) } }); } finally { homeSoon(); } }
 export async function toAgent(slug, text) { const a = S.agents.get(slug); if (a) { a.messages.push({ id: `n${Date.now()}`, ts: Date.now(), who: "owner", text }); a.steps = []; soon("agent"); } await api(`/v1/agents/${slug}/say`, { body: { text } }); homeSoon(); agentSoon(slug); }
 export async function toGroup(slug, text) { const g = S.talks.get(slug); if (g) { g.messages.push({ id: `n${Date.now()}`, ts: Date.now(), who: "owner", agent: null, text, to: [] }); soon("group"); } await api(`/v1/groups/${slug}/say`, { body: { text } }); homeSoon(); groupSoon(slug); }
+/** What it hasn't read yet: read it now and not when it is done, or give it back. */
+export const tellNow = async slug => { await api(`/v1/agents/${slug}/now`, { method: "POST" }); homeSoon(); await loadAgent(slug); };
+export const takeBack = async (slug, id) => { const { text } = await api(`/v1/agents/${slug}/waiting/${id}`, { method: "DELETE" }); await loadAgent(slug); return text; };
 export const homeNow = homeSoon;

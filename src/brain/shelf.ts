@@ -73,6 +73,8 @@ export class Shelf {
     const s = statSync(real); if (!s.isFile() || lstatSync(at).isSymbolicLink()) throw new Error("Only a single file can be handed over; put several into a zip.");
     return this.add(name ? (extname(name) ? name : name + extname(real)) : basename(real), s.size, agent, "agent", to => copyFileSync(real, to));
   }
+  /** Something Wingman fetched for one of the agents. */
+  made(name: string, data: Buffer, agent: number): Kept { return this.add(name, data.length, agent, "agent", to => writeFileSync(to, data, { mode: 0o600 })); }
   /** Something the owner sent in. */
   take(name: string, data: Buffer, /** Wingman made it for them, so it lies with their files. */ made = false): Kept { return this.add(name, data.length, null, made ? "agent" : "owner", to => writeFileSync(to, data, { mode: 0o600 })); }
   file(id: number): Kept | null { const r = this.db.prepare("select f.id, f.name, f.type, f.size, f.ts, a.name agent from files f left join agents a on a.id=f.agent where f.id=? and f.path<>''").get(id) as any; return r ? { id: r.id, name: r.name, type: r.type, size: r.size, ts: r.ts, from: r.agent ?? null } : null; }

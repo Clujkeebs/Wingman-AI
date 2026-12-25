@@ -1,10 +1,11 @@
 // The talk: your words on the right, Wingman's plain on the left, news from your agents with their bird, and what needs you last, right above
 // the field, with buttons that say what they do. The same for one agent. A group's talk is in groups.js.
-import { answer, api, homeNow, loadAgent, loadTurns, S, say, shown, toAgent, toGroup } from "./api.js";
+import { answer, api, homeNow, loadAgent, loadTurns, S, say, shown, takeBack, tellNow, toAgent, toGroup } from "./api.js";
 import { card, copy } from "./cards.js";
-import { h, icon, menu, moment, plain, rich, sync } from "./dom.js";
+import { h, icon, menu, moment, plain, pop, rich, sync } from "./dom.js";
 import { face, faceOf, mark, pair, perch, WING } from "./faces.js";
 import { scene } from "./scene.js";
+import { hold as rests } from "./touch.js";
 import { hush, listen, speak, stop, V } from "./voice.js";
 
 // ---------- questions ----------
@@ -37,13 +38,27 @@ export function block(q, small = false) {
 }
 
 // ---------- what was said ----------
+/** What can be done with one message: three dots beside it for a mouse, a long press for a finger. */
+function withMenu(el, text, { told, more = [], loud = false } = {}) {
+  const open2 = by => menu(by, [...more, ["copy", "Copy", () => navigator.clipboard.writeText(text).then(() => note("Copied"), () => note("This browser didn’t let me copy it."))], loud ? ["say", "Read aloud", () => void speak(text)] : null, told ? ["list", "What it was told", () => heard2(by, told)] : null], { side: "right" });
+  const dots = h("button", { class: "round small dots", type: "button", "aria-label": "More about this message", "aria-haspopup": "menu", onclick: () => open2(dots) }, icon("more", 17)), box = h("div", { class: `msg${el.classList.contains("you") ? " mine" : ""}` }, el, dots); rests(el, () => open2(el), true); return box;
+}
+/** How their words reached it, when a quiet step had made them clearer. */
+const heard2 = (by, told) => { pop(by, h("div", { class: "told", role: "dialog", "aria-label": "What it was told" }, h("small", {}, "What it was told"), h("p", {}, told)), { side: "right" }); };
+/** What they want it to hear at its next step, not only at the end. */
+const hurried = new Set();
+/** It is on something and hasn't read this yet. */
+function waits(m, slug, act) {
+  const soon = hurried.has(m.id), now = e => { const b = e?.currentTarget, ids = (S.agents.get(slug)?.messages ?? []).filter(x => x.state === "waits").map(x => x.id); if (b) b.disabled = true; ids.forEach(i => hurried.add(i)); return tellNow(slug).catch(x => { ids.forEach(i => hurried.delete(i)); note(x.message); if (b) b.disabled = false; }); }, back = () => takeBack(slug, m.id).then(t => act.fill(t || m.text), x => note(x.message));
+  return h("div", { class: "waits" }, withMenu(h("div", { class: "you" }, m.text), m.text, { told: m.told, more: [soon ? null : ["send", "Tell it now", () => now()], ["back", "Take back", back]].filter(Boolean) }), h("p", {}, h("span", {}, soon ? "Reads this at its next step" : "Reads this when it’s done with that"), soon ? null : h("button", { type: "button", onclick: now }, "Tell it now"), h("button", { class: "takeback", type: "button", onclick: back }, "Take back")));
+}
 const open = new Set();
 const step = (t, now) => h("li", { class: now ? "now" : "" }, now ? h("i", { class: "spin" }) : icon("check", 16), h("span", {}, t));
 function turn(t, newest, act) {
   const steps = t.steps ?? [], whole = open.has(t.id), wait = t.running && questions().some(q => q.soon);
   return h("article", { class: "turn" },
     t.pictures?.length ? h("div", { class: "shots" }, t.pictures.map(u => h("img", { src: u, alt: "What you showed" }))) : null,
-    h("div", { class: "you" }, t.text),
+    withMenu(h("div", { class: "you" }, t.text), t.text, { told: t.told }),
     t.running || whole && steps.length ? h("ol", { class: "steps" }, (whole ? steps : steps.slice(t.running ? -4 : 0, t.running ? -1 : undefined)).map(x => step(x)), t.running && !t.reply ? wait ? h("li", { class: "held" }, icon("hand", 16), h("span", {}, "Waiting for you")) : step(steps.at(-1) ?? "Thinking", true) : null) : null,
     t.reply ? h("div", { class: `said${t.ok ? "" : " bad"}` }, rich(t.reply)) : null,
     (t.cards ?? []).map(c => card(c)),
@@ -75,14 +90,14 @@ function hello(act) {
 // ---------- one agent ----------
 export function drawAgent(box, slug, act) {
   const a = S.agents.get(slug), v = agentOf(slug) ?? a; if (!a || !v) return sync(box, [{ key: "wait", sig: "1", make: () => h("p", { class: "time" }, "One moment") }]); const steps = a.steps ?? [];
-  const said = a.messages.filter(m => m.who !== "note" && m.text).map(m => ({ ts: m.ts, key: `m${m.id}`, sig: m.text, make: () => m.who === "owner" ? h("div", { class: "you" }, m.text) : h("div", { class: "said" }, rich(m.text)) }));
+  const said = a.messages.filter(m => m.who !== "note" && m.text && m.state !== "waits").map(m => ({ ts: m.ts, key: `m${m.id}`, sig: JSON.stringify([m.text, m.state, m.told]), make: () => m.who === "owner" ? withMenu(h("div", { class: "you" }, m.text), m.text, { told: m.told }) : withMenu(h("div", { class: "said" }, rich(m.text)), plain(m.text), { loud: true }) }));
   const cards = (a.cards ?? []).map(c => ({ ts: c.ts, key: `c${c.id}`, sig: String(c.id), make: () => card(c, t => toAgent(slug, t)) ?? h("span") }));
   const all = [...said, ...cards].sort((x, y) => x.ts - y.ts), last = [...new Set([...steps.slice(-4), shown(v.step)].filter(Boolean))];
-  sync(box, [...times(all), ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify(last), make: () => h("ol", { class: "steps" }, last.slice(0, -1).map(x => step(x)), step(last.at(-1) ?? "Getting started", true)) }] : [])]); box.classList.toggle("empty", false);
+  sync(box, [...times(all), ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify(last), make: () => h("ol", { class: "steps" }, last.slice(0, -1).map(x => step(x)), step(last.at(-1) ?? "Getting started", true)) }] : []), ...a.messages.filter(m => m.state === "waits").map(m => ({ key: `m${m.id}`, sig: `waits ${hurried.has(m.id)} ${m.text}`, make: () => waits(m, slug, act) }))]); box.classList.toggle("empty", false);
 }
 /** The line on top of a talk: who it is, how it stands, and what can be done right now. In a narrow window it leads back to the list. */
 export const topLine = (act, mark, title, state, tone, ...tools) => [h("div", { class: "row" }, h("button", { class: "round back", type: "button", "aria-label": "Back to the list", onclick: () => act.list() }, icon("back"), act.elsewhere() ? h("i", { class: `dot is-${act.elsewhere()}` }) : null), h("div", { class: "whois", onclick: tools.length ? () => act.side() : undefined }, mark, h("div", { class: "w" }, h("h1", {}, title), state ? h("p", { class: tone ?? "" }, state) : null)), ...tools)];
-export const details = (act, name) => h("button", { class: "round", type: "button", "aria-label": `Details of ${name}`, title: "Details", "aria-pressed": String(act.beside()), onclick: () => act.side() }, icon(matchMedia("(min-width: 1181px)").matches ? "panel" : "more", 20));
+export const details = (act, name, label = `Details of ${name}`) => h("button", { class: "round", type: "button", "aria-label": label, title: name ? "Details" : label, "aria-pressed": String(act.beside()), onclick: () => act.side() }, icon(matchMedia("(min-width: 1181px)").matches ? "panel" : "more", 20));
 export function agentHead(slug, act) {
   const a = agentOf(slug) ?? S.agents.get(slug); if (!a) return null; const q = questions(slug)[0];
   const state = q ? `Asks: ${q.text}` : a.status === "waiting" ? "Waits for your answer" : a.status === "working" ? shown(a.step) || "Working" : a.status === "paused" ? `Paused${a.until ? ` until ${moment(a.until)}` : ""}` : a.next ? `Works again ${today(a.next) ? "today at" : ""} ${moment(a.next)}`.replace("  ", " ") : "Ready";
@@ -100,7 +115,7 @@ export function composer(where, act) {
   let files = [], hold = 0, near = [], pickAt = -1, on = 0, left = -1; const over = new AbortController(), once = { signal: over.signal };
   const box = h("textarea", { rows: 1, "aria-label": "Message", autocomplete: "off", enterkeyhint: "send" }), shelf = h("div", { class: "files" }), pick = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { void take([...pick.files]); pick.value = ""; } }), snap = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: () => { void take([...snap.files]); snap.value = ""; } });
   const bars = h("span", { class: "bars", "aria-hidden": "true" }, Array.from({ length: 5 }, () => h("i"))), word = h("span", {}), main = h("button", { class: "talkkey", type: "button", onclick: () => main.dataset.do === "send" ? void go() : V.on ? stop(true) : void talk() }, bars, word), cancel = h("button", { class: "round", type: "button", "aria-label": "Stop listening", hidden: true, onclick: () => stop(false) }, icon("close"));
-  const halt = h("button", { class: "pill halt", type: "button", hidden: true, onclick: () => act.stop() }, "Stop"), form = h("form", { class: "field", onsubmit: e => { e.preventDefault(); void go(); } }, h("button", { class: "round plusone", type: "button", "aria-label": "Add something", title: "Add something", "aria-haspopup": "menu", onclick: e => { const w = where(); menu(e.currentTarget, w.group ? [["at", "Name somebody", () => { box.focus(); const s = box.selectionStart, gap = s && !/\s/.test(box.value[s - 1]) ? " " : ""; box.setRangeText(`${gap}@`, s, box.selectionEnd, "end"); box.dispatchEvent(new Event("input")); }, "Then only they answer"]] : [["clip", "A file or a picture", () => pick.click()], matchMedia("(pointer: coarse)").matches ? ["photo", "Take a photo", () => snap.click()] : null, w.slug && S.agents.get(w.slug)?.routines ? ["timer", "A routine", () => act.side("details", "routine"), "It does it again and again"] : null, w.slug ? null : ["bulb", "What you can ask", () => act.room({ kind: "ideas" })]], { side: "top" }); } }, icon("plus", 20)), box, cancel, halt, main), names = h("ul", { class: "names", id: "names", role: "listbox", "aria-label": "Who is in the group", hidden: true }), whole = h("div", { class: "composer" }, names, shelf, form, pick, snap);
+  const halt = h("button", { class: "pill halt", type: "button", hidden: true, onclick: () => act.stop() }, "Stop"), form = h("form", { class: "field", onsubmit: e => { e.preventDefault(); void go(); } }, h("button", { class: "round plusone", type: "button", "aria-label": "Add something", title: "Add something", "aria-haspopup": "menu", onclick: e => { const w = where(); menu(e.currentTarget, w.group ? [["at", "Name somebody", () => { box.focus(); const s = box.selectionStart, gap = s && !/\s/.test(box.value[s - 1]) ? " " : ""; box.setRangeText(`${gap}@`, s, box.selectionEnd, "end"); box.dispatchEvent(new Event("input")); }, "Then only they answer"]] : [["clip", "A file or a picture", () => pick.click()], matchMedia("(pointer: coarse)").matches ? ["photo", "Take a photo", () => snap.click()] : null, w.slug && S.agents.get(w.slug)?.routines ? ["timer", "A routine", () => act.side("details", "routine"), "It does it again and again"] : null, w.make ? null : ["note2", "Learn from a post", () => act.room({ kind: "learn", ...(w.slug ? { agent: w.slug } : {}) }), "Its link, or a screenshot"], w.slug ? null : ["bulb", "What you can ask", () => act.room({ kind: "ideas" })]], { side: "top" }); } }, icon("plus", 20)), box, cancel, halt, main), names = h("ul", { class: "names", id: "names", role: "listbox", "aria-label": "Who is in the group", hidden: true }), whole = h("div", { class: "composer" }, names, shelf, form, pick, snap);
   /** The member whose name is being written after an @, if there is one. */
   const offer = () => {
     const w = where(), m = w.members && box.selectionStart === box.selectionEnd && box.value.slice(0, box.selectionStart).match(/(?:^|[\s(])@([\p{L}\d][\p{L}\d ]{0,24}|)$/u), at = m ? box.selectionStart - m[1].length - 1 : -1, q = m?.[1].toLowerCase() ?? "";
@@ -135,4 +150,4 @@ export function composer(where, act) {
   return { off: () => { over.abort(); stop(false); }, el: whole, draw, level, take, fill: t => { box.value = t; draw(); grow(); box.focus(); }, focus: () => box.focus() };
 }
 /** A picture as a JPEG of a size that is quickly sent. */
-async function jpeg(file) { const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = h("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height); const url = c.toDataURL("image/jpeg", .82); return { url, data: url.slice(url.indexOf(",") + 1) }; }
+export async function jpeg(file) { const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = h("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height); const url = c.toDataURL("image/jpeg", .82); return { url, data: url.slice(url.indexOf(",") + 1) }; }

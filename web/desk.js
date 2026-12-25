@@ -1,16 +1,17 @@
 // Wingman on a computer: who is there and what each one is doing on the left, the talk in the middle, and the details of whoever you talk
 // to on the right. The same people as on the iPad.
-import { api, changed, connect, hangUp, homeNow, loadAgent, loadGroup, loadHome, loadTurns, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
+import { api, changed, connect, hangUp, homeNow, loadAgent, loadBoard, loadGroup, loadHome, loadTurns, looksAtBoard, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
+import { tally } from "./board.js";
 import { cardsDo } from "./cards.js";
 import { clock, h, icon, isPopped, menu, moment, plain, span, sync } from "./dom.js";
 import { face, faceOf, mark, pair, perch, stateOf, WING } from "./faces.js";
 import { finder, KEY } from "./finder.js";
-import { drawGroup, groupHead, groupAsks, groupLine, groupMaker, groupMenu, groupOf, members } from "./groups.js";
+import { drawGroup, groupHead, groupAsks, groupLine, groupMaker, groupMenu, groupOf, members, pairLine } from "./groups.js";
 import { HOW, install, offered, quiet, way } from "./install.js";
 import { agentMenu } from "./panel.js";
 import { ROOMS } from "./rooms.js";
 import { scene } from "./scene.js";
-import { agentHead, block, composer, drawAgent, drawTalk, note, questions, topLine } from "./talk.js";
+import { agentHead, block, composer, details, drawAgent, drawTalk, note, questions, topLine } from "./talk.js";
 import { fit, hold, swipe } from "./touch.js";
 import { hush, listen, onVoice, sign, speak, stop, V } from "./voice.js";
 
@@ -57,14 +58,16 @@ function room(r) {
 /** Closes what lies over the talk, or stands beside it. */
 function shutAll() { const n = wide.matches ? 0 : history.state?.over ?? 0; if (n) return history.go(-n); if (at.room) at.room = null; else shut(); step(false); draw(); }
 /** The details stand beside the talk in a wide window until they are closed there. In a narrower one they are a sheet that is asked for. */
-const besideOpen = () => localStorage.getItem("details") !== "0", detailed = () => !!(at.agent || at.group) && (wide.matches ? besideOpen() : at.sheet), shut = () => { at.sheet = false; if (wide.matches) localStorage.setItem("details", "0"); };
+const theirs = () => at.agent || at.group ? "details" : "board", besideOpen = () => localStorage.getItem(theirs()) !== "0", detailed = () => (at.agent || at.group ? true : board()) && (wide.matches ? besideOpen() : at.sheet), shut = () => { at.sheet = false; if (wide.matches) localStorage.setItem(theirs(), "0"); };
+/** With Wingman itself, who does what stands there. Nothing does while there is nobody. */
+const board = () => !at.fresh && !at.agent && !at.group && !!S.board?.rows.length;
 /** Its computer shows by itself while there is something on it, until another part was picked. */
 const tabOf = slug => at.tabs.get(slug) ?? (agentOf(slug)?.browser?.url ? "computer" : "details");
 function side(tab, asked) {
-  const was = detailed() && !at.room; if (was && !tab) return shutAll(); act.asked = asked ?? null; if (tab && at.agent) at.tabs.set(at.agent, tab); at.room = null; at.sheet = true; if (wide.matches) localStorage.setItem("details", "1"); if (asked) ui.open = ""; step(!was, "talk"); draw();
+  const was = detailed() && !at.room; if (was && !tab) return shutAll(); act.asked = asked ?? null; if (tab && at.agent) at.tabs.set(at.agent, tab); at.room = null; at.sheet = true; if (wide.matches) localStorage.setItem(theirs(), "1"); if (asked) ui.open = ""; step(!was, "talk"); draw();
 }
 const stopOne = a => { if (a) return void api(`/v1/agents/${a.slug}/say`, { body: { text: "stop" } }).then(homeNow, e => note(e.message)); hush(); void api("/v1/say", { body: { text: "cancel", tz: S.tz } }).then(refresh, e => note(e.message)); };
-const act = { go, room, side, shutSide: shutAll, list, draw: () => draw(), stop: stopOne, busy: () => !at.agent && !at.group && !at.fresh && S.turns.some(t => t.running), fill: t => { if (!wide.matches && at.room) { shutAll(); setTimeout(() => ui.field.fill(t), 60); } else ui.field.fill(t); }, leave, open: r => room(r), /** Someone is gone: whoever looked at them is with Wingman again. */ left: x => { if (x.agent ? x.agent === at.agent : x.group === at.group) go({}); },
+const act = { go, room, /** One page back, to what lies under it. */ back: () => !wide.matches && history.state?.over > 1 ? history.back() : room(null), board: () => !!S.board?.rows.length, side, shutSide: shutAll, list, draw: () => draw(), stop: stopOne, busy: () => !at.agent && !at.group && !at.fresh && S.turns.some(t => t.running), fill: t => { if (!wide.matches && at.room) { shutAll(); setTimeout(() => ui.field.fill(t), 60); } else ui.field.fill(t); }, leave, open: r => room(r), /** Someone is gone: whoever looked at them is with Wingman again. */ left: x => { if (x.agent ? x.agent === at.agent : x.group === at.group) go({}); },
   beside: () => detailed() && !at.room, /** What waits in another talk: a question that isn't shown here, or news. */
   elsewhere: () => questions().some(q => at.agent ? q.agent !== at.agent : at.group ? !(S.talks.get(at.group)?.asks ?? []).includes(q.key) : at.fresh) ? "wants" : agents().some(a => a.unseen && a.slug !== at.agent) || S.groups?.some(g => g.unseen && g.slug !== at.group) ? "news" : "", groups: () => !!S.groups && agents().filter(a => !a.own).length > 1,
   /** What was just made is in the list before it is opened. */
@@ -92,18 +95,19 @@ function build() {
 }
 /** One line for each: what it asks, what it does, or what it said last. */
 function line(a) { const q = questions(a.slug)[0]; if (q) return ["asks", `Asks: ${q.text}`]; if (a.status === "waiting") return ["asks", "Waits for your answer"]; if (a.status === "working") return ["on", shown(a.step) || "Getting started"]; if (a.status === "paused") return ["", a.until ? `Paused until ${moment(a.until)}` : "Paused"]; const t = plain(a.last?.who === "note" ? "" : a.last?.text); return a.unseen ? ["on", `${a.failed ? "" : "Done: "}${t}`] : ["", t || (a.next ? `Works again ${moment(a.next)}` : "Ready")]; }
-const wingState = () => { const busy = S.turns.findLast?.(t => t.running); return [!!busy, !S.online ? "Not connected" : questions().some(q => !q.agent) ? "Needs your answer" : busy ? shown(busy.steps?.at(-1)) || "Thinking" : S.home?.paused ? "Paused" : "Ready when you are"]; };
+const wingState = () => { const busy = S.turns.findLast?.(t => t.running); return [!!busy, !S.online ? "Not connected" : questions().some(q => !q.agent) ? "Needs your answer" : busy ? shown(busy.steps?.at(-1)) || "Thinking" : S.home?.paused ? "Paused" : tally()[1] || "Ready when you are"]; }, /** The same words, with what asks in its colour. */ said = state => { const [, t, make] = tally(); return t && t === state ? make() : state; };
 function drawSide() {
   const rowOf = (key, on, sig, make) => ({ key, sig: JSON.stringify([on, sig]), make: () => { const el = make(); if (on) el.setAttribute("aria-current", "page"); return el; } }), title = (key, t) => ({ key, sig: "1", make: () => h("h2", {}, t) }), all = agents(), [busy, state] = wingState();
   const row = (to, pic, name, [tone, text], time, dot) => h("button", { class: "who", type: "button", onclick: () => go(to) }, pic, h("span", { class: "w" }, h("span", { class: "row" }, h("b", {}, name), time ? h("span", { class: "ago" }, time) : null), h("small", { class: tone }, text)), dot ? h("i", { class: `dot${dot === "asks" ? " wants" : ""}`, role: "img", "aria-label": dot === "asks" ? "Asks you something" : "Has news" }) : null);
-  const wing = rowOf("wing", !at.agent && !at.group && !at.fresh, [state, busy], () => { const b = row({}, mark(WING, { size: 36, state: busy ? "working" : "still" }), "Wingman", ["", state]); b.classList.add("wingman"); return b; });
+  const wing = rowOf("wing", !at.agent && !at.group && !at.fresh, [state, busy], () => { const b = row({}, mark(WING, { size: 36, state: busy ? "working" : "still" }), "Wingman", ["", said(state)]); b.classList.add("wingman"); return b; });
   const rows = all.map(a => { const l = line(a), f = faceOf(a, all), time = a.status === "working" && a.since ? span(Date.now() - a.since) : "", st = questions(a.slug).length ? "asks" : stateOf(a); return rowOf(`a-${a.slug}`, at.agent === a.slug, [a.name, a.status, l, time, st, f], () => { const b = row({ agent: a.slug }, face(a, all, { size: 36, dot: false }), a.name, l, time, ["asks", "news"].includes(st) ? st : ""); return hold(b, () => agentMenu(b, agentOf(a.slug) ?? a, act)); }); });
-  const groups = (S.groups ?? []).map(g => { const l = groupLine(g), in_ = members(g).slice(0, 2).map(a => [faceOf(a, all), a.status === "paused"]); return rowOf(`g-${g.slug}`, at.group === g.slug, [g.name, l, g.unseen > 0, groupAsks(g), in_], () => { const b = row({ group: g.slug }, pair(g, all, { size: 27 }), g.name, l, "", groupAsks(g) ? "asks" : g.unseen ? "news" : ""); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }); });
-  if (!ui.side.children.length) ui.side.append(h("button", { class: "find", type: "button", onclick: find }, icon("search", 17), h("span", {}, "Find"), h("kbd", {}, KEY)), h("div", { class: "people" }), h("div", { class: "ends" }, h("button", { class: "pill things", type: "button", onclick: () => room(isThings(at.room?.kind) ? null : { kind: "things" }) }, icon("grid", 18), h("span", {}, "My things")), h("button", { class: "round cog", type: "button", "aria-label": "Settings", title: "Settings", onclick: () => room(SET.has(at.room?.kind) ? null : { kind: "settings" }) }, icon("gear", 20))));
-  sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length ? [title("groups", "Groups")] : []), ...groups, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
+  const two = (S.groups ?? []).filter(g => g.pair).map(g => rowOf(`p-${g.slug}`, at.group === g.slug, pairLine(g), () => { const b = h("button", { class: "who pairs", type: "button", onclick: () => go({ group: g.slug }) }, h("small", {}, pairLine(g))); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }));
+  const groups = (S.groups ?? []).filter(g => !g.pair).map(g => { const l = groupLine(g), in_ = members(g).slice(0, 2).map(a => [faceOf(a, all), a.status === "paused"]); return rowOf(`g-${g.slug}`, at.group === g.slug, [g.name, l, g.unseen > 0, groupAsks(g), in_], () => { const b = row({ group: g.slug }, pair(g, all, { size: 27 }), g.name, l, "", groupAsks(g) ? "asks" : g.unseen ? "news" : ""); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }); });
+  if (!ui.side.children.length) ui.side.append(h("button", { class: "find", type: "button", onclick: find }, icon("search", 17), h("span", {}, "Find"), h("kbd", {}, KEY)), h("div", { class: "people" }), h("div", { class: "ends" }, h("button", { class: "pill things", type: "button", onclick: () => room(at.room?.kind === "things" ? null : { kind: "things" }) }, icon("grid", 18), h("span", {}, "My things")), h("button", { class: "round cog", type: "button", "aria-label": "Settings", title: "Settings", onclick: () => room(at.room?.kind === "settings" ? null : { kind: "settings" }) }, icon("gear", 20))));
+  sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length + two.length ? [title("groups", "Groups")] : []), ...groups, ...two, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
   const k = at.room?.kind; ui.side.querySelector(".things").classList.toggle("on", isThings(k)); ui.side.querySelector(".cog").classList.toggle("on", SET.has(k));
 }
-const SET = new Set(["settings", "apps", "mailbox", "alone", "voice", "computers"]), isThings = k => !!k && k !== "ideas" && !SET.has(k);
+const SET = new Set(["settings", "ais", "vault", "apps", "mailbox", "alone", "voice", "computers"]), isThings = k => !!k && !["ideas", "learn", "board", "table"].includes(k) && !SET.has(k);
 
 function drawStrip() {
   const now = Date.now(), away = at.agent || at.group || at.fresh, l = away ? [] : (S.home?.reminders ?? []).filter(r => r.kind === "timer" && r.at - now < 2 * 3_600_000 && r.at > now - 60_000), lock = away ? null : S.home?.lock;
@@ -120,16 +124,19 @@ const fresh = () => at.making ? h("div", { class: "hello making" }, mark({ shape
 function drawRoom() {
   // What they are writing in the details stays, also when its browser opens meanwhile.
   const e = document.activeElement, now = ui.open ? JSON.parse(ui.open) : null; if (now?.kind === "agent" && now.slug === at.agent && !at.tabs.has(at.agent) && ui.beside.contains(e) && e.matches("input,textarea,select")) at.tabs.set(at.agent, now.tab);
-  const r = at.room ?? (detailed() ? at.agent ? agentOf(at.agent) || S.agents.has(at.agent) ? { kind: "agent", slug: at.agent, tab: tabOf(at.agent), live: tabOf(at.agent) === "computer" && agentOf(at.agent)?.browser ? agentOf(at.agent).browser.pad ? "pad" : "here" : "" } : null : groupOf(at.group) ? { kind: "group", slug: at.group } : null : null), key = r ? JSON.stringify(r) : "";
-  ui.app.classList.toggle("three", !!r); ui.app.classList.toggle("broad", !!r?.live); ui.app.classList.toggle("paged", !!at.room);
+  const r = at.room ?? (detailed() ? at.agent ? agentOf(at.agent) || S.agents.has(at.agent) ? { kind: "agent", slug: at.agent, tab: tabOf(at.agent), live: tabOf(at.agent) === "computer" && agentOf(at.agent)?.browser ? agentOf(at.agent).browser.pad ? "pad" : "here" : "" } : null : at.group ? groupOf(at.group) ? { kind: "group", slug: at.group } : null : { kind: "board" } : null), key = r ? JSON.stringify(r) : "";
+  ui.app.classList.toggle("three", !!r); ui.app.classList.toggle("broad", !!r?.live); ui.app.classList.toggle("paged", !!at.room); looksAt();
   if (ui.open === key) return ui.panel?.redraw?.(); const same = now && r?.kind === "agent" && now.slug === r.slug; ui.open = key; ui.panel = r ? ROOMS[r.kind]?.(r, act) ?? null : null; if (!same) ui.beside.classList.remove("in"); ui.beside.replaceChildren(...(ui.panel ? [ui.panel] : [])); ui.beside.scrollTop = 0; if (r && !same) requestAnimationFrame(() => ui.beside.classList.add("in"));
 }
 function redraw() { ui.open = ""; }
+/** The board is kept up to date only while it is in sight. */
+let looked = false; const looksAt = () => { const now = looksAtBoard.now(); if (now && !looked) void loadBoard(); looked = now; };
+looksAtBoard.now = () => !!ui?.app.isConnected && (at.room?.kind === "board" || !at.room && board() && detailed());
 
 function drawHead(here) {
-  const narrowOnly = () => { const [busy, state] = wingState(); return at.fresh ? topLine(act, null, at.fresh === "group" ? "New group" : "New agent", "") : topLine(act, mark(WING, { size: 34, state: busy ? "working" : "still" }), "Wingman", state); };
-  const top = at.agent ? agentHead(at.agent, act) : at.group ? groupHead(at.group, act) : narrowOnly(), a = agentOf(at.agent), g = groupOf(at.group), sig = JSON.stringify([here, wide.matches, detailed() && !at.room, act.elsewhere(), a ? [a.name, a.status, a.step, a.next, a.until, a.browser?.url ? 1 : 0, faceOf(a, agents()), questions(at.agent)[0]?.text] : g ? [g.name, g.status, members(g).map(m => [m.name, faceOf(m, agents()), m.status === "paused"]), S.talks.get(at.group)?.asks, questions().length] : wingState()]);
-  if (ui.who.dataset.sig === sig) return; const had = document.activeElement?.closest?.(".head") ? document.activeElement.getAttribute("aria-label") : null; ui.who.dataset.sig = sig; ui.who.replaceChildren(...(top ?? [])); ui.who.classList.toggle("thin", !at.agent && !at.group); if (had) [...ui.who.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === had)?.focus();
+  const narrowOnly = () => { const [busy, state] = wingState(); return at.fresh ? topLine(act, null, at.fresh === "group" ? "New group" : "New agent", "") : topLine(act, mark(WING, { size: 34, state: busy ? "working" : "still" }), "Wingman", said(state), "", ...(board() ? [details(act, "", "Who does what")] : [])); };
+  const top = at.agent ? agentHead(at.agent, act) : at.group ? groupHead(at.group, act) : narrowOnly(), a = agentOf(at.agent), g = groupOf(at.group), sig = JSON.stringify([here, wide.matches, board(), detailed() && !at.room, act.elsewhere(), a ? [a.name, a.status, a.step, a.next, a.until, a.browser?.url ? 1 : 0, faceOf(a, agents()), questions(at.agent)[0]?.text] : g ? [g.name, g.status, members(g).map(m => [m.name, faceOf(m, agents()), m.status === "paused"]), S.talks.get(at.group)?.asks, questions().length] : wingState()]);
+  if (ui.who.dataset.sig === sig) return; const had = document.activeElement?.closest?.(".head") ? document.activeElement.getAttribute("aria-label") : null; ui.who.dataset.sig = sig; ui.who.replaceChildren(...(top ?? [])); ui.who.classList.toggle("thin", !at.agent && !at.group && !board()); if (had) [...ui.who.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === had)?.focus();
 }
 function draw() {
   if (!ui) return; const here = at.fresh ? `new ${at.fresh}` : at.agent ? `a ${at.agent}` : at.group ? `g ${at.group}` : "wing", moved = ui.shown !== here; ui.shown = here; if (moved) ui.list.replaceChildren(); drawSide(); drawStrip(); drawHead(here);
@@ -142,7 +149,7 @@ function draw() {
 
 async function start() {
   try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, scene(LAND, perch(CREW.slice(1, 3), 68), h("div", { class: "window in" }, mark(WING, { size: 56, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message.replace(/^Wingman can.t be reached\. /, "")), h("p", {}, h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
-  knocking++; ui?.field.off(); ui = build(); connect(); const word = location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
+  knocking++; ui?.field.off(); ui = build(); connect(); void loadBoard(); const word = location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
   const linked = location.hash.match(/^#signedin=(.+)$/); arrive(); void loadTurns().then(() => ui.bottom(true), () => {});
   if (linked) note(`${decodeURIComponent(linked[1])} is connected.`);
 }

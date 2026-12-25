@@ -165,6 +165,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const html = w.looks.html(m[1]!, Number(m[2])); if (!html) { res.writeHead(404, { "content-type": "text/plain" }); return res.end("Not found"); }
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": SITE_CSP, "x-content-type-options": "nosniff", "x-robots-tag": "noindex", "referrer-policy": "no-referrer", "cache-control": "no-cache" }); return res.end(html);
       } }
+      // An app that an agent built, for the program on their iPad that installs it.
+      { const m = p.match(/^\/i\/(\d{1,12})\/([\w-]{32})\/[^/]{1,300}$/); if (m && req.method === "GET") { const f = w.ipadApps.open(Number(m[1]), m[2]!); if (!f) { res.writeHead(404, { "content-type": "text/plain" }); return res.end("Not found"); } res.writeHead(200, { "content-type": "application/octet-stream", "content-length": f.size, "cache-control": "private, no-store", "x-robots-tag": "noindex" }); return void f.stream().pipe(res); } }
       if (p.startsWith("/hooks/") && req.method === "POST") {
         const ok = await w.fireHook(Number(p.split("/")[2]), url.searchParams.get("k") ?? "", await body(req, 200_000));
         return json(res, ok ? 202 : 404, { ok });
@@ -467,7 +469,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       // ---------- cards and files ----------
       { const m = p.match(/^\/v1\/cards\/(\d+)$/); if (m && req.method === "POST") { const b = z.object({ ticked: z.array(z.number().int()).max(60).optional(), picked: z.number().int().optional() }).strict().safeParse(JSON.parse(await body(req))); const c = b.success ? w.shelf.mark(Number(m[1]), b.data) : null; return c ? json(res, 200, c) : json(res, 404, { error: "That card is gone." }); } }
       if (p === "/v1/picture" && req.method === "GET") { const f = await w.shelf.picture(url.searchParams.get("u") ?? ""); if (!f) return json(res, 404, { error: "no picture" }); res.writeHead(200, { "content-type": f.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" }); return void res.end(f.data); }
-      if (p === "/v1/files" && req.method === "GET") return json(res, 200, w.shelf.list());
+      if (p === "/v1/files" && req.method === "GET") return json(res, 200, w.shelf.list().map(f => { const install = w.ipadApps.install(f); return install ? { ...f, install } : f; }));
       { const m = p.match(/^\/v1\/files\/(\d+)$/); if (m) {
         if (req.method === "DELETE") { w.shelf.drop(Number(m[1])); return json(res, 200, { ok: true }); }
         const f = w.shelf.open(Number(m[1])); if (!f) return json(res, 404, { error: "That file is gone." });

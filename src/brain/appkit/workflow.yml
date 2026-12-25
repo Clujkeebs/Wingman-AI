@@ -1,0 +1,14 @@
+# Written by Wingman. A push of an app's branch builds it on a Mac, and Wingman fetches what comes out.
+name: app
+on: { push: { branches: ["app/**"] } }
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: out, retention-days: 3, if-no-files-found: error }

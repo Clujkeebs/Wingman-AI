@@ -31,6 +31,7 @@ import { GitHubSignIn } from "../core/github.js";
 import { clear, expireCleared, purgeTests, review, undo, type Kind } from "../core/review.js";
 import { listSites } from "./sites.js";
 import { Online } from "./online.js";
+import { Apps } from "./apps.js";
 import { LockIn, spell, USUAL, type Ask } from "../core/lockin.js";
 import { Ais, ROLES, type Ai, type Role } from "../core/ais.js";
 import { Lessons } from "../core/lessons.js";
@@ -227,6 +228,8 @@ export class Wingman {
   /** What an agent keeps in tables, what it is locked in on, and what they learn from posts the owner sends. */
   /** Pages that lie online, with their database and accounts. */
   readonly online = new Online(this);
+  /** iPhone and iPad apps their agents write. */
+  readonly ipadApps = new Apps(this);
   /** Logins they keep for their agents. */
   readonly vault: Vault;
   readonly tables: Tables; readonly goals = new Goals(this); readonly tips = new Tips(this);
@@ -2290,7 +2293,7 @@ export class Wingman {
     { const s = this.lock.get(); if (s && s.until <= now - 60_000 && !this.db.prepare("select 1 from jobs where id=? and active=1").get(s.job)) this.endLock(false); } // its end was lost
     this.watchLock(); this.armBreak(); this.notices.flush(); this.armReminders(now); for (const r of this.reminders()) if (r.at <= now && !this.armed.has(r.id)) this.fireReminder(r.id, now);
     void this.refreshProfile();
-    const self = this.agents.get(SELF);
+    void this.ipadApps.tick(); const self = this.agents.get(SELF);
     if (self && kvGet(this.db, "self:app") && !this.releasing) {
       this.releasing = true;
       releaseApp(this, self).then(r => { if (r?.to === "session") this.tellAgent(self, r.text, "note"); else if (r) this.notices.add({ kind: "done", title: "Wingman's app", body: r.text, agent: SELF, key: `app:${Date.now()}` }); }).catch(e => this.log("release: " + e.message)).finally(() => { this.releasing = false; });
@@ -2709,7 +2712,7 @@ export class Wingman {
     return `They see ${host} on their iPad and do it themselves; passwords never reach you. ${a ? `End your run with QUESTION: asking them to sign in at ${host} in your room in Wingman.` : "Say in one sentence that the page is open for them to sign in."} You hear when they are done, and go on then.`;
   }
   /** Something about one person's account on a page of theirs: that is asked. */
-  siteAsk(slug: string, kind: "grant" | "delete", text: string, scope: string, taint: Taint): Promise<Decision> { return this.decide({ action: "site_data", text, mutates: true, tainted: taint.on, effects: [kind], source: scope === "me" ? this.currentSource : "agent", key: createHash("sha256").update(text).digest("hex").slice(0, 32), place: `site:${slug}` }, scope, { text, doing: kind === "grant" ? "giving out a new password" : "removing them" }); }
+  siteAsk(slug: string, kind: "grant" | "delete", text: string, scope: string, taint: Taint, detail?: string): Promise<Decision> { return this.decide({ action: "site_data", text, mutates: true, tainted: taint.on, effects: [kind], source: scope === "me" ? this.currentSource : "agent", key: createHash("sha256").update(text).digest("hex").slice(0, 32), place: `site:${slug}` }, scope, { text, doing: detail ? "building it" : kind === "grant" ? "giving out a new password" : "removing them", ...(detail ? { detail } : {}) }); }
   /** What they said yes to with their face: this shop, this amount, once, and for a quarter of an hour. */
   private paid = new Map<string, { host: string; amount: string; until: number }>();
   /** The owner's card, for the checkout in front of an agent. It lies on their device, which shows them the shop and the amount and asks for their face. It passes through here once, into that form: never kept, never logged, never in what a model reads. */
@@ -3431,7 +3434,7 @@ const ranSay = (name: string, said: string) => { const back = said.match(/\nIt g
 const OPENS = /^(?:open_app|open_site|open_url|run_shortcut)$/;
 /** The part that looks ahead is Wingman itself, so it is not in the list of his agents. */
 export const LOOKOUT = "looking-ahead";
-const KEEP_KV = ["sites:%", "site:%", "agents:last", "groups:last", "screen:%", "mailbox", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
+const KEEP_KV = ["sites:%", "site:%", "agents:last", "groups:last", "screen:%", "mailbox", "oauth%", "mcp:%", "handskey:%", "secret", "owner_token", "owner:tz", "bundle:%", "helper:%", "apps:repo", "default_device", "gpt:%", "limited:%", "rules:%", "ask:level", "migr:%", "fresh:%", "proactive", "notify:%", "push:%", "vapid%", "paused", "backup_day", "nightly", "weekly", "brief:%"];
 const LOOKOUT_ROLE = `You are the part of Wingman that looks ahead for the owner. A few times a day you check what is going on in their world and decide whether anything is worth telling them now. Look at what they work on and what is still open (Tact), then at whatever services are linked: mail that needs an answer, today's calendar, orders, builds and sites that broke, money coming in, their agents.
 Reading is free; change nothing on your own. When something could be prepared, prepare it first (find the number, write the draft, check the page) so that all they have to say is yes. Then call suggest, at most once, with the words you read copied exactly (an offer that stands on nothing you read is refused), only for things they would thank you for: something that breaks, runs out or earns money today; an answer they are waiting for; a thing they asked for that you can finish now. Not general advice, not reminders to "check" something, nothing you told them before.
 End with NOTHING NEW, unless they said yes to something and you did it: then say the result.`;

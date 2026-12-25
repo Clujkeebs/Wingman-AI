@@ -2,7 +2,7 @@
 import { api, homeNow, loadGroup, S, shown, toGroup } from "./api.js";
 import { clock, h, icon, menu, plain, rich, sure, sureAt, sync } from "./dom.js";
 import { face, faceOf, mark, pair, perch } from "./faces.js";
-import { part } from "./panel.js";
+import { part } from "./page.js";
 import { block, details, note, questions, times, topLine } from "./talk.js";
 
 const all = () => S.home?.agents ?? [], agentOf = slug => all().find(a => a.slug === slug), tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
@@ -17,6 +17,8 @@ export function groupLine(g) {
   return [g.unseen ? "on" : "", l.who === "agent" ? `${agentOf(l.agent)?.name ?? "Someone"}: ${plain(l.text)}` : l.who === "owner" ? `You: ${plain(l.text)}` : plain(l.text)];
 }
 
+/** Two of them sort something out between themselves: one small line in the list, not a talk of its own. */
+export const pairLine = g => `${listed(members(g).map(a => a.name))}${g.count ? `, ${g.count} message${g.count === 1 ? "" : "s"}` : ""}`;
 /** It waits for them: it says so itself, or one of its questions is known to be open. */
 export const groupAsks = g => g.status === "waiting" || questions().some(q => (S.talks.get(g.slug)?.asks ?? []).includes(q.key));
 
@@ -43,7 +45,7 @@ export function drawGroup(box, slug, act) {
 }
 export function groupHead(slug, act) {
   const g = groupOf(slug); if (!g) return null; const who = listed(members(g).map(a => a.name)), asks = groupAsks(g);
-  return topLine(act, pair(g, all(), { size: 34 }), g.name, asks ? "Waits for your answer" : who, asks ? "asks" : "", g.status === "working" ? h("button", { class: "pill quiet stop", type: "button", onclick: () => stopAll(slug) }, "Stop") : null, details(act, g.name));
+  return topLine(act, pair(g, all(), { size: 34 }), g.name, asks ? "Waits for your answer" : g.pair && g.status !== "working" ? "They ask each other here" : who, asks ? "asks" : "", g.status === "working" ? h("button", { class: "pill quiet stop", type: "button", onclick: () => stopAll(slug) }, "Stop") : null, details(act, g.name));
 }
 
 const stopAll = slug => tryIt(async () => { await api(`/v1/groups/${slug}/stop`, { method: "POST" }); homeNow(); }), GOES = "The talk goes. The agents stay, with everything they know.";
@@ -59,7 +61,7 @@ export function groupPanel({ slug }, act) {
   const path = `/v1/groups/${slug}`, set = body => tryIt(async () => { try { const v = await api(path, { method: "PATCH", body }); S.groups = S.groups?.map(x => x.slug === slug ? { ...x, ...v } : x) ?? null; } finally { box.redraw(true); homeNow(); void loadGroup(slug).catch(() => {}); } });
   name.onchange = () => { const t = name.value.trim(); if (t) void set({ name: t }); else name.value = groupOf(slug)?.name ?? ""; }; about.onchange = () => set({ about: about.value.trim() }); name.onkeydown = e => { if (e.key === "Enter") name.blur(); };
   const box = h("section", { class: "page person", "aria-label": "Details" }, h("button", { class: "round shut", type: "button", "aria-label": "Close the details", onclick: () => act.shutSide() }, icon("close", 18)), hero,
-    h("div", { class: "inside" }, part("Who is in it", h("div", { class: "box" }, who)), part("Who answers", how), part("Name and what it is about", h("div", { class: "box fields" }, name, about)), part("", h("div", { class: "box" }, sure("bin", "Remove this group", GOES, "Remove", () => drop(slug, act))))));
+    h("div", { class: "inside" }, ...(g0?.pair ? [h("p", { class: "none" }, "They ask each other things here while they work. You can read along, and say something too.")] : [part("Who is in it", h("div", { class: "box" }, who)), part("Who answers", how), part("Name and what it is about", h("div", { class: "box fields" }, name, about))]), part("", h("div", { class: "box" }, sure("bin", "Remove this group", GOES, "Remove", () => drop(slug, act))))));
   box.redraw = hard => {
     const g = groupOf(slug); if (!g) return; const sig = JSON.stringify([g.name, g.about, g.members, g.answers, g.lead, all().map(a => [a.slug, a.name, a.bird, a.status === "paused"])]); if (!hard && box.dataset.sig === sig) return; box.dataset.sig = sig;
     hero.replaceChildren(pair(g, all(), { size: 72, max: 4 }), h("div", { class: "w" }, h("h1", {}, g.name), h("p", { class: "job" }, g.about || `${listed(members(g).map(a => a.name))}, in one talk`))); if (document.activeElement !== name) name.value = g.name; if (document.activeElement !== about) about.value = g.about ?? "";

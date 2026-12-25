@@ -19,7 +19,7 @@ const READ = `const fs = require("fs"); (function go(at, name) { for (const e of
   if (${PRIVATE}.test(e.name)) continue; if (e.isDirectory()) go(at + "/" + e.name, name + e.name + "/"); else if (e.isFile()) process.stdout.write(JSON.stringify([name + e.name, fs.readFileSync(at + "/" + e.name, "base64")]) + "\\n"); } catch {} })(process.argv[1], "")`;
 /** Whatever is checked in an agent's folder can be a link to something else a moment later. So its own rights decide what is read,
  *  not a check, and nothing but plain files is written. */
-async function readAs(uid: number, from: string): Promise<{ name: string; body: Buffer }[]> {
+export async function readAs(uid: number, from: string): Promise<{ name: string; body: Buffer }[]> {
   const all = await runAs(uid, process.execPath, ["-e", READ, from], { most: 256 << 20, ms: 120_000 }).catch(e => { throw new Error(e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "That folder is too big to put online." : "That folder could not be read."); });
   const out: { name: string; body: Buffer }[] = [];
   for (let i = 0, end; (end = all.indexOf(10, i)) >= 0; i = end + 1) { const [name, body] = JSON.parse(all.toString("utf8", i, end)); out.push({ name: String(name), body: Buffer.from(String(body), "base64") }); }

@@ -75,10 +75,10 @@ repository is public.
 |---|---|---|
 | iPad app: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing, "What Wingman can use" | in `ios/`, built by `ios.yml` since commit `63d65dd` | Read the build, fix what Xcode refuses, look at the pictures (`Wingman-screens-*`), put the green run's id into `release/ipad-run`, push. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs the machine's own |
 | The iPad app for all of it: board, goal, tables, tips, waiting messages, AIs with Auto, usage, logins, cards in the Keychain with a pay sheet, online pages | merged into `ios/`; type check on Linux is clean, **not yet built with Xcode** | Push without `[skip actions]` once run 51833373304 is through, read the build, look at the pictures, then try card and Face ID on a real iPad |
-| The same for the page on computers | patch `handover/desk2.patch`, contract `handover/contract-more.md` | Take over when the helper is done |
+| The same for the page on computers (`web/board.js`, `work.js`, `accounts.js`, `learn.js`) | merged | Nobody has tried it in Safari or Firefox yet |
 | Logins for the agents' own browser: `src/core/vault.ts`, `Browsers.signIn`, `Wingman.login`, routes `/v1/vault` | done on the brain, `test/vault.test.ts`; the pages for it come with the two helpers | The apps |
 | Pages online with a database and accounts (`src/core/hosted.ts`, `src/brain/online.ts`), paying with the owner's card (`Browsers.card`, `Wingman.payCard`), `/privacy`, `/terms`, `/safety` (`web/*.html`, address from `WINGMAN_CONTACT`) | done on the brain, `test/hosted.test.ts`, `card.test.ts`, `early.test.ts` | A lawyer should read the three pages before Wingman is sold; set `WINGMAN_CONTACT` |
-| Apps an agent builds, installed from Wingman: a Mac at GitHub builds them, `.ipa` with "Install" | `src/brain/apps.ts` | Being written |
+| Apps an agent builds, installed from Wingman: tool `ipad_app`, `src/brain/apps.ts`, script and starter in `src/brain/appkit/` | done; `.github/workflows/app-kit.yml` builds the starter on a real Mac | Read that run. Nobody has installed one on a real iPad yet |
 | Lessons from failed runs of agents | `src/brain/ship.ts` (`weekly`, `evidence`) can read `agent_runs` | Not begun |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 

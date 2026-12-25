@@ -60,6 +60,7 @@ export class GroupStore {
   }
   private msg = (r: any): GroupMsg => ({ id: r.id, ts: r.ts, who: r.who, agent: r.agent, text: r.text, to: JSON.parse(r.tos), odd: !!r.odd, options: JSON.parse(r.options) });
   messages(id: number, n = 60): GroupMsg[] { return (this.db.prepare("select * from group_msgs where grp=? order by id desc limit ?").all(id, n) as any[]).reverse().map(this.msg); }
+  said(g: Group): number { return Number((this.db.prepare("select count(*) n from group_msgs where grp=? and who<>'note'").get(g.id) as any).n); }
   unseen(g: Group): number { return Number((this.db.prepare("select count(*) n from group_msgs where grp=? and who='agent' and id>?").get(g.id, g.seen) as any).n); }
   /** What it has not read yet, without its own words. Reading it moves the mark. */
   unread(id: number, agent: number): GroupMsg[] {

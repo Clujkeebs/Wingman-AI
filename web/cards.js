@@ -2,6 +2,7 @@
 import { api, S } from "./api.js";
 import { h, icon, link, plain, rich, s, size, table } from "./dom.js";
 import { face } from "./faces.js";
+import { installer, IOS } from "./page.js";
 
 let act = { say: () => {}, open: () => {}, note: () => {} };
 /** What a card may ask of the page: say something, open a room, tell them something. */
@@ -23,7 +24,7 @@ const KINDS = {
   facts: c => [head(c), h("dl", { class: "facts" }, c.items.map(f => h("div", {}, h("dd", {}, f.value, f.trend && f.trend !== "flat" ? h("span", { class: `trend ${f.trend}` }, f.trend === "up" ? " ↑" : " ↓") : null), h("dt", {}, f.label), f.note ? h("small", {}, f.note) : null)))],
   chart: c => [head(c), chart(c)],
   text: c => [h("div", { class: "written" }, h("div", { class: "row" }, h("h3", {}, c.title || "Written for you"), h("button", { class: "pill quiet", type: "button", onclick: e => copy(c.text, e.currentTarget) }, "Copy")), h("div", { class: "words" }, c.text))],
-  file(c) { const f = h("div", { class: "file" }, icon("file"), h("span", { class: "w" }, h("b", {}, "A file"))); api("/v1/files").then(l => { const x = l.find(y => y.id === c.id); f.replaceChildren(icon("file"), h("span", { class: "w" }, h("b", {}, x?.name ?? "That file is gone"), x ? h("small", {}, size(x.size)) : null), ...(x ? [h("a", { class: "pill quiet", href: `/v1/files/${x.id}`, download: x.name }, "Save")] : [])); }, () => {}); return [f]; },
+  file(c) { const f = h("div", { class: "file" }, icon("file"), h("span", { class: "w" }, h("b", {}, "A file"))); api("/v1/files").then(l => { const x = l.find(y => y.id === c.id); f.replaceChildren(icon("file"), h("span", { class: "w" }, h("b", {}, x?.name ?? "That file is gone"), x ? h("small", {}, x.install && !IOS ? "Open this on your iPad to install it" : size(x.size)) : null), ...(x ? [installer(x) ?? "", h("a", { class: "pill quiet", href: `/v1/files/${x.id}`, download: x.name }, "Save")] : [])); }, () => {}); return [f]; },
   mini(c) { const m = S.minis.find(x => x.slug === c.slug); return [h("button", { class: "mini", type: "button", onclick: () => act.open({ kind: "mini", slug: c.slug }) }, h("b", {}, m?.title ?? "Your small app"), m?.totals?.[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : null, m?.totals?.[0] ? h("small", {}, m.totals[0].label) : h("small", {}, "Open it"))]; },
   mail: () => [h("button", { class: "pill", type: "button", onclick: () => act.open({ kind: "mail" }) }, "Open the reply")],
   voices: c => [head(c), h("div", { class: "voices" }, c.items.map((v, i) => h("details", { open: i === 0 }, h("summary", {}, v.name), v.why ? h("p", { class: "dim" }, v.why) : rich(v.text))))],
@@ -39,6 +40,15 @@ const KINDS = {
   agent(c) {
     const a = S.home?.agents.find(x => x.slug === c.slug); if (!a) return [h("p", { class: "dim" }, "That agent is gone.")];
     return [h("button", { class: "who", type: "button", onclick: () => act.open({ agent: a.slug }) }, face(a, S.home.agents, { size: 38 }), h("span", { class: "w" }, h("b", {}, a.name), h("small", {}, a.status === "working" ? plain(a.step) || "Getting started" : plain(a.last?.text) || "Ready")), icon("next", 18))];
+  },
+  /** What could be taken from a post. All of it is ticked, they leave out what they don't want. */
+  tips(c) {
+    const box = h("div", { class: "tipsbox" }), who = c.to ? S.home?.agents.find(a => a.slug === c.to)?.name : "", on = new Set(c.tips.map(t => t.n)), head2 = h("p", { class: "from2" }, icon("bulb", 18), h("b", {}, `From ${c.from}`), who ? h("small", {}, `for ${who}`) : null);
+    const kept = l => box.replaceChildren(head2, l.length ? h("ul", { class: "tipped" }, c.tips.filter(t => l.includes(t.n)).map(t => h("li", {}, icon("check", 17), h("span", {}, t.rule)))) : h("p", { class: "dim" }, "You kept none of it."));
+    const go = h("button", { class: "pill main", type: "button" }, "Keep these"), no = h("button", { class: "pill", type: "button" }, "None of it"), send = async keep => { go.disabled = no.disabled = true; try { const r = await api(`/v1/learn/${c.id}`, { body: { keep } }); kept(keep === "all" ? c.tips.map(t => t.n) : keep); act.note(r.say); } catch (e) { act.note(e.message); go.disabled = !on.size; no.disabled = false; } };
+    go.onclick = () => send(on.size === c.tips.length ? "all" : [...on]); no.onclick = () => send([]);
+    box.append(head2, h("ul", { class: "ticks" }, c.tips.map(t => h("li", {}, h("label", {}, h("input", { type: "checkbox", checked: true, onchange: e => { e.target.checked ? on.add(t.n) : on.delete(t.n); go.disabled = !on.size; } }), h("span", { class: "w" }, h("span", {}, t.rule), t.why ? h("small", {}, t.why) : null))))), h("div", { class: "row" }, go, no));
+    void api(`/v1/learn/${c.id}`).then(o => { if (o.kept) kept(o.kept); }, () => {}); return [box];
   },
   /** The morning table: who did what, and what needs them. */
   crew: c => [head(c), h("div", { class: "crewbox" }, h("div", { class: "crewhead", "aria-hidden": "true" }, h("span", {}, "Agent"), h("span", {}, "What it did"), h("span", {}, "Needs you")), h("ul", {}, (c.rows ?? []).map(r => {
@@ -56,12 +66,12 @@ export function card(c, to = t => act.say(t)) {
 }
 
 /** Lines or bars with one scale. Every point says its number when the pointer is near, and a screen reader gets the list. */
-function chart(c) {
-  const W = innerWidth < 560 ? 350 : 600, H = innerWidth < 560 ? 190 : 220, L = 8, R = 52, T = 14, Bm = 26, names = c.series[0].points.map(p => p[0]), all = c.series.flatMap(x => x.points.map(p => p[1])), unit = c.unit ?? "", said = n => /^[$€£¥]$/.test(unit) ? `${unit}${big(n)}` : `${big(n)}${unit ? ` ${unit}` : ""}`;
+export function chart(c) {
+  const small = c.small || innerWidth < 560, W = small ? 350 : 600, H = small ? 190 : 220, L = 8, R = 52, T = 14, Bm = 26, names = c.series[0].points.map(p => p[0]), all = c.series.flatMap(x => x.points.map(p => p[1])), unit = c.unit ?? "", said = n => /^[$€£¥]$/.test(unit) ? `${unit}${big(n)}` : `${big(n)}${unit ? ` ${unit}` : ""}`;
   let lo = Math.min(...all), hi = Math.max(...all); if (c.type === "bar" || lo > 0 && lo < hi * .25) lo = Math.min(0, lo); if (lo === hi) { hi += 1; lo -= lo ? 1 : 0; }
   const step = nice((hi - lo) / 3), from = Math.floor(lo / step) * step, to = Math.ceil(hi / step) * step, y = v => T + (H - T - Bm) * (1 - (v - from) / (to - from || 1)), n = names.length, x = i => c.type === "bar" ? L + (W - L - R) * (i + .5) / n : L + (W - L - R) * (n < 2 ? .5 : i / (n - 1));
   const grid = []; for (let v = from; v <= to + step / 2; v += step) grid.push(s("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }), s("text", { x: W - R + 8, y: y(v) + 4, class: "tick" }, document.createTextNode(big(v))));
-  const every = Math.ceil(n / 6), below = names.flatMap((t, i) => i % every === 0 && (i + every <= n || i === n - 1 || n - 1 - i >= every / 2) ? [s("text", { x: Math.min(Math.max(x(i), 14), W - R - 8), y: H - 6, class: "tick mid" }, document.createTextNode(t))] : []);
+  const every = Math.ceil(n / 6), below = names.flatMap((t, i) => i % every === 0 && (i + every <= n || i === n - 1 || n - 1 - i >= every / 2) ? [s("text", { x: Math.min(Math.max(x(i), 21), W - R - 8), y: H - 6, class: "tick mid" }, document.createTextNode(t))] : []);
   const w = Math.min(34, (W - L - R) / n / c.series.length - 3), marks = c.type === "bar" ? c.series.flatMap((r, k) => r.points.map((p, i) => s("rect", { x: x(i) + (k - c.series.length / 2) * (w + 2) + 1, y: Math.min(y(p[1]), y(0)), width: Math.max(2, w), height: Math.max(1, Math.abs(y(p[1]) - y(0))), rx: 4, class: `s${k}` }))) : c.series.map((r, k) => s("polyline", { points: r.points.map((p, i) => `${x(i)},${y(p[1])}`).join(" "), class: `s${k}` }));
   const last = c.series[0].points.at(-1), now = h("p", { class: "now" }, h("b", {}, said(last[1])), h("small", {}, last[0])), hair = s("line", { y1: T, y2: H - Bm, class: "hair", visibility: "hidden" }), dots = c.series.map((_, k) => s("circle", { r: 5, class: `dot s${k}`, visibility: "hidden" }));
   const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: c.type, role: "img", "aria-label": `${c.title ?? "Chart"}: ${c.series.map(r => `${r.name ? `${r.name}, ` : ""}from ${said(r.points[0][1])} in ${r.points[0][0]} to ${said(r.points.at(-1)[1])} in ${r.points.at(-1)[0]}`).join("; ")}` }, grid, below, marks, hair, dots);

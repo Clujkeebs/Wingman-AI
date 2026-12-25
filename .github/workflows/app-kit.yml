@@ -1,0 +1,26 @@
+# Does what an agent starts an iPhone and iPad app from still build, with the very script its own builds use?
+name: app-kit
+on:
+  push:
+    paths: ["src/brain/appkit/**", ".github/workflows/app-kit.yml"]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  starter:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build it, and look at it on an iPad and an iPhone
+        run: |
+          cp -R src/brain/appkit/starter "$RUNNER_TEMP/app"; cd "$RUNNER_TEMP/app"; touch .look
+          OUT="$RUNNER_TEMP/out" bash "$GITHUB_WORKSPACE/src/brain/appkit/build.sh"
+          unzip -l "$RUNNER_TEMP/out/app.ipa" | grep -q "Payload/MyApp.app/MyApp"
+      - name: A mistake is named, not swallowed
+        run: |
+          cp -R src/brain/appkit/starter "$RUNNER_TEMP/bad"; cd "$RUNNER_TEMP/bad"; echo 'let x: Int = "no"' >> App/Store.swift
+          if OUT="$RUNNER_TEMP/none" bash "$GITHUB_WORKSPACE/src/brain/appkit/build.sh" > said.txt; then echo "::error::It built all the same"; exit 1; fi
+          cat said.txt; grep -q "Store.swift.*error: " said.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: app-kit, path: "${{ runner.temp }}/out", retention-days: 3, if-no-files-found: ignore }
