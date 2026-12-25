@@ -55,9 +55,9 @@ test("it learns how the owner writes, takes a change in plain words, and remembe
 });
 
 test("the morning is three things at most, the evening what got done", async () => {
-  const r = rig(() => reply()), nine = new Date(NOW + 2 * 3_600_000).toISOString(); r.all.push(msg({})); await r.w.mail.check();
+  const r = rig(() => reply()), nine = new Date(NOW + 2 * 3_600_000).toISOString(), day = (t: string | number) => new Date(t).toLocaleDateString("en-CA", { timeZone: r.w.ownerZone() ?? "America/New_York" }); r.all.push(msg({})); await r.w.mail.check();
   (r.w as any).onDeviceApp = async () => [{ title: "Dentist", start: nine, end: nine }]; const b = await makeBrief(r.w, "morning", NOW);
-  assert.ok(b.items.length <= 3); assert.ok(b.items.some(i => /Dentist at/.test(i.text)) || new Date(nine).getUTCDate() !== new Date(NOW).getUTCDate()); assert.ok(b.items.some(i => /Sam Rivers/.test(i.text))); assert.match(b.spoken, /today\./);
+  assert.ok(b.items.length <= 3); assert.ok(b.items.some(i => /Dentist at/.test(i.text)) || day(nine) !== day(NOW), "today, where the owner is"); assert.ok(b.items.some(i => /Sam Rivers/.test(i.text))); assert.match(b.spoken, /today\./);
   const q = rig(() => reply()); (q.w as any).onDeviceApp = async () => []; assert.equal((await makeBrief(q.w, "morning", NOW)).spoken, "Nothing needs you today."); (q.w as any).onDeviceApp = async () => { throw new Error("away"); }; assert.equal((await makeBrief(q.w, "morning", NOW)).spoken, "", "it does not claim what it cannot know");
 });
 
