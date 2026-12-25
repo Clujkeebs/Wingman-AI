@@ -4,7 +4,8 @@ import { when as dayWord, WHEN, type When } from "./around.js";
 import { moment } from "./when.js";
 
 export type Agenda = ({ what: "agenda"; /** "Am I free", which is answered with yes or no. */ free: boolean; /** And what is on their list. */ todo: boolean } & When) | { what: "next" } | { what: "todos" } | { what: "add"; title: string; /** When to remind them of it, in their words. */ due: string }
-  | { what: "event"; /** What and when, in their words. */ text: string } | { what: "move"; which: string; to: string } | { what: "done"; which: string; off: boolean };
+  | { what: "event"; /** What and when, in their words. */ text: string } | { what: "move"; which: string; to: string } | { what: "done"; which: string; off: boolean; /** Only on this one of their lists. */ on?: string }
+  | { what: "list"; /** "grocery", as they call it. */ on: string } | { what: "onlist"; on: string; titles: string[] };
 
 const LIST = "(?:to-? ?do(?:'?s| list)?|reminders?(?: list)?|tasks?(?: list)?|list)";
 const ON = "(?: (?:on|going on|planned|scheduled|coming up|happening|booked))?";
@@ -24,11 +25,30 @@ function change(said: string): Agenda | null {
   if ((m = t.match(new RegExp(`^(?:take|remove|delete|drop) (?:the )?(.{2,80}?) (?:off|from|off of) (?:my |the )?${LIST}$`, "i")))) return vague(m[1]!) ? null : { what: "done", which: m[1]!, off: true };
   return null;
 }
+const OWN = "(?!(?:to-? ?do|task|reminders?|play|check|wait|mailing|contact|guest|friends?|block|price|black|white|e-?mail|email|customer|agent)\\b)([a-z][a-z'-]*(?: [a-z][a-z'-]*)?)", NAMED = `(?:my |the |our )${OWN} list`, SHOP = "(?:my |the |our )(groceries|shopping|grocery|shopping list)";
+/** Two words with an "and" between them that are one thing. */
+const PAIR = /^(?:mac(?:aroni)? and cheese|half and half|salt and (?:vinegar|pepper)\b.*|peanut butter and jelly\b.*|ham and cheese\b.*|fish and chips|bread and butter pickles|head and shoulders|arm and hammer\b.*|ben and jerry'?s\b.*|sweet and sour\b.*|oil and vinegar\b.*|chips and (?:salsa|dip)|cookies and cream\b.*|m and m'?s|q and a\b.*)$/i;
+/** "Milk, eggs and bread" is three things, "mac and cheese" is one. Null: it could be either, or it is no thing. */
+export function things(s: string): string[] | null {
+  const t = s.trim().replace(/^(?:some|a few) /i, ""), bits = t.split(/\s*,\s*(?:and |& )?/).filter(Boolean), one = (x: string): string[] | null => { if (PAIR.test(x) || !/ (?:and|&) /i.test(x)) return [x]; const two = x.split(/ (?:and|&) /i); return two.length === 2 && (bits.length > 1 || two.every(w => w.split(" ").length < 3) && !two[0]!.includes(" ")) ? two : null; };
+  const all = bits.map(one); if (all.some(x => !x) || !all.length) return null; const list = (all as string[][]).flat().map(x => x.replace(/^(?:some|a|an|the) /i, "").trim()).filter(Boolean); return list.length && list.length <= 30 && !list.some(x => vague(x) || x.length > 80) ? list.map(x => x[0]!.toUpperCase() + x.slice(1)) : null;
+}
+/** "Grocery", "the groceries", "Grocery list": all one name. */
+export const listKey = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").replace(/ ?\blist\b/g, "").trim().replace(/ies$/, "y").replace(/(?<=\w{3})s$/, "");
 const vague = (s: string) => /^as$|^(?:this|that|it|these|those|them|everything|all|both|the (?:first|last|second) one)\b/i.test(s.trim());
 /** Which of these they mean: every word that matters is in its name. Nothing when it could be two. */
 export function named<T extends { title: string }>(which: string, all: T[]): T | null {
   const w = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(x => x.length > 3 ? x.replace(/s$/, "") : x), skip = /^(?:my|the|a|an|with|for|to|of|and|appointment|meeting|event|thing|call|visit|session)$/, key = w(which).filter(x => !skip.test(x)), want = key.length ? key : w(which), hit = all.filter(x => { const t = w(x.title); return want.every(k => t.includes(k)); });
   const same = hit.filter(x => x.title.toLowerCase().trim() === which.toLowerCase().trim()), left = same.length ? same : hit; return left.length === 1 ? left[0]! : null;
+}
+
+/** One of their lists by its name: groceries, packing, gifts. Undefined: it is not about one. */
+function lists(said: string): Agenda | null | undefined {
+  const t = said.replace(/[.!?]+$/, "").replace(/’/g, "'").replace(/\s+/g, " ").trim().replace(POLITE, "").replace(/,? (?:please|for me)$/i, ""), ON = `(?:${NAMED}|${SHOP})`; let m: RegExpMatchArray | null; const name = (a?: string, b?: string) => (a ?? b)!.toLowerCase().replace(/ list$/, "").replace(/^groceries$/, "grocery");
+  if ((m = t.match(new RegExp(`^(?:add|put|write|throw|stick) (.{2,160}?) (?:to|on|onto|in|down on) ${ON}$`, "i")))) { const l = things(m[1]!); return l && !/\b(?:remind me|when i|tomorrow|tonight)\b/i.test(m[1]!) ? { what: "onlist", on: name(m[2], m[3]), titles: l } : null; }
+  if ((m = t.match(new RegExp(`^(?:what(?:'?s| is| do i have)(?: still| left)? on|show me|read(?: me)?|tell me|check|go over|go through|open) ${ON}$`, "i")))) return /^open/i.test(t) ? null : { what: "list", on: name(m[1], m[2]) };
+  if ((m = t.match(new RegExp(`^(?:take|remove|delete|drop|cross|check|tick) (?:off )?(?:the )?(.{2,80}?) (?:off|from|off of|on) ${ON}$`, "i")))) return vague(m[1]!) || / and |,/.test(m[1]!) ? null : { what: "done", which: m[1]!, off: true, on: name(m[2], m[3]) };
+  return undefined;
 }
 
 /** `said`: as they said it, for the words that go on the list. */
@@ -38,6 +58,7 @@ export function agenda(u: string, said: string): Agenda | null {
   if (/^(?:what(?:'?s| is)|when(?:'?s| is)) (?:my )?next (?:meeting|appointment|event|class|call|thing)(?: (?:on|in) my (?:calendar|schedule))?$|^what(?:'?s| is) next (?:on|in) my (?:calendar|schedule)$/.test(s)) return { what: "next" };
   const add = said.replace(/[.!?]+$/, "").replace(/’/g, "'").trim().match(new RegExp(`^(?:(?:please|can you|could you|and|um+|uh+|okay|ok|hey)[, ]+)*(?:add|put|write|throw|stick) (.{2,120}?) (?:to|on|onto|in) (?:my |the )?${LIST}(?: (?:please|for me))?(?:[, ]+(?:and |then )*(?:(?:like|um|uh|just)[, ]+)*remind me(?: (?:about|of) (?:it|that|them))?[, ]*(.{2,60}))?$`, "i"));
   if (add) { const title = add[1]!.trim(); return /^(?:this|that|it|these|those|them|something|a|an|the|everything|all)\b(?: \w+)?$/i.test(title) || /\b(?:to|on) my \w+ list\b/i.test(title) ? null : { what: "add", title: title[0]!.toUpperCase() + title.slice(1), due: (add[2] ?? "").trim() }; }
+  const own = lists(said); if (own !== undefined) return own;
   const more = change(said); if (more) return more;
   const t = s.match(new RegExp(`^(.+?) (?:(?:for|over|during) )?(${WHEN})$`)), at = t ? dayWord(t[2]!) : null, core = t && at ? t[1]! : s, day = at && at.day !== "now" ? at : { ...at, day: "today" as const };
   if (FREE.test(core)) return at ? { what: "agenda", free: true, todo: false, ...day } : null;
@@ -47,7 +68,7 @@ export function agenda(u: string, said: string): Agenda | null {
 }
 
 export interface Entry { id?: string; title: string; start: string; end?: string; place?: string; allDay?: boolean }
-export interface Todo { id?: string; title: string; due?: string; allDay?: boolean }
+export interface Todo { id?: string; title: string; due?: string; allDay?: boolean; list?: string }
 const parts = (t: number, tz: string) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", weekday: "long" }).formatToParts(t).map(x => [x.type, x.value])); return { y: Number(p.year), m: Number(p.month), d: Number(p.day), name: p.weekday!, wd: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].indexOf(p.weekday!), key: `${p.year}-${p.month}-${p.day}` }; };
 const at = (now: number, tz: string, days: number, hour: number) => { const n = parts(now, tz), x = new Date(Date.UTC(n.y, n.m - 1, n.d + days + Math.floor(hour / 24))); return moment(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate(), hour % 24, 0, tz); };
 const HOURS = { morning: [5, 12], afternoon: [12, 18], evening: [17, 24], night: [18, 28] } as const;
@@ -78,6 +99,12 @@ export function tellAgenda(ask: Agenda & { what: "agenda" }, all: Entry[], s: { 
 export function tellNext(all: Entry[], tz: string, now: number): string {
   const e = all.filter(x => !whole(x) && Date.parse(x.start) > now).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0]; if (!e) return "Nothing in the next seven days."; const t = Date.parse(e.start), min = Math.round((t - now) / 60_000), a = parts(t, tz), n = parts(now, tz), tomorrow = parts(now + 86_400_000, tz).key;
   return `${short(e.title)}${min < 60 ? ` in ${min} minute${min === 1 ? "" : "s"}` : ` ${a.key === n.key ? "today" : a.key === tomorrow ? "tomorrow" : `on ${a.name}`} at ${time(e.start, tz)}`}${e.place ? `, ${short(e.place, 50)}` : ""}.`;
+}
+/** "Grocery" is one of their lists, or none of them. */
+export const onList = (all: Todo[], name: string) => { const k = listKey(name); return all.filter(t => t.list && listKey(t.list) === k); };
+export function tellList(name: string, all: Todo[]): string {
+  const on = onList(all, name), n = name[0]!.toUpperCase() + name.slice(1); if (!on.length) return `Nothing is on your ${name} list.`;
+  return on.length === 1 ? `Only ${short(on[0]!.title)}.` : `${n} list: ${list([...on.slice(0, 12).map(t => short(t.title, 50)), ...(on.length > 12 ? [`${on.length - 12} more`] : [])])}.`;
 }
 /** What is late or for today comes first. */
 export function tellTodos(todos: Todo[], tz: string, now: number): { say: string; rows?: string[][] } {

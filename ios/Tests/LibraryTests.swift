@@ -22,6 +22,11 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(Gaze.names(for: ["dog"], among: ["dog", "hot_dog", "hunting_dog", "cat"]), ["dog", "hunting_dog"])
         XCTAssertTrue(Gaze.names(for: ["charizard"], among: ["dog", "cat"]).isEmpty)
     }
+    func testAListIsFoundHoweverItIsCalled() { // the same names as on the server
+        XCTAssertEqual(DeviceTools.listKey("Groceries"), DeviceTools.listKey("grocery list"))
+        XCTAssertEqual(DeviceTools.listKey("Gifts"), "gift")
+        XCTAssertEqual(DeviceTools.listKey("Bus"), "bus")
+    }
     func testDaysComeAsTheServerWritesThem() {
         XCTAssertEqual(Library.day("2026-12-19T05:00:00.000Z"), Library.day("2026-12-19T05:00:00Z"))
         XCTAssertNil(Library.day(""))

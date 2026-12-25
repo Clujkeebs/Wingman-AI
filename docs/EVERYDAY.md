@@ -110,6 +110,8 @@ What is asked every day and means one thing only is done in a moment, without an
   it take to get to the airport?"
 - Your day: "What's on my calendar tomorrow?", "Am I free Friday afternoon?", "Put lunch with Nate in my calendar tomorrow at noon",
   "Move my dentist appointment to 4", "What's on my list?", "Add milk to my list, and remind me at five", "Mark milk as done".
+- Your lists: "Add milk, eggs and bread to my grocery list", "What's on my grocery list?", "Take eggs off my grocery list". They are the lists in
+  Reminders, so whoever you share one with sees it too. One that isn't there yet is made.
 - People: "Call Nate", "FaceTime mom", "Text Lena I'm on my way". It opens ready to go, and the last tap is yours.
 - Sums: "What's 15 percent of 240?", "Split 86 dollars by 4 with a 20 percent tip", "How many ounces in a pound?"
 - Dates, times and prices: "What time is it in Tokyo?", "How many days until Christmas?", "When does it get dark?", "50 euros in dollars",

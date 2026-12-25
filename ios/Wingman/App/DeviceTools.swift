@@ -8,7 +8,7 @@ import UIKit
 enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
-    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos"]
+    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists"]
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 
@@ -65,7 +65,7 @@ enum DeviceTools {
         case "add_todo":
             try await allow(.reminder)
             guard !text("title").isEmpty else { throw Problem("It needs a title.") }
-            guard let list = store.defaultCalendarForNewReminders() else { throw Problem("There is no list in Reminders yet. Make one there first.") }
+            let (list, new) = try list(named: text("list"))
             let r = EKReminder(eventStore: store)
             r.calendar = list; r.title = text("title")
             if !text("notes").isEmpty { r.notes = text("notes") }
@@ -73,7 +73,8 @@ enum DeviceTools {
                 r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due)
                 r.addAlarm(EKAlarm(absoluteDate: due))
             }
-            var said = ["id": "", "title": r.title ?? "", "undo": "yes"]
+            var said = ["id": "", "title": r.title ?? "", "undo": "yes", "list": list.title]
+            if new { said["new"] = "yes" }
             if !text("place").isEmpty {
                 let place = try await Places.find(text("place"))
                 r.addAlarm(Places.alarm(place, leaving: a["leaving"] as? Bool ?? false))
@@ -181,6 +182,29 @@ enum DeviceTools {
         var r: [String: Any] = ["id": key(e), "title": e.title ?? "", "start": e.startDate.formatted(.iso8601), "end": e.endDate.formatted(.iso8601), "all_day": e.isAllDay, "calendar": e.calendar?.title ?? ""]
         if let place = e.location, !place.isEmpty { r["place"] = place }
         return r
+    }
+    /// "Grocery" is their list "Groceries". Without a name it is the one iOS uses for new ones, and a name there is no list for makes one.
+    private static func list(named name: String) throws -> (EKCalendar, Bool) {
+        let usual = store.defaultCalendarForNewReminders()
+        if !name.isEmpty {
+            let key = listKey(name)
+            if let there = store.calendars(for: .reminder).first(where: { listKey($0.title) == key && $0.allowsContentModifications }) { return (there, false) }
+            guard let home = usual?.source ?? store.sources.first(where: { $0.sourceType == .local }) else { throw Problem("There is no place for a new list in Reminders. Make one there first.") }
+            let list = EKCalendar(for: .reminder, eventStore: store)
+            list.title = key == "grocery" ? "Groceries" : name.prefix(1).uppercased() + name.dropFirst()
+            list.source = home
+            try store.saveCalendar(list, commit: true)
+            return (list, true)
+        }
+        guard let usual else { throw Problem("There is no list in Reminders yet. Make one there first.") }
+        return (usual, false)
+    }
+    /// The same rule as on the server.
+    nonisolated static func listKey(_ s: String) -> String {
+        var k = s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.replacing(/\blist\b/, with: "").trimmingCharacters(in: .whitespaces)
+        if k.hasSuffix("ies") { k = String(k.dropLast(3)) + "y" }
+        if k.count > 3, k.hasSuffix("s") { k.removeLast() }
+        return k
     }
     /// What is still open in Reminders, the soonest first.
     private static func open() async -> [[String: String]] {

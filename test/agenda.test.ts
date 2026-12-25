@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/core/db.ts";
-import { agenda, named, span, tellAgenda, tellNext, tellTodos, type Entry } from "../src/core/agenda.ts";
+import { agenda, listKey, named, span, tellAgenda, tellNext, tellTodos, type Entry } from "../src/core/agenda.ts";
 import { route } from "../src/core/router.ts";
 import { Wingman } from "../src/brain/wingman.ts";
 
@@ -54,4 +54,19 @@ test("the calendar is changed at once, says what it did, and all of it can be ta
   assert.match((await w.handle("move my dentist appointment to 4")).say, /^Dentist is now .* at 4 PM\. That is at the same time as Card show\.$/, "the day stays"); let c = asked.filter(x => x[0] === "change_event").at(-1)[1]; assert.equal(c.start, day(3, 16)); assert.equal(c.end, later(day(3, 16), 0.5), "and it is as long as before");
   assert.match((await w.handle("undo that")).say, /back to how it was/); assert.match((await w.handle("move the dentist to tomorrow")).say, /^Dentist is now tomorrow at 10 AM\.$/, "the time stays"); c = asked.filter(x => x[0] === "change_event").at(-1)[1]; assert.equal(c.start, day(1, 10));
   assert.equal((await w.handle("mark milk as done")).say, "Done: Milk."); assert.match((await w.handle("undo that")).say, /is open again/); assert.equal(models, 0); await w.handle("move the barber to Friday at 3"); assert.equal(models, 1, "there is none, and a model finds out what is meant");
+});
+
+test("their own lists by name: several things at once, and pairs that are one thing", () => {
+  const l = (s: string) => agenda(s.toLowerCase().replace(/[.!?]+$/, ""), s);
+  assert.deepEqual(l("Add milk, eggs and bread to my grocery list"), { what: "onlist", on: "grocery", titles: ["Milk", "Eggs", "Bread"] }); assert.deepEqual(l("put mac and cheese on my groceries"), { what: "onlist", on: "grocery", titles: ["Mac and cheese"] }); assert.deepEqual(l("What's on my grocery list?"), { what: "list", on: "grocery" }); assert.deepEqual(l("take eggs off my grocery list"), { what: "done", which: "eggs", off: true, on: "grocery" });
+  assert.equal(l("add milk to my to-do list")?.what, "add"); assert.equal(l("add milk to my list")?.what, "add"); assert.equal(l("what's on my list")?.what, "todos");
+  for (const s of ["add milk eggs and bread to my grocery list", "add olive oil and bread to my grocery list", "add this to my reading list", "add Nate to my guest list", "check the price list", "add Dune to my watch list on Netflix", "remove Nate from the email list"]) assert.equal(l(s), null, s);
+  assert.equal(listKey("Groceries"), listKey("grocery list")); assert.equal(listKey("Gifts"), listKey("gift")); assert.notEqual(listKey("Shopping"), listKey("Groceries"));
+});
+test("a list is found or made on the device, and one undo takes everything off again", async () => {
+  const d = mkdtempSync(join(tmpdir(), "wli-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), items: any[] = [{ id: "r0", title: "Call the bank", list: "Reminders" }]; let n = 0;
+  const app = (o: any) => { const a = o.args; let r: any = []; if (o.do === "todos") r = items.map(x => ({ ...x })); if (o.do === "add_todo") { const id = `r${++n}`, first = !items.some(x => x.list === "Groceries"); items.push({ id, title: a.title, list: "Groceries" }); r = { id, title: a.title, undo: "yes", list: "Groceries", ...(first ? { new: "yes" } : {}) }; } if (o.do === "remove_todo" || o.do === "finish_todo") { const i = items.findIndex(x => x.id === a.id); r = { id: a.id, title: items[i]?.title }; items.splice(i, 1); } setTimeout(() => w.answered(o.id, true, r), 1); };
+  w.canDo({}, "ipad", ["reminders", "undo", "lists"], app);
+  assert.equal((await w.handle("Add milk, eggs and bread to my grocery list")).say, "I made the list Groceries, with Milk, Eggs and Bread on it."); assert.equal((await w.handle("What's on my grocery list?")).say, "Grocery list: Milk, Eggs and Bread."); assert.equal((await w.handle("take eggs off my grocery list")).say, "Eggs is off your list.");
+  assert.equal((await w.handle("add butter to my grocery list")).say, "On Groceries: Butter."); await w.handle("undo that"); assert.deepEqual(items.map(x => x.title), ["Call the bank", "Milk", "Bread"]); assert.equal((await w.handle("what's on my packing list")).say, "Nothing is on your packing list.");
 });

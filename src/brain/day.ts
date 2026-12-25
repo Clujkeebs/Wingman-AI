@@ -1,7 +1,7 @@
 // Their calendar and their list, said at once: read from the device through the app, or from Google Calendar when only that is linked.
 // Titles are written by other people too. One that looks like orders is not said and not kept.
 import { scan } from "../core/firewall.js";
-import { named, span, tellAgenda, tellNext, tellTodos, type Agenda, type Entry, type Todo } from "../core/agenda.js";
+import { listKey, named, onList, span, tellAgenda, tellList, tellNext, tellTodos, type Agenda, type Entry, type Todo } from "../core/agenda.js";
 import { when } from "../core/when.js";
 import { atGoogle } from "./brief.js";
 import type { Wingman } from "./wingman.js";
@@ -21,7 +21,7 @@ export class Day {
   /** Reminders, and what Wingman itself rings for within a day. */
   private async todos(now: number): Promise<Todo[]> {
     const v: any = await this.w.onDeviceApp("todos", {}, 9000, this.w.device.name); if (!Array.isArray(v)) throw new Error("Your list doesn't answer right now."); this.w.sawDay(v);
-    const l: Todo[] = v.map((t: any) => ({ id: t.id ? String(t.id) : undefined, title: safe(t.title), due: t.due && Number.isFinite(Date.parse(t.due)) ? String(t.due) : undefined, allDay: t.all_day === true || t.all_day === "true" })).filter((t: Todo) => t.title.trim()), has = new Set(l.map(t => t.title.toLowerCase().trim()));
+    const l: Todo[] = v.map((t: any) => ({ id: t.id ? String(t.id) : undefined, title: safe(t.title), due: t.due && Number.isFinite(Date.parse(t.due)) ? String(t.due) : undefined, allDay: t.all_day === true || t.all_day === "true", list: t.list ? safe(t.list) : undefined })).filter((t: Todo) => t.title.trim()), has = new Set(l.map(t => t.title.toLowerCase().trim()));
     for (const r of this.w.reminders()) if (r.kind === "reminder" && !r.schedule && r.at < now + 86_400_000 && !has.has(r.text.toLowerCase().trim())) l.push({ title: r.text[0]!.toUpperCase() + r.text.slice(1), due: new Date(r.at).toISOString() });
     return l.sort((a, b) => (a.due ? Date.parse(a.due) : Infinity) - (b.due ? Date.parse(b.due) : Infinity) || 0);
   }
@@ -36,8 +36,16 @@ export class Day {
       const s = span(ask, now, tz), [all, todos] = await Promise.all([this.entries(s.from, s.to), ask.todo ? this.todos(now).catch(() => null) : null]), t = tellAgenda(ask, all, s, tz, now, todos && todos.filter(x => !x.due || Date.parse(x.due) < s.to)); card("", ["When", "What"], t.rows); return t.say;
     }
     if (ask.what === "event" || ask.what === "move") return this.w.has("calendar") ? ask.what === "event" ? this.event(ask.text, task, now) : this.move(ask.which, ask.to, task, now) : null;
+    // A small app of that name is the list then.
+    if ("on" in ask && ask.on && this.w.minis.list().some(m => listKey(m.spec.title) === listKey(ask.on!))) return null;
+    if (ask.what === "list") { if (!this.w.has("reminders")) return null; return tellList(ask.on, await this.todos(now)); }
+    if (ask.what === "onlist") {
+      if (!this.w.has("lists") || this.w.eyes.now) return null; let made = false, at = ask.on; await this.may({ list: ask.on, titles: ask.titles });
+      for (const title of ask.titles) { const v: any = await this.w.onDeviceApp("add_todo", { title, list: ask.on }, 9000, this.w.device.name); this.w.sawDay(v); made ||= v?.new === "yes"; if (v?.list) at = safe(v.list); if (v?.id && v.undo) this.w.back.note({ on: "day", what: "remove_todo", args: { id: v.id } }, `“${title.slice(0, 80)}” is off that list again.`, task); }
+      this.w.audit.log("owner", "todo.add", `${ask.titles.length} on ${ask.on}`.slice(0, 80)); const l = ask.titles, said = l.length < 2 ? l[0]! : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`; return made ? `I made the list ${at}, with ${said} on it.` : `On ${at}: ${said}.`;
+    }
     if (ask.what === "done") {
-      const t = named(ask.which, (await this.todos(now)).filter(x => x.id)); if (!t) return null; await this.may({ title: t.title, done: true }); const v: any = await this.w.onDeviceApp("finish_todo", { id: t.id }, 9000, this.w.device.name); this.w.sawDay(v); this.w.back.note({ on: "day", what: "reopen_todo", args: { id: t.id } }, `“${t.title.slice(0, 80)}” is open again.`, task);
+      const all = (await this.todos(now)).filter(x => x.id), t = named(ask.which, ask.on ? onList(all, ask.on) : all); if (!t) return null; await this.may({ title: t.title, done: true }); const v: any = await this.w.onDeviceApp("finish_todo", { id: t.id }, 9000, this.w.device.name); this.w.sawDay(v); this.w.back.note({ on: "day", what: "reopen_todo", args: { id: t.id } }, `“${t.title.slice(0, 80)}” is open again.`, task);
       return ask.off ? `${t.title} is off your list.` : `Done: ${t.title}.`;
     }
     // "My list" can be one of their small apps, or the one that is being filled with the camera.
