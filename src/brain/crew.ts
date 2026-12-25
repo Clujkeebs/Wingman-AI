@@ -98,7 +98,7 @@ export class Crew {
         return yes(said.map(({ a, m }) => m ? `${a.name}, ${this.at(m.ts)}: ${this.short(m.text, 300)}` : `${a.name}: nothing yet.`).join("\n\n"));
       }
       case "open": {
-        const a = one ?? all[0]!; w.agents.see(a.id); if (w.has("go", w.device.name) && await w.onDeviceApp("go", { to: `agent:${a.slug}` }, 4000, w.device.name).then(() => true, () => false)) return yes(w.whoDoesWhat(a.name)); return yes(w.whoDoesWhat(a.name, task));
+        const a = one ?? all[0]!; w.agents.see(a.id); if (await w.goTo(`agent:${a.slug}`)) return yes(w.whoDoesWhat(a.name)); return yes(w.whoDoesWhat(a.name, task));
       }
     }
   }

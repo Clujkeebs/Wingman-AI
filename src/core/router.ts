@@ -18,7 +18,8 @@ import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
 import { voicing, type Voicing } from "./voicing.js";
 import { lockWords, type Ask } from "./lockin.js";
-import { steer, steerHere, type Steer, type Team } from "./steer.js";
+import { room, type Room } from "./rooms.js";
+import { steer, type Steer, type Team } from "./steer.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
   | { lane: "notes"; op: "start" | "stop" | "pause" | "resume"; title: string; say: string } // listen to the room and write along
@@ -48,6 +49,7 @@ export type Lane =
   | { lane: "project"; op: "create"; name: string; goal: string; say: string }
   | { lane: "rule"; text: string; say: string }
   | { lane: "remind"; kind: "timer" | "alarm" | "reminder"; text: string; goal: string; say: string } // Wingman's own, no model and no other app
+  | { lane: "room"; room: Room; goal: string; say: string }                    // a place inside Wingman itself: the app goes there
   | { lane: "crew"; ask: Steer; goal: string; say: string }                    // stop, pause, reschedule, rename or remove his agents, or hear what one found: no model
   | { lane: "team"; agent: string; text: string; goal: string; say: string }   // said to one of his agents by name
   | { lane: "hire"; goal: string; say: string }                                 // wants an agent; empty: did not say for what
@@ -133,6 +135,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   agents?: { slug: string; name: string }[];
   /** The same, with what it takes to steer them: their hours, and which one the talk was about. */
   crew?: Team;
+  /** The small apps they made here, the newest first. */
+  minis?: { slug: string; title: string }[];
   /** Is this the name of an app that is known to be here? */
   knownApp?: (name: string) => boolean }
 
@@ -285,7 +289,7 @@ function found(utterance: string, ctx: RouteCtx): Lane {
   return whole;
 }
 /** What may start by itself in a sentence that was looked at again. */
-const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew)$/;
+const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew|room)$/;
 function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -298,11 +302,12 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct" || l.lane === "crew") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.crew && !ctx.teaching) { const ask = steer(unwake(utterance), ctx.crew); if (ask) return { lane: "crew", ask, goal: utterance.trim(), say: "" }; }
+  if (ctx.minis && !ctx.teaching) { const r = room(unwake(utterance), ctx.minis); if (r) return { lane: "room", room: r, goal: utterance.trim(), say: "" }; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; const c = clock(u, figures); if (c) return { lane: "clock", ask: c, goal: utterance.trim(), say: "" };
     const l = live(u); if (l) return { lane: "live", ask: l, goal: utterance.trim(), say: "" };

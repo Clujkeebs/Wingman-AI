@@ -109,6 +109,29 @@ enum Wiring {
         }
     }
 
+    /// "Open my card sales app", "show my replies", "open Scout": a place in here, asked for by voice. False: there is no such place.
+    static func go(_ to: String) -> Bool {
+        let stage = Stage.shared, parts = to.split(separator: ":", maxSplits: 1).map(String.init)
+        guard to.count < 80, let first = parts.first else { return false }
+        let rest = parts.count > 1 ? parts[1] : ""
+        let corners: [String: Corner] = ["home": .day, "things": .things, "today": .today, "files": .files, "notes": .notes, "mail": .mail, "tact": .tact]
+        if let corner = corners[first] { stage.show(corner); return true }
+        switch first {
+        case "settings":
+            guard rest.isEmpty || Self.pages.contains(rest) else { return false }
+            stage.settings(rest.isEmpty ? nil : rest)
+        case "agent":
+            guard HomeFeed.shared.has(rest) else { return false }
+            stage.go(.agent(rest))
+        case "mini":
+            guard !rest.isEmpty else { return false }
+            stage.show(.mini(rest))
+        default: return false
+        }
+        return true
+    }
+    private static let pages: Set<String> = ["connections", "ais", "voice", "alone", "screen", "memory", "activity"]
+
     static func boot() async {
         guard !booted else { return }
         booted = true

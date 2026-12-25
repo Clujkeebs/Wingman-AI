@@ -26,6 +26,8 @@ struct AgentItem: Identifiable, Equatable {
     /// The number of the run in hand: its live steps carry it.
     let run: Int?
     let at: Date, next: Date?
+    /// When its pause ends by itself.
+    let until: Date?
     /// When the run in hand began.
     let since: Date?
     /// What it asks, with answers to pick from.
@@ -33,6 +35,15 @@ struct AgentItem: Identifiable, Equatable {
     var id: String { slug }
     var working: Bool { status == "working" }
     var waiting: Bool { status == "waiting" }
+    /// "Paused until Monday at 8:00 AM."
+    var pause: String { until.map { "Paused until " + Self.said($0) } ?? "Paused" }
+    static func said(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let time = at.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(at, inSameDayAs: now) { return time }
+        if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(at, inSameDayAs: next) { return "tomorrow at " + time }
+        let near = at.timeIntervalSince(now) < 6 * 86_400
+        return (near ? at.formatted(.dateTime.weekday(.wide)) : at.formatted(.dateTime.month(.wide).day())) + " at " + time
+    }
 
     init?(_ row: [String: Any]) {
         guard let slug = row["slug"] as? String, let name = row["name"] as? String, let status = row["status"] as? String else { return nil }
@@ -51,7 +62,7 @@ struct AgentItem: Identifiable, Equatable {
         last = said?["who"] as? String == "note" ? "" : words(said?["text"])
         lastMine = said?["who"] as? String == "owner"
         at = when(row["at"]) ?? .distantPast
-        next = when(row["next"]); since = when(row["since"])
+        next = when(row["next"]); since = when(row["since"]); until = when(row["until"])
         let asks = row["asks"] as? [String: Any]
         question = words(asks?["q"]); options = asks?["options"] as? [String] ?? []
     }

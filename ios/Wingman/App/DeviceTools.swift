@@ -8,7 +8,7 @@ import UIKit
 enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
-    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts"]
+    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts", "go"]
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 
@@ -25,6 +25,9 @@ enum DeviceTools {
             }
             return "ok"
         case "open": return await Opener.open(a["urls"] as? [String] ?? [], name: text("name"))
+        case "go":
+            guard Wiring.go(text("to")) else { throw Problem("There is no such place in this version of Wingman.") }
+            return UIApplication.shared.applicationState == .active ? "there" : "behind"
         case "web": return try await Pages.shared.run(a)
         case "around": return try await Around.run(a)
         case "photos": return try await Library.run(a)

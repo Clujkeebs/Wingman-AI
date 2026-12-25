@@ -41,6 +41,8 @@ import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatM
 import { dialed, type Dial } from "../core/dials.js";
 import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js";
 import { Clocks } from "./clock.js";
+import { agenda } from "../core/agenda.js";
+import { whereIs } from "../core/rooms.js";
 import { Crew } from "./crew.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
@@ -668,7 +670,7 @@ export class Wingman {
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
-      question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(this.crew.near(newest?.id)), knownApp: n => !!h.knows(n),
+      question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(this.crew.near(newest?.id)), minis: this.minis.list().map(m => ({ slug: m.slug, title: m.spec.title })), knownApp: n => !!h.knows(n),
       dials: this.has("dial"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
@@ -887,11 +889,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1129,6 +1131,11 @@ export class Wingman {
       case "lock": return { ...none, ok: true, say: this.locking(lane.ask) };
       case "notes": return { ...none, ...await this.noting(lane.op, lane.title) };
       case "eyes": return { ...none, ...await this.camera(lane.op, lane.about, lane.app, lane.ask) };
+      case "room": {
+        const r = lane.room, mini = r.to.startsWith("mini:") ? r.to.slice(5) : null, there = await this.goTo(r.to);
+        if (there) return { ...none, ok: true, say: there === "behind" ? "It's open in Wingman." : "Here it is." }; if (mini) { this.show({ kind: "mini", slug: mini }, { task }); return { ...none, ok: true, say: "Here it is." }; }
+        if (r.to === "today" && this.day.there) return this.runLane({ lane: "day", ask: agenda("what's on my calendar today", "what's on my calendar today")!, goal: lane.goal, say: "" }, task, onText); return { ...none, ok: true, say: whereIs(r) };
+      }
       case "crew": try { return { ...none, ...await this.crew.do(lane.ask, task) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "team": {
         const a = this.agents.get(lane.agent);
@@ -2370,6 +2377,8 @@ export class Wingman {
   }
   /** Something to look at or pick from, under the answer it belongs to. */
   show(card: ShownCard, by: { task?: number | null; agent?: Agent | null }) { const task = by.task ?? (by.agent ? null : this.parentTask.getStore() ?? null), s = this.shelf.show(card, { task, agent: by.agent?.id }); this.emit({ type: "card", id: s.id, task, agent: by.agent?.slug ?? null, card, state: {} }); return s.id; }
+  /** Shows a place inside Wingman on the device they talk from. Null: that app can't yet, or is closed. */
+  async goTo(to: string): Promise<"there" | "behind" | null> { if (!this.has("go", this.device.name)) return null; try { return await this.onDeviceApp("go", { to }, 4000, this.device.name) === "behind" ? "behind" : "there"; } catch (e: any) { this.log(`go: ${e.message}`); return null; } }
   /** Once under an answer, however often it was told something there. */
   showAgent(slug: string, task: number | null) { if (task == null || this.shelf.ofTask(task).some(c => c.card.kind === "agent" && c.card.slug === slug)) return; this.show({ kind: "agent", slug }, { task }); }
   /** What the app shows: who they are, what they are doing, and what they said last. */

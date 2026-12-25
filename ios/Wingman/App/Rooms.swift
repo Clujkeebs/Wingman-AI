@@ -485,7 +485,7 @@ struct AgentTop: View {
     @State private var whole = false
     @State private var stopping = false
     private var again: String {
-        if agent.paused { return "Paused. It does nothing until you wake it." }
+        if agent.paused { return agent.until == nil ? "Paused. It does nothing until you wake it." : agent.pause }
         if feed.paused { return "Everything is paused" }
         if agent.failed { return "It stopped. Tell it to try again, or what to do differently." }
         guard let next = agent.next else { return "" }

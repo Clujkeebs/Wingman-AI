@@ -74,4 +74,28 @@ final class CornerTests: XCTestCase {
         let agent = try XCTUnwrap(AgentItem(["slug": "trips", "name": "Trips", "status": "waiting", "asks": ["q": "Which day?", "options": ["Friday", "Saturday"]]]))
         XCTAssertEqual(agent.question, "Which day?"); XCTAssertEqual(agent.options.count, 2)
     }
+
+    /// "Open my card sales app", said to Wingman: it goes there itself, and never to a place that isn't here.
+    @MainActor
+    func testPlacesAskedForByVoice() throws {
+        let stage = Stage.shared
+        for (to, corner) in [("files", Corner.files), ("mail", .mail), ("today", .today), ("tact", .tact), ("notes", .notes), ("things", .things), ("mini:card-sales", .mini("card-sales")), ("home", .day)] {
+            XCTAssertTrue(Wiring.go(to), to)
+            XCTAssertEqual(stage.at, .wingman, to); XCTAssertEqual(stage.corner, corner, to)
+        }
+        XCTAssertTrue(Wiring.go("settings:memory"))
+        XCTAssertEqual(stage.at, .settings); XCTAssertEqual(stage.page, "memory")
+        for no in ["settings:pay", "agent:nobody-here", "mini:", "nowhere", "", "javascript:x"] { XCTAssertFalse(Wiring.go(no), no) }
+        XCTAssertEqual(stage.at, .settings, "a place that isn't here changes nothing")
+        XCTAssertTrue(Wiring.go("home"))
+    }
+
+    func testAPauseSaysUntilWhen() throws {
+        let day = Date(timeIntervalSince1970: 1_798_214_400), row: [String: Any] = ["slug": "scout", "name": "Scout", "status": "paused"]
+        XCTAssertEqual(try XCTUnwrap(AgentItem(row)).line, "Paused")
+        let soon = try XCTUnwrap(AgentItem(row.merging(["until": Date().addingTimeInterval(4 * 86_400).timeIntervalSince1970 * 1000]) { $1 }))
+        XCTAssertTrue(soon.line.hasPrefix("Paused until ") && soon.line.contains("day at "), soon.line)
+        XCTAssertTrue(AgentItem.said(day.addingTimeInterval(20 * 86_400), now: day).contains(" at "))
+        XCTAssertTrue(AgentItem.said(Calendar.current.date(byAdding: .day, value: 1, to: day)!, now: day).hasPrefix("tomorrow at "))
+    }
 }
