@@ -3,6 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { connectorInfo } from "./connectors.js";
 import { kvGet, kvSet } from "../core/db.js";
+import { redactPrivate } from "../core/redact.js";
 import { transcribeProvider, localAsr } from "./transcribe.js";
 import { speechEnabled, warmSpeech } from "./speech.js";
 import { Wingman } from "./wingman.js";
@@ -55,6 +56,25 @@ export function freshOnce(w: Wingman, id = "2026-12-24"): boolean {
   return true;
 }
 
+/** The owner said that it is confused and shows things that aren't theirs. Once: what was asked, what came of it and what is on the page, redacted
+ *  and short, in the host's log. */
+export function lookOnce(w: Wingman, id = "2026-12-25"): boolean {
+  if (kvGet(w.db, `looked:${id}`)) return false; kvSet(w.db, `looked:${id}`, String(Date.now()));
+  const say = (v: unknown, n = 150) => redactPrivate(String(v ?? ""), false).replace(/\s+/g, " ").slice(0, n), at = (t: number) => new Date(t).toISOString().slice(11, 19);
+  const all = (sql: string): any[] => { try { return w.db.prepare(sql).all() as any[]; } catch (e: any) { w.log(`look: ${e.message}`); return []; } };
+  for (const r of all("select id, ts, lane, ok, model, done_ms, text, reply, error, origin from tasks order by id desc limit 30")) w.log(`look task #${r.id} ${at(r.ts)} ${r.lane} ${r.ok ? "ok" : "FAILED"} ${Math.round(r.done_ms ?? 0)}ms ${r.origin}: "${say(r.text)}" -> "${say(r.reply)}" ${say(r.error, 100)}`);
+  for (const r of all("select id, slug, name, kind, status, origin, role, created from agents order by id")) w.log(`look agent ${r.id} ${r.slug} (${r.name}) ${r.kind} ${r.status} by ${r.origin} ${at(r.created)}: ${say(r.role, 120)}`);
+  for (const r of all("select agent, ts, who, text from agent_msgs order by id desc limit 30")) w.log(`look msg to/from ${r.agent} ${at(r.ts)} ${r.who}: ${say(r.text, 200)}`);
+  for (const r of all("select ts, kind, title, body, agent, seen, key from notices order by id desc limit 40")) w.log(`look notice ${at(r.ts)} ${r.kind} ${r.agent ?? ""} seen=${r.seen} [${r.key ?? ""}]: ${say(r.title)} | ${say(r.body)}`);
+  for (const m of w.minis.list()) w.log(`look app ${m.slug}: ${say(m.spec.title)} with ${m.rows}`);
+  for (const r of all("select id, kind, active, spec, next_at from jobs order by id desc limit 25")) w.log(`look job ${r.id} ${r.kind} active=${r.active}: ${say(r.spec, 180)}`);
+  for (const r of all("select id, lane, status, result from queue order by id desc limit 15")) w.log(`look queue ${r.id} ${r.lane} ${r.status}: ${say(r.result)}`);
+  for (const r of all("select ts, kind, text, status from reports order by id desc limit 15")) w.log(`look report ${at(r.ts)} ${r.kind} ${r.status}: ${say(r.text)}`);
+  const t = w.core.state(); w.log(`look tact: ${t.memories.length} memories, ${t.open.length} open, ${t.waiting.length} waiting, ${t.jobs.length} jobs`); for (const o of t.open.slice(0, 12)) w.log(`look tact open: ${say(o.ask, 110)}`); for (const j of t.jobs.slice(0, 12)) w.log(`look tact job: ${say(JSON.stringify(j), 160)}`);
+  for (const r of all("select ts, actor, action, why, result from audit order by id desc limit 220").reverse()) w.log(`look audit ${at(r.ts)} ${r.actor} ${r.action} ${say(r.why, 80)} ${say(r.result, 110)}`);
+  return true;
+}
+
 /** Loud boot banner: what is on, what is off, and why. */
 export function bootBanner(w: Wingman) {
   const line = "=".repeat(72);
@@ -79,6 +99,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const n = unseedProjects(w);
   if (n) w.log(`removed ${n} seeded projects (one-time migration)`);
   cleanTestData(w);
+  lookOnce(w);
   freshOnce(w);
   await w.github.refresh();
   await w.gptAccount().catch(() => w.log("Codex account check unavailable. Retry in Settings."));
