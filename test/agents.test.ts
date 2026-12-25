@@ -245,6 +245,8 @@ test("times as people say them", () => {
   // The part of the day belongs to the clock, also when it is said after it.
   assert.deepEqual([say("at seven in the morning"), say("at six thirty in the morning"), say("tomorrow at six in the evening to call mom"), say("at 9 at night to lock the door"), say("tomorrow in the evening to call"), say("at 12 at night"), say("to take 3 in the morning")], ["tomorrow at 7 AM|", "tomorrow at 6:30 AM|", "tomorrow at 6 PM|to call mom", "at 9 PM|to lock the door", "tomorrow at 6 PM|to call", "tomorrow at 12 AM|", null]);
   assert.equal(say("at 6:30 am to run"), "tomorrow at 6:30 AM|to run"); assert.equal(say("to buy milk"), null); assert.equal(when("every weekday at 8:15 am to leave", now, tz)!.every, "weekday");
+  // What repeats has its usual half of the day, whenever it is said.
+  for (const hour of [6, 10, 20]) { const t = Date.parse(`2026-12-24T${String(hour + 5).padStart(2, "0")}:00:00Z`.replace("T25", "T01")), h = (s: string) => new Date(when(s, t, "America/New_York")!.at).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric" }); assert.deepEqual([h("every day at 9 to run"), h("every weekday at 5 to stop"), h("every evening at 9 to read"), h("every day at 12 to eat")], ["9 AM", "5 PM", "9 PM", "12 PM"], String(hour)); }
   assert.equal(new Date(when("on March 9 at 9", now, tz)?.at ?? 0).getUTCFullYear() >= 1970, true);
 });
 

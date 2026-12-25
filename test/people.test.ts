@@ -68,3 +68,8 @@ test("nobody can keep the others out with what is their own, or be first with a 
     people.stopAll(); await new Promise(r => setTimeout(r, 500)); assert.equal((await call("/v1/home", a.token)).code, 200, "so does the one whose folder it was"); assert.equal(statSync(people.home(a.id)).mode & 0o777, 0o700);
   } finally { if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was; }
 });
+test("a port that somebody else took meanwhile costs one more try, and only the process itself says that it is up", async () => {
+  const other = mkdtempSync(join(tmpdir(), "wm-pp2-")), start = (then: string) => new People(w.db, other, { publicUrl: "https://brain.example", command: [process.execPath, "-e", `const fs = require("node:fs"), n = fs.existsSync("tried"); fs.writeFileSync("tried", "1"); ${then}`] }) as any;
+  const a = start(`if (!n) process.exit(1); process.send({ up: true }); setInterval(() => {}, 1000);`); const r = await a.run(901); assert.equal(r.child.exitCode, null); assert.equal(a.awake.get(901), r); a.stopAll();
+  const b = start("process.exit(1);"); await assert.rejects(b.run(902), /stopped while starting/); assert.equal(b.awake.size, 0);
+});

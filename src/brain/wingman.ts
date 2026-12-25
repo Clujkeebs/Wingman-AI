@@ -48,6 +48,7 @@ import { settle } from "./settle.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
 import type { Timed } from "../core/amend.js";
+import type { Timely, Which } from "../core/desk.js";
 import { sayHours } from "../core/steer.js";
 import type { DoorAsk } from "../core/doorway.js";
 import { ComputerHands } from "../hands/computer.js";
@@ -2882,15 +2883,15 @@ export class Wingman {
   }
 
   // ---------- reminders, timers and alarms: Wingman's own, so they work without touching another app ----------
-  reminders() { return (this.db.prepare("select id, spec, schedule, next_at from jobs where kind='remind' and active=1 order by next_at").all() as any[]).map(j => { const s = JSON.parse(j.spec); return { id: j.id as number, at: j.next_at as number, text: String(s.text), kind: String(s.kind), schedule: j.schedule as string | null, zone: s.timezone as string, long: (s.long ?? null) as number | null }; }); }
+  reminders() { return (this.db.prepare("select id, spec, schedule, next_at from jobs where kind='remind' and active=1 order by next_at").all() as any[]).map(j => { const s = JSON.parse(j.spec); return { id: j.id as number, at: j.next_at as number, text: String(s.text), kind: String(s.kind), ...(s.does ? { does: s.does as { ask: Timely; on?: Which } } : {}), schedule: j.schedule as string | null, zone: s.timezone as string, long: (s.long ?? null) as number | null }; }); }
   /** A date from a device, the way he says it. */
   sayDate(iso: string) { const at = Date.parse(iso); return Number.isFinite(at) ? new Date(at).toLocaleString("en-US", { timeZone: this.ownerZone() ?? "America/New_York", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : iso.slice(0, 40); }
   /** Nine in the morning of that day, where the owner is. */
   nextMorning(day: string): number { const tz = this.ownerZone() ?? "America/New_York", guess = Date.parse(`${day}T09:00:00Z`), hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(guess)); return guess + ((9 - hour + 36) % 24 - 12) * 3_600_000; }
   sayMoment(at: number) { return sayWhen(at, Date.now(), this.ownerZone() ?? "America/New_York"); }
   nextAt(schedule: string) { return nextRun(schedule, Date.now(), this.ownerZone() ?? undefined); }
-  addReminder(text: string, at: number, kind: "timer" | "alarm" | "reminder" | "lock" = "reminder", schedule: string | null = null): number {
-    const id = Number(this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('remind',?,?,?)").run(JSON.stringify({ text: text.slice(0, 300), kind, timezone: this.ownerZone(), ...(kind === "timer" ? { long: Math.round((at - Date.now()) / 1000) * 1000 } : {}) }), schedule, at).lastInsertRowid);
+  addReminder(text: string, at: number, kind: "timer" | "alarm" | "reminder" | "lock" = "reminder", schedule: string | null = null, does?: { ask: Timely; on?: Which }): number {
+    const id = Number(this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('remind',?,?,?)").run(JSON.stringify({ text: text.slice(0, 300), kind, ...(does ? { does } : {}), timezone: this.ownerZone(), ...(kind === "timer" ? { long: Math.round((at - Date.now()) / 1000) * 1000 } : {}) }), schedule, at).lastInsertRowid);
     this.armReminders(); this.emit({ type: "reminders" });
     return id;
   }
@@ -2931,7 +2932,7 @@ export class Wingman {
     if (!this.reschedule(r.id, next, schedule, long)) return null; const what = r.text.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
     this.back.note({ on: "time", id: r.id, at: r.at, schedule: r.schedule, ...(r.long ? { long: r.long } : {}) }, r.kind === "timer" ? "The timer is as it was." : `It's ${sayWhen(r.at, now, tz, true)} again.`, task); this.audit.log("owner", "reminder.time", r.text.slice(0, 80));
     if (r.kind === "timer") { const min = Math.round(long! / 60_000), h = Math.floor(min / 60), m = min % 60, one = (n: number, s: string) => `${n} ${s}${n === 1 ? "" : "s"}`; return `Timer set for ${long! < 60_000 ? one(Math.round(long! / 1000), "second") : [h && one(h, "hour"), m && one(m, "minute")].filter(Boolean).join(" and ")}${at - now < long! - 5000 ? ", counted from when it began" : ""}.`; }
-    const say = `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : "every week"}, next ` : ""}${sayWhen(next, now, tz, next - now > 20 * 60_000)}`; return r.kind === "alarm" ? `Alarm set, ${say}.` : `I'll remind you ${say}: ${what}.`;
+    const say = `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : "every week"}, next ` : ""}${sayWhen(next, now, tz, next - now > 20 * 60_000)}`; return r.kind === "alarm" ? `Alarm set, ${say}.` : r.does ? `I'll ${what}, ${say}.` : `I'll remind you ${say}: ${what}.`;
   }
   /** Another time for one that is set. False when it is gone, or that time has passed. */
   reschedule(id: number, at: number, schedule: string | null, long?: number): boolean {
@@ -2958,6 +2959,7 @@ export class Wingman {
     if (r.schedule) this.db.prepare("update jobs set last_at=?, next_at=? where id=?").run(now, nextRun(r.schedule, now + 60_000, r.zone), id); else this.db.prepare("update jobs set last_at=?, active=0 where id=?").run(now, id);
     if (r.kind === "lock") return this.endLock(true, id, r.at);
     if (now - r.at > 6 * 3_600_000) return; // the server was away for hours: too late to be of use
+    if (r.does) { this.emit({ type: "reminders" }); return void this.computers.due(r.does); }
     this.reminding = id;
     this.notices.add({ kind: "remind", title: r.kind === "timer" ? "Time's up" : r.kind === "alarm" ? r.text || "Alarm" : r.text, body: r.kind === "timer" && r.text ? r.text : "", key: `remind:${id}:${r.at}` });
     this.reminding = 0; this.emit({ type: "speak", always: true, text: r.kind === "timer" ? `Time's up${r.text ? ` for ${r.text}` : ""}.` : r.text ? `Reminder: ${r.text}.` : "Alarm." });
@@ -3059,6 +3061,13 @@ export class Wingman {
     } finally { this.looking = false; }
   }
   /** "Set a timer for ten minutes", "remind me to call mom at 5". Null when the time is not certain: then a model reads it. */
+  /** Something that is done by itself at that time. Said back in words: "every weekday, next Monday at 9 AM". */
+  remindTo(text: string, at: number, every: "day" | "weekday" | "week" | undefined, does: { ask: Timely; on?: Which }, task: number | null, fixed?: string): string {
+    const now = Date.now(), tz = this.ownerZone(this.zoneSent.getStore()) ?? "America/New_York", clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at), day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(at).toLowerCase();
+    const schedule = fixed ?? (every === "day" ? `daily ${clock}` : every === "weekday" ? `weekdays ${clock}` : every === "week" ? `weekly ${day} ${clock}` : null), next = schedule ? nextRun(schedule, now, tz) : at;
+    this.back.note({ on: "job", id: this.addReminder(text, next, "reminder", schedule, does), active: false }, "It won't happen.", task);
+    return `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : /^weekly/.test(schedule) ? "every week" : schedule}, next ` : ""}${sayWhen(next, now, tz, schedule !== null || next - now > 20 * 60_000)}`;
+  }
   private remind(kind: "timer" | "alarm" | "reminder", text: string, task: number | null, sent?: string): string | null {
     const now = Date.now(), tz = this.ownerZone(sent);
     if (kind === "timer") {
@@ -3098,6 +3107,7 @@ export class Wingman {
     const aloud = !!n.approval && !more && Date.now() - this.turnAt < 2 * 60_000 && !this.running.size;
     this.lastNotice = more ? null : { id: n.id, at: Date.now(), approval: n.approval ?? undefined, idea: n.kind === "idea", text, heard: aloud };
     if (aloud) this.emit({ type: "speak", always: true, text: `${text}${/[?.!]$/.test(text) ? "" : "?"} Yes or no?` });
+    this.computers.ring(n.title, n.body);
     if (!this.audience) this.pushOut?.({ title: n.title, body: n.body, url: n.agent ? `/app#agent=${n.agent}` : "/app", tag: `n${n.id}` });
   }
   /** How a piece of news is called when it is spoken of. */
@@ -3109,6 +3119,7 @@ export class Wingman {
   }
   /** "Don't ring for Scout", "ring for my mail". */
   ringFor(said: string, on: boolean): string {
+    if (/^(?:on |at )?(?:my |the )?(?:computer|mac(?:book)?|pc|laptop)$/i.test(said.trim())) { this.computers.rings = on; return on ? "your computer rings too" : "your computer stays silent; the iPad rings as before"; }
     const s = said.trim().toLowerCase(), a = this.agents.find(said), w = this.whens.list().find(x => x.spec.title.toLowerCase().includes(s)), about = /\bmail|replies\b/.test(s) ? "mail" : a ? a.slug : w ? `when:${w.id}` : /\boffers?\b/.test(s) ? "offers" : /\bnotes?\b/.test(s) ? "notes" : /\bdesigns?\b/.test(s) ? "looks" : null;
     if (!about) throw new Error(`there is no agent, rule or mail called ${said}`); this.notices.setRings(about, on); return on ? `${this.ringName(about)} rings again` : `${this.ringName(about)} stays silent; questions and trouble still ring`;
   }

@@ -99,6 +99,8 @@ export function when(text: string, now: number, tz: string): { at: number; rest:
     if (ap === "pm" && h < 12) h += 12; else if (ap === "am" && h === 12) h = 0;
     else if (ap !== "am" && ap !== "pm" && h <= 12) { if (part && /afternoon|evening|night/.test(part)) h = h === 12 ? (part === "night" ? 24 : 12) : h + 12; else if (part !== "morning") guess = true; }
   } else h = part === "morning" ? 9 : part === "afternoon" ? 15 : part === "evening" ? 18 : part === "night" ? 20 : 9;
+  // What comes again and again has its usual half of the day, whatever the clock says now: every day at 9 is the morning, at 5 the afternoon.
+  if (every && guess) { guess = false; if (h! < 7) h = h! + 12; }
   let add = 0;
   const d = pick.day ?? "";
   if (/tomorrow/.test(d)) add = 1;

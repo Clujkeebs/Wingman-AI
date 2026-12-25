@@ -1,10 +1,14 @@
 // What they say about their own Mac or PC, when it is one thing: "open Figma on my computer", "send me the invoice PDF from my Mac", "lock my
 // computer". Sitting at it, they leave out where. No model. The rest goes to one, which has the same things as a tool (brain/computers.ts).
 import { dial } from "./dials.js";
+import { CLOCKED, when } from "./when.js";
 
 export interface Sought { words: string; kind?: "pdf" | "picture" | "video" | "sound" | "spreadsheet" | "presentation" | "document" | "folder"; days?: number; /** Only the newest one is meant. */ last?: true; /** "~/Downloads" */ folder?: string }
 export type DeskAsk = { do: "open"; what: string; file?: Sought; /** Number of one that was shown. */ shown?: number } | { do: "send" | "bin"; file: Sought; what: string; shown?: number } | { do: "find"; file: Sought; what: string }
-  | { do: "save"; what: string } | { do: "list"; folder: string } | { do: "quit"; app: string } | { do: "apps" } | { do: "look"; ask: string; show?: true } | { do: "volume"; to?: number; by?: number; mute?: boolean } | { do: "media"; what: "playpause" | "next" | "previous" } | { do: "lock" } | { do: "sleep" } | { do: "pasted" } | { do: "how" } | { do: "use"; goal: string } | { do: "folder"; folder: string };
+  | { do: "save"; what: string } | { do: "list"; folder: string } | { do: "quit"; app: string } | { do: "apps" } | { do: "look"; ask: string; show?: true } | { do: "volume"; to?: number; by?: number; mute?: boolean } | { do: "media"; what: "playpause" | "next" | "previous" } | { do: "lock" } | { do: "sleep" } | { do: "pasted" } | { do: "how" } | { do: "use"; goal: string } | { do: "folder"; folder: string } | Later;
+/** What needs nobody there: done by itself at that time, once or again and again. */
+export type Timely = Extract<DeskAsk, { do: "open" | "folder" | "quit" | "volume" | "media" | "lock" | "sleep" }>;
+export interface Later { do: "later"; ask: Timely; at: number; every?: "day" | "weekday" | "week" }
 export interface DeskCtx { /** They sit at a computer that Wingman may use. */ here?: boolean; /** Files that were shown a moment ago, as they were listed. */ shown?: readonly string[]; /** Is this the name of an app there, or of a site? */ known?: (name: string) => boolean }
 /** Which of theirs, when they say it. */
 export type Which = "mac" | "pc" | undefined;
@@ -97,4 +101,17 @@ export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
     return { do: "open", what, ...(f ? { file: f } : {}) };
   }
   return null;
+}
+/** "Open Slack on my computer every weekday at 9", "lock my computer in ten minutes": the same words with a time in them. */
+export function deskLater(said: string, now: number, tz: string, ctx: DeskCtx = {}): Later | null {
+  const s = said.replace(/[’]/g, "'").replace(/(\d|[ap]\.?m\.?|noon|midnight|day|morning|evening|night|minutes?|hours?),/gi, "$1").replace(/\s+/g, " ").trim().replace(/[.!?]+$/, ""); if (s.length > 200 || !ctx.here && !new RegExp(`\\b${MINE}\\b`, "i").test(s) || !CLOCKED.test(s) && !/\b(?:in|after) .+\b(?:minutes?|mins?|hours?|hrs?)\b/i.test(s)) return null;
+  const w = when(s, now, tz), ask = w && deskWords(w.rest.replace(/^[, ]+|[, ]+$/g, "").replace(/ ,/g, ","), { ...ctx, shown: undefined }); return w && ask && timely(ask) ? { do: "later", ask, at: w.at, ...(w.every ? { every: w.every } : {}) } : null;
+}
+export const timely = (a: DeskAsk): a is Timely => /^(?:open|folder|quit|volume|media|lock|sleep)$/.test(a.do) && !(a.do === "open" && (a.file || a.shown !== undefined));
+/** "open Slack on your Mac": what will be done, for a list and for the answer. */
+export function sayTimely(a: Timely, word: string): string {
+  const on = `on your ${word}`; switch (a.do) {
+    case "open": return `open ${a.what} ${on}`; case "folder": return `open ${a.folder.replace(/^~\//, "")} ${on}`; case "quit": return `close ${a.app} ${on}`; case "lock": return `lock your ${word}`; case "sleep": return `put your ${word} to sleep`;
+    case "volume": return a.mute !== undefined ? `${a.mute ? "mute" : "unmute"} your ${word}` : a.to !== undefined ? `set the volume ${on} to ${a.to} percent` : `turn the volume ${on} ${(a.by ?? 0) < 0 ? "down" : "up"}`;
+    case "media": return a.what === "playpause" ? `play or pause the music ${on}` : `play the ${a.what} song ${on}`; }
 }

@@ -96,7 +96,7 @@ export class People {
   wake() { for (const p of this.list().filter(p => p.joined && !p.blocked && (p.last ?? 0) > Date.now() - 3 * DAY).sort((a, b) => (b.last ?? 0) - (a.last ?? 0)).slice(0, AWAKE)) void this.run(p.id).catch(e => this.o.log?.(`person ${p.id}: ${e.message}`)); }
 
   /** `stranger`: someone without a key asks, for a page they published for example. That wakes a Wingman when there is room, but sends nobody else's to sleep and does not keep it up. */
-  private async run(id: number, stranger = false): Promise<Running> {
+  private async run(id: number, stranger = false, again = false): Promise<Running> {
     const had = this.awake.get(id); if (had) { if (!stranger) had.at = Date.now(); await had.ready; return had; }
     if (stranger && this.awake.size >= AWAKE - 1) throw new Error("no room");
     // No room: the one who was away longest sleeps.
@@ -111,12 +111,13 @@ export class People {
       // The voice and the ears are this server's: one model in memory for everybody.
       WINGMAN_TTS: "off", WINGMAN_STT: "off", WINGMAN_NIGHTLY: "off", WINGMAN_WEEKLY: "off", NODE_OPTIONS: "--max-old-space-size=384" };
     const child = spawn(this.o.command[0]!, this.o.command.slice(1), { cwd: home, env, stdio: ["ignore", "ignore", "ignore", "ipc"], ...(root ? { uid, gid: uid } : {}) });
-    const ready = up(port, child), r: Running = { child, port, key, ready, at: Date.now() }; this.awake.set(id, r);
+    const ready = up(child), r: Running = { child, port, key, ready, at: Date.now() }; this.awake.set(id, r);
     // Their computers come in at this server, so their own process asks here. The digits and the number of the question, nothing else.
     child.on("message", (m: any) => { const d = this.o.doors; if (!d || !Number.isSafeInteger(m?.door)) return; const back = (answer: unknown) => { if (child.connected) child.send({ door: m.door, answer }, () => {}); }; if (m.do === "open") { back(d.open(String(m.code).slice(0, 12), id)?.name ?? (d.resting(id) ? "" : null)); this.o.changed?.(); } else if (m.do === "close") { back(d.close(id)); this.o.changed?.(); } else back(d.list(id).map(x => x.name)); });
     child.on("error", () => {}); child.on("exit", code => { if (this.awake.get(id) === r) { this.awake.delete(id); this.o.log?.(`person ${id}: process ended (${code})`); } });
     ready.catch(() => { if (this.awake.get(id) === r) this.stop(id); });
-    await ready; return r;
+    // The port was free a moment ago. When somebody else took it since, the process ends at once: then another one.
+    const began = Date.now(); try { await ready; } catch (e) { if (again || child.exitCode === null || child.exitCode === 0 || Date.now() - began > 20_000) throw e; if (this.awake.get(id) === r) this.awake.delete(id); return this.run(id, stranger, true); } return r;
   }
 
   /** One request of theirs, passed on with the key of their own process in place of the one they hold. */
@@ -149,14 +150,13 @@ function headers(req: IncomingMessage, r: Running, body?: Buffer): Record<string
   return { ...out, host: "127.0.0.1", authorization: `Bearer ${r.key}` };
 }
 function free(): Promise<number> { return new Promise((resolve, reject) => { const s = createServer(); s.once("error", reject); s.listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => resolve(port)); }); }); }
-/** Resolves when it answers. */
-async function up(port: number, child: ChildProcess): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (child.exitCode !== null || child.signalCode) throw new Error("it stopped while starting");
-    if (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) }).then(r => r.ok, () => false)) return;
-    await new Promise(r => setTimeout(r, 150));
-  }
-  throw new Error("it did not start in time");
+/** Resolves when the process itself says that it listens. That something answers on the port proves nothing: it may be another program. */
+function up(child: ChildProcess): Promise<void> {
+  return new Promise((yes, no) => {
+    const over = (e?: Error) => { clearTimeout(late); child.off("message", said); child.off("exit", ended); child.off("error", ended); if (e) no(e); else yes(); };
+    const said = (m: any) => { if (m?.up === true) over(); }, ended = () => over(new Error("it stopped while starting")), late = setTimeout(() => over(new Error("it did not start in time")), 60_000);
+    child.on("message", said); child.on("exit", ended); child.on("error", ended);
+  });
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);

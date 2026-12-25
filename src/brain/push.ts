@@ -13,6 +13,8 @@ function keys(w: Wingman) {
 }
 export const pushKey = (w: Wingman) => keys(w).publicKey;
 export const pushCount = (w: Wingman) => list(w).length;
+/** The computers whose browser shows them. */
+export const pushDoors = (w: Wingman) => new Set(list(w).map(s => s.door).filter((d): d is number => d !== undefined));
 /** Only the push services of browsers: the address comes from a page, and the brain will call it. */
 const SERVICE = /^https:\/\/(?:[\w.-]+\.)?(?:push\.apple\.com|googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//;
 export function subscribe(w: Wingman, s: any, door?: number): boolean {

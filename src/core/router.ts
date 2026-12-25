@@ -14,7 +14,7 @@ import { photos, type Photos } from "./photos.js";
 import { begun, hushed, plainly, unlike } from "./plainly.js";
 import { reach, type Reach } from "./reach.js";
 import { amend, type Timed } from "./amend.js";
-import { aboutPc, deskWords, type DeskAsk } from "./desk.js";
+import { aboutPc, deskLater, deskWords, type DeskAsk } from "./desk.js";
 import { doorWords, type DoorAsk } from "./doorway.js";
 import { duration, when } from "./when.js";
 import { AGAIN, chance, rings, type Rings } from "./rings.js";
@@ -322,7 +322,7 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   if (!ctx.teaching) { const ask = doorWords(unwake(utterance), !!ctx.door); if (ask) return { lane: "door", ask, goal: utterance.trim(), say: "" }; }
   // "On my computer" is about that one, whatever else the words could mean here. Sitting at it, they leave that out, and what Wingman itself has goes first.
-  if (!ctx.teaching) { const ask = deskWords(unwake(utterance)); if (ask) return { lane: "desk", ask, goal: utterance.trim(), say: "" }; }
+  if (!ctx.teaching) { const ask = deskWords(unwake(utterance)) ?? (ctx.lock ? deskLater(unwake(utterance), ctx.lock.now, ctx.lock.tz, ctx.desk) : null); if (ask) return { lane: "desk", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.timed && ctx.lock && !ctx.teaching && ctx.question === undefined) { const at = amend(unwake(utterance), ctx.timed, ctx.lock.now, ctx.lock.tz); if (at) return { lane: "amend", at, goal: utterance.trim(), say: "" }; }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);

@@ -5,11 +5,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import { kvGet, kvSet } from "../core/db.js";
-import { deskWords, sought, which, type DeskAsk, type Sought, type Which } from "../core/desk.js";
+import { deskWords, sayTimely, sought, timely, which, type DeskAsk, type Later, type Sought, type Timely, type Which } from "../core/desk.js";
 import { redact } from "../core/redact.js";
 import { appLinks } from "../hands/links.js";
 import type { Kept } from "./shelf.js";
 import { RELEASES } from "./helper.js";
+import { pushDoors } from "./push.js";
 import { think } from "./think.js";
 import type { Wingman } from "./wingman.js";
 
@@ -35,7 +36,7 @@ export class Computers {
       missed = 0; let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
       if (m?.hello && !l.name) {
         l.name = text(m.hello.name, 60) || "Computer"; l.os = /^(?:darwin|windows|linux)$/.test(m.hello.os) ? m.hello.os : "linux"; l.version = text(m.hello.version, 20); l.can = Array.isArray(m.hello.can) ? m.hello.can.filter((x: unknown) => typeof x === "string").slice(0, 40) : [];
-        this.lines.get(door)?.ws.terminate(); this.lines.set(door, l); kvSet(this.w.db, "computer:last", JSON.stringify({ name: l.name, os: l.os })); this.w.emit({ type: "doors" }); this.w.audit.log("computer", "connect", l.name); void this.renew(l); if (l.can.includes("installed")) void this.send(l, "installed", {}, 60_000).then(r => { l.apps = (Array.isArray(r?.apps) ? r.apps : []).slice(0, 2000).map((x: unknown) => text(x, 80).toLowerCase()); }, () => {}); return;
+        this.lines.get(door)?.ws.terminate(); this.lines.set(door, l); setTimeout(() => void this.catchUp(), 4000).unref(); kvSet(this.w.db, "computer:last", JSON.stringify({ name: l.name, os: l.os })); this.w.emit({ type: "doors" }); this.w.audit.log("computer", "connect", l.name); void this.renew(l); if (l.can.includes("installed")) void this.send(l, "installed", {}, 60_000).then(r => { l.apps = (Array.isArray(r?.apps) ? r.apps : []).slice(0, 2000).map((x: unknown) => text(x, 80).toLowerCase()); }, () => {}); return;
       }
       const a = l.open.get(String(m?.id)); if (!a) return; l.open.delete(String(m.id)); clearTimeout(a.timer); if (m.ok === true) a.yes(m.value); else a.no(new Error(text(m.error, 300) || "It didn't work on the computer."));
     });
@@ -105,6 +106,28 @@ export class Computers {
     const seen = new Set<string>(); this.list = files.slice(0, 8).map(f => { let title = text(f.name, 76); if (seen.has(title.toLowerCase())) title = `${title.slice(0, 50)} (${this.where(f).split(", ").at(-1)!.slice(0, 20)})`; seen.add(title.toLowerCase()); return { title, file: f }; }); this.shownAt = Date.now();
     if (this.list.length > 1) this.w.show({ kind: "choices", title: "", button, items: this.list.map(x => ({ title: x.title, note: text(`${this.where(x.file)}, ${this.when(x.file.changed)}`, 190), ...(x.file.folder ? {} : { value: size(x.file.size) }) })) }, { task });
   }
+  // ---------- what rings, shown there too ----------
+  get rings(): boolean { return kvGet(this.w.db, "computer:ring") !== "off"; }
+  set rings(on: boolean) { kvSet(this.w.db, "computer:ring", on ? "on" : "off"); }
+  /** Not where the browser on that computer shows it by itself. */
+  ring(title: string, body: string) {
+    if (!this.rings) return; const by = pushDoors(this.w); for (const l of this.lines.values()) if (l.can.includes("note") && !(l.beside !== null && by.has(l.beside))) void this.send(l, "note", { title: text(title, 80) || "Wingman", text: text(body, 300) }, 30_000).catch(() => {});
+  }
+  // ---------- at a time ----------
+  /** Kept among their reminders, so it is seen, moved and taken off like one. */
+  later(a: Later, task: number | null, schedule?: string): Done {
+    const kind = this.want.getStore(), known = this.line ?? this.known; if (!known) return { ok: false, say: this.how() };
+    const does = sayTimely(a.ask, kind === "mac" ? "Mac" : kind === "pc" ? "PC" : this.word(known.os)), say = this.w.remindTo(does[0]!.toUpperCase() + does.slice(1), a.at, a.every, { ask: a.ask, ...(kind ? { on: kind } : {}) }, task, schedule); return { ok: true, say: `I'll ${does}, ${say}.` };
+  }
+  /** It was off when something should have been opened: done when it comes back, within two hours. */
+  private waiting: { ask: Timely; on?: Which; until: number }[] = [];
+  private async catchUp() { const l = this.waiting.filter(x => x.until > Date.now()); this.waiting = []; for (const x of l) await this.due(x, true); }
+  /** The time has come. Nobody is asked and nothing rings when it worked. */
+  async due(x: { ask: Timely; on?: Which }, late = false): Promise<void> {
+    if (!timely(x.ask)) return; const r = await this.want.run(x.on, async () => this.line ? await this.do(x.ask, null) : null), does = sayTimely(x.ask, x.on === "mac" ? "Mac" : x.on === "pc" ? "PC" : this.word(this.line?.os ?? this.known?.os)); this.w.audit.log("wingman", "computer.due", does.slice(0, 80), r ? r.ok ? "ok" : r.say.slice(0, 100) : "away");
+    if (r?.ok) return; if (!r && /^(?:open|folder)$/.test(x.ask.do)) { if (!late) this.waiting = [...this.waiting, { ...x, until: Date.now() + 2 * 3_600_000 }].slice(-10); return; }
+    this.w.notices.add({ kind: "problem", title: `I couldn't ${does}`, body: r?.say ?? this.want.run(x.on, () => this.away()), key: `desk:${does}:${new Date().toDateString()}`, still: true });
+  }
   /** What the last search could not look at, to be said when nothing was found. */
   private missed = "";
   async find(s: Sought): Promise<There[]> {
@@ -123,6 +146,7 @@ export class Computers {
   private async run(a: DeskAsk, task: number | null, signal?: AbortSignal): Promise<Done> {
     const yes = (say: string) => ({ ok: true, say }), no = (say: string) => ({ ok: false, say }), log = (what: string, about = "") => this.w.audit.log("owner", `computer.${what}`, about.slice(0, 80));
     if (a.do === "how") return yes(this.there ? `I can use your ${this.word()} already. Say “open Figma on my ${this.word()}”, “send me the invoice PDF from my ${this.word()}” or “click Export in Figma on my ${this.word()}”.` : this.how());
+    if (a.do === "later") return this.later(a, task);
     if (!this.line) return no(this.away()); const here = this.here, at = here ? "" : ` on your ${this.word()}`, file = (x: { file?: Sought; shown?: number; what: string }) => x.shown !== undefined ? this.list[x.shown]!.file : null;
     switch (a.do) {
       case "open": {
