@@ -43,6 +43,8 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
     /// Where each page is, and which of them have another one on the way.
     private var at: [String: URL] = [:]
     private var going: Set<String> = []
+    /// Another page was allowed a moment ago and has not begun yet: a new site gets a new process first, which can take a while.
+    private var soon: [String: Date] = [:]
     private var used: [String: Date] = [:]
     private var failed: [String: String] = [:]
     private var sweep: Task<Void, Never>?
@@ -93,7 +95,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
             let step = a["settle"] as? Bool == true, said: Any?
             do { said = try await view.callAsyncJavaScript(a["js"] as? String ?? "", arguments: [:], in: nil, contentWorld: Self.world) } catch {
                 // The step led away from the page before the page could say so.
-                guard step, going.contains(page) else { throw error }
+                guard step, moving(page) else { throw error }
                 said = "\"ok\""
             }
             if step { await settle(page, view, first: 250) }
@@ -111,7 +113,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
     }
     /// While another page is on its way, the address is still the one of the page that is there.
     private func state(_ page: String, _ v: WKWebView, _ value: String?) -> [String: Any] {
-        let late = going.contains(page)
+        let late = moving(page)
         var s: [String: Any] = ["url": address(page)?.absoluteString ?? "", "title": v.title ?? "", "late": late]
         if let value { s["value"] = value }
         return s
@@ -119,15 +121,21 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
     /// Until no other page is on its way.
     private func arrived(_ page: String, within seconds: TimeInterval) async -> Bool {
         let end = Date() + seconds
-        while going.contains(page), Date() < end {
+        while moving(page), Date() < end {
             try? await Task.sleep(for: .milliseconds(150))
             // Another place in the same page ("#sent") is there at once, and nothing says so.
             if let view = open[page], !view.isLoading { going.remove(page) }
         }
-        return !going.contains(page)
+        return !moving(page)
+    }
+    private func moving(_ page: String) -> Bool { going.contains(page) || (soon[page].map { Date().timeIntervalSince($0) < 2.5 } ?? false) }
+    /// Not only another place in the same page.
+    nonisolated static func other(_ to: URL, _ now: URL?) -> Bool {
+        func bare(_ u: URL?) -> String { u?.absoluteString.components(separatedBy: "#").first ?? "" }
+        return bare(to) != bare(now) || to.fragment == nil
     }
     /// Where a page really is. The one on its way does not count yet.
-    private func address(_ page: String) -> URL? { going.contains(page) ? at[page] : open[page]?.url ?? at[page] }
+    private func address(_ page: String) -> URL? { moving(page) ? at[page] : open[page]?.url ?? at[page] }
     private func go(_ page: String, _ address: String) async throws -> [String: Any] {
         guard let url = URL(string: address), Self.may(url) else { throw Problem("That address can’t be opened.") }
         guard showing?.page != page else { throw Problem("They are signing in there right now. Wait until you hear that they are done.") }
@@ -198,7 +206,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
     private func close(_ page: String) {
         open[page]?.stopLoading(); open[page]?.removeFromSuperview()
         open[page] = nil; used[page] = nil; failed[page] = nil; at[page] = nil; hosts[page] = nil
-        going.remove(page)
+        going.remove(page); soon[page] = nil
         if let want = showing, want.page == page { showing = nil; if !want.agent.isEmpty { wants.append(want) } } // it still waits for you
     }
     private func name(of view: WKWebView) -> String? { open.first { $0.value === view }?.key }
@@ -217,6 +225,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         let view = self.view(for: page)
         used[page] = Date()
         view.loadHTMLString(html, baseURL: URL(string: address))
+        going.insert(page)
         await settle(page, view, first: 200)
         return view
     }
@@ -309,7 +318,9 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         guard let url = navigationAction.request.url else { return .cancel }
         if url.host() == "accounts.google.com", navigationAction.targetFrame?.isMainFrame != false, showing != nil { google = true }
         if url.scheme == "about" || (url.scheme == "blob" || url.scheme == "data") && navigationAction.targetFrame?.isMainFrame == false { return .allow }
-        return Self.may(url) && !navigationAction.shouldPerformDownload ? .allow : .cancel
+        guard Self.may(url), !navigationAction.shouldPerformDownload else { return .cancel }
+        if navigationAction.targetFrame?.isMainFrame == true, let page = name(of: webView), Self.other(url, webView.url) { soon[page] = Date() }
+        return .allow
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy { navigationResponse.canShowMIMEType ? .allow : .cancel }
     /// A link that opens a new window goes on in the same one.
@@ -318,10 +329,10 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         return nil
     }
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { if let page = name(of: webView) { going.insert(page) } }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { if let page = name(of: webView) { going.insert(page); soon[page] = nil } }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let page = name(of: webView) else { return }
-        going.remove(page)
+        going.remove(page); soon[page] = nil
         at[page] = webView.url
         hosts[page] = Self.host(webView.url)
     }

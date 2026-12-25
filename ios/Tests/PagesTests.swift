@@ -111,6 +111,12 @@ final class PagesTests: XCTestCase {
         _ = try await Pages.shared.run(["op": "close", "page": "test"])
     }
 
+    func testAPlaceInTheSamePageIsNoOtherPage() {
+        let here = URL(string: "https://mail.example/u/0/#inbox")
+        XCTAssertFalse(Pages.other(URL(string: "https://mail.example/u/0/#sent")!, here))
+        for else_ in ["https://mail.example/u/1/#inbox", "https://mail.example/u/0/", "https://a.example/"] { XCTAssertTrue(Pages.other(URL(string: else_)!, here), else_) }
+        XCTAssertTrue(Pages.other(URL(string: "https://a.example/#x")!, nil))
+    }
     func testOnlyTheInternetIsOpened() {
         for good in ["https://www.ebay.com/sh/ovw", "http://a.example/x", "https://8.8.8.8/"] { XCTAssertTrue(Pages.may(URL(string: good)!), good) }
         for bad in ["http://192.168.1.1/", "http://10.0.0.4", "http://172.20.0.1", "http://localhost:8787", "http://printer.local", "file:///etc/hosts", "http://127.0.0.1", "http://router/", "itms-apps://x.y"] { XCTAssertFalse(Pages.may(URL(string: bad)!), bad) }

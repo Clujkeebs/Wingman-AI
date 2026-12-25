@@ -315,6 +315,13 @@ struct DeviceControlView: View {
     @Environment(\.openURL) private var openURL
     @State private var picking = false
     @State private var helpOpen = false
+    @ObservedObject private var feed = HomeFeed.shared
+    static let newer: URL? = {
+        var link = URLComponents()
+        link.scheme = "sidestore"; link.host = "install"
+        link.queryItems = [URLQueryItem(name: "url", value: Updates.releases + "iCTRL-Runner.ipa")]
+        return link.url
+    }()
 
     var body: some View {
         Listing {
@@ -336,6 +343,11 @@ struct DeviceControlView: View {
                     if !control.note.isEmpty { Text(control.note).font(.footnote) }
                 }
                 .padding(.vertical, 6)
+            }
+            if feed.helperOld, let newer = Self.newer {
+                Section { Button("Update the second app") { openURL(newer) } } footer: {
+                    Footnote("Yours is an old one. The new one lets go by itself when Wingman is closed, and the “Automation Running” label goes with it. SideStore puts it over the old one. Don’t delete that first.")
+                }
             }
             if pairing.paired {
                 Section {

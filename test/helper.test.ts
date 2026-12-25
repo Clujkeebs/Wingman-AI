@@ -3,13 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RelayTransport } from "../src/hands/relay.ts";
 import { TeachSession } from "../src/core/teach.ts";
 import { FakeRunner } from "../src/ictrl/fake-runner.ts";
-import { Wingman } from "../src/brain/wingman.ts";
+import { buildSystem, HELPER, Wingman } from "../src/brain/wingman.ts";
 import { openDb } from "../src/core/db.ts";
 
 process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_NIGHTLY = "off"; process.env.WINGMAN_WARM = "0";
@@ -282,4 +282,10 @@ test("text that may already be typed is never typed again, and a notification is
   s.answer = answer; up(false); st.starts.length = 0;
   await w.handle("keep control on"); w.keepControl(false); w.startLock("math", 3_600_000, ["Instagram"]); await wait(20);
   assert.deepEqual(st.starts, ["", ""]); assert.ok(runner);
+});
+
+test("an old second app is known by its number, and Wingman says what the new one is good for", async () => {
+  const d = mkdtempSync(join(tmpdir(), "wm-old-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), put = (v: string) => w.db.prepare("insert or replace into kv(k,v) values('helper:ipad',?)").run(v);
+  assert.equal(HELPER, readFileSync(new URL("../ios/Runner/version", import.meta.url), "utf8").split(" ")[0]); assert.equal(w.helperOld, false, "nobody knows"); put("2026-12-20T10:00:00Z unknown"); assert.equal(w.helperOld, false);
+  put("2026-12-20T10:00:00Z 1.1"); assert.equal(w.helperOld, true); assert.match(buildSystem(w), /second app, the one for screen control, is an old one/); put(`2026-12-20T10:00:00Z ${HELPER}`); assert.equal(w.helperOld, false); assert.doesNotMatch(buildSystem(w), /is an old one/); put("x 2.0"); assert.equal(w.helperOld, false);
 });

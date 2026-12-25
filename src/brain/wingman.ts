@@ -1522,6 +1522,8 @@ export class Wingman {
     const why = before !== now ? "the helper restarted" : down.socket ? "Wingman suspended" : "the helper went silent";
     this.audit.log("wingman", "helper.up", name, `${why}; away ${Math.round((Date.now() - down.at) / 1000)} s; last exit ${word(i?.last_exit)}; helper ${word(i?.helper_version)}`);
   }
+  /** The second app on their iPad is from before the one that ends the label by itself. False while nobody knows. */
+  get helperOld(): boolean { const v = kvGet(this.db, "helper:ipad")?.split(" ")[1]?.match(/^(\d+)\.(\d+)/), n = HELPER.split(".").map(Number); return !!v && (Number(v[1]) < n[0]! || Number(v[1]) === n[0] && Number(v[2]) < n[1]!); }
   /** Named device; with no name: the default if it is connected, else any connected one, else the default. */
   deviceFor(name?: string): Device {
     if (name) return this.devices.get(name) ?? this.addDevice(name);
@@ -2931,6 +2933,8 @@ export class Wingman {
   }
 }
 
+/** The newest second app, as in ios/Runner/version. */
+export const HELPER = "1.3";
 /** A countdown and a counter in brackets go on while they decide: "Pay $45.00 (9:59)", "Send in 5 s", "Messages (3)". */
 const calm = (s: string) => s.replace(/\(\s*\d{1,3}(?::\d\d){0,2}\s*(?:s|sec|seconds|m|min|minutes)?\s*\)|\b(in|expires in|ends in|left:?)\s+\d+(?::\d\d){0,2}\s*(?:s|sec|seconds?|m|min|minutes?)?\b|\b\d+(?::\d\d){0,2}\s*(?:s|sec|seconds?|min|minutes?)? left\b/gi, "$1 #").replace(/\s+/g, " ").trim();
 /** Which page of a site, without what changes at every visit. */
@@ -2973,7 +2977,7 @@ export function buildSystem(w: Wingman) {
     "Do the work without asking. When details are missing (a name, price, contact), use what memory says, else make a sensible choice and say in a few words what you assumed. Buying, posting, deleting and giving access: go right up to it and use the button or tool itself. The system asks the owner at that moment when it has to, so never ask for permission in your reply.",
     "When they ask about an app, a list or an account they have, that is what they mean: never build something new instead.",
     "Fastest way first: a linked service or your own tools; then browser, which reads and uses any website as them, out of sight, and is how you answer what only their account knows; then, when they want to see it themselves, the right page of their app or site, opened with open_url (you know most addresses, like https://www.ebay.com/sh/ovw for an eBay seller's own store page, or https://www.ebay.com/mye/myebay/purchase for what they bought); then screen_task, which taps and types in their apps. While that runs Apple shows an \"Automation Running\" label on their screen that they don't like, so use it for what truly needs tapping, and then without asking.",
-    "About that label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on.",
+    "About that label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on." + (w.helperOld ? " Their second app, the one for screen control, is an old one: it can't end the label when Wingman is closed. The new one can, and Settings, Screen control has a button that installs it over the old one." : ""),
     "Show, don't recite: when the answer is three or more things to choose from, a list to tick, numbers to compare or a course over time, call show with a card and say only the one sentence that matters. The card is drawn under your answer, so never repeat what is on it.",
     "When they want to keep track of something (inventory, orders, money, habits, clients, anything with entries), make them a small app with make_app. It is there in seconds, with their numbers on the first screen. When the things lie in front of them, offer nothing and call camera list: they hold them up and it fills itself. After that, what they say about it (\"sold the Charizard for 80\") goes in with app_data.",
     w.world.line(),

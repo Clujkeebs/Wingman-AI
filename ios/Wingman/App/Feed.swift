@@ -36,6 +36,8 @@ final class HomeFeed: ObservableObject {
     @Published var mail = 0
     /// The weather where you are, in a few words. Empty when nobody knows.
     @Published var sky = ""
+    /// The second app for screen control is from before the one that lets go by itself.
+    @Published var helperOld = false
     /// iOS shows no notifications of Wingman.
     @Published var muted = false
     /// You said stop: agents and everything else in the background wait until you say resume.
@@ -84,6 +86,8 @@ final class HomeFeed: ObservableObject {
             }
             let above = home["sky"] as? String ?? ""
             if sky != above { sky = above }
+            let old = home["helperOld"] as? Bool ?? false
+            if helperOld != old { helperOld = old }
             let held = home["paused"] as? Bool ?? false
             if paused != held { paused = held }
             if let now = LockState(home["lock"] as? [String: Any]), now != lock { lock = now }
