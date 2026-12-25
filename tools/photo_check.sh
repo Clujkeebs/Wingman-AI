@@ -10,9 +10,16 @@ try() {
   xcrun simctl terminate "$UDID" "$BID" 2>/dev/null
   SAID="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Documents/photo-check.txt"; rm -f "$SAID"
   xcrun simctl launch "$UDID" "$BID" -WingmanScreens photocheck
-  for i in $(seq 1 60); do grep -q "^end$" "$SAID" 2>/dev/null && break; sleep 2; done
+  for i in $(seq 1 120); do grep -q "^end$" "$SAID" 2>/dev/null && break; sleep 2; done
   echo "== with photos ($1)"; cat "$SAID"; echo
+  grep -q "^end$" "$SAID" || stuck
   grep -q "^permission 3$" "$SAID"
+}
+# It never finished: is it still running, and where does it stand?
+stuck() {
+  local pid; pid=$(pgrep -f "Wingman.app/Wingman" | head -1); echo "still running: ${pid:-no}"
+  if [ -n "$pid" ]; then ps -o %cpu,time -p "$pid"; sample "$pid" 3 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | cut -c1-200 | head -160; fi
+  ls -t ~/Library/Logs/DiagnosticReports/Wingman* 2>/dev/null | head -1 | xargs -I{} head -c 6000 {}
 }
 good() { grep -q "^end$" "$SAID" && ! grep -q "^FAILED" "$SAID"; }
 write() { # the columns differ from one iOS to the next

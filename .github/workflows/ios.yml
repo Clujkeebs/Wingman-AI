@@ -12,9 +12,13 @@ on:
         description: Only build for the simulator and run the app tests
         type: boolean
         default: false
+      reuse:
+        description: Try only the photo check again, with the simulator build of this run
+        type: string
+        default: ""
 jobs:
   wingman-app:
-    if: ${{ !inputs.tests_only }}
+    if: ${{ !inputs.tests_only && !inputs.reuse }}
     runs-on: macos-15-intel   # GitHub runs out of one kind of Mac or the other. macos-15 is the newer kind and three times as fast, when there is one
     strategy:
       fail-fast: false
@@ -76,6 +80,7 @@ jobs:
           path: ios/Wingman-${{ matrix.variant }}-unsigned.ipa
 
   simulator-app:
+    if: ${{ !inputs.reuse }}
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -93,11 +98,12 @@ jobs:
 
   app-tests:
     needs: simulator-app
+    if: ${{ !cancelled() && (needs.simulator-app.result == 'success' || inputs.reuse) }}
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wingman-simulator }
+        with: { name: Wingman-simulator, run-id: "${{ inputs.reuse || github.run_id }}", github-token: "${{ github.token }}" }
       - name: Test in the simulator
         run: |
           set -o pipefail
@@ -110,12 +116,12 @@ jobs:
           tests() { xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" "$@" 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
             || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; exit 1; }; grep -E "skipped|Test skipped" tests.log | sort -u | head -20 || true; }
           PHOTOS=0; bash tools/photo_check.sh "$UDID" "$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app)" || PHOTOS=$?
-          tests; exit $PHOTOS
+          [ -n "${{ inputs.reuse }}" ] || tests; exit $PHOTOS
 
   screens:
     # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network).
     # Split by size and look, about 20 pictures a job.
-    if: ${{ !inputs.tests_only }}
+    if: ${{ !inputs.tests_only && !inputs.reuse }}
     needs: simulator-app
     runs-on: macos-15-intel
     timeout-minutes: 55
@@ -212,7 +218,7 @@ jobs:
         with: { name: "Wingman-screens-${{ matrix.part }}-${{ matrix.look }}", path: shots }
 
   ictrl-runner:
-    if: ${{ !inputs.tests_only }}
+    if: ${{ !inputs.tests_only && !inputs.reuse }}
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -226,7 +232,7 @@ jobs:
   signed:
     # Runs only when signing secrets exist (paid Apple Developer account). See docs/MAC_CHECKLIST.md.
     runs-on: macos-15
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.tests_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.tests_only && !inputs.reuse }}
     env:
       HAS_CERT: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
     steps:
