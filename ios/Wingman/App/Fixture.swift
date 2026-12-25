@@ -22,6 +22,9 @@ enum Fixture {
         return nil
         #endif
     }
+    static var computers: [[String: Any]] {
+        [["id": 1, "name": "MacBook", "helper": true, "on": true], ["id": 2, "name": "Chrome on a Mac", "last": Date().timeIntervalSince1970 * 1000], ["id": 3, "name": "Edge on a PC", "last": Date().timeIntervalSince1970 * 1000 - 3 * 86_400_000]]
+    }
     static var review: [ReviewGroup] {
         guard on else { return [] }
         func item(_ k: String, _ n: Int, _ t: String, _ d: String, _ s: Bool) -> ReviewItem { ReviewItem(kind: k, key: String(n), title: t, detail: d, suggested: s) }
@@ -106,7 +109,7 @@ enum Fixture {
             stage.corner = .today; HomeFeed.shared.sky = "41°, cloudy. Up to 45 today, with rain from about 3 PM"
             HomeFeed.shared.reminders = [ReminderItem(["id": 5, "at": (Fixture.now ?? Date()).timeIntervalSince1970 * 1000 + 26 * 3_600_000, "kind": "reminder", "text": "Ship the Charizard"])].compactMap { $0 }
         case "lock", "locked": stage.at = .lock
-        case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
+        case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "computers", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
         case "signpage":

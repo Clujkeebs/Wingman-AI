@@ -3,7 +3,7 @@
 import { LooksRoom } from "./looks.js";
 import type { Wingman } from "./wingman.js";
 
-export interface Offer { say: string; what: string; group: "Right now" | "Your day" | "Mail" | "Lists and small apps" | "Agents" | "Building" | "Your AIs" }
+export interface Offer { say: string; what: string; group: "Right now" | "Your computer" | "Your day" | "Mail" | "Lists and small apps" | "Agents" | "Building" | "Your AIs" }
 
 export function offers(w: Wingman): Offer[] {
   const linked = new Set([...Object.keys(w.mcpAll()), ...w.linkedApps()]), helpers = w.agents.list().filter(a => !["wingman-self", "lookout"].includes(a.slug)), app = w.minis.list()[0], mail = w.mail.linked, waiting = mail ? w.mail.open()[0] : null, screen = !!w.hands.paired, out: Offer[] = [];
@@ -16,6 +16,11 @@ export function offers(w: Wingman): Offer[] {
   add("Right now", "Set a timer for ten minutes", "It rings over every app");
   if (w.photos.there) add("Right now", "Delete my screenshots older than a month", "It finds them, and iOS asks you once");
   if (!w.doors.list().length) add("Right now", "Connect my computer", "The same Wingman on your Mac or PC, in the browser");
+  if (w.computers.there) {
+    add("Your computer", "What's on my computer screen, and what should I do?", "It looks at it and tells you"); if (w.computers.usable) add("Your computer", "Make a new folder called Receipts on my computer", "It uses the mouse and keys there, in any app, and asks before it sends, buys or deletes");
+    add("Your computer", "Send me the newest PDF from my computer", "It lands here, ready to mail or to hand to an agent"); add("Your computer", "Open Slack on my computer every weekday at 9", "Once or again and again, also when nobody is there");
+    add("Your computer", "Make an agent that watches the downloads folder on my computer", "It tells you what is new, or sorts it into a list");
+  } else if (w.doors.list().length) add("Your computer", "Let Wingman use my computer", "One line to paste there. Then it opens apps, finds files, clicks and types for you");
   if (w.has("voice")) add("Right now", "Change your voice", "You hear the next one at once, and \"go back\" brings this one back");
   if (w.canHear) add("Right now", "Take notes of this meeting", "It listens along. After it you get the short version and the to-dos");
   if (w.canSee) add("Right now", "What am I holding?", "It opens the camera and looks. Ask about anything in front of you");

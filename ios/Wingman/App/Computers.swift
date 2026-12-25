@@ -4,12 +4,16 @@ import SwiftUI
 
 struct ComputerItem: Identifiable, Equatable {
     let id: Int, name: String, last: Date?
+    /// The small program there, which lets Wingman use the computer itself. On: it is there right now.
+    let helper: Bool, on: Bool
     init?(_ r: [String: Any]) {
         guard let id = r["id"] as? Int, let name = r["name"] as? String else { return nil }
         self.id = id; self.name = name
+        helper = r["helper"] as? Bool ?? false; on = r["on"] as? Bool ?? false
         last = (r["last"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
     }
     func state(_ now: Date) -> String {
+        if helper { return on ? "Wingman can use it" : "Wingman can use it when it’s on" }
         guard let last else { return "Signed in" }
         // The server notes it once an hour, so anything newer is now.
         return now.timeIntervalSince(last) < 3700 ? "In use" : "Last here " + last.formatted(.relative(presentation: .named))
@@ -37,7 +41,9 @@ struct ComputersPage: View {
                 }
                 if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(Palette.bad) }
             } header: { Text("Connect a computer") } footer: { Footnote(how) }
-            if !list.isEmpty { Section("Signed in") { ForEach(list) { c in row(c) } } }
+            if !list.isEmpty {
+                Section { ForEach(list) { c in row(c) } } header: { Text("Signed in") } footer: { Footnote(uses) }
+            }
         }
         .navigationTitle("Computers").titled()
         .task { await take { try await SharedConfig.get("/v1/doors") as? [String: Any] ?? [:] } }
@@ -45,6 +51,10 @@ struct ComputersPage: View {
     private var how: String {
         let at = page.isEmpty ? "your server’s address with /app" : page
         return "Open \(at) in a browser on your Mac or PC. It shows six digits. Type them here, or say “connect my computer” and the digits."
+    }
+    private var uses: String {
+        list.contains(where: \.helper) ? "Say “open Figma on my computer”, “send me the invoice PDF from my computer”, “click Export in Figma on my computer” or “lock my computer at 11”."
+            : "Wingman can also use the computer itself: open things, find files, send them here. Set that up on the computer, under Settings, Computers."
     }
     private func row(_ c: ComputerItem) -> some View {
         HStack {
@@ -71,7 +81,7 @@ struct ComputersPage: View {
         }
     }
     private func take(_ ask: () async throws -> [String: Any]) async {
-        guard !Fixture.on else { return }
+        if Fixture.on { list = Fixture.computers.compactMap(ComputerItem.init); page = "your-server.example/app"; return }
         do {
             let r = try await ask()
             list = (r["list"] as? [[String: Any]] ?? []).compactMap(ComputerItem.init)

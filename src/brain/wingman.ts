@@ -2904,7 +2904,7 @@ export class Wingman {
     const word = this.computers.word(); if (!this.computers.usable) return { ok: false, say: this.computers.there ? `The program on your ${word} is too old for that. It gets the new one by itself in a while.` : this.computers.away() };
     if (!this.meter.subscription && !this.driver()) return { ok: false, say: `I can't work inside apps right now: ${this.meter.why("claude-plan")}.` };
     try {
-      const r = await this.onDevice("computer", () => { this.hands.newJob(); return this.screenTask(goal, "me", this.focus.getStore()?.signal, (s, phase) => this.liveStep(task, s, phase), false); });
+      const r = await this.onDevice("computer", () => { this.hands.newJob(); return this.screenTask(goal, "me", this.focus.getStore()?.signal, (s, phase) => this.liveStep(task, `${s} on your ${word}`, phase), false); });
       return { ok: r.ok, say: r.question ?? r.summary, tokens: r.tokensIn + r.tokensOut, ...(r.brain !== undefined ? { brain: r.brain } : {}) };
     } catch (e: any) { if (e.name === "AbortError" || this.focus.getStore()?.signal.aborted) throw e; const s = String(e instanceof DeviceOffline ? e.code : e.message); return { ok: false, say: `${s[0]!.toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? "" : "."}` }; }
   }
