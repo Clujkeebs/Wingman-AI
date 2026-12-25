@@ -3,7 +3,8 @@
 import { when as dayWord, WHEN, type When } from "./around.js";
 import { moment } from "./when.js";
 
-export type Agenda = ({ what: "agenda"; /** "Am I free", which is answered with yes or no. */ free: boolean; /** And what is on their list. */ todo: boolean } & When) | { what: "next" } | { what: "todos" } | { what: "add"; title: string; /** When to remind them of it, in their words. */ due: string };
+export type Agenda = ({ what: "agenda"; /** "Am I free", which is answered with yes or no. */ free: boolean; /** And what is on their list. */ todo: boolean } & When) | { what: "next" } | { what: "todos" } | { what: "add"; title: string; /** When to remind them of it, in their words. */ due: string }
+  | { what: "event"; /** What and when, in their words. */ text: string } | { what: "move"; which: string; to: string } | { what: "done"; which: string; off: boolean };
 
 const LIST = "(?:to-? ?do(?:'?s| list)?|reminders?(?: list)?|tasks?(?: list)?|list)";
 const ON = "(?: (?:on|going on|planned|scheduled|coming up|happening|booked))?";
@@ -12,6 +13,23 @@ const CORE = [
   new RegExp(`^(?:what(?:'?s| is| are)|are there|any|do i have) (?:any )?(?:my )?(?:plans|appointments|meetings|events)${ON}$`), /^how (?:busy|full) (?:am i|is my (?:day|calendar|schedule))$/,
 ];
 const FREE = /^am i (?:free|busy|available|doing anything)$|^do i have (?:time|any time|free time)$/;
+const POLITE = /^(?:(?:please|can you|could you|will you|and|um+|uh+|okay|ok|hey|now|just)[, ]+)+/i;
+/** Something for the calendar, something in it that moves, something that is done. Whatever has a "from two to four", a date or a "it" in it is for a model. */
+function change(said: string): Agenda | null {
+  const t = said.replace(/[.!?]+$/, "").replace(/’/g, "'").replace(/\s+/g, " ").trim().replace(POLITE, "").replace(/,? (?:please|for me)$/i, ""); let m: RegExpMatchArray | null;
+  if ((m = t.match(/^(?:put|add|schedule|create|enter|write) (.{2,100}?) (?:in|on|to|into|onto) (?:my|the) calendar(?:,? (?:for )?(.{2,60}))?$/i)) || (m = t.match(/^(?:schedule|(?:create|add|make) (?:a |an )?(?:new )?(?:calendar )?(?:event|entry)(?: for| called| named|:)?|new (?:calendar )?event:?) (.{4,140})$/i))) return /^(?:this|that|it|these|those|them|everything|all)\b/i.test(m[1]!) || /\b(?:from|until|till|every|weekly|daily|monthly|repeat\w*|january|february|march \d|april|may \d|june|july|august|september|october|november|december|\d+(?:st|nd|rd|th)|\d+\/\d+|remind|invite)\b/i.test(t) ? null : { what: "event", text: `${m[1]!} ${m[2] ?? ""}`.trim() };
+  if ((m = t.match(/^(?:move|reschedule|push|shift) (?:my |the )?(.{2,60}?) (?:to|until|back to|up to) (.{1,50})$/i))) return /^(?:this|that|it|these|those|them|everything|all|\d.*|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon)\b.*)$/i.test(m[1]!) ? null : { what: "move", which: m[1]!, to: m[2]! };
+  if ((m = t.match(new RegExp(`^mark (?:the )?(.{2,80}?) (?:as )?(?:done|complete|completed|finished)(?: (?:on|off|from) (?:my |the )?${LIST})?$`, "i"))) || (m = t.match(new RegExp(`^(?:check|tick|cross) (?:the )?(.{2,80}?) off(?: (?:of )?(?:my |the )?${LIST})?$`, "i"))) || (m = t.match(new RegExp(`^(?:(?:check|tick) off|cross (?:off|out)) (?:the )?(.{2,80}?)(?: (?:on|from) (?:my |the )?${LIST})?$`, "i")))) return vague(m[1]!) ? null : { what: "done", which: m[1]!, off: false };
+  if ((m = t.match(new RegExp(`^(?:take|remove|delete|drop) (?:the )?(.{2,80}?) (?:off|from|off of) (?:my |the )?${LIST}$`, "i")))) return vague(m[1]!) ? null : { what: "done", which: m[1]!, off: true };
+  return null;
+}
+const vague = (s: string) => /^as$|^(?:this|that|it|these|those|them|everything|all|both|the (?:first|last|second) one)\b/i.test(s.trim());
+/** Which of these they mean: every word that matters is in its name. Nothing when it could be two. */
+export function named<T extends { title: string }>(which: string, all: T[]): T | null {
+  const w = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(x => x.length > 3 ? x.replace(/s$/, "") : x), skip = /^(?:my|the|a|an|with|for|to|of|and|appointment|meeting|event|thing|call|visit|session)$/, key = w(which).filter(x => !skip.test(x)), want = key.length ? key : w(which), hit = all.filter(x => { const t = w(x.title); return want.every(k => t.includes(k)); });
+  const same = hit.filter(x => x.title.toLowerCase().trim() === which.toLowerCase().trim()), left = same.length ? same : hit; return left.length === 1 ? left[0]! : null;
+}
+
 /** `said`: as they said it, for the words that go on the list. */
 export function agenda(u: string, said: string): Agenda | null {
   const s = u.replace(/,/g, "").replace(/ (?:please|for me)$/, "");
@@ -19,6 +37,7 @@ export function agenda(u: string, said: string): Agenda | null {
   if (/^(?:what(?:'?s| is)|when(?:'?s| is)) (?:my )?next (?:meeting|appointment|event|class|call|thing)(?: (?:on|in) my (?:calendar|schedule))?$|^what(?:'?s| is) next (?:on|in) my (?:calendar|schedule)$/.test(s)) return { what: "next" };
   const add = said.replace(/[.!?]+$/, "").replace(/’/g, "'").trim().match(new RegExp(`^(?:(?:please|can you|could you|and|um+|uh+|okay|ok|hey)[, ]+)*(?:add|put|write|throw|stick) (.{2,120}?) (?:to|on|onto|in) (?:my |the )?${LIST}(?: (?:please|for me))?(?:[, ]+(?:and |then )*(?:(?:like|um|uh|just)[, ]+)*remind me(?: (?:about|of) (?:it|that|them))?[, ]*(.{2,60}))?$`, "i"));
   if (add) { const title = add[1]!.trim(); return /^(?:this|that|it|these|those|them|something|a|an|the|everything|all)\b(?: \w+)?$/i.test(title) || /\b(?:to|on) my \w+ list\b/i.test(title) ? null : { what: "add", title: title[0]!.toUpperCase() + title.slice(1), due: (add[2] ?? "").trim() }; }
+  const more = change(said); if (more) return more;
   const t = s.match(new RegExp(`^(.+?) (?:(?:for|over|during) )?(${WHEN})$`)), at = t ? dayWord(t[2]!) : null, core = t && at ? t[1]! : s, day = at && at.day !== "now" ? at : { ...at, day: "today" as const };
   if (FREE.test(core)) return at ? { what: "agenda", free: true, todo: false, ...day } : null;
   // "What do I have to do today" is about both, the calendar and the list.
@@ -26,8 +45,8 @@ export function agenda(u: string, said: string): Agenda | null {
   return CORE.some(re => re.test(core)) && (at || /\b(?:calendar|schedule|agenda|my day|meetings|appointments|plans)\b/.test(core)) ? { what: "agenda", free: false, todo: false, ...day } : null;
 }
 
-export interface Entry { title: string; start: string; end?: string; place?: string; allDay?: boolean }
-export interface Todo { title: string; due?: string; allDay?: boolean }
+export interface Entry { id?: string; title: string; start: string; end?: string; place?: string; allDay?: boolean }
+export interface Todo { id?: string; title: string; due?: string; allDay?: boolean }
 const parts = (t: number, tz: string) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", weekday: "long" }).formatToParts(t).map(x => [x.type, x.value])); return { y: Number(p.year), m: Number(p.month), d: Number(p.day), name: p.weekday!, wd: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].indexOf(p.weekday!), key: `${p.year}-${p.month}-${p.day}` }; };
 const at = (now: number, tz: string, days: number, hour: number) => { const n = parts(now, tz), x = new Date(Date.UTC(n.y, n.m - 1, n.d + days + Math.floor(hour / 24))); return moment(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate(), hour % 24, 0, tz); };
 const HOURS = { morning: [5, 12], afternoon: [12, 18], evening: [17, 24], night: [18, 28] } as const;
