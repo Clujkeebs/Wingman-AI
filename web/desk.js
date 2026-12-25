@@ -25,7 +25,8 @@ let knocking = 0;
 /** Six digits, said to Wingman where they are in already. */
 async function door(why = "") {
   hangUp(); ui?.field.off(); const mine = ++knocking, digits = h("p", { class: "digits", "aria-live": "polite" }, "… …"), left = h("p", { class: "dim" }, ""), key = h("input", { type: "password", autocomplete: "off", "aria-label": "Key", placeholder: "Key of your server" }), bad = h("p", { class: "bad", role: "alert" }, why);
-  root.replaceChildren(h("main", { class: "door" }, scene(LAND, perch(CREW, 68), h("div", { class: "window in" }, mark(WING, { size: 56 }), h("h1", {}, matchMedia("(pointer: coarse)").matches ? "Your Wingman, in this browser" : "Your Wingman, on this computer"), h("p", {}, "On your iPad or iPhone, say to Wingman:"), h("p", { class: "tell" }, "Connect my computer"), digits, left, bad,
+  root.replaceChildren(h("main", { class: "door" }, scene(LAND, perch(CREW, 68), h("div", { class: "window in" }, mark(WING, { size: 56 }), h("h1", {}, matchMedia("(pointer: coarse)").matches ? "Your Wingman, in this browser" : "Your Wingman, on this computer"), h("p", {}, "In the Wingman app, say this and the number below"), h("p", { class: "tell" }, matchMedia("(pointer: coarse)").matches ? "Connect my browser" : "Connect my computer"), digits, left, bad,
+    h("nav", { class: "explore" }, h("a", { href: "/demo" }, "Try in your browser"), h("a", { href: "/features" }, "Features"), h("a", { href: "/#early" }, "Ask for early access")),
     h("details", {}, h("summary", {}, "I set up this server myself"), h("form", { class: "row", onsubmit: async e => { e.preventDefault(); bad.textContent = ""; try { await post("/door/key", { key: key.value.trim() }); knocking++; void start(); } catch (x) { bad.textContent = x.message; } } }, key, h("button", { class: "pill main", type: "submit" }, "Come in")))))));
   const post = async (path, body) => { const r = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? "That didn't work."); return j; };
   try {
@@ -182,4 +183,4 @@ document.addEventListener("keydown", e => {
   else if (e.key === "Escape" && !e.defaultPrevented && !V.on && ui?.app.isConnected && (at.room || !wide.matches && at.sheet) && !document.querySelector("dialog[open]") && !isPopped()) shutAll();
 });
 for (const m of [wide, narrow]) m.addEventListener("change", () => { if (!ui?.app.isConnected) return; if (!narrow.matches) ui.app.classList.remove("listing"); if (wide.matches) at.sheet = false; step(false); draw(); });
-void start();
+fetch("/door/session", { cache: "no-store" }).then(r => r.json()).then(s => s.signedIn === false ? door() : start(), () => start());

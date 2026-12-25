@@ -7,9 +7,9 @@ const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => 
 const draw = svg => { const t = document.createElement("template"); t.innerHTML = svg.replace(/ style="[^"]*"/g, ""); return t.content.firstElementChild; };
 for (const x of $$("i.bird[data-bird]")) { const [shape, kin] = x.dataset.bird.split(" "); x.append(draw(bird(shape, kin))); }
 const scenes = $$(".scene[data-land]");
-if (scenes.length) import("./land.js").then(({ land, DAY }) => {
+if (scenes.length) import("./land.js").then(({ land, DAY, NIGHT }) => {
   const GOLD = { ...DAY, fields: ["#E9D95C", "#C9CF56", "#9DBB52", "#FBD368", "#F8B73E", "#F7A98F", "#D9A4D8", "#FCDDA6", "#A9C79A", "#EE8450"], river: "#5DB0E8", shine: "#FFE3A8", road: "#FFF1D2", hedge: "#FFF6E3", tree: "#4C8A46", treeHi: "#8DB04E" };
-  const near = new IntersectionObserver(l => l.forEach(e => { if (!e.isIntersecting) return; near.unobserve(e.target); const i = new Image(); i.className = "land"; i.alt = ""; i.draggable = false; i.src = URL.createObjectURL(new Blob([land(1800, 1200, { seed: Number(e.target.dataset.seed ?? 5), cell: 200, houses: 5, id: `s${e.target.dataset.seed}`, ...(e.target.dataset.land === "gold" ? { P: GOLD } : {}) })], { type: "image/svg+xml" })); e.target.prepend(i); }), { rootMargin: "700px" }); for (const s of scenes) near.observe(s);
+  const near = new IntersectionObserver(l => l.forEach(e => { if (!e.isIntersecting) return; near.unobserve(e.target); const i = new Image(); i.className = "land"; i.alt = ""; i.draggable = false; i.src = URL.createObjectURL(new Blob([land(1800, 1200, { seed: Number(e.target.dataset.seed ?? 5), cell: 200, houses: 5, id: `s${e.target.dataset.seed}`, ...(document.documentElement.dataset.light === "dim" ? { P: NIGHT } : e.target.dataset.land === "gold" ? { P: GOLD } : {}) })], { type: "image/svg+xml" })); e.target.prepend(i); }), { rootMargin: "700px" }); for (const s of scenes) near.observe(s);
 });
 
 // ---------- find a question ----------

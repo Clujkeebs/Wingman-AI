@@ -1,3 +1,4 @@
+import { expand } from "./animals.js";
 // The flock: every agent is a little bird of its own. Drawn by us, as data, in a box of 100 by 100, so that the web page, the website and
 // the iPad app (ios/Wingman/App/Flock.swift, written by tools/flock.mjs) all show the very same ones.
 // Parts are drawn in order: "p" a path, "c" a circle (x, y, r), "s" a thick line (path, width), "wing" and "wing2" a path that moves while it works.
@@ -69,6 +70,7 @@ export const COLOURS = {
   cobalt: ["#2F5BFF", "#1B3FD0", "#B9C9FF", "#FFB52E"], tangerine: ["#FF7A1F", "#DB5B06", "#FFD3AE", "#FFD23F"], raspberry: ["#F0386B", "#C61D50", "#FFC2D2", "#FFB52E"],
   leaf: ["#17A65B", "#0B7F42", "#B6EBC9", "#FFB52E"], violet: ["#8250F5", "#6232CF", "#D8C8FF", "#FFB52E"], sun: ["#F5B70A", "#CF9200", "#FFEDB0", "#FF7A1F"],
   lagoon: ["#10A9B5", "#077F8A", "#B3ECEF", "#FF8A3D"], brick: ["#C4532D", "#9C3A19", "#F5C9B5", "#FFC44A"] };
+expand(BIRDS);
 export const SHAPES = Object.keys(BIRDS), KINS = Object.keys(COLOURS);
 const tone = (t, k) => ({ b: k[0], d: k[1], l: k[2], a: k[3], w: "#fff", k: "var(--beak, #26262F)", y: k[1] })[t];
 /** The drawing as text. `rest`: its eyes are closed. Someone unknown is a pip in cobalt. */

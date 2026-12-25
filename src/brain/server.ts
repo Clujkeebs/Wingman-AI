@@ -197,6 +197,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const f = req.method === "GET" ? w.computers.give(m[1]!, id) : null, o = f && w.shelf.open(f.id); if (!o) return json(res, 404, { error: "not found" }); res.writeHead(200, { "content-type": "application/octet-stream", "content-length": o.size, "cache-control": "no-store" }); return void o.stream().on("error", () => res.destroy()).pipe(res);
       } }
       // A computer asks to come in. It shows six digits, and they say them where they are in already.
+      if (p === "/door/session" && req.method === "GET") { res.setHeader("cache-control", "no-store"); return json(res, 200, { signedIn: !!door(req) }); }
       if (p.startsWith("/door/") && req.method === "POST") {
         res.setHeader("cache-control", "no-store"); const from = place(req);
         if (req.headers.origin !== undefined && (() => { try { return new URL(req.headers.origin!).host !== req.headers.host; } catch { return true; } })()) return json(res, 403, { error: "Open Wingman's own page." });

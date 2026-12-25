@@ -1,11 +1,11 @@
 /* The pages behind the front page: questions, what's new, a look inside, and the ones to read. A short name on the left, what there is to say on the
    right. Colours, type and shapes are those of site.css. */
 .leaf { padding-top: clamp(24px, 4vw, 56px); padding-bottom: var(--gap) }
-.start { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 clamp(20px, 5vw, 72px); align-items: end } .start h1 { font-size: clamp(50px, 9.4vw, 136px); line-height: .92; letter-spacing: -.055em; margin-left: -.03em } .start .bird { font-size: clamp(84px, 15vw, 216px); margin-bottom: -.05em } .start .lead { grid-column: 1; max-width: 720px; margin-top: clamp(22px, 2.6vw, 36px); font-size: clamp(19px, 1.75vw, 24px); line-height: 1.4; color: var(--ink) }
+.start { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 clamp(20px, 5vw, 72px); align-items: end } .start h1 { font-size: clamp(36px, 6vw, 66px); line-height: .92; letter-spacing: -.055em; margin-left: -.03em } .start .bird { font-size: clamp(56px, 8vw, 110px); margin-bottom: -.05em } .start .lead { grid-column: 1; max-width: 720px; margin-top: clamp(22px, 2.6vw, 36px); font-size: clamp(19px, 1.75vw, 24px); line-height: 1.4; color: var(--ink) }
 
 .topic, .day { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 0 clamp(28px, 5vw, 72px); padding-top: clamp(64px, 8vw, 112px); align-items: start }
 .topic > h2, .day > h2 { position: sticky; top: 28px; font-size: clamp(30px, 3.2vw, 44px); line-height: 1.04; letter-spacing: -.04em } .topic > :not(h2), .day > :not(h2) { grid-column: 2 } .topic > h2 { grid-row: 1 / span 40 }
-.topic h3 { font-size: clamp(22px, 2vw, 26px); line-height: 1.16 } .topic p, .topic li, .topic td, .topic th { font-size: 18px; line-height: 1.55; max-width: 680px; text-wrap: pretty } .topic > div > p + p, .topic > div > p + ul, .topic > div > ul + p, .topic > div > ol + p, .topic > div > p + ol { margin-top: 16px } .topic > div > * + h3 { margin-top: 40px } .topic > div > h3 + * { margin-top: 10px }
+.topic h3 { font-size: clamp(18px, 2vw, 20px); line-height: 1.16 } .topic p, .topic li, .topic td, .topic th { font-size: 18px; line-height: 1.55; max-width: 680px; text-wrap: pretty } .topic > div > p + p, .topic > div > p + ul, .topic > div > ul + p, .topic > div > ol + p, .topic > div > p + ol { margin-top: 16px } .topic > div > * + h3 { margin-top: 40px } .topic > div > h3 + * { margin-top: 10px }
 .topic ul, .topic ol { display: grid; gap: 10px; max-width: 680px } .topic li { padding-left: 24px; position: relative } .topic ul > li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) } .topic ol { counter-reset: n; gap: 14px } .topic ol > li { padding-left: 42px; counter-increment: n } .topic ol > li::before { content: counter(n); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; background: var(--card); font: 500 16px/28px var(--big); text-align: center }
 .topic table { width: 100%; max-width: 760px; border-collapse: collapse } .topic th, .topic td { text-align: left; vertical-align: top; padding: 14px 20px 14px 0; border-top: 1px solid var(--line); font-size: 17px } .topic th { font-weight: 600; width: 34% } .topic td:last-child { padding-right: 0 } .topic p a, .topic li a, .topic td a { text-underline-offset: 3px }
 .said-so { background: var(--card); border-radius: 26px; padding: 8px 26px; max-width: 760px } .said-so li, .said-so dl > div { padding: 16px 0; max-width: none } .said-so dl { margin: 0 } .said-so dl > div + div { border-top: 1px solid var(--line) } .said-so dt { font: 500 20px/1.25 var(--big); letter-spacing: -.02em } .said-so dd { margin: 6px 0 0; color: var(--ink2); font-size: 17px; line-height: 1.45; text-wrap: pretty }
@@ -39,3 +39,33 @@
   .topic th, .topic td { display: block; width: auto; padding-right: 0 } .topic td { border-top: 0; padding-top: 0 } .topic th { padding-bottom: 4px } .topic .sheetform td { display: table-cell; border-top: 1px solid var(--line); padding: 11px 10px 11px 0 }
 }
 @media (max-width: 560px) { .start { grid-template-columns: minmax(0, 1fr) } .start .bird { grid-row: 1; font-size: 96px; margin-bottom: 8px } .linkrow { flex-wrap: wrap; border-radius: 24px; padding: 8px 8px 8px 18px } .linkrow input { flex: 1 1 100% } .linkrow .pill { flex: 1 } .phones img { border-radius: 18px } .phones img + img { margin-top: 26px } }
+
+.walk h1 {font-size:clamp(36px,6vw,64px);letter-spacing:-.04em;margin-bottom:12px}
+.walk h2 {font-size:26px;line-height:1.15}
+.walk .pill {margin:4px 0}
+.examples, #samples {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:16px;margin:28px 0}
+.examples article {background:var(--side);border-radius:20px;padding:24px}
+.examples p {margin-top:12px;color:var(--ink2)}
+#samples {grid-template-columns:240px 1fr;background:var(--side);padding:12px;border-radius:28px}
+#samples button {min-height:46px;text-align:left;display:flex;align-items:center;gap:14px;padding:10px 16px;border-radius:16px}
+#samples nav button {width:100%}
+#samples button[aria-pressed=true],#samples button:hover:not(.dark) {background:var(--bubble)}
+#samples small {display:block;color:var(--ink2)}
+#samples section {background:white;border-radius:20px;padding:clamp(20px,4vw,42px);display:flex;flex-direction:column;align-items:flex-start;gap:18px}
+#samples p {max-width:54ch;text-wrap:pretty}
+#samples .mine {align-self:flex-end;background:#e8efff;padding:12px 18px;border-radius:18px 18px 6px 18px}
+#samples .result {color:var(--good)}
+@media(max-width:700px){#samples {grid-template-columns:1fr} #samples nav {display:grid;grid-template-columns:1fr 1fr} #samples nav button {gap:6px;padding:6px;font-size:16px} #samples small {display:none} #samples svg {width:32px;height:32px}}
+#studio {display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,2fr);gap:18px;margin-block:26px}
+#studio section {border-radius:26px;padding:20px;background:var(--side);text-align:center}
+#studio select {font:inherit;color:inherit;background:var(--bubble);min-height:44px;border-radius:16px;padding:0 18px;border:0;width:100%}
+.portrait svg {margin:auto}
+.swatches {display:flex;flex-wrap:wrap;max-width:180px;margin:12px auto;justify-content:center}
+.swatches button {width:44px;height:44px;display:grid;place-items:center;border-radius:50%}
+.critters {display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px;margin-top:12px}
+.critters button {font-size:15px;display:flex;align-items:center;flex-direction:column;text-align:center;border-radius:16px;padding:8px}
+#studio button[aria-pressed=true] {box-shadow:inset 0 0 0 2px var(--accent)}
+[data-light=dim] #samples section,[data-light=dim] .seek input {background:#19253b}
+[data-light=dim] #samples .mine {background:#364c73}
+@media(max-width:760px){#studio {grid-template-columns:1fr}#studio section {padding:12px}.portrait svg {width:90px;height:90px}.swatches {max-width:100%}.critters {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.swatches {max-width:180px}}

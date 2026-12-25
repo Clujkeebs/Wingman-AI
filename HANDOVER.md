@@ -2,6 +2,8 @@
 
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
+The public site now includes /demo, /features, /winglet, /animals and /how-it-works. The demo runs locally with sample data. The app changes and trained model are in progress. The owner is discussing the name separately.
+
 
 ## What the owner wants (in their words, newest first)
 

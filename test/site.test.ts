@@ -112,3 +112,28 @@ test("used in a real browser: find a question, get a link, see it count, ask to 
   const k = await page("c", { viewport: { width: 390, height: 844 } }); await k.p.goto(`${at}/partners`); assert.ok(await k.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await k.p.fill("[name=name]", "<img src=x onerror=alert(1)>"); await k.p.fill("[name=email]", "k@example.com"); await k.p.fill("[name=place]", "kitchen.example.com"); await k.p.fill("[name=how]", "I film how I cook, and what helps me."); await k.p.click("#ask-form button"); assert.match((await k.p.textContent("#ask-say"))!, /Tick that/); await k.p.check("[name=terms]"); await k.p.click("#ask-form button"); await k.p.waitForFunction(() => /Tell us your name/.test(document.querySelector("#ask-say")?.textContent ?? "")); await k.p.fill("[name=name]", "Kim cooks"); await k.p.click("#ask-form button"); await k.p.waitForSelector("#ask .pill.dark:has-text('Open my page')"); const own = await k.p.inputValue("#ask .linkrow input");
   await k.p.goto(here(own)); await k.p.waitForSelector("text=Nobody has answered yet"); const id = w.referrals.all().partners[0].id; w.referrals.act({ do: "yes", id }); w.referrals.act({ do: "share", percent: 20, months: 12 }); await k.p.reload(); await k.p.click("text=I agree"); await k.p.waitForSelector("text=You agreed on"); w.referrals.act({ do: "earned", id, amount: "50", note: "January <b>" }); await k.p.reload(); await k.p.waitForSelector("td:has-text('USD 10.00')"); assert.equal(await k.p.locator("#mine td b").count(), 0); assert.ok(await k.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await k.c.close(); await f.c.close(); assert.deepEqual(wrong.filter(x => !/ 400 /.test(x)), []);
 });
+
+test("a phone can try sample work and design an animal without a session", { skip, timeout: 60000 }, async t => {
+  const { at } = await open(t, undefined, "http://127.0.0.1");
+  const b = await chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}) });
+  t.after(() => b.close());
+  const page = await b.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light", hasTouch: true });
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("request", req => { if (new URL(req.url()).pathname.startsWith("/v1/")) errors.push(req.url()); });
+  await page.goto(at + "/app");
+  await page.click("text=Try in your browser");
+  await page.getByRole("button", { name: "Add the train", exact: true }).click();
+  await page.click("text=Board · 1 of 3");
+  await page.waitForSelector("text=No ticket purchased", { timeout: 5000 });
+  await page.goto(at + "/animals");
+  await page.selectOption("#studio select", "Safari");
+  await page.click("button:text-is('Elephant')");
+  await page.click('[aria-label="Violet"]');
+  await page.waitForSelector("text=Violet Elephant");
+  await page.click(".light-choice");
+  await page.goto(at + "/");
+  await page.waitForSelector('html[data-light="dim"]');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(errors, []);
+});

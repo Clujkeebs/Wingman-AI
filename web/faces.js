@@ -6,6 +6,7 @@ import { bird, COLOURS, KINS, SHAPES } from "./flock.js";
 export { COLOURS, KINS, SHAPES };
 export const WING = { art: "wings", kin: "wing" };
 export const NAMES = { pip: "Songbird", owl: "Owl", duck: "Duck", flamingo: "Flamingo", toucan: "Toucan", penguin: "Penguin", pelican: "Pelican", cockatoo: "Cockatoo", kiwi: "Kiwi", woodpecker: "Woodpecker", cobalt: "Blue", tangerine: "Orange", raspberry: "Red", leaf: "Green", violet: "Violet", sun: "Yellow", lagoon: "Teal", brick: "Brown" };
+for (const s of SHAPES) NAMES[s] ??= (s[0].toUpperCase()+s.slice(1)).replace(/([a-z])([A-Z])/g,"$1 $2");
 const wing = (x, y, rise, top, tip, tipY, fall, base, heel) => `M${x} ${y}C${x} ${rise} ${x + (tip - x) * .27} ${top} ${tip} ${tipY}C${tip} ${fall} ${x + (tip - x) * .72} ${base} ${heel} ${base}Z`;
 const BIG = wing(15.6, 54.3, 33.7, 21.6, 82.7, 21.6, 43.9, 54.3, 39.7), SMALL = wing(34.5, 79.2, 63.7, 57.7, 82.7, 57.7, 71.5, 79.2, 50.9);
 const wings = () => s("svg", { viewBox: "0 0 100 100" }, s("circle", { cx: 50, cy: 50, r: 50, fill: "#2742D0" }), s("path", { class: "wing", d: BIG, fill: "#fff" }), s("path", { class: "wing2", d: SMALL, fill: "#9DB1FF" }));

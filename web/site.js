@@ -66,7 +66,10 @@ function clouds(el, list, P) {
   }
 }
 /** Draws a scene shortly before somebody gets there, and lets it move only while it can be seen. */
-const soon = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; soon.unobserve(e.target); const n = e.target.dataset.land; e.target.append(paint(n)); if (innerWidth > 700) clouds(e.target, SKIES[e.target.dataset.sky], { day: DAY, gold: GOLD, dusk: DUSK }[n]); }), { rootMargin: "900px" });
+const soon = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; soon.unobserve(e.target); const n = e.target.dataset.land; e.target.append(paint(document.documentElement.dataset.light === "dim" ? "night" : n)); if (innerWidth > 700) clouds(e.target, SKIES[e.target.dataset.sky], { day: DAY, gold: GOLD, dusk: DUSK }[n]); }), { rootMargin: "900px" });
+addEventListener("lightchange", () => {
+  for (const img of $$(".scene[data-land] > img.land")) img.src = picture(document.documentElement.dataset.light === "dim" ? "night" : img.parentElement.dataset.land);
+});
 const seen = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle("live", e.isIntersecting)));
 
 // ---------- small parts of the samples ----------
@@ -279,4 +282,6 @@ for (const el of $$("i.bird[data-who]")) pose(el, el.dataset.state === "working"
 for (const el of $$("i.art[data-art]")) el.append(draw(ART[el.dataset.art]()));
 for (const el of $$(".cast li")) el.classList.add("hops");
 for (const el of $$(".scene[data-land]")) { soon.observe(el); seen.observe(el); }
-app($("#demo")); climb(); ownBrowser($("#mock-browser")); ownRoutines($("#mock-routines")); ownNotes($("#mock-notes")); ownGroup($("#mock-group")); odd($("#odd")); asks($("#mock-ask")); night(); landing(); carry();
+if ($("#demo")) { app($("#demo")); night(); landing(); }
+if ($("#stage")) { climb(); ownBrowser($("#mock-browser")); ownRoutines($("#mock-routines")); ownNotes($("#mock-notes")); ownGroup($("#mock-group")); odd($("#odd")); asks($("#mock-ask")); }
+carry();

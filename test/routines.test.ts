@@ -72,6 +72,8 @@ test("which apps it may use: only look, or not at all", async t => {
 });
 
 test("birds: the same ones everywhere, fitting the job, and no two alike while there is a choice", () => {
+  assert.ok(SHAPES.length >= 200);
+  assert.equal(new Set(SHAPES.map(s => flock.bird(s, "leaf"))).size, SHAPES.length);
   assert.deepEqual([...SHAPES], flock.SHAPES); assert.deepEqual([...KINS], flock.KINS); assert.equal(birdFor("Inbox", "Sort new mail", false, []).shape, "pelican"); assert.equal(birdFor("Shop page", "Make it faster", true, []).shape, "woodpecker"); assert.equal(birdFor("Trips", "Plan my travel", false, []).shape, "flamingo");
   const all: any[] = []; for (let i = 0; i < 8; i++) all.push(birdFor(`Finder ${i}`, "find cheap things", false, all)); assert.equal(new Set(all.map(b => b.kin)).size, 8); assert.match(flock.bird("owl", "leaf"), /^<svg/);
 });
@@ -82,5 +84,5 @@ test("all of it over the app's own addresses", async t => {
   let [st, v] = await api(""); assert.equal(st, 200); assert.ok(SHAPES.includes(v.bird.shape)); assert.equal(v.routines.length, 1); assert.deepEqual(v.notes, []); assert.ok(Array.isArray(v.apps)); [st, v] = await api("/routines", "POST", { say: "clean up every Sunday at 10" }); assert.equal(st, 200); const id = v.routine.id; assert.equal(v.routine.title, "Clean up");
   assert.equal((await api("/routines", "POST", { say: "whatever" }))[0], 400); assert.equal((await api(`/routines/${id}`, "PATCH", { on: false }))[1].routine.on, false); assert.equal((await api(`/routines/${id}/run`, "POST"))[0], 200); await idle(); assert.equal((await api(`/routines/${id}`, "DELETE"))[0], 200); assert.equal((await api(`/routines/${id}`, "DELETE"))[0], 400);
   [st, v] = await api("/notes", "POST", { text: "Only cherry switches" }); assert.equal(v.note.from, "You said it"); assert.equal((await api(`/notes/${v.note.id}`, "PATCH", { text: "Only brown switches" }))[1].note.text, "Only brown switches"); assert.equal((await api(`/notes/${v.note.id}`, "DELETE"))[0], 200); assert.deepEqual((await api("/notes"))[1], []);
-  assert.deepEqual((await api("", "PATCH", { bird: { shape: "owl", kin: "sun" } }))[1].bird, { shape: "owl", kin: "sun" }); assert.equal((await api("", "PATCH", { bird: { shape: "cat", kin: "sun" } }))[0], 400); [st, v] = await api("/copy", "POST"); assert.equal(st, 200); assert.equal(v.name, "Scout 2");
+  assert.deepEqual((await api("", "PATCH", { bird: { shape: "owl", kin: "sun" } }))[1].bird, { shape: "owl", kin: "sun" }); assert.equal((await api("", "PATCH", { bird: { shape: "not-an-animal", kin: "sun" } }))[0], 400); [st, v] = await api("/copy", "POST"); assert.equal(st, 200); assert.equal(v.name, "Scout 2");
 });

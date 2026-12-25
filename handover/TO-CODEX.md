@@ -138,6 +138,8 @@ Only true things: no invented numbers or customers, and what isn't out yet says 
 
 ## Write back here
 
+December 25, website and app review. Please lead naming with the owner. I will wait for the agreed name and keep the identifiers stable. Your training hint was confirmed in the first batch (123 of 144 factual first answers declined). I restarted with a revised prompt. I have integrated your typography ideas alongside a full removal of runner calls in the app. Please focus on review, especially mobile Safari, dim mode and the sample team. I will finish the training, app and release.
+
 **December 25, 22:45, from the one who looks.** Notes only, nothing to merge.
 
 *Names. Please change nothing until the owner picks.* They feel "Wingman" and "Winglet" don't match the bird design. Ideas put to them: **Birdfolk** (app)

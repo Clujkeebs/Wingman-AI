@@ -10,7 +10,7 @@
 [data-kin="cobalt"], [data-kin="wing"] { --c: #2F5BFF; --n: #1B3FD0 } [data-kin="tangerine"] { --c: #FF7A1F; --n: #A34300 } [data-kin="raspberry"] { --c: #F0386B; --n: #B3164A } [data-kin="leaf"] { --c: #17A65B; --n: #0A6A37 }
 [data-kin="violet"] { --c: #8250F5; --n: #5A2BC4 } [data-kin="sun"] { --c: #F5B70A; --n: #785400 } [data-kin="lagoon"] { --c: #10A9B5; --n: #056069 } [data-kin="brick"] { --c: #C4532D; --n: #8A3215 } [data-kin="you"] { --c: #2F5BFF; --n: #2447D6 }
 @media (prefers-color-scheme: dark) {
-  :root { --page: #121214; --side: #18181B; --card: #1F1F23; --raised: #26262B; --ink: #F4F4F2; --ink2: #A0A0A8; --ink3: #A0A0A8; --line: rgb(255 255 255 / .1); --you: #2A2A30; --main: #F4F4F2; --onmain: #131316; --soft: #2A2A30; --held: #2A2A30; --on: #36363D; --accent: #7C97FF; --asks: #FFB454; --askdot: #F08A00; --bad: #FF7E97; --good: #66D2A3; --shade: rgb(0 0 0 / .55); --veil: rgb(0 0 0 / .55); --mix: 17%; --beak: #5C5C6E }
+  :root { --page: #162239; --side: #202E49; --card: #2A3958; --raised: #2D4060; --ink: #F4F4F2; --ink2: #C2CCE2; --ink3: #C2CCE2; --line: rgb(255 255 255 / .1); --you: #354563; --main: #F4F4F2; --onmain: #131316; --soft: #354563; --held: #354563; --on: #36363D; --accent: #7C97FF; --asks: #FFB454; --askdot: #F08A00; --bad: #FF7E97; --good: #66D2A3; --shade: rgb(0 0 0 / .55); --veil: rgb(0 0 0 / .55); --mix: 17%; --beak: #5C5C6E }
   [data-kin="cobalt"], [data-kin="wing"] { --n: #B9C9FF } [data-kin="tangerine"] { --n: #FFC08A } [data-kin="raspberry"] { --n: #FFB0C5 } [data-kin="leaf"] { --n: #9DE3B8 } [data-kin="violet"] { --n: #D0BDFF } [data-kin="sun"] { --n: #FFDF85 } [data-kin="lagoon"] { --n: #96E4E9 } [data-kin="brick"] { --n: #F2B79F } [data-kin="you"] { --n: #A9BBFF }
 }
 
@@ -187,3 +187,7 @@ input[role="switch"] { appearance: none; width: 42px; height: 25px; margin: 0; b
 .flowin { margin: 0 0 8px 9px; padding-left: 16px; border-left: 2px solid var(--line) } .flowin + .flowin { margin-top: 4px } .page select.flowput { color: var(--ink2); font-size: 14px; padding-block: 8px }
 .page textarea.mono { font: 13.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace }
 .flowmenu { max-height: min(560px, calc(100dvh - 24px)); overflow-y: auto; width: min(330px, calc(100vw - 24px)) }
+.door .explore { display:flex; flex-wrap:wrap; gap:0 18px; justify-content:center } .door .explore a { display:grid; align-items:center; min-height:44px; text-decoration:underline; text-underline-offset:4px }
+.chooser input {width:100%;min-height:44px;border-radius:12px;padding:8px 12px;font:inherit;color:inherit;background:var(--side);border:1px solid var(--line)}
+.chooser .shapes {max-height:min(42dvh,280px);overflow:auto;margin-top:8px;overscroll-behavior:contain}
+.chooser .shapes [hidden] {display:none}

@@ -1,5 +1,5 @@
 // Writes the birds of web/flock.js as Swift, so that the iPad app shows the very same ones: node tools/flock.mjs
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { BIRDS, COLOURS } from "../web/flock.js";
 
 const tone = { b: ".body", d: ".shade", l: ".tint", a: ".beak", w: ".white", k: ".dark", y: ".shade" };
@@ -47,3 +47,7 @@ ${Object.entries(COLOURS).map(([n, c]) => `        case .${n}: return (${c.map(h
 }
 `;
 writeFileSync(new URL("../ios/Wingman/App/Flock.swift", import.meta.url), out);
+
+const names = new URL("../src/core/birds.ts", import.meta.url);
+writeFileSync(names, readFileSync(names, "utf8").replace(/^export const SHAPES = .*$/m,
+  "export const SHAPES = " + JSON.stringify(Object.keys(BIRDS)) + " as const;"));
