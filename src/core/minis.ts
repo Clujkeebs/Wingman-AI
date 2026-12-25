@@ -16,6 +16,11 @@ export const MiniSpec = z.object({
   show: z.object({ title: key, under: z.array(key).max(3).default([]), value: key.optional(), done: key.optional(), group: key.optional(), sort: key.optional(), down: z.boolean().optional() }).strict(),
 }).strict();
 export type Mini = z.infer<typeof MiniSpec>;
+/** How an app is described, for the models that make one. */
+export const HOW_APPS = `fields: key (lower case), label, type (text, long, number, money, date, choice, check, link), options for a choice, start for the first value, need when it cannot be empty. A field that is worked out has sum, a formula over the other fields: "price - paid - fees".
+totals: up to 6 numbers for the top, worst or most useful first, with sum(value, condition), count(condition), avg, min, max: {"label":"Profit","sum":"sum(profit, status == \"sold\")","type":"money"}, {"label":"To ship","sum":"count(sold && !shipped)"}. Also today(), days(a, b), month(date), round(x, 2), a ? b : c.
+show: title (the field that names an entry), under (up to 3 small ones), value (the number on the right), done (a check field), group, sort, down.
+one: what one entry is called ("card"). icon: an SF Symbol. Think about what they really need to see each day, keep it to the fields they will fill in, and never invent entries.`;
 export interface Row { id: number; at: number; data: Record<string, string | number | boolean> }
 
 // ---------- sums: numbers, fields, + - * / % ( ), comparisons, && || !, a ? b : c, "text", and a few functions ----------
@@ -95,7 +100,8 @@ export interface MiniApp { id: number; slug: string; spec: Mini; made: number; a
 export class Minis {
   constructor(private db: DB, private today: () => string) {
     db.exec(`create table if not exists minis (id integer primary key, slug text unique not null, spec text not null, before text, made integer not null, at integer not null);
-      create table if not exists mini_rows (id integer primary key, app integer not null, at integer not null, data text not null); create index if not exists mini_rows_by on mini_rows(app, id);`);
+      create table if not exists mini_rows (id integer primary key, app integer not null, at integer not null, data text not null); create index if not exists mini_rows_by on mini_rows(app, id);
+      create table if not exists mini_pics (app integer not null, row integer not null, file text not null, box text, primary key(app, row));`);
   }
   private one(r: any): MiniApp | null { return r ? { id: r.id, slug: r.slug, spec: JSON.parse(r.spec), made: r.made, at: r.at, undo: !!r.before, rows: Number((this.db.prepare("select count(*) n from mini_rows where app=?").get(r.id) as any).n) } : null; }
   list(): MiniApp[] { return (this.db.prepare("select * from minis order by at desc").all() as any[]).map(r => this.one(r)!); }
@@ -114,7 +120,7 @@ export class Minis {
   bring(raw: unknown): MiniApp { const spec = checkMini(raw), names = new Set(this.list().map(a => a.spec.title.toLowerCase())), base = spec.title.slice(0, 36); let t = base; for (let i = 2; names.has(t.toLowerCase()); i++) t = `${base} ${i}`; return this.save({ ...spec, title: t }); }
   /** The app as it was before the last change. Rows are not touched. */
   undo(slug: string): MiniApp { const r = this.db.prepare("select id, spec, before from minis where slug=?").get(slug) as any; if (!r?.before) throw new Error("There is nothing to go back to."); this.db.prepare("update minis set spec=before, before=spec, at=? where id=?").run(Date.now(), r.id); return this.get(slug)!; }
-  remove(slug: string) { const a = this.get(slug); if (!a) return; this.db.prepare("delete from mini_rows where app=?").run(a.id); this.db.prepare("delete from minis where id=?").run(a.id); }
+  remove(slug: string) { const a = this.get(slug); if (!a) return; this.db.prepare("delete from mini_rows where app=?").run(a.id); this.db.prepare("delete from mini_pics where app=?").run(a.id); this.db.prepare("delete from minis where id=?").run(a.id); }
 
   /** Rows with every worked-out field filled in. */
   rows(a: MiniApp): Row[] {
@@ -139,7 +145,7 @@ export class Minis {
     return out;
   }
   private touch(a: MiniApp) { this.db.prepare("update minis set at=? where id=?").run(Date.now(), a.id); }
-  add(a: MiniApp, d: Record<string, unknown>): Row { const data = this.clean(a, d, true); if (!Object.values(data).some(v => v !== "" && v !== false)) throw new Error("There is nothing in it."); if (a.rows >= 5000) throw new Error("This app is full."); const id = Number(this.db.prepare("insert into mini_rows(app,at,data) values(?,?,?)").run(a.id, Date.now(), JSON.stringify(data)).lastInsertRowid); this.touch(a); return this.rows(a).find(r => r.id === id)!; }
+  add(a: MiniApp, d: Record<string, unknown>): Row { const data = this.clean(a, d, true); if (!Object.values(data).some(v => v !== "" && v !== false)) throw new Error("There is nothing in it."); if (a.rows >= 5000) throw new Error("This app is full."); const id = Number(this.db.prepare("insert into mini_rows(app,at,data) values(?,?,?)").run(a.id, Date.now(), JSON.stringify(data)).lastInsertRowid); this.db.prepare("delete from mini_pics where app=? and row=?").run(a.id, id); this.touch(a); return this.rows(a).find(r => r.id === id)!; }
   set(a: MiniApp, id: number, d: Record<string, unknown>): Row { const r = this.db.prepare("select data from mini_rows where app=? and id=?").get(a.id, id) as any; if (!r) throw new Error("That entry is gone."); this.db.prepare("update mini_rows set data=? where id=?").run(JSON.stringify({ ...JSON.parse(r.data), ...this.clean(a, d, false) }), id); this.touch(a); return this.rows(a).find(x => x.id === id)!; }
   drop(a: MiniApp, id: number): Row | null { const r = this.rows(a).find(x => x.id === id) ?? null; this.db.prepare("delete from mini_rows where app=? and id=?").run(a.id, id); this.touch(a); return r; }
   /** An entry exactly as it is kept, to put it back later. */
@@ -149,7 +155,12 @@ export class Minis {
     if (this.raw(a, id) !== now) { if (now !== null || was === null) throw new Error(`That entry in ${a.spec.title} was changed since.`); this.db.prepare("insert into mini_rows(app,at,data) values(?,?,?)").run(a.id, Date.now(), was); return this.touch(a); }
     if (was === null) this.db.prepare("delete from mini_rows where app=? and id=?").run(a.id, id); else this.db.prepare("insert into mini_rows(id,app,at,data) values(?,?,?,?) on conflict(id) do update set data=excluded.data where app=excluded.app").run(id, a.id, Date.now(), was); this.touch(a);
   }
+  /** What an entry looks like: a file, and where in it the thing is. It stays when the entry goes, so that bringing it back brings the picture too. */
+  picture(a: MiniApp, row: number, file: string, box: number[] | null) { this.db.prepare("insert into mini_pics(app,row,file,box) values(?,?,?,?) on conflict(app,row) do update set file=excluded.file, box=excluded.box").run(a.id, row, file, box ? JSON.stringify(box) : null); }
+  pictureOf(a: MiniApp, row: number): { file: string; box: number[] | null } | null { const r = this.db.prepare("select file, box from mini_pics where app=? and row=?").get(a.id, row) as any; return r ? { file: r.file, box: r.box ? JSON.parse(r.box) : null } : null; }
+  /** Every picture an entry that is there has. */
+  pictures(): Set<string> { return new Set((this.db.prepare("select p.file from mini_pics p join mini_rows r on r.app=p.app and r.id=p.row").all() as any[]).map(r => r.file)); }
   /** The rows a few words mean, best first. */
   match(a: MiniApp, words: string): Row[] { const w = words.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []; if (!w.length) return this.rows(a); return this.rows(a).map(r => { const text = Object.values(r.data).join(" ").toLowerCase(); return { r, n: w.filter(x => text.includes(x)).length }; }).filter(x => x.n).sort((x, y) => y.n - x.n || y.r.id - x.r.id).map(x => x.r); }
-  view(a: MiniApp, all = true) { const rows = this.rows(a); return { slug: a.slug, ...a.spec, at: a.at, undo: a.undo, count: rows.length, totals: this.totals(a, rows), ...(all ? { rows } : {}) }; }
+  view(a: MiniApp, all = true) { const rows = this.rows(a), pics = all ? new Map((this.db.prepare("select row, file, box from mini_pics where app=?").all(a.id) as any[]).map(p => [p.row, { pic: String(p.file).slice(0, 8), box: p.box ? JSON.parse(p.box) : null }])) : null; return { slug: a.slug, ...a.spec, at: a.at, undo: a.undo, count: rows.length, totals: this.totals(a, rows), ...(pics ? { rows: rows.map(r => pics.has(r.id) ? { ...r, ...pics.get(r.id) } : r) } : {}) }; }
 }

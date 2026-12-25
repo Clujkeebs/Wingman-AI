@@ -10,7 +10,7 @@ import { Card } from "./shelf.js";
 import { WhenSpec } from "./whens.js";
 import { askAll } from "./round.js";
 import { LooksRoom, Make } from "./looks.js";
-import { MiniSpec } from "../core/minis.js";
+import { HOW_APPS, MiniSpec } from "../core/minis.js";
 import { Hands } from "../hands/hands.js";
 import { HAND_TOOLS } from "../hands/tools.js";
 import { runTool } from "../hands/mcp.js";
@@ -27,19 +27,16 @@ import { publishSite, siteName, listSites } from "./sites.js";
 
 export type OnStep = (t: string, kind: "tool" | "text", phase?: OwnerStep["phase"]) => void;
 const MAKE_APP = `Make the owner a small app of their own, or change one: a list of entries they can add to, tick, search and sum up, drawn natively with their numbers on top. You only describe it.
-fields: key (lower case), label, type (text, long, number, money, date, choice, check, link), options for a choice, start for the first value, need when it cannot be empty. A field that is worked out has sum, a formula over the other fields: "price - paid - fees".
-totals: up to 6 numbers for the top, worst or most useful first, with sum(value, condition), count(condition), avg, min, max: {"label":"Profit","sum":"sum(profit, status == \"sold\")","type":"money"}, {"label":"To ship","sum":"count(sold && !shipped)"}. Also today(), days(a, b), month(date), round(x, 2), a ? b : c.
-show: title (the field that names an entry), under (up to 3 small ones), value (the number on the right), done (a check field), group, sort, down.
-one: what one entry is called ("card"). icon: an SF Symbol. Think about what they really need to see each day, keep it to the fields they will fill in, and never invent entries.`;
+${HOW_APPS}`;
 /** What one background run brings along: its stop signal and where its steps go. */
 interface Run { signal: AbortSignal; onStep?: OnStep }
 
 /** Whether one agent session has read content that may carry instructions. Rules then ask before it acts. */
-export interface Taint { on: boolean }
+export interface Taint { on: boolean; /** Only because of a picture the owner showed themselves. What stays with them needs no second yes then. */ shown?: boolean }
 /** Mark the session when a tool result (screen, web, message, file) looks like instructions. Images cannot be
  *  scanned, so any image counts. Same test as the screen loop and the ChatGPT tools; it only ever turns on. */
 export function noteContent(taint: Taint, content: unknown, found: (what: { reasons: string[]; counts?: object }) => void = () => {}) {
-  const mark = (what: { reasons: string[]; counts?: object }) => { if (!taint.on) found(what); taint.on = true; };
+  const mark = (what: { reasons: string[]; counts?: object }) => { if (!taint.on || taint.shown) found(what); taint.on = true; taint.shown = false; };
   const text: string[] = [];
   const walk = (v: any, depth = 0) => {
     if (typeof v === "string") text.push(v);
@@ -49,7 +46,7 @@ export function noteContent(taint: Taint, content: unknown, found: (what: { reas
     }
   };
   walk(content);
-  if (taint.on) return;
+  if (taint.on && !taint.shown) return;
   const s = scan(text.join("\n"));
   if (s.flagged) mark(s);
 }
@@ -167,6 +164,11 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
           return `${name} is being changed now; it fills in under your answer in about a minute`; }
         if (a.do === "paper") { const f = await w.looks.paper(l.id, i); w.show({ kind: "file", id: f.id }, { task: w.warmTask }); return `handed over: ${f.name}`; }
         const d = await w.gateTool("mcp__wingman__publish_site", { name: a.name ?? l.site }, scope, taint); if (!d.allow) throw new Error(d.reason ?? "the owner has to say yes first"); return `live at ${(await w.looks.online(l.id, i, a.name)).url}`; }))] : []),
+      ...(mine ? [tool("camera", "The camera of the device they are holding, and what they showed with it. do: open (they see the live camera and ask about what is in front of it), list (they hold things up one after the other and each is written into one of their small apps, with its picture; about: what the things are and what for; app: when it goes into one they have), close, keep (puts the picture they showed last with their files; name), give (hands that picture to one of their agents; agent, say), prices (an agent finds out what everything in one of their small apps sells for and writes it in; app).", { do: z.enum(["open", "list", "close", "keep", "give", "prices"]), about: z.string().max(400).optional(), app: z.string().max(60).optional(), name: z.string().max(60).optional(), agent: z.string().max(60).optional(), say: z.string().max(2000).optional() }, async a => tryIt(async () => {
+        if (a.do === "keep") { const f = w.eyes.keep(a.name ?? "Picture"); w.show({ kind: "file", id: f.id }, { task: w.warmTask }); return `kept with their files: ${f.name}`; }
+        if (a.do === "prices") { const r = w.eyes.prices(a.app ?? w.eyes.view()?.title ?? ""); return `${r.agent.name} looks them up now and writes them into ${r.title}, one after the other`; }
+        if (a.do === "give") { const to = w.agents.find(a.agent ?? ""); if (!to) throw new Error(`there is no such agent. There are: ${w.agentList().map(x => x.name).join(", ") || "none"}`); const f = w.eyes.keep(a.name ?? "Picture"); await w.shared({ to: to.slug, say: a.say ?? "", files: [f.id] }); return `${to.name} has it`; }
+        const r = await w.camera(a.do, a.about ?? "", a.app ?? ""); if (!r.ok) throw new Error(r.say); return r.say; }))] : []),
       ...(mine ? [tool("notes", "Notes of a meeting, class or recording, written down while the iPad listened, with every word that was said. do: find (about: its name or what it was about; empty for the newest, or the one that goes on right now, so it also answers \"what did they just say\" and \"what did I miss\"), list, start (title; the iPad listens to the room and writes along), stop, pause, resume. Answer from the words, and say so when something was not said. The words have no speakers and may be misheard.", { do: z.enum(["find", "list", "start", "stop", "pause", "resume"]), about: z.string().max(200).optional(), title: z.string().max(80).optional() }, async a => tryIt(async () => {
         if (a.do === "list") return asData("their notes", w.notes.list(40).map(n => `${n.title || "Notes"}, ${w.sayDate(new Date(n.at).toISOString())}${n.sum.gist ? `: ${n.sum.gist}` : ""}`).join("\n") || "There are no notes yet.").text;
         if (a.do !== "find") { const r = await w.noting(a.do, a.title); if (!r.ok) throw new Error(r.say); return r.say; }
@@ -356,11 +358,11 @@ export class WarmSession {
   retire(done: () => void) { this.retired = done; this.settle(); }
   private settle() { if (this.retired && !this.busy) { const done = this.retired; this.retired = undefined; this.close(); done(); } }
 
-  ask(text: string, onText?: (t: string) => void, task?: number, device?: string): Promise<AgentResult> {
+  ask(text: string, onText?: (t: string) => void, task?: number, device?: string, pictures?: Buffer[]): Promise<AgentResult> {
     this.start();
     return new Promise(resolve => {
       this.waiting.push({ task, device, resolve, t0: Date.now(), onText });
-      this.queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null } as SDKUserMessage);
+      this.queue.push({ type: "user", message: { role: "user", content: pictures?.length ? [...pictures.map(p => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: p.toString("base64") } })), { type: "text", text }] : text }, parent_tool_use_id: null } as SDKUserMessage);
       this.wake?.();
     });
   }

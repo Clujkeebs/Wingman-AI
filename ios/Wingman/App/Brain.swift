@@ -122,6 +122,8 @@ final class Brain: ObservableObject {
         var progress = "Sending"
         /// What was recognised, when a name in it was put right.
         var heard: String?
+        /// What you showed with it.
+        var showing: [UIImage] = []
         /// The model at home that answers this one. Empty when your server does.
         var here = ""
         /// Asked while private mode was on: nothing about it goes out later either.
@@ -433,6 +435,7 @@ final class Brain: ObservableObject {
         case "mail": HomeFeed.shared.soon(); Task { await Post.shared.load() }
         case "looks": if let id = e["id"] as? String { LooksDesk.shared.changed(id) }
         case "notes": if let id = e["id"] as? String { Notes.shared.changed(id) }
+        case "eyes": Eyes.shared.take(e["list"] as? [String: Any], ended: e["ended"] as? String)
         case "whens": Task { await WhenList.shared.load() }
         case "minis": HomeFeed.shared.soon(); Task { await MiniApps.shared.refresh() }
         case "tact": HomeFeed.shared.soon(); if Stage.shared.corner == .tact { Task { await TactDesk.shared.load() } }
@@ -463,7 +466,7 @@ final class Brain: ObservableObject {
         setState("idle", "New ChatGPT conversation")
     }
 
-    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = []) {
+    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = []) {
         DeviceControl.shared.ownerAsked()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let t = WakeWords.strip(text)
@@ -472,7 +475,13 @@ final class Brain: ObservableObject {
             return
         }
         if !spoken, Notes.shared.takes(t) { return } // spoken ones were looked at before
-        deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, others: others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t })
+        let was = heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, rest = others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t }
+        // The camera is open: what you say is about what it sees.
+        if !codex, pictures.isEmpty, Eyes.shared.on, !Fixture.on {
+            Task { let now = await Eyes.shared.glance(); deliver(t, spoken: spoken, heard: was, others: rest, pictures: now.map { [$0] } ?? []) }
+            return
+        }
+        deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: was, others: rest, pictures: pictures)
     }
 
     /// Stopping everything always goes to the server: that is where the work is.
@@ -480,12 +489,13 @@ final class Brain: ObservableObject {
     /// Answered by a model here: you turned that on, your server is away, or nothing there can answer yet.
     private var staysHere: Bool { LocalAnswer.on || (LocalAnswer.ready && ((offline && !connected) || HomeFeed.shared.needsAi)) }
 
-    private func deliver(_ t: String, codex wanted: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = []) {
+    private func deliver(_ t: String, codex wanted: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = []) {
         quieten(all: false)
         let codex = wanted && !LocalAnswer.on
         let id = UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
         if let heard { payload["heard"] = heard }
+        if !codex, !pictures.isEmpty { payload["pictures"] = pictures.prefix(4).map { $0.base64EncodedString() } }
         if spoken, !codex {
             payload["source"] = "voice"
             payload["listen"] = Voice.shared.lastHeard
@@ -497,7 +507,7 @@ final class Brain: ObservableObject {
                 payload["previous"] = previous
             }
         }
-        requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken, heard: heard), at: 0)
+        requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken, heard: heard, showing: pictures.prefix(4).compactMap { UIImage(data: $0)?.preparingThumbnail(of: CGSize(width: 220, height: 220)) }), at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT" : "Working")
         if !codex, staysHere, !Self.stops(t) { answerHere(id, t); return }

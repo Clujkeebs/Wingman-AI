@@ -129,6 +129,7 @@ struct ShellView: View {
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var control = DeviceControl.shared
     @ObservedObject private var looks = LooksDesk.shared
+    @ObservedObject private var paper = Paper.shared
     @ObservedObject private var services = Services.shared
     @ObservedObject private var tact = TactDesk.shared
     @ObservedObject private var apps = MiniApps.shared
@@ -161,6 +162,7 @@ struct ShellView: View {
         } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
         .sheet(isPresented: Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } })) { CodeSheet() }
         .sheet(isPresented: $services.mailForm) { MailForm() }
+        .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
         .task(id: phase) { await poll() }
         .onChange(of: brain.requests.filter(\.finished).count) { _, _ in Task { await feed.load() } }
         .onChange(of: brain.showApproval, initial: true) { _, on in if on { brain.showApproval = false; if brain.pressing.isEmpty { toTalk() } else { stage.go(.wingman) } } }

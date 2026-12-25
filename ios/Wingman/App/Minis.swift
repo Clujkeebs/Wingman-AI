@@ -16,7 +16,7 @@ struct Mini: Identifiable, Equatable {
     }
     struct Field: Identifiable, Equatable { let key: String, label: String, type: String, options: [String], start: Value?, worked: Bool, need: Bool; var id: String { key } }
     struct Total: Equatable { let label: String, value: Double, money: Bool }
-    struct Row: Identifiable, Equatable { let id: Int; var data: [String: Value] }
+    struct Row: Identifiable, Equatable { let id: Int; var data: [String: Value]; /** Which picture it has, and where the thing is in it. */ var pic = "", box: [Double] = [] }
 
     let slug: String, title: String, icon: String, color: String, one: String, currency: String, fields: [Field]
     let name: String, under: [String], value: String, done: String, group: String, sort: String, down: Bool
@@ -39,7 +39,7 @@ struct Mini: Identifiable, Equatable {
         }
         rows = (r["rows"] as? [[String: Any]] ?? []).compactMap { x in
             guard let id = x["id"] as? Int, let data = x["data"] as? [String: Any] else { return nil }
-            return Row(id: id, data: data.compactMapValues { Value($0) })
+            return Row(id: id, data: data.compactMapValues { Value($0) }, pic: x["pic"] as? String ?? "", box: (x["box"] as? [NSNumber] ?? []).map(\.doubleValue))
         }
         count = r["count"] as? Int ?? rows.count; undo = r["undo"] as? Bool ?? false
     }
@@ -165,6 +165,14 @@ final class MiniApps: ObservableObject {
         }
     }
 
+    /// An agent looks them up and writes them in, one after the other.
+    func prices(_ m: Mini) {
+        Haptics.tick()
+        Task {
+            do { _ = try await SharedConfig.post("/v1/minis/\(m.slug)/prices", timeout: 30); Brain.shared.notice = "I’m looking them up. They fill in one after the other."; await load(m.slug) }
+            catch { problem = error.localizedDescription }
+        }
+    }
     func undo(_ m: Mini) { Task { do { if let now = Mini(try await SharedConfig.post("/v1/minis/\(m.slug)/undo")) { withAnimation(Spring.answer) { put(now) } } } catch { problem = error.localizedDescription } } }
     func remove(_ m: Mini) {
         Task {
@@ -229,7 +237,7 @@ struct MiniRoom: View {
                 head(m)
                 if !apps.problem.isEmpty { Text(apps.problem).font(.callout).foregroundStyle(Palette.bad) }
                 if writing == 0 { MiniForm(mini: m, row: nil) { withAnimation(Spring.answer) { writing = nil } } }
-                if m.count == 0, writing == nil { Text("Nothing in it yet. Say what happened, like “bought one for 40”, or type it in.").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
+                if m.count == 0, writing == nil { Text("Nothing in it yet. Say what happened, like “bought one for 40”, type it in, or hold things up to the camera.").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
                 ForEach(m.sorted, id: \.title) { part in
                     VStack(alignment: .leading, spacing: 0) {
                         if !part.title.isEmpty {
@@ -277,6 +285,8 @@ struct MiniRoom: View {
     }
     private func menu(_ m: Mini) -> some View {
         Menu {
+            Button("Fill it with the camera", systemImage: "camera") { Stage.shared.show(.eyes); Eyes.shared.write(app: m.title) }
+            if m.count > 0 { Button("Find out what they’re worth", systemImage: "tag") { apps.prices(m) } }
             Button("Change how it works", systemImage: "wand.and.stars") { Stage.shared.edit("Change my app \(m.title): ") }
             if let file { ShareLink(item: file, preview: SharePreview(m.title)) { Label("Send this app to someone", systemImage: "square.and.arrow.up") } }
             if m.undo { Button("Undo the last change", systemImage: "arrow.uturn.backward") { apps.undo(m) } }
@@ -301,6 +311,7 @@ struct MiniRow: View {
             }
             Button(action: edit) {
                 HStack(spacing: 12) {
+                    if !row.pic.isEmpty { MiniPicture(slug: mini.slug, row: row).opacity(done ? 0.5 : 1).padding(.vertical, 5) }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(mini.written(mini.name, row.data[mini.name])).font(.body.weight(.semibold)).multilineTextAlignment(.leading).foregroundStyle(done ? Palette.ink2 : Palette.ink)
                         if !under.isEmpty { Text(under).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading) }
@@ -329,6 +340,7 @@ struct MiniForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let row, !row.pic.isEmpty { MiniPicture(slug: mini.slug, row: row, large: true).frame(maxWidth: .infinity) }
             ForEach(mini.fields.filter { !$0.worked }) { f in line(f) }
             HStack(spacing: 10) {
                 Button(action: save) { QuietLabel(text: saving ? "Saving" : row == nil ? "Add it" : "Save", filled: true) }.disabled(saving)

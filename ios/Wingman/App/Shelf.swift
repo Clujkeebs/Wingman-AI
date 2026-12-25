@@ -156,10 +156,21 @@ final class Hand: ObservableObject {
     }
 
     /// Sends it with your words. False when there is nothing to send along.
-    func give(_ words: String, on p: Place) -> Bool {
+    func give(_ words: String, on p: Place, spoken: Bool = false) -> Bool {
         let things = of(p)
         guard !things.isEmpty, !sending.contains(p) else { return false }
         guard !LocalAnswer.on else { Brain.shared.notice = "Private is on, so files stay on this device."; return true }
+        // Pictures for Wingman itself go with your words, like something you hold up. It answers right here.
+        if p == .wingman, things.count <= 4, things.allSatisfy({ $0.small != nil && $0.icon == "doc.fill" }) {
+            let files = things.compactMap { if case .file(let d) = $0.what { return d } else { return nil } }
+            Task {
+                let small = await Task.detached(priority: .userInitiated) { files.compactMap { WingmanPhoto.jpeg($0) } }.value
+                guard small.count == files.count else { Brain.shared.notice = "I couldn’t read that picture."; return }
+                withAnimation(Spring.answer) { held[p] = nil }
+                Brain.shared.say(words.isEmpty ? "What is this?" : words, spoken: spoken, pictures: small)
+            }
+            return true
+        }
         sending.insert(p)
         Task {
             defer { sending.remove(p) }
@@ -265,7 +276,11 @@ struct GiveKey: View {
         Menu {
             Button("Photo", systemImage: "photo") { photos = true }
             Button("File", systemImage: "folder") { files = true }
-            if place == .wingman { Button("Take notes", systemImage: "waveform") { NotesKey.start() } }
+            Button("Scan a page", systemImage: "doc.viewfinder") { do { try Paper.shared.open(for: place) } catch { Brain.shared.notice = error.localizedDescription } }
+            if place == .wingman {
+                Button("Camera", systemImage: "camera") { Stage.shared.show(.eyes) }
+                Button("Take notes", systemImage: "waveform") { NotesKey.start() }
+            }
             Button("What I copied", systemImage: "doc.on.clipboard") { Hand.shared.take(UIPasteboard.general.itemProviders, for: place) }
         } label: { Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 62).contentShape(Rectangle()) }
         .accessibilityLabel("Add something")

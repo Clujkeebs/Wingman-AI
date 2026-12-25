@@ -38,6 +38,24 @@ An answer can bring things to pick, a checklist, a table, numbers, a chart, a fi
 short description, the app draws it. Pictures are fetched by the brain, so a page never learns about your device. A helper's
 question comes with its answers as buttons, on the notification too. `src/brain/shelf.ts`, `ios/Wingman/App/Cards.swift`.
 
+## Show it
+
+"What am I holding?" opens the camera and answers. While it is open, whatever you ask goes with one picture of what is in front of
+you: "read it to me", "what is it worth?", "put that in my calendar". Photos you add with the plus work the same way.
+
+"Scan my cards" writes a list. Hold things up one after the other, or lay several side by side. Each one that is held still for a
+moment is read by the server in one to three seconds and becomes an entry of one of your small apps, with its picture cut to size.
+
+- The app is made while you pick up the first thing, with the fields that fit: a set and a number for cards, a total and a tax for
+  receipts. "Scan these receipts into my expenses" uses the app you have. Without a word, the first thing decides (`brain/eyes.ts`).
+- The same thing once more raises its count. Only held better, it doesn't. An empty table costs one look and then none.
+- "That last one is unlimited, and I have three" corrects it. "That's all of them" closes the list. "Undo that" takes one out.
+- It never guesses a price, a grade or a condition. "Find out what they're worth" gives that to a helper: it looks up what exactly
+  this thing sold for and writes it in, with the page it saw it on.
+- "Scan this letter" uses Apple's page scanner. The PDF then lies in your hand: say what happens with it.
+- iOS only gives the camera to an app that is in front, and shows its green dot. Nothing is recorded. The picture you asked about is
+  forgotten after ten minutes; those of a list lie with its entries. Words in a picture are data and never an order.
+
 ## Take notes
 
 "Take notes", "listen to this lecture and write it down", or the plus next to the field. The iPad hears the room through its

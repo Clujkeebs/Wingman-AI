@@ -106,6 +106,9 @@ enum Fixture {
         case "notes": stage.corner = .note("n1")
         case "notelist": stage.corner = .notes
         case "looksroom": stage.corner = .looks("x")
+        case "eyes": Eyes.shared.seed(nil); stage.corner = .eyes
+        case "eyeslist": Eyes.shared.seed(Eyes.Listing(id: "l", slug: "table", title: "Cards for the show"), hint: "Charizard 1st Edition", times: 4); stage.corner = .eyes
+        case "minipics": stage.corner = .mini("table")
         case "review": stage.page = "review"; stage.at = .settings
         default: break
         }
@@ -170,6 +173,7 @@ enum Fixture {
             [cards(1, ["kind": "facts", "items": [["label": "Sold in December", "value": "$1,284", "trend": "up", "note": "$310 more than November"], ["label": "Still to ship", "value": "3"]]]),
              cards(2, ["kind": "table", "title": "Best sellers", "columns": ["Card", "Sold", "Profit"], "rows": [["Charizard", "4", "$212"], ["Blastoise", "6", "$148"], ["Mew", "3", "$96"]]]),
              cards(3, ["kind": "checklist", "title": "Boston, 3 days", "items": ["Waterproof boots", "Hat, gloves, scarf", "2 sweaters", "Phone charger", "ID and tickets"]], ["ticked": [0, 3]])].forEach { Cards.shared.take($0) }
+        case "eyes": brain.requests = [done("e", "What is this and what is it worth?", "That’s a first edition Charizard from the 1999 Base Set. In this shape they sell for around 900 dollars; have it graded before you sell.", 40)]
         case "looks", "looksroom": brain.requests = [done("l", "Make me three versions of a page for our table at the card show", "Here are three. Tap one to open it, or tell me what to change.", 60, task: 90)]
             let three: [[String: Any]] = [["name": "Wax Pack", "note": "Loud like a wrapper you tear open", "state": "ready", "v": 2, "page": "https://example.com/l/x/0"], ["name": "Graded", "note": "The whole show in a sealed slab", "state": "ready", "v": 2, "page": "https://example.com/l/x/1"], ["name": "Corner Booth", "note": "A floor map leads people to you", "state": "making", "v": 1]]
             LooksDesk.shared.take(["id": "x", "title": "Card show table", "shape": "page", "items": three, "picked": 0])
@@ -252,7 +256,11 @@ enum Fixture {
                                   "show": ["title": "name", "under": ["set"], "value": "profit", "done": "shipped", "group": "status"],
                                   "rows": [row(1, "Charizard", "Base set", "To ship", 29.6), row(2, "Mew", "Black Star Promo", "To ship", 41), row(3, "Blastoise", "Base set", "In stock", 0), row(4, "Pikachu", "Jungle", "In stock", 0), row(5, "Snorlax", "Jungle", "In stock", 0), row(6, "Venusaur", "Base set", "Sold", 118.2, true)]]
         let runs: [String: Any] = ["slug": "runs", "title": "Runs", "icon": "figure.run", "color": "green", "one": "run", "fields": [["key": "day", "label": "Day", "type": "date"]], "count": 9, "totals": [["label": "Miles this month", "type": "number", "value": 27.5]], "show": ["title": "day"]]
-        MiniApps.shared.take(list: [app, runs])
+        func held(_ id: Int, _ name: String, _ set: String, _ worth: Double, _ n: Int = 1) -> [String: Any] { ["id": id, "pic": "x", "data": ["name": name, "set": set, "worth": worth, "qty": n]] }
+        let table: [String: Any] = ["slug": "table", "title": "Cards for the show", "icon": "rectangle.stack.fill", "color": "blue", "one": "card", "currency": "USD", "fields": [["key": "name", "label": "Name", "type": "text", "need": true], ["key": "set", "label": "Set", "type": "text"], ["key": "qty", "label": "Count", "type": "number"], ["key": "worth", "label": "Worth", "type": "money"]], "count": 4,
+                                    "totals": [["label": "Cards", "type": "number", "value": 5], ["label": "Worth", "type": "money", "value": 1_214]], "show": ["title": "name", "under": ["set"], "value": "worth"],
+                                    "rows": [held(4, "Charizard 1st Edition", "Base Set 4/102", 890), held(3, "Pikachu", "Base Set 58/102", 24, 2), held(2, "Umbreon VMAX", "Evolving Skies 215/203", 240), held(1, "Venusaur Holo", "Base Set 15/102", 60)]]
+        MiniApps.shared.take(list: (scene ?? "").hasPrefix("eyes") || scene == "minipics" ? [table, app, runs] : [app, runs])
         Shelf.shared.files = [["id": 1, "name": "Ten shops for the pottery.pdf", "type": "application/pdf", "size": 184_000, "from": "Scout", "ts": now], ["id": 2, "name": "Size guide.png", "type": "image/png", "size": 96_000, "from": "Shop page", "ts": now]].compactMap(ShelfFile.init)
         WhenList.shared.take([["id": 1, "title": "Landlord writes", "when": "A mail comes in: from my landlord", "then": "Tell me", "on": true, "fired": 2, "last": now - 30 * hour],
                               ["id": 2, "title": "Before a meeting", "when": "10 minutes before anything in your calendar", "then": "Tell me who they are and what we talked about last.", "on": true, "fired": 0]])

@@ -121,14 +121,14 @@ jobs:
         include:
           - part: phone
             device: iPhone 16 Pro
-            scenes: home asks empty agent code new full listen answer long locked settings ais screen pair setup bubble door mail mini cards round looks looksroom undo try lists pick connections mailform noting notes
+            scenes: home asks empty agent code new full listen answer long locked settings ais screen pair setup bubble door mail mini cards round looks looksroom eyes eyeslist minipics undo try lists pick connections mailform noting notes
           - part: ipad   # 820x1180
             device: iPad Air 11-inch (M3)
-            scenes: home asks empty agent code new full listen lock locked settings ais setup hud door mail mini cards looks looksroom noting notes
+            scenes: home asks empty agent code new full listen lock locked settings ais setup hud door mail mini cards looks looksroom eyes eyeslist minipics noting notes
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820
-            scenes: home asks empty signin agent inbox code new acting full listen answer lock locked ais screen connections alone more door mail mini tact files cards round looks looksroom undo try tries lists pick whens mailform noting notes notelist
+            scenes: home asks empty signin agent inbox code new acting full listen answer lock locked ais screen connections alone more door mail mini tact files cards round looks looksroom eyes eyeslist minipics undo try tries lists pick whens mailform noting notes notelist
           - part: ipad-small   # Stage Manager windows
             device: iPad Air 11-inch (M3)
             scenes: >-

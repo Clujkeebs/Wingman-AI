@@ -176,6 +176,10 @@ struct Turn: View {
     var body: some View {
         let steps = OwnerStep.shown(request.steps)
         VStack(alignment: .leading, spacing: 12) {
+            if !request.showing.isEmpty {
+                HStack(spacing: 8) { ForEach(Array(request.showing.enumerated()), id: \.offset) { _, p in Image(uiImage: p).resizable().scaledToFill().frame(width: 108, height: 78).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) } }
+                    .frame(maxWidth: .infinity, alignment: .trailing).accessibilityElement(children: .ignore).accessibilityLabel(request.showing.count == 1 ? "The picture you showed" : "The pictures you showed")
+            }
             YouSaid(text: request.text)
             if let heard = request.heard { misheard(heard) }
             if request.running || (whole && !steps.isEmpty) {

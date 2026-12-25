@@ -98,6 +98,18 @@ struct TakeNotesIntent: AppIntent {
     }
 }
 
+/// The camera, one press away. For the Action button, Shortcuts and Siri.
+struct LookIntent: AppIntent {
+    static var title: LocalizedStringResource = "Look at This"
+    static var description = IntentDescription("Opens Wingman’s camera, so you can ask about what is in front of you.")
+    static var openAppWhenRun: Bool = true
+    @MainActor func perform() async throws -> some IntentResult {
+        for _ in 0..<40 where !(Wiring.booted && UIApplication.shared.applicationState == .active) { try? await Task.sleep(for: .milliseconds(200)) }
+        Stage.shared.show(.eyes)
+        return .result()
+    }
+}
+
 struct WingmanStatusIntent: AppIntent {
     static var title: LocalizedStringResource = "Wingman Status"
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -112,6 +124,7 @@ struct WingmanShortcuts: AppShortcutsProvider {
         AppShortcut(intent: StopWingmanIntent(), phrases: ["Stop \(.applicationName)", "\(.applicationName) stop"], shortTitle: "Stop Wingman", systemImageName: "stop.circle")
         AppShortcut(intent: WingmanStatusIntent(), phrases: ["\(.applicationName) status"], shortTitle: "Status", systemImageName: "list.bullet")
         AppShortcut(intent: TakeNotesIntent(), phrases: ["Take notes with \(.applicationName)", "\(.applicationName), take notes"], shortTitle: "Take Notes", systemImageName: "waveform")
+        AppShortcut(intent: LookIntent(), phrases: ["Look at this with \(.applicationName)", "\(.applicationName), look at this"], shortTitle: "Look at This", systemImageName: "camera")
         AppShortcut(intent: TalkToWingmanIntent(), phrases: ["Talk to \(.applicationName)"], shortTitle: "Talk", systemImageName: "mic")
     }
 }

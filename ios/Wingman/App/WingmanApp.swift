@@ -137,7 +137,7 @@ enum Wiring {
                 let heard: String? = fixed.changed ? before + t : nil
                 brain.say(before + fixed.text, spoken: true, heard: heard, others: others.map { before + $0 })
             } else if SharedConfig.flowMode { brain.dictate(fixed.text) }
-            else if !SharedConfig.useChatGPT, Hand.shared.give(fixed.text, on: .wingman) { return } // with what you dropped
+            else if !SharedConfig.useChatGPT, Hand.shared.give(fixed.text, on: .wingman, spoken: true) { return } // with what you dropped
             else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil, others: others) }
         }
         // The bubble and the Lock Screen follow what Wingman is really doing. These fire just before the value

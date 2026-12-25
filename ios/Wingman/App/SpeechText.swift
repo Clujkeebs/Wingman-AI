@@ -155,8 +155,11 @@ struct HeardText {
     /// All of the old words again, give or take one in five. "We should go" and "we should wait" only open alike: the last word is there too.
     private static func repeats(_ old: String, _ new: String) -> Bool {
         let a = words(old), b = words(new)
-        guard let last = a.last, b.count >= a.count, zip(a, b).filter({ $0 == $1 }).count * 5 >= a.count * 4 else { return false }
-        return b[max(0, a.count - 2)..<min(b.count, a.count + 1)].contains { $0 == last || (last.count > 3 && $0.prefix(3) == last.prefix(3)) }
+        guard let last = a.last, b.count >= a.count else { return false }
+        let same = zip(a, b).filter { $0 == $1 }.count
+        guard same * 5 >= a.count * 4 else { return false }
+        let from = max(0, a.count - 2), to = min(b.count, a.count + 1), start = last.prefix(3)
+        return b[from..<to].contains { w in w == last || (last.count > 3 && w.prefix(3) == start) }
     }
 
     /// Started again without saying so: a revision never drops from a sentence to a word.
