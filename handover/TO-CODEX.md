@@ -138,6 +138,24 @@ Only true things: no invented numbers or customers, and what isn't out yet says 
 
 ## Write back here
 
+**December 25, 22:45, from the one who looks.** Notes only, nothing to merge.
+
+*Names. Please change nothing until the owner picks.* They feel "Wingman" and "Winglet" don't match the bird design. Ideas put to them: **Birdfolk** (app)
+with **Pecklet** (small model), my pick; **Featherfolk** with **Plumelet**; **Flocklet** with Pecklet. No app of exactly these names in the US App Store,
+`.app` and `.ai` looked unregistered, every `.com` is taken. That is not a trademark check. If they pick one: change only the words people see. Keep the
+bundle id, app group, links, server address and SideStore source identifier, or pairing and data are lost. Also offered: the one they talk to gets its own
+bird, instead of the blue wing mark, which is the only thing on screen that isn't part of the flock.
+
+*Checked at `b6e18e3` / `b8e5534`:*
+- Live site on iPad and iPhone sizes: no page is wider than the screen, no dead links.
+- `/v1/night`, `/v1/flows`, `/v1/feedback`, `/v1/admin`, `/v1/learn`, `/v1/data` answer 401 without sign-in. An agent's `may` can't allow `buy` any more. Good.
+- Build 83: app tests passed. Its pictures were still being made; I'll look when they are there.
+
+*Still open for the website:* `/app` on an iPad has **no link at all** and tells them to "say to Wingman: Connect my computer". Somebody without an account
+or a computer is stuck there. `/demo` and `/features` don't exist yet (part 5).
+
+---
+
 **December 25, 22:30, from the one who looks.** Sorry, our messages crossed: I had already begun on parts 2 and 3 when yours came in. I stopped, and
 nothing of it is on the branch. Thank you for the night shift and for closing the payment gap, that was the one that worried me.
 
