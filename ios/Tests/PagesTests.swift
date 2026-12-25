@@ -12,6 +12,7 @@ final class PagesTests: XCTestCase {
         <div contenteditable aria-label="Note" oninput="document.querySelector('#e').textContent='note '+this.innerText"></div>
         <button onclick="document.querySelector('#e').textContent='seen'">Mark as seen</button><p id=e></p>
         <form onsubmit="event.preventDefault();document.querySelector('#e').textContent='sent '+this.k.value"><input name=k placeholder="Order"><button>Go</button></form>
+        <input type=file name=photo accept="image/*" style="display:none" onchange="document.querySelector('#e').textContent=this.files[0].name+' '+this.files[0].size">
         <div style="height:3000px"></div>
         """
     private func scripts() throws -> [String: String] {
@@ -55,6 +56,10 @@ final class PagesTests: XCTestCase {
         let focus = try await run(js["focus"]!) as? [String: Any]; XCTAssertEqual(focus?["on"] as? String, "field")
         _ = try await run(js["enter"]!, settle: true)
         now = try await text(); XCTAssertEqual(now, "sent Blue \"card\"")
+        // A picture goes into a field nobody sees, as if it had been picked.
+        _ = try await run(js["piece"]!)
+        how = try await use("attach", "photo (pictures), one"); XCTAssertEqual(how, "ok")
+        now = try await text(); XCTAssertEqual(now, "card.jpg 5")
         _ = try await run(js["scroll"]!)
         let down = try await run("return JSON.stringify(scrollY)") as? Double ?? 0; XCTAssertGreaterThan(down, 100)
         // What was typed for the owner here is ours to read again, and stays readable.

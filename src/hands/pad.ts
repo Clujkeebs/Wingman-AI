@@ -4,7 +4,7 @@
 import { SECRET_FIELD } from "../core/effects.js";
 import type { Element } from "../ictrl/pagesource.js";
 import { publicAddress } from "./gate.js";
-import { CHANGED, COLLECT, cut, done, filled, FOCUS, LATE, run, type Focus, type Seen, type Told } from "./browser.js";
+import { CHANGED, COLLECT, cut, done, filled, FOCUS, LATE, run, type Attached, type Focus, type Seen, type Told } from "./browser.js";
 
 /** One step in the app, on the device that has the page. `value` is what a script gave back, as JSON. `late`: another page is on its way and not there yet. */
 export type OnPad = (args: { op: "open" | "run" | "back" | "shot" | "close" | "ask"; page: string; [more: string]: unknown }, ms: number, device?: string) => Promise<any>;
@@ -25,6 +25,11 @@ export const TYPE = (i: number, text: string) => run(`${at(i)} const text = ${JS
   if (e.isContentEditable) { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); window.__wmMine = true; try { return document.execCommand("insertText", false, text) ? "ok" : "off"; } finally { window.__wmMine = false; } }
   const P = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : e.tagName === "INPUT" && kind(e) !== "Button" ? HTMLInputElement : null; if (!P) return "off";
   Object.getOwnPropertyDescriptor(P.prototype, "value").set.call(e, text); tell2("input", InputEvent, { data: text, inputType: "insertText" }); tell2("change"); return "ok";`);
+/** A file comes in pieces, because one message to the app holds a megabyte at most. Then all of it goes into the field, as if it had been picked. */
+export const PIECE = (k: number, part: string) => run(`const all = (window.__wmFile ??= {}); all[${k}] = (all[${k}] || "") + ${JSON.stringify(part)}; return "ok";`);
+export const ATTACH = (i: number, files: { name: string; type: string }[]) => run(`${at(i)} if (e.disabled || e.type !== "file") return "off"; const files = ${JSON.stringify(files)}; if (files.length > 1 && !e.multiple) return "one"; const all = window.__wmFile || {}, box = new DataTransfer(); window.__wmFile = {};
+  for (const [k, f] of files.entries()) { if (!all[k]) return "lost"; const s = atob(all[k]), b = new Uint8Array(s.length); for (let j = 0; j < s.length; j++) b[j] = s.charCodeAt(j); box.items.add(new File([b], f.name, { type: f.type })); }
+  e.files = box.files; for (const n of ["input", "change"]) e.dispatchEvent(new Event(n, { bubbles: true, composed: true })); return "ok";`);
 /** Return hands in the form a field is in, presses a button, and follows a link, unless the page does something of its own with the key. */
 export const KEY = (key: string) => run(`let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; e = e || document.body; if (/^I?FRAME$/.test(e.tagName)) return "frame"; const key = ${JSON.stringify(key)}, o = { key, code: key, bubbles: true, cancelable: true, composed: true, keyCode: { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34 }[key] };
   const free = e.dispatchEvent(new KeyboardEvent("keydown", o)); if (key === "Enter") e.dispatchEvent(new KeyboardEvent("keypress", o)); e.dispatchEvent(new KeyboardEvent("keyup", o)); if (!free) return "ok";
@@ -87,6 +92,11 @@ export class PadPages {
   async focus(scope: string): Promise<Focus> { const f = await this.script(scope, FOCUS); if (!f && this.page(scope).late) throw new Error(WAIT); if (f?.on === "frame") throw new Error(FRAME); return f ?? { on: "nothing", button: null }; }
   async click(scope: string, n: number): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); p.field = /Field|TextView/.test(e.kind) ? e.text.split(" = ")[0] : undefined; return this.does(scope, CLICK(p.spots[n - 1]!.i), { off: "That is switched off right now." }); }
   async type(scope: string, n: number, text: string): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); p.field = e.text.split(" = ")[0]; return this.does(scope, TYPE(p.spots[n - 1]!.i, e.kind === "TextView" ? text : text.replace(/[\r\n]+/g, " ").trimEnd()), { none: `"${text}" is not one of the choices.`, off: "Nothing can be typed there." }); }
+  async attach(scope: string, n: number, files: Attached[]): Promise<Seen> {
+    await this.look(scope, n); await this.script(scope, run(`window.__wmFile = {}; return "ok";`));
+    for (const [k, f] of files.entries()) { const all = f.data.toString("base64"); for (let i = 0; i < all.length; i += 480_000) if (await this.script(scope, PIECE(k, all.slice(i, i + 480_000))) !== "ok") throw new Error(CHANGED); }
+    return this.does(scope, ATTACH(this.page(scope).spots[n - 1]!.i, files.map(f => ({ name: f.name, type: f.type }))), { off: "No file goes in there.", one: "Only one file goes in there.", lost: "The page changed while the file was on its way. Read it and try again." });
+  }
   async key(scope: string, key: string): Promise<Seen> { return this.does(scope, KEY(key), { frame: FRAME }); }
   async scroll(scope: string, down: boolean): Promise<Seen> { return this.does(scope, SCROLL(down), {}); }
   async back(scope: string): Promise<Seen> { const p = this.page(scope); p.field = undefined; await this.step(scope, { op: "back" }, 45_000); return p.late ? this.later(p, `(${WAIT})`) : this.read(scope); }

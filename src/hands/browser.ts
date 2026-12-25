@@ -19,6 +19,8 @@ export const LATE = "(It was done, and the next page is still loading. Do not do
 /** Only the public internet: never this server's own network. */
 export const reachable = async (host: string): Promise<boolean> => !!await publicAddress(host);
 export interface Seen { url: string; title: string; /** What can be used or read, numbered. */ elements: Element[]; text: string; /** The page goes on below. */ more: boolean; /** Stands for everything that is written in its fields, whole. */ filled?: string }
+/** A file that goes into a page. */
+export interface Attached { name: string; type: string; data: Buffer }
 /** What a control is right now. `names`: what it calls itself, which can be two different things, say a label for screen readers and the words on it. */
 export interface Told { kind: string; names: string[]; /** It has no words, so its name is a guess from the page's code. */ guessed: boolean; /** It hands in a form that is not a search. */ submits: boolean; /** A password, a code, a card number, or something the owner typed. */ secret: boolean }
 /** What has the cursor. `button`: the one that Return presses then, whatever has the cursor; null when there is none. */
@@ -47,7 +49,7 @@ const LIB = `
   // A link leads somewhere. One that only runs something, or is dressed as a button, is a button.
   const acts = e => { const h = (e.getAttribute("href") || "").trim(); return !h || /^javascript:/i.test(h) || h === "#" || h[0] === "#" && !document.getElementById(h.slice(1)) || e.hasAttribute("onclick") || e.hasAttribute("data-method") || e.hasAttribute("data-confirm") || /(?:^|[\\s_-])(?:btn|button)(?:$|[\\s_-])/i.test(e.getAttribute("class") || "") };
   const kind = e => { const g = e.tagName, r = e.getAttribute("role"), y = (e.type || "").toLowerCase();
-    if (g === "INPUT") return y === "password" ? "SecureTextField" : y === "search" ? "SearchField" : /^(?:checkbox|radio)$/.test(y) ? "Switch" : /^(?:submit|button|image|reset)$/.test(y) ? "Button" : y === "hidden" ? "" : "TextField";
+    if (g === "INPUT") return y === "file" ? "FileField" : y === "password" ? "SecureTextField" : y === "search" ? "SearchField" : /^(?:checkbox|radio)$/.test(y) ? "Switch" : /^(?:submit|button|image|reset)$/.test(y) ? "Button" : y === "hidden" ? "" : "TextField";
     if (g === "TEXTAREA" || e.isContentEditable && !e.parentElement?.isContentEditable) return "TextView"; if (g === "SELECT") return "PopUpButton";
     if (g === "BUTTON" || g === "SUMMARY" || r === "button" || r === "menuitem" || r === "option") return "Button"; if (r === "tab") return "Tab"; if (r === "checkbox" || r === "switch" || r === "radio") return "Switch"; if (/^(?:searchbox|textbox|combobox)$/.test(r) && !e.querySelector("input,textarea,select,[contenteditable]")) return r === "searchbox" ? "SearchField" : "TextField"; // else the real one is inside
     if (g === "A" && (e.hasAttribute("href") || e.hasAttribute("onclick")) || r === "link") return g === "A" && acts(e) ? "Button" : "Link"; return null };
@@ -56,7 +58,7 @@ const LIB = `
     add(e.getAttribute("aria-label")); if (by) add(by.split(/\\s+/).map(i => document.getElementById(i)?.textContent).join(" "));
     if (push) { add(y === "image" ? e.alt || "Submit" : e.value || (y === "submit" ? "Submit" : y === "reset" ? "Reset" : "")) } else if (field) { if (e.labels) add([...e.labels].map(l => l.innerText).join(" ")) } else add(e.innerText);
     if (!out.some(letters)) { add(e.getAttribute("placeholder")); add(e.getAttribute("alt")); add(e.getAttribute("title")); if (!field) { add(e.querySelector("img[alt]")?.alt); add(e.querySelector("svg title")?.textContent); add(e.querySelector("svg[aria-label],[role=img][aria-label]")?.getAttribute("aria-label")) } }
-    if (!out.length && field) add(e.name); return out };
+    if (!out.length && field) add(e.name); if (y === "file") { const a = e.getAttribute("accept") || "", n = (out[0] || "files") + (/image|jpe?g|png/i.test(a) ? " (pictures)" : /pdf/i.test(a) ? " (documents)" : "") + (e.multiple ? ", several" : ", one"); return [n] } return out };
   // An icon without a word: what the page's own code calls it. The last word is what it is: "post-menu" is a menu.
   const guess = e => { const known = /^(?:trash|delete|remove|discard|bin|pay|buy|checkout|purchase|send|submit|post|publish|share|close|menu|hamburger|search|cart|edit|like|heart|play|pause|next|prev|previous|back|more|settings|download|upload|copy|info|help|expand|collapse|filter|refresh|calendar|user|profile|login|logout)$/;
     const inner = [...e.querySelectorAll("svg,i,use,span,img")].slice(0, 6), from = [e.getAttribute("data-testid"), e.getAttribute("data-test"), e.getAttribute("data-action"), e.getAttribute("name"), e.id, e.getAttribute("class"), ...inner.flatMap(x => [x.getAttribute("data-icon"), x.getAttribute("class"), x.getAttribute("href") || x.getAttribute("xlink:href"), (x.getAttribute("src") || "").split("/").pop()])];
@@ -79,7 +81,7 @@ export const COLLECT = run(`
     if (n.nodeType === 3) { const t = n.textContent.replace(/\\s+/g, " ").trim(); if (t.length > 1 && n.parentElement && seen(n.parentElement)) { const last = out[out.length - 1]; if (last && last.k === "StaticText" && last.p === n.parentElement.parentElement && last.t.length < 300) last.t += " " + t; else out.push({ k: "StaticText", t: t.slice(0, 400), p: n.parentElement.parentElement, b: n.parentElement.getBoundingClientRect() }); } return; }
     if (n.nodeType !== 1 || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IFRAME)$/i.test(n.tagName)) return;
     const k = kind(n); if (k === "") return;
-    if (k) { const b = seen(n); if (b || n.type === "checkbox" || n.type === "radio") { const x = tell(n), v = x.secret ? (n.value || n.innerText ? "(filled)" : "") : /Field|TextView/.test(k) ? (theirs(n.value ?? n.innerText ?? "") ? "(filled)" : n.value ?? n.innerText ?? "") : k === "PopUpButton" ? n.selectedOptions?.[0]?.text ?? "" : k === "Switch" ? ((n.checked ?? n.getAttribute("aria-checked") === "true") ? "on" : "off") : "";
+    if (k) { const b = seen(n); if (b || n.type === "checkbox" || n.type === "radio" || k === "FileField") { const x = tell(n), v = k === "FileField" ? [...n.files].map(f => f.name).join(", ") : x.secret ? (n.value || n.innerText ? "(filled)" : "") : /Field|TextView/.test(k) ? (theirs(n.value ?? n.innerText ?? "") ? "(filled)" : n.value ?? n.innerText ?? "") : k === "PopUpButton" ? n.selectedOptions?.[0]?.text ?? "" : k === "Switch" ? ((n.checked ?? n.getAttribute("aria-checked") === "true") ? "on" : "off") : "";
       out.push({ k, names: x.names, guessed: x.guessed, v: String(v).slice(0, 6000), off: !!n.disabled || n.getAttribute("aria-disabled") === "true", b: b || { x: 0, y: 0, width: 0, height: 0 }, i: kept.push(n) - 1 }); } return; }
     for (const c of (n.shadowRoot ? [...n.shadowRoot.childNodes, ...n.childNodes] : n.childNodes)) walk(c); };
   walk(document.body || document.documentElement); window.__wm = kept;
@@ -233,6 +235,7 @@ export class Browsers {
         if (!await within(h.evaluate((e: any) => { e.focus(); return e.ownerDocument.activeElement === e || !!e.getRootNode().activeElement && e.getRootNode().activeElement === e; }), 5000, STUCK)) throw new Error("Nothing can be typed there."); for (const [i, l] of say.split(/\r?\n/).entries()) { if (i) await within(t.page.keyboard.press("Shift+Enter"), 5000, STUCK); await within(t.page.keyboard.type(l), 10_000, STUCK); } }); });
     return this.after(scope, t, slow);
   }
+  async attach(scope: string, n: number, files: Attached[]): Promise<Seen> { const { t, h } = await this.handle(scope, n); const slow = await this.moving(t, async () => { await within(h.setInputFiles(files.map(f => ({ name: f.name, mimeType: f.type, buffer: f.data }))), 20_000, STUCK).catch((e: any) => { throw e.message === STUCK ? e : new Error(/multiple/i.test(e.message) ? "Only one file goes in there." : "Those files don't go in there."); }); }); return this.after(scope, t, slow); }
   async key(scope: string, key: string): Promise<Seen> { const t = await this.tab(scope); if (key === "Tab") t.field = undefined; return this.after(scope, t, await this.moving(t, () => within(t.page.keyboard.press(key), 8000, STUCK))); }
   async scroll(scope: string, down: boolean): Promise<Seen> { const t = await this.tab(scope); await within(t.page.mouse.wheel(0, down ? 700 : -700), 5000, STUCK); await sleep(400); return this.read(scope); }
   async back(scope: string): Promise<Seen> { const t = await this.tab(scope); t.field = undefined; await t.page.goBack({ waitUntil: "domcontentloaded" }).catch(() => {}); await this.settle(t.page); return this.read(scope); }

@@ -97,6 +97,26 @@ as a picture. Where a fact is missing it says so in brackets instead of making o
 From then on Wingman and your agents look things up and do things on that site as you, out of sight, while you do something else. They
 ask before they buy, send or delete. Settings, Apps and accounts, Sites shows where you are signed in and signs you out.
 
+Hold something up and say "List this card on eBay for 45 dollars": the picture, the title and the price go into the listing, and one question
+comes at the end, with what is listed and for how much. Any file goes into a form the same way (`src/brain/attach.ts`). An agent can
+attach what lies in its own folder and the pictures of the small apps, nothing else of yours.
+
+## At once
+
+What is asked every day and means one thing only is done in a moment, without an AI and without your screen:
+
+- The weather: "What's it like tomorrow?", "Do I need an umbrella?", "What should I wear?", "Weather in Lisbon this weekend".
+- What is around you: "Where's the nearest post office?", "Pizza near me", then "Take me to the second one" or "Call them". "How long does
+  it take to get to the airport?"
+- Your day: "What's on my calendar tomorrow?", "Am I free Friday afternoon?", "Put lunch with Nate in my calendar tomorrow at noon",
+  "Move my dentist appointment to 4", "What's on my list?", "Add milk to my list, and remind me at five", "Mark milk as done".
+- People: "Call Nate", "FaceTime mom", "Text Lena I'm on my way". It opens ready to go, and the last tap is yours.
+- Sums: "What's 15 percent of 240?", "Split 86 dollars by 4 with a 20 percent tip", "How many ounces in a pound?"
+- The device: "How much battery do I have?", "How much storage is left?", "Turn on the flashlight", "Play Drake on Spotify".
+
+"Undo that" takes back what was written down. Your server hears the town you are in and a rounded position, never the spot. What needs
+thinking about goes to the AI as before. `src/core/around.ts`, `agenda.ts`, `reach.ts`, `sums.ts`.
+
 ## Louder, darker, pause
 
 "Turn it down", "volume 30", "make the screen brighter", "pause the music": done at once by the app itself (`core/dials.ts`,

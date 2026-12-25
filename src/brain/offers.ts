@@ -11,6 +11,7 @@ export function offers(w: Wingman): Offer[] {
   if (w.has("web", "ipad") || w.has("web", "iphone")) add("Right now", "How much did I sell on eBay this week?", w.sites.length ? "It looks it up as you, out of sight" : "You sign in once on the real page. From then on it looks things up as you");
   else add("Right now", "Open eBay and show me what I bought", "It goes straight to the page");
   if (w.has("around")) add("Your day", "Do I need a jacket tomorrow?", "The weather, a post office nearby, your battery: said at once");
+  if (w.canSee && (w.has("web", "ipad") || w.has("web", "iphone"))) add("Right now", "List this card on eBay for 45 dollars", "Hold it up while you say it. It fills in the listing with the picture, and asks before it goes up");
   if (screen) { add("Right now", "What's on my screen, and what should I do here?", "It looks and says what it thinks"); }
   add("Right now", "Set a timer for ten minutes", "It rings over every app");
   if (w.canHear) add("Right now", "Take notes of this meeting", "It listens along. After it you get the short version and the to-dos");

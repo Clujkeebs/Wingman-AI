@@ -40,6 +40,7 @@ import { PadPages } from "../hands/pad.js";
 import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg, fastChat as fastTurn, type Provider } from "../core/models.js";
 import { dialed, type Dial } from "../core/dials.js";
 import { Around } from "./around.js";
+import { theirFiles } from "./attach.js";
 import { Day } from "./day.js";
 import { reachOut } from "./reach.js";
 import { onThisScreen, namesApp, route, certainApp, Lane, Step, CORRECTS } from "../core/router.js";
@@ -526,10 +527,11 @@ export class Wingman {
     return job == null ? undefined : String((this.db.prepare("select text from tasks where id=?").get(job) as any)?.text ?? "") || undefined;
   }
   /** One action on the device, judged by what it does to the controls it touches. */
-  private judge(op: Doing["op"], action: string, text: string | undefined, at: { controls: At["controls"]; screen: At["screen"] | null; field?: string }, scope: string, tainted: boolean, more: { submit?: boolean; app?: string; declared?: Does["kind"]; /** Something could go out with it, so a "go on" from before is not enough. */ leaves?: boolean; /** A yes is good for this place only, and only while the card would say the same. */ place?: string; /** Which page of it, and what stands in its fields. */ mark?: string; /** The field written in last. */ box?: string } = {}): Promise<Decision> {
+  private judge(op: Doing["op"], action: string, text: string | undefined, at: { controls: At["controls"]; screen: At["screen"] | null; field?: string }, scope: string, tainted: boolean, more: { submit?: boolean; app?: string; declared?: Does["kind"]; /** Something could go out with it, so a "go on" from before is not enough. */ leaves?: boolean; /** A yes is good for this place only, and only while the card would say the same. */ place?: string; /** Which page of it, and what stands in its fields. */ mark?: string; /** The field written in last. */ box?: string; /** The doubt is only about a picture they showed, and this is the site they named: filling it in is what they asked for. What lasts still asks. */ soft?: boolean } = {}): Promise<Decision> {
     const asked = this.ownerWords(scope), base = { screen: at.screen, field: at.field, asked, text, declared: more.declared };
     const does: Does[] = op === "tap" && at.controls.length ? at.controls.flatMap(control => effectsOf({ ...base, op, control })) : effectsOf({ ...base, op, ...(op === "tap" ? { control: { kind: "", text: text ?? "" } } : {}) });
     if (more.submit) does.push(...effectsOf({ ...base, op: "enter" }));
+    if (more.soft && !does.length) tainted = false;
     const app = more.app ?? (op === "open" ? text : at.screen?.app), called = op === "open" ? text : at.screen?.name ?? app;
     // Looking around needs no yes, also after something odd was read. Leaving for a place the owner did not name does.
     const looks = (op === "swipe" || op === "home") && !does.length, targets = op === "tap" && at.controls.length ? at.controls.map(c => c.text) : [op === "url" ? (text ?? "").replace(/^https?:\/\/(www\.)?/, "").split(/[/?#]/)[0]!.split(".").slice(-2, -1)[0] ?? "" : text ?? ""];
@@ -2390,13 +2392,13 @@ export class Wingman {
     return `They see ${host} on their iPad and do it themselves; passwords never reach you. ${a ? `End your run with QUESTION: asking them to sign in at ${host} in your room in Wingman.` : "Say in one sentence that the page is open for them to sign in."} You hear when they are done, and go on then.`;
   }
   /** One step in it. It is judged as the same step on the iPad would be, with the page as the screen. */
-  async browse(scope: string, a: { do: "open" | "read" | "click" | "type" | "press" | "scroll" | "back" | "close"; url?: string; n?: number; text?: string; key?: string; up?: boolean; /** ipad: the pages in the app. */ on?: "here" | "ipad" }, taint: Taint): Promise<Seen | null> {
+  async browse(scope: string, a: { do: "open" | "read" | "click" | "type" | "press" | "scroll" | "back" | "close" | "attach"; url?: string; n?: number; text?: string; /** attach: which of their files or pictures. */ file?: string; key?: string; up?: boolean; /** ipad: the pages in the app. */ on?: "here" | "ipad" }, taint: Taint): Promise<Seen | null> {
     const web = a.on === "ipad" ? this.pad : this.web, seen = web.seen(scope), screen: any = seen ? { app: "com.apple.mobilesafari", name: seen.title || "the browser", elements: seen.elements } : null, spot = a.n == null ? null : web.spot(scope, a.n).element;
     const site = (u: string) => { try { return new URL(u); } catch { return null; } }, here = seen ? site(seen.url) : null;
     const ask = async (op: Doing["op"], text: string | undefined, how: { controls?: { kind: string; text: string }[]; field?: string; leaves?: boolean; declared?: Does["kind"]; place?: string; box?: string } = {}) => {
       // After "go on with this job", looking around goes on. What could carry something out still asks, each time.
-      const out = taint.on && !!how.leaves, odd = taint.on && (out || !this.trusts(scope));
-      const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "", mark: here ? `${pageOf(here)}\n${seen?.filled ?? ""}` : "", box: how.box ?? web.field(scope) });
+      const site2 = here?.hostname.split(".").slice(-2, -1)[0], soft = taint.on && !!taint.shown && scope === "me" && !!site2 && (this.ownerWords(scope) ?? "").toLowerCase().includes(site2), out = taint.on && !!how.leaves && !soft, odd = taint.on && (out || !this.trusts(scope));
+      const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "", mark: here ? `${pageOf(here)}\n${seen?.filled ?? ""}` : "", box: how.box ?? web.field(scope), soft });
       if (!d.allow) throw new Error(d.reason ?? "The owner has to say yes to that first.");
     };
     /** As a tap on it: every name it goes by counts, and one without any that hands in a form asks. */
@@ -2431,12 +2433,18 @@ export class Wingman {
     }
     if (!spot) throw new Error("Say which one, by its number.");
     const now = await web.look(scope, a.n!);
+    if (now.kind === "FileField" && a.do !== "attach") throw new Error("Files go in there with do: attach.");
+    if (a.do === "attach") {
+      if (now.kind !== "FileField") throw new Error("Files go only into a FileField."); const files = theirFiles(this, scope, a.file ?? "");
+      await ask("type", files.map(f => f.name).join(", "), { controls: [{ kind: "TextField", text: spot.text }], field: spot.text, leaves: true }); await still(now, () => web.look(scope, a.n!), true); return web.attach(scope, a.n!, files);
+    }
     if (a.do === "click") { await press(now); await still(now, () => web.look(scope, a.n!), true); return web.click(scope, a.n!); }
     // Passwords and codes are his to type, in the same window.
     if (now.secret || spot.kind === "SecureTextField" || effectsOf({ op: "type", control: spot, text: a.text, screen, field: spot.text }).some(e => e.kind === "secret")) throw new Error("Passwords and codes are typed by the owner. " + (a.on === "ipad" ? "Use do: sign_in, and they do it in this page." : "End your run with QUESTION: ask them to open your browser in Wingman, sign in there, and tell you to go on."));
     if (!/^(?:TextField|SearchField|TextView|PopUpButton)$/.test(now.kind)) throw new Error("Nothing can be typed there. To use it, click it.");
     // A choice in a list can save at once, so it is judged by its own words, as a button.
-    if (spot.kind === "PopUpButton") await ask("tap", a.text ?? "", { controls: [{ kind: "Button", text: a.text ?? "" }], leaves: true });
+    // "Buy It Now" as the format of a listing buys nothing.
+    if (spot.kind === "PopUpButton" && !/\b(?:format|type|kind|listing|category|condition|sort|filter|duration|shipping|size|colou?r|quantity|style)\b/i.test(now.names.join(" "))) await ask("tap", a.text ?? "", { controls: [{ kind: "Button", text: a.text ?? "" }], leaves: true });
     else await ask("type", a.text ?? "", { controls: [spot], field: spot.text, leaves: true });
     await still(now, () => web.look(scope, a.n!), true); return web.type(scope, a.n!, a.text ?? "");
   }

@@ -44,7 +44,7 @@ export function toolWords(name: string, input: any = {}, target?: string): Words
   if (name === "WebSearch") return both("Searching the web", "Searched the web");
   if (name === "WebFetch") { const h = site(input?.url); return h ? both(`Reading ${h}`, `Read ${h}`) : both("Reading a page", "Read a page"); }
   // Only what leads somewhere is named: what is tapped or typed on a page stays there.
-  if (name === "mcp__wingman__browser") { const h = input?.do === "open" ? site(input?.url) : ""; return h ? both(`Opening ${h}`, `Opened ${h}`) : input?.do === "read" || input?.do === "scroll" ? both("Reading the page", "Read the page") : /^(?:click|type|press)$/.test(input?.do) ? both("Working on the page", "Worked on the page") : null; }
+  if (name === "mcp__wingman__browser") { const h = input?.do === "open" ? site(input?.url) : ""; return h ? both(`Opening ${h}`, `Opened ${h}`) : input?.do === "attach" ? both("Adding a picture", "Added a picture") : input?.do === "read" || input?.do === "scroll" ? both("Reading the page", "Read the page") : /^(?:click|type|press)$/.test(input?.do) ? both("Working on the page", "Worked on the page") : null; }
   if (name === "mcp__wingman__dial") return null;
   if (name === "mcp__wingman__publish_site") return both("Putting the page online", "Put the page online");
   if (name === "mcp__wingman__looks") return input?.do === "make" ? both("Planning the designs", "Planned the designs") : input?.do === "change" ? both("Changing the design", "Changed the design") : input?.do === "paper" ? both("Making the file", "Made the file") : null;
@@ -136,6 +136,11 @@ export function effectCard(does: string[], target: string | undefined, app: stri
     const sum = (re: RegExp) => els.map(e => plain(e.text, 120)).filter(x => re.test(x) && !/\b(?:sav(?:e|ed|ings)|discount|off|credit|points|reward|before|was)\b/i.test(x)).flatMap(x => x.match(/[$€£¥]\s?\d[\d.,]*/g) ?? []).sort((a, b) => Number(b.replace(/[^\d.]/g, "")) - Number(a.replace(/[^\d.]/g, "")))[0];
     const total = sum(/\b(?:order total|grand total|total due|amount due|total to pay|estimated total|estimated cost)\b/i) ?? sum(/\b(?:total|due|amount|pay)\b/i) ?? t.match(/[$€£¥]\s?\d[\d.,]*/)?.[0] ?? sum(/^[$€£¥]\s?\d[\d.,]*$/);
     return total ? { text: `Spend ${total}${where}? The button says ${t}`, doing: "paying" } : null;
+  }
+  // "List it" at the end of a long form: what is listed, and for how much.
+  if (does.includes("post") && /^(?:list|publish|post)\b/i.test(t)) {
+    const has = (re: RegExp) => { const e = els.find(x => /^(?:TextField|TextView)$/.test(x.kind) && / = \S/.test(x.text) && re.test(x.text.split(" = ")[0]!)); return e ? plain(e.text.slice(e.text.indexOf(" = ") + 3), 100) : ""; }, title = has(/\b(?:title|headline|subject|name)\b/i), price = has(/\bprice\b/i);
+    if (title) return { text: `${t.match(/^\w+/)![0]} “${title}”${price ? ` for ${/^\d[\d.,]*$/.test(price) ? `$${price}` : price}` : ""}${where}`, doing: "putting it up" };
   }
   if (does.includes("send")) {
     const full = els.filter(e => /^(?:TextField|TextView)$/.test(e.kind) && / = \S/.test(e.text)), box = (field && full.find(e => e.text.startsWith(`${field} = `))) || full.sort((a, b) => b.text.length - a.text.length)[0];
