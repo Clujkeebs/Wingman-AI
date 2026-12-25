@@ -8,8 +8,13 @@ on:
         description: Build the helper as iCTRL published it, without ios/Runner/ictrl-wingman.patch
         type: boolean
         default: false
+      tests_only:
+        description: Only build for the simulator and run the app tests
+        type: boolean
+        default: false
 jobs:
   wingman-app:
+    if: ${{ !inputs.tests_only }}
     runs-on: macos-15-intel   # GitHub runs out of one kind of Mac or the other. macos-15 is the newer kind and three times as fast, when there is one
     strategy:
       fail-fast: false
@@ -102,16 +107,20 @@ jobs:
           import sys, json
           devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
           print([x for x in devs if x['name'].startswith('iPad')][-1]['udid'])")
-          # Its own photos, without the question nobody could answer here.
-          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b > /dev/null
-          APP=$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app); xcrun simctl install "$UDID" "$APP"
-          xcrun simctl privacy "$UDID" grant photos "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" || true
-          xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
-            || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; exit 1; }
+          tests() { xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" "$@" 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
+            || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; exit 1; }; grep -E "skipped|Test skipped" tests.log | sort -u | head -20 || true; }
+          tests
+          # Now that the app is there it may use its photos without the question that nobody could answer here, and what needs them runs.
+          APP=$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app); BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          xcrun simctl boot "$UDID" 2>/dev/null || true; xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl get_app_container "$UDID" "$BID" > /dev/null || xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant photos "$BID"
+          echo "== with photos"; tests -only-testing:WingmanTests/LibraryTests
 
   screens:
     # The real app in the iOS Simulator with sample data (Debug-only fixtures, no network).
     # Split by size and look, about 20 pictures a job.
+    if: ${{ !inputs.tests_only }}
     needs: simulator-app
     runs-on: macos-15-intel
     timeout-minutes: 55
@@ -208,6 +217,7 @@ jobs:
         with: { name: "Wingman-screens-${{ matrix.part }}-${{ matrix.look }}", path: shots }
 
   ictrl-runner:
+    if: ${{ !inputs.tests_only }}
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -221,7 +231,7 @@ jobs:
   signed:
     # Runs only when signing secrets exist (paid Apple Developer account). See docs/MAC_CHECKLIST.md.
     runs-on: macos-15
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.tests_only }}
     env:
       HAS_CERT: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
     steps:

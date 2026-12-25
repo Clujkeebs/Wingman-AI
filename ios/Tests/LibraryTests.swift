@@ -3,10 +3,13 @@ import Vision
 import XCTest
 @testable import Wingman
 
-/// The simulator may use its photos without asking: the workflow allows it before these run.
+/// The workflow runs these a second time once the simulator's photos are allowed; the first time what needs them is skipped.
 @MainActor
 final class LibraryTests: XCTestCase {
-    private func allowed() throws { try XCTSkipUnless(PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized, "photos aren’t allowed here") }
+    private func allowed() throws {
+        let now = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        try XCTSkipUnless(now == .authorized || now == .limited, "photos aren’t allowed here: \(now.rawValue)")
+    }
     private func add(_ words: String) async throws {
         let picture = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { c in
             UIColor.white.setFill()
