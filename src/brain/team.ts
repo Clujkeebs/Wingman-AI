@@ -146,7 +146,9 @@ export interface AgentRun { first: string; signal: AbortSignal; onStep?: OnStep;
   /** Known as soon as the session exists, so a restart can carry on from it. */
   onSession?: (id: string) => void;
   /** One finished answer. There can be several, when he wrote while it worked. */
-  onAnswer?: (text: string) => void }
+  onAnswer?: (text: string) => void;
+  /** Where it hears more while it works, and whether there is some. Else it is what was said to it directly. */
+  more?: () => string | null; fresh?: () => boolean }
 
 export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<AgentResult> {
   const t0 = Date.now(), me = await apart(w, a), cwd = await workspace(w, a), ac = new AbortController();
@@ -157,7 +159,7 @@ export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<Age
   async function* input(): AsyncGenerator<SDKUserMessage> {
     yield say(run.first);
     while (!over && !ac.signal.aborted) {
-      const more = w.agents.take(a.id);
+      const more = run.more ? run.more() : w.agents.take(a.id);
       if (more) { yield say(more); continue; }
       await new Promise<void>(r => { wake = r; ac.signal.addEventListener("abort", () => r(), { once: true }); });
     }
@@ -189,7 +191,7 @@ export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<Age
         w.meter.record(run.provider, "agent", u.input_tokens ?? 0, u.output_tokens ?? 0);
         if (res.ok && res.text.trim()) run.onAnswer?.(res.text.trim());
         // Nothing more was said to it: close the session, its memory stays on disk.
-        if (!w.agents.hasNew(a.id) || !res.ok) over = true;
+        if (!(run.fresh ? run.fresh() : w.agents.hasNew(a.id)) || !res.ok) over = true;
         wake();
       }
     }

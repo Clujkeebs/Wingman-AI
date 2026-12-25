@@ -11,7 +11,7 @@ export type AgentStatus = "idle" | "working" | "waiting" | "paused";
 export interface Agent { id: number; slug: string; name: string; kind: AgentKind; role: string; repo: string | null; branch: string | null; base: string | null;
   schedule: string | null; task: string | null; may: EffectKind[]; status: AgentStatus; session_id: string | null; note: string | null; /** One of the owner's own AIs that it runs on. */ ai?: number | null; /** Which of them made the session, 0 or nothing for Wingman's usual model. Another service can't read it. */ session_by?: number | null; active: number; created: number; last_at: number | null; origin: string | null }
 export interface AgentMsg { id: number; agent: number; ts: number; who: "owner" | "agent" | "note"; text: string; taken: number; seen: number }
-export interface Ask { id: number; agent: number | null; ts: number; key: string; text: string; does: EffectKind[]; status: "open" | "yes" | "no" | "used"; /** The site, the app or the tool it is about. */ place: string | null }
+export interface Ask { id: number; agent: number | null; ts: number; key: string; text: string; does: EffectKind[]; status: "open" | "yes" | "no" | "used"; /** The site, the app or the tool it is about. */ place: string | null; /** The group it was working for, by number. */ grp: number | null }
 
 export const slugOf = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "agent";
 const words = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !/^(?:the|and|for|my|agent|bot|session|one|that|this|does|with)$/.test(w)));
@@ -23,6 +23,7 @@ export class Agents {
       create index if not exists agent_msgs_by on agent_msgs(agent, id);
       create table if not exists asks (id integer primary key, agent integer, ts integer not null, key text not null, text text not null, does text not null default '[]', status text not null default 'open');`);
     if (!(db.prepare("pragma table_info(asks)").all() as any[]).some(c => c.name === "place")) db.exec("alter table asks add column place text");
+    if (!(db.prepare("pragma table_info(asks)").all() as any[]).some(c => c.name === "grp")) db.exec("alter table asks add column grp integer");
     if (!(db.prepare("pragma table_info(agents)").all() as any[]).some(c => c.name === "session_by")) db.exec("alter table agents add column session_by integer");
   }
   private row(r: any): Agent | null { return r ? { ...r, may: JSON.parse(r.may ?? "[]") } : null; }
@@ -79,11 +80,13 @@ export class Agents {
   see(id: number) { this.db.prepare("update agent_msgs set seen=1 where agent=?").run(id); }
 
   // ---------- questions that wait for hours: an agent goes on with other work and is told the answer ----------
+  /** Set by Wingman: the group an agent is working for right now. */
+  inGroup: (agent: number) => number | null = () => null;
   /** A yes covers exactly the action it was asked for, once. */
   ask(agent: number | null, key: string, text: string, does: EffectKind[], place = ""): Ask {
     const same = this.db.prepare("select * from asks where agent is ? and key=? and status='open'").get(agent, key) as any;
     if (same) return { ...same, does: JSON.parse(same.does) };
-    const id = Number(this.db.prepare("insert into asks(agent,ts,key,text,does,place) values(?,?,?,?,?,?)").run(agent, Date.now(), key, text.slice(0, 600), JSON.stringify(does), place).lastInsertRowid);
+    const id = Number(this.db.prepare("insert into asks(agent,ts,key,text,does,place,grp) values(?,?,?,?,?,?,?)").run(agent, Date.now(), key, text.slice(0, 600), JSON.stringify(does), place, agent == null ? null : this.inGroup(agent)).lastInsertRowid);
     return this.asked(id)!;
   }
   asked(id: number): Ask | null { const r = this.db.prepare("select * from asks where id=?").get(id) as any; return r ? { ...r, does: JSON.parse(r.does) } : null; }

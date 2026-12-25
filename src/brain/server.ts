@@ -349,7 +349,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
 
       // ---------- the owner's agents, what reaches him, and how Wingman behaves ----------
-      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), sky: w.world.short(), helperOld: w.helperOld || undefined, tact: w.core.brief(), mail: { linked: w.mail.linked, open: w.mail.open().length, problem: w.mail.problem || undefined }, minis: w.minis.list().slice(0, 12).map(a => w.minis.view(a, false)), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
+      if (p === "/v1/home" && req.method === "GET") return json(res, 200, { status: w.statusLine(), paused: w.paused, agents: w.agentList(), groups: w.groups.list(), notices: w.notices.list(30), unseen: w.notices.unseen(), approvals: w.pendingApprovals(), reminders: w.reminders(), lock: w.lockView(), sky: w.world.short(), helperOld: w.helperOld || undefined, tact: w.core.brief(), mail: { linked: w.mail.linked, open: w.mail.open().length, problem: w.mail.problem || undefined }, minis: w.minis.list().slice(0, 12).map(a => w.minis.view(a, false)), fresh: w.freshId, wants: w.wants || undefined, needsAi: !w.meter.choose("reason").length && !w.ais.all().some(a => a.model), ...(process.env.WINGMAN_GUEST ? { guest: true } : {}) });
       // ---------- Tact: who he is to every AI he uses, what is still open, and what the others left ----------
       if (p === "/v1/tact" && req.method === "GET") { if (url.searchParams.get("fresh") === "1") await w.core.sync(true); else void w.core.sync(); return json(res, 200, w.core.view()); }
       if (p === "/v1/tact/keep" && req.method === "POST") {
@@ -504,6 +504,21 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (!b.success) return json(res, 400, { error: "An agent needs a name and a job." });
         try { const a = w.makeAgent({ ...b.data, repo: b.data.repo || undefined, schedule: b.data.schedule || undefined }, b.data.start === false ? undefined : b.data.role); return json(res, 200, w.agentView(a)); } catch (e: any) { return json(res, 400, { error: e.message }); }
       }
+      if (p === "/v1/groups") {
+        if (req.method === "GET") return json(res, 200, w.groups.list()); if (req.method !== "POST") return json(res, 405, { error: "not that way" });
+        const b = z.object({ name: z.string().max(40).default(""), members: z.array(z.string().max(60)).max(8), about: z.string().max(4000).optional(), answers: z.enum(["lead", "all", "named"]).optional(), lead: z.string().max(60).nullable().optional(), say: z.string().max(8000).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Pick two to eight agents." });
+        try { const { say, ...o } = b.data; return json(res, 200, w.groups.view(w.groups.make(o, say))); } catch (e: any) { return json(res, 400, { error: e.message }); }
+      }
+      { const m = p.match(/^\/v1\/groups\/([a-z0-9-]+)(?:\/(say|seen|stop))?$/); if (m) {
+        const g = w.groups.get(m[1]!); if (!g) return json(res, 404, { error: "That group is gone." });
+        if (m[2]) {
+          if (req.method !== "POST") return json(res, 405, { error: "not that way" }); if (m[2] === "seen") w.groups.see(g); if (m[2] === "stop") w.groups.stop(g);
+          if (m[2] === "say") { const text = String(JSON.parse(await body(req)).text ?? "").trim(); if (!text) return json(res, 400, { error: "Say what to do." }); w.groups.say(g, text.slice(0, 8000)); } return json(res, 200, { ok: true });
+        }
+        if (req.method === "GET") return json(res, 200, w.groups.full(g, Math.min(400, Math.max(1, Number(url.searchParams.get("n") ?? 60) || 60)))); if (req.method === "DELETE") { w.groups.remove(g); return json(res, 200, { ok: true }); }
+        if (req.method === "PATCH") { const b = z.object({ name: z.string().max(40).optional(), about: z.string().max(4000).optional(), members: z.array(z.string().max(60)).max(8).optional(), answers: z.enum(["lead", "all", "named"]).optional(), lead: z.string().max(60).nullable().optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "That can't be changed." }); try { return json(res, 200, w.groups.view(w.groups.change(g, b.data))); } catch (e: any) { return json(res, 400, { error: e.message }); } }
+        return json(res, 405, { error: "not that way" });
+      } }
       // One sentence, and there is an agent for it, at work.
       if (p === "/v1/agents/make" && req.method === "POST") {
         const b = z.object({ text: z.string().trim().min(3).max(4000), /** The same words sent again, because no answer came back, are the same agent. */ ref: z.string().max(80).optional() }).safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say what it should do." });
