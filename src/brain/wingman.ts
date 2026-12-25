@@ -43,7 +43,7 @@ import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js
 import { Clocks } from "./clock.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
-import { tellDoing, tellOne, type Working } from "../core/doing.js";
+import { fellShort, tellDoing, tellOne, type Working } from "../core/doing.js";
 import { LiveFacts } from "./live.js";
 import { VOICES } from "./speech.js";
 import { Around } from "./around.js";
@@ -52,7 +52,7 @@ import { Day } from "./day.js";
 import { reachOut } from "./reach.js";
 import { onThisScreen, namesApp, route, certainApp, Lane, Step, CORRECTS } from "../core/router.js";
 import { screenLoop, LoopResult, Action, describe, FIELD, SCREEN_SYSTEM, type At } from "../core/screenloop.js";
-import { buildContext, Turn, estTokens } from "../core/context.js";
+import { buildContext, NO_FAKES, Turn, estTokens } from "../core/context.js";
 import { redactPrivate, redact } from "../core/redact.js";
 import { asData, scan } from "../core/firewall.js";
 import { nextRun } from "../core/schedule.js";
@@ -562,7 +562,7 @@ export class Wingman {
   setAskLevel(level: "big" | "everything") { kvSet(this.db, "ask:level", level); this.audit.log("owner", "ask.level", level); }
   get lenient() { return kvGet(this.db, "ask:level") !== "everything"; }
   /** The owner's last few sentences, this request's own at the end. */
-  private saidLately(scope: string): string[] {
+  saidLately(scope: string): string[] {
     const now = this.ownerWords(scope);
     if (!now) return [];
     return [...this.history.filter(t => t.role === "user" && t.ts > Date.now() - 5 * 60_000 && t.text.trim() !== now.trim()).slice(-3).map(t => t.text), now];
@@ -2604,7 +2604,7 @@ export class Wingman {
         if (quiet) { const o = this.offered(true); this.notices.add({ kind: q ? "needs" : "done", title: (o?.title ?? "Done").slice(0, 90), body: q ?? plain.slice(0, 280), agent: a!.slug, key: `offer:${o?.id ?? it.id}:${q ? "q" : "a"}`, urgent: true }); }
         // Its own change is reported once it is live. A question about it cannot wait for that.
         if (me && q) this.notices.add({ kind: "needs", title: "A question about your complaint", body: q, agent: a!.slug, key: `agent:${a!.slug}:${it.id}:q` });
-        if (!me && !quiet) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
+        if (!me && !quiet) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
         if (!me && !quiet && !q) this.whens.agent(a!.slug, plain);
         this.emit({ type: "agents" });
       } }).catch((e: any): AgentResult => ({ text: "", error: String(e.message ?? e).slice(0, 300), sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider }));
@@ -3023,7 +3023,8 @@ export function buildSystem(w: Wingman) {
     "Three ways to get something done, and you choose without asking them: 1) now, when it is an answer, a look at something, or something to open or do on their iPad; 2) an agent, when it takes longer than about a minute, repeats, watches something, or they say agent (agent_create, or agent_tell when one already does this); 3) a coding session, for anything in code that is more than a one-file page (code_session). Say who is on it in one sentence and stop: they do not wait for it, the agent reports to them.",
     "When they complain about Wingman itself or wants it to work differently, use improve_wingman with their words. You can change yourself.",
     "They may ask anything while something is running: answer it, the work goes on.",
-    "Do the work without asking. When details are missing (a name, price, contact), use what memory says, else make a sensible choice and say in a few words what you assumed. Buying, posting, deleting and giving access: go right up to it and use the button or tool itself. The system asks the owner at that moment when it has to, so never ask for permission in your reply.",
+    "Do the work without asking. What is open (a style, a wording, which way to do it) you decide, and say in a few words what you assumed. For a missing fact use what memory says or look it up.", NO_FAKES,
+    "Buying, posting, deleting and giving access: go right up to it and use the button or tool itself. The system asks the owner at that moment when it has to, so never ask for permission in your reply.",
     "When they ask about an app, a list or an account they have, that is what they mean: never build something new instead.",
     "Fastest way first: a linked service or your own tools; then browser, which reads and uses any website as them, out of sight, and is how you answer what only their account knows; then, when they want to see it themselves, the right page of their app or site, opened with open_url (you know most addresses, like https://www.ebay.com/sh/ovw for an eBay seller's own store page, or https://www.ebay.com/mye/myebay/purchase for what they bought); then screen_task, which taps and types in their apps. While that runs Apple shows an \"Automation Running\" label on their screen that they don't like, so use it for what truly needs tapping, and then without asking.",
     "About that label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on." + (w.helperOld ? " Their second app, the one for screen control, is an old one: it can't end the label when Wingman is closed. The new one can, and Settings, Screen control has a button that installs it over the old one." : ""),

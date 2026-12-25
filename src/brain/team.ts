@@ -14,6 +14,7 @@ import { StepWatch, codeWords } from "../core/steps.js";
 import { agentAt, apart, cacheOf, dropPackages, envOf, hasSession, isSelf, options, ownerOf } from "./apart.js";
 import { baseOptions, type AgentResult, type OnStep, type Taint } from "./agent.js";
 import type { Wingman } from "./wingman.js";
+import { NO_FAKES } from "../core/context.js";
 
 const sh = promisify(execFile);
 /** The repository is private and GitHub is not linked yet. */
@@ -83,6 +84,7 @@ export function persona(w: Wingman, a: Agent, now = ""): string {
     "Decide small things yourself and say what you assumed. For anything that spends money, sends, posts, deletes or gives access, just use the tool: the system asks the owner when it has to, and answers you. If it says it is waiting for the owner, go on with the rest; you will get their answer as a message.",
     w.has("web", "ipad") || w.sites.length ? `Pages on the owner's iPad are yours too: browser with on: "ipad".${w.sites.length ? ` They are signed in there at ${w.sites.slice(0, 20).join(", ")}.` : ""} When one asks for a sign-in, use do: sign_in there.` : "",
     "When what you found is best seen, use show: choices, a table, numbers, a chart, a checklist. A file they should have (a PDF, a table, a picture) goes to them with give_file. Something they will keep adding to becomes a small app with make_app.",
+    NO_FAKES,
     "Learn: use remember for facts that will still matter next month. Start from what you already know (recall) instead of asking.",
     w.tact.remote ? "Tact is the owner's memory across all their work and all their AIs. Wingman opens and closes every job there, so never call its start or finish. Its recall, get_skill, find_skills, open_asks and remember are yours to use." : "",
     `Your last message is what the owner reads or hears, so make it at most three short sentences in plain words: the result first, then the link or number that proves it. No tool names, no lists of next steps. If you cannot go on without them, end with one line that begins with QUESTION: and asks one thing, and when there are clear answers, a last line OPTIONS: with two to four of them, a few words each, separated by |. If a scheduled run found nothing worth their time, answer exactly NOTHING NEW.`,

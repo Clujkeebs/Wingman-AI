@@ -19,7 +19,7 @@ import type { Provider } from "../core/models.js";
 import { asData, scan } from "../core/firewall.js";
 import { StepWatch, type OwnerStep } from "../core/steps.js";
 import { agentEnv } from "../core/agent-env.js";
-import { chownSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { chownSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Wingman } from "./wingman.js";
 import { inOwnFolder, strange, wroteItself } from "./team.js";
@@ -50,6 +50,12 @@ export function noteContent(taint: Taint, content: unknown, found: (what: { reas
   if (taint.on && !taint.shown && !taint.seen) return;
   const s = scan(text.join("\n"));
   if (s.flagged) mark(s);
+}
+/** The stand-ins that every made-up page has. What the owner said themselves is no stand-in. */
+export function madeUp(html: string, said = ""): string | null {
+  const text = html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+  const found = text.match(/\b\d{2,4} (?:Main|Elm|Oak|Maple|Example) (?:Street|St|Ave(?:nue)?|Road|Rd)\b|\(?\b(?:555\)?[ .-]?\d{3}[ .-]?\d{4}|\d{3}\)?[ .-]?555[ .-]?\d{4})\b|\blorem ipsum\b|\b(?:John|Jane) (?:Doe|Smith)\b|\b[\w.]+@(?:example|yourdomain|yoursite|email)\.com\b|\b(?:sample|example|placeholder) (?:hours|address|phone|review|testimonial|price)s?\b|\bAnytown\b/i)?.[0];
+  return found && !said.toLowerCase().includes(found.toLowerCase()) ? found : null;
 }
 /** Something this brings may come from elsewhere: a download, a script that fetches, a page with pictures from the web in it. */
 const FETCHES = /https?:\/\/|\b(?:curl|wget|requests|urllib|urlopen|httpx|aiohttp|axios|fetch|git clone)\b/i;
@@ -247,13 +253,15 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
         w.audit.log(scope === "me" ? "claude" : `autopilot:${scope}`, known ? "project.update" : "project.create", p.slug);
         return txt(`saved ${p.slug}`);
       }),
-      tool("publish_site", "Put a website online right now, with no keys: the brain hosts it at a public URL. Give html for a one-page site, or dir for a built folder with index.html (e.g. a dist/ folder you just built). Returns the live URL. Open the URL with WebFetch to check it before you report it.", { name: z.string(), html: z.string().optional(), dir: z.string().optional() }, async a => {
+      tool("publish_site", "Put a website online right now, with no keys: the brain hosts it at a public URL. Give html for a one-page site, or dir for a built folder with index.html (e.g. a dist/ folder you just built). Returns the live URL. Only facts you were given or looked up: a part you know nothing for (hours, address, phone, reviews) is left out. Open the URL with WebFetch to check it before you report it.", { name: z.string(), html: z.string().optional(), dir: z.string().optional() }, async a => {
         if (w.testing) { // never on top of a real page, and removed after the run
           a = { ...a, name: `test-${a.name}` };
           kvSet(w.db, "test:sites", JSON.stringify([...new Set([...JSON.parse(kvGet(w.db, "test:sites") ?? "[]"), siteName(a.name)])]));
         }
         // Wingman may read everything here, and an agent may not: it puts online what is in its own folder.
         if (a.dir && scope.startsWith("agent-")) { const own = resolve(w.workdir(scope)), at = resolve(own, existsSync(join(own, "repo", ".git")) ? "repo" : ".", a.dir); if (at !== own && !inOwnFolder(w, scope, at)) throw new Error("Only a folder of your own can go online."); a = { ...a, dir: at }; }
+        const page = a.html ?? (a.dir && existsSync(join(resolve(w.workdir(scope), a.dir), "index.html")) ? readFileSync(join(resolve(w.workdir(scope), a.dir), "index.html"), "utf8") : ""), fake = madeUp(page, w.saidLately(scope).join(" "));
+        if (fake) return txt(`Not done: “${fake}” is made up. Leave out what you don't know, then publish it.`);
         const n = await publishSite(w.dataDir, a.name, { html: a.html, dir: a.dir });
         const url = `${w.publicUrl}/s/${siteName(a.name)}/`;
         w.audit.log(scope === "me" ? "owner" : "autopilot", "site.publish", siteName(a.name), `${n} files`);

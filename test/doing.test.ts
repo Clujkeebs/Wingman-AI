@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Wingman } from "../src/brain/wingman.ts";
 import { openDb } from "../src/core/db.ts";
-import { doingWords, tellDoing, tellOne, type Working } from "../src/core/doing.ts";
+import { madeUp } from "../src/brain/agent.ts";
+import { doingWords, fellShort, tellDoing, tellOne, type Working } from "../src/core/doing.ts";
 import { route } from "../src/core/router.ts";
 
 const names = ["Scout", "Shop page"], a = (name: string, more: Partial<Working> = {}): Working => ({ name, status: "idle", ...more }), said = (text: string) => ({ who: "agent", text, ts: 1 });
@@ -31,4 +32,13 @@ test("from what is really there, with each one live under the answer", async () 
   const s = w.agents.create({ name: "Scout", role: "x" }), i = w.agents.create({ name: "Inbox", role: "x" }); w.agents.ask(s.id, "k", "Scout: Buy the iPad for $479?", ["buy"], "tool:x"); w.agents.set(s.id, { status: "waiting" }); w.agents.say(i.id, "agent", "Two answers are drafted.");
   const r = await w.handle("What are my agents doing?"); assert.equal(r.say, "Scout waits for your answer: Buy the iPad for $479? Inbox is done. Two answers are drafted."); assert.equal(r.model === undefined || r.tokens === 0 || r.tokens == null, true); assert.deepEqual(w.shelf.ofTask(r.task).map((c: any) => c.card), [{ kind: "agent", slug: "scout" }]);
   assert.equal((await w.handle("how is Inbox doing?")).say, "Inbox is done. Two answers are drafted.");
+});
+test("who didn't get there is not called done", () => {
+  for (const s of ["I couldn't check live listings because eBay blocked my searches.", "Sorry, I can’t open that page.", "Today's email hasn't been sent: Gmail isn't linked yet."]) { assert.equal(fellShort(s), true, s); assert.match(tellOne(a("Scout", { last: said(s) })), /^Scout didn't get it all done\. /); }
+  for (const s of ["Three listings are under forty dollars. I couldn't open a fourth.", "The page is live. I can't see visitors yet.", "Today's email is out.", "I can now read your mail."]) assert.equal(fellShort(s), false, s);
+});
+test("nothing made up goes online, unless they said it themselves", () => {
+  for (const [html, what] of [["<p>Visit us at 123 Main Street</p>", "123 Main Street"], ["<a href='tel:5550134'>(555) 555-0134</a>", "555) 555-0134"], ["<p>Call 212-555-0199</p>", "212-555-0199"], ["<p>Lorem ipsum dolor</p>", "Lorem ipsum"], ["<b>John Doe</b> loved it", "John Doe"], ["<p>hello@example.com</p>", "hello@example.com"], ["<h2>Sample hours</h2>", "Sample hours"]] as const) assert.ok(madeUp(html)?.includes(what) || what.includes(madeUp(html) ?? "?"), `${html} -> ${madeUp(html)}`);
+  for (const html of ["<style>.x{content:'lorem ipsum'}</style><h1>Card shop</h1><p>Open Saturday. $5,550</p>", "<p>Call 617-482-0199</p>", "<p>We sell singles on Main Street in Salem</p>", "<script>const e='a@example.com'</script>", "<p>Card 555/1000, 5553 sold</p>"]) assert.equal(madeUp(html), null, html);
+  assert.equal(madeUp("<p>12 Main Street</p>", "Put my shop online, it's at 12 Main Street"), null);
 });

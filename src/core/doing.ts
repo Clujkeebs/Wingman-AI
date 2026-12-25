@@ -12,13 +12,15 @@ export function doingWords(u: string, names: readonly string[]): { who?: string 
 
 const first = (s: string, n = 150) => { const t = s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim(), one = t.match(/^.{12,}?[.!?](?= |$)/)?.[0] ?? t; return one.length > n ? `${one.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : one; };
 const end = (s: string) => /[.!?…]["”’]?$/.test(s) ? s : `${s}.`, low = (s: string) => s[0]!.toLowerCase() + s.slice(1);
+/** It says itself that it didn't get there. "Is done" in front of that would be wrong. */
+export const fellShort = (said: string) => /^\W*(?:sorry[,.]? )?(?:(?:so far |today |this time )?(?:i|we) (?:couldn['’]?t|could not|can['’]?t|cannot|wasn['’]?t able to|was not able to|didn['’]?t manage)|(?:today|this)['’]?s? [^.]{0,40}(?:hasn['’]?t|has not|wasn['’]?t) been)\b/i.test(said);
 /** One of them in a sentence. */
 export function tellOne(a: Working): string {
   if (a.status === "waiting") return a.asks ? `${a.name} waits for your answer: ${end(first(a.asks))}` : `${a.name} waits for your answer.`;
   if (a.status === "working") return a.step && /^[A-Z][a-z]*ing\b/.test(a.step) ? `${a.name} is ${end(low(first(a.step, 90)))}` : `${a.name} is working on it.`;
   if (a.status === "paused") return `${a.name} is paused.`; const next = a.next ? ` It runs again ${a.next}.` : "";
   if (a.failed && a.last) return `${a.name} stopped: ${end(first(a.last.text.replace(/^I stopped: /, "")))}${next}`;
-  return a.last?.who === "agent" ? `${a.name} is done. ${end(first(a.last.text))}${next}` : `${a.name} has nothing to do right now.${next}`;
+  return a.last?.who === "agent" ? `${a.name} ${fellShort(a.last.text) ? "didn't get it all done" : "is done"}. ${end(first(a.last.text))}${next}` : `${a.name} has nothing to do right now.${next}`;
 }
 /** `mine`: what Wingman itself is on, in their words. */
 export function tellDoing(all: Working[], mine: string[] = [], self = false): string {
