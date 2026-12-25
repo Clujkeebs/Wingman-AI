@@ -392,6 +392,7 @@ struct RoomBack: ViewModifier {
 struct SideList: View {
     enum Style { case full, faces, names }
     let style: Style, canFold: Bool
+    @Environment(\.dynamicTypeSize) private var type
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
     @ObservedObject private var stage = Stage.shared
@@ -441,7 +442,8 @@ struct SideList: View {
         let mine = Button { if things, stage.corner == .things { stage.show(.day) } else { stage.show(.things) } } label: {
             HStack(spacing: 10) {
                 Image(systemName: "square.grid.2x2.fill").font(.body.weight(.semibold))
-                if style == .full { Text("My things").font(.body.weight(.semibold)).lineLimit(1); Spacer(minLength: 0) }
+                // With large letters the picture says it.
+                if style == .full, !type.isAccessibilitySize { Text("My things").font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
             }
             .foregroundStyle(things ? Palette.page : Palette.ink).padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 52, minHeight: 52).background(things ? Palette.ink : Palette.line, in: Capsule()).contentShape(Capsule())
         }
@@ -484,6 +486,7 @@ private struct SideRow<Face: View>: View {
     @ViewBuilder let face: () -> Face
     let go: () -> Void
     @State private var over = false
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         Button(action: go) {
@@ -507,9 +510,9 @@ private struct SideRow<Face: View>: View {
             face().frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title).font(.body.weight(.bold)).lineLimit(1)
+                    Text(title).font(.body.weight(.bold)).lineLimit(type.isAccessibilitySize ? 2 : 1)
                     Spacer(minLength: 0)
-                    if tone == .works { TimelineView(.periodic(from: .now, by: 30)) { _ in Text(Doing.spell(since)).font(.footnote.monospacedDigit()).foregroundStyle(Palette.ink2).lineLimit(1).fixedSize() } }
+                    if tone == .works, !type.isAccessibilitySize { TimelineView(.periodic(from: .now, by: 30)) { _ in Text(Doing.spell(since)).font(.footnote.monospacedDigit()).foregroundStyle(Palette.ink2).lineLimit(1).fixedSize() } }
                 }
                 if !line.isEmpty {
                     // A question and the work in hand are worth two lines. What rests needs one.
@@ -581,7 +584,8 @@ struct PhoneShell: View {
             } else {
                 VStack(spacing: 0) {
                     PhoneTop(short: page.short)
-                    if stage.acting { DayRoom(page: Page(width: page.width, height: min(340, page.height * 0.42)), shape: .top).frame(height: min(340, page.height * 0.42)) }
+                    // A question needs the place more than the map does.
+                    if stage.acting, brain.pressing.isEmpty { DayRoom(page: Page(width: page.width, height: min(340, page.height * 0.42)), shape: .top).frame(height: min(340, page.height * 0.42)) }
                     WingmanTalk(page: page)
                 }
             }

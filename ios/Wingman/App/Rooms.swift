@@ -248,7 +248,6 @@ struct BrowserRoom: View {
                     Text(mine ? "Give it back" : "Take over").font(.body.weight(.semibold)).lineLimit(1).foregroundStyle(kin.roomButtonText).padding(.horizontal, 20).frame(minHeight: 48).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(Pressed()) } // a page on the iPad is used there
-                AgentMenu(slug: agent.slug, kin: kin)
             }
             if mine { keys } // above the page, where the keyboard never covers them
             window.layoutPriority(1)
@@ -585,7 +584,7 @@ struct NewTalk: View {
     @State private var typed = Stage.shared.drafts[.new] ?? ""
     @State private var typing = !(Stage.shared.drafts[.new] ?? "").isEmpty
     private var listening: Bool { voice.mode == .command && stage.before == NewAgent.mark }
-    static let ideas = ["Find flats in my city under $2,000 and tell me when a new one shows up", "Every morning at 8, tell me what’s new in trading cards", "Go through my mail and write the answers", "Build me a page for my shop", "Plan my next trip, day by day"]
+    static let ideas = ["Answer the messages buyers send me on eBay", "Every morning at 8, tell me what’s new in trading cards", "Find apartments in my city under $2,000 and tell me when a new one shows up", "Build me a page for my shop", "Plan my next trip, day by day"]
 
     var body: some View {
         ScrollView {

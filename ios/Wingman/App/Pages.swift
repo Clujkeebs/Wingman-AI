@@ -303,13 +303,9 @@ struct PageRoom: View {
     private var low: Bool { page.height < 460 }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(agent.name)’s page").headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
-                    Text(agent.browserTitle).font(.subheadline).foregroundStyle(kin.roomText2).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                AgentMenu(slug: agent.slug, kin: kin)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(agent.name)’s page").headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
+                Text(agent.browserTitle).font(.subheadline).foregroundStyle(kin.roomText2).lineLimit(1)
             }
             PageWindow(page: "agent-" + agent.slug).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)).shadow(color: .black.opacity(0.14), radius: 18, y: 8)
         }

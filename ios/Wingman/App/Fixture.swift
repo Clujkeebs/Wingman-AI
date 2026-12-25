@@ -98,7 +98,7 @@ enum Fixture {
         case "inbox": stage.at = .agent("inbox")
         case "code": stage.at = .agent("shop-page")
         case "new": stage.at = .new
-        case "making": stage.at = .new; NewAgent.shared.making = "Find flats in Boston under $2,000 and tell me when a new one shows up"
+        case "making": stage.at = .new; NewAgent.shared.making = "Find apartments in Boston under $2,000 and tell me when a new one shows up"
         case "quiet": stage.at = .agent("inbox")
         case "things": stage.corner = .things
         case "today": stage.corner = .today
