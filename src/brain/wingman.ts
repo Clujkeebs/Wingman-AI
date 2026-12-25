@@ -67,6 +67,7 @@ import { asData, scan } from "../core/firewall.js";
 import { nextRun } from "../core/schedule.js";
 import { cardWords, deviceWords, effectCard, outline, toolCard, appName, type Card, type OwnerStep } from "../core/steps.js";
 import { Hands, DeviceOffline, NoSuchApp, ONE_TAP } from "../hands/hands.js";
+import { onTheWeb } from "../hands/links.js";
 import { isBundle } from "../hands/apps.js";
 import { hire, hired } from "./hire.js";
 import { RelayTransport, quietly } from "../hands/relay.js";
@@ -138,7 +139,7 @@ export type Event =
   | { type: "ack"; ref?: string; task: number; say: string; ms: number; lane: string }
   | { type: "status"; task?: number; state: "listening" | "working" | "done" | "needs-you" | "idle"; text: string }
   | { type: "delta"; task: number; text: string }
-  | { type: "done"; task: number; say: string; ok: boolean; ms: number; ackMs: number; lane: string; tokens: number }
+  | { type: "done"; task: number; say: string; ok: boolean; ms: number; ackMs: number; lane: string; tokens: number; /** A page to open where it was asked. */ open?: string }
   | { type: "speak"; text: string; always?: boolean }
   | { type: "confirm-closed"; id: string }
   | { type: "confirm"; id: string; text: string; because: string[]; expiresAt: number }
@@ -164,6 +165,8 @@ export interface HandleResult { task: number; lane: string; say: string; ok: boo
 export interface HandleOptions { ref?: string; source?: Source; onText?: (t: string) => void; device?: string; test?: boolean; tz?: string; onAccept?: (task: number) => void;
   /** Other ways the recognizer heard it, best first. */
   others?: string[];
+  /** Asked from a browser on their computer: what lies on the web opens there. */
+  desk?: boolean;
   /** What they show with it: JPEGs from the camera or their photos. */
   pictures?: Buffer[] }
 
@@ -198,7 +201,7 @@ export class Wingman {
   /** What can be taken back. */
   readonly back: Back;
   /** Their computers. In the process of somebody who was invited, the server that started it is asked instead. */
-  readonly doors: Doors; doorway: { open(code: string): Promise<string | null>; close(): Promise<number>; list(): Promise<string[]> };
+  readonly doors: Doors; doorway: { /** "": too many wrong ones, for now. */ open(code: string): Promise<string | null>; close(): Promise<number>; list(): Promise<string[]> };
   readonly shelf: Shelf;
   readonly minis: Minis;
   meter: UsageMeter;
@@ -375,7 +378,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
-    this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? null, close: async () => this.doors.close(0), list: async () => this.doors.list().map(d => d.name) };
+    this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => this.doors.close(0), list: async () => this.doors.list().map(d => d.name) };
     this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
@@ -823,10 +826,12 @@ export class Wingman {
   private async handleOn(text: string, opts: HandleOptions = {}): Promise<HandleResult> {
     const source = opts.source ?? "chat";
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
-    return this.atHand.run(source === "voice" || source === "chat" || source === "shortcut", () => this.handleFrom(source, text, opts));
+    return this.atHand.run(source === "voice" || source === "chat" || source === "shortcut", () => this.desk.run(!!opts.desk && !(opts.device ?? deviceFromText(text)), () => this.handleFrom(source, text, opts)));
   }
   /** They said it in the app itself, not through a messenger or another program. */
   private atHand = new AsyncLocalStorage<boolean>();
+  /** They sit at their computer, and what they say is not about the iPad. */
+  private desk = new AsyncLocalStorage<boolean>(); private pagesHere = new Map<number, string>();
   private async handleFrom(source: Source, text: string, opts: HandleOptions): Promise<HandleResult> {
     const t0 = performance.now();
     const pictures = opts.pictures?.length ? opts.pictures : undefined; if (pictures) this.eyes.hold(pictures);
@@ -921,7 +926,7 @@ export class Wingman {
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
     if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
-    this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
+    const open = this.pagesHere.get(task); this.pagesHere.delete(task); this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens, ...(open ? { open } : {}) });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
     if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone", "wish"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
@@ -1074,6 +1079,7 @@ export class Wingman {
         return { ...none, ok: true, say: await this.setRule(lane.text, match, effect, task) };
       }
       case "direct": {
+        if (this.desk.getStore()) { const to = lane.steps.map(onTheWeb); if (to.length === 1 && to[0]) { this.pagesHere.set(task, to[0]); const what = lane.say.match(/^Opening (?!it\b)(.+)\.$/)?.[1] ?? (/^Opening/.test(lane.say) ? new URL(to[0]).hostname.replace(/^www\./, "") : ""), first = lane.say.match(/^(Here is .+?)\.(?: |$)/)?.[1]; return { ...none, ok: true, say: what ? `Here is [${what}](${to[0]}).` : `[${first ?? "Here is what I found"}](${to[0]}).` }; } }
         const name = this.device.name === "iphone" ? "iPhone" : "iPad";
         if (!this.hands.paired && !(this.hands.byApp?.() && lane.steps.every(s => OPENS.test(s.tool)))) return { ...none, ok: false, say: `I can't tap on your ${name} yet. It takes a few minutes to set up, in Settings under Screen control.` };
         this.hands.newJob();
@@ -1432,7 +1438,7 @@ export class Wingman {
     }
     const pre = this.prefetched && this.prefetched.key === intentKey(goal) && Date.now() - this.prefetched.at < 20_000 ? this.prefetched : null;
     if (pre) await pre.mem.catch(() => {});
-    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: this.core.scopes(goal), about: this.aboutMe(), lane: "quick" }); { const near = [this.screenLine(), shown ? "" : this.eyes.recent() || this.notes.recent(), shown ? "" : this.world.recent()].filter(Boolean).join("\n\n"); if (near) ctx.prompt = `${near}\n\n${ctx.prompt}`; if (shown) ctx.prompt = ctx.prompt.includes(goal) ? ctx.prompt.slice(0, ctx.prompt.lastIndexOf(goal)) + said + ctx.prompt.slice(ctx.prompt.lastIndexOf(goal)) : `${said}${goal}\n\n${ctx.prompt}`; }
+    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: this.core.scopes(goal), about: this.aboutMe(), lane: "quick" }); { const near = [this.desk.getStore() ? "They ask from a browser on their computer. A link in your answer opens there, so for a page give the link. Do something on the iPad only when it needs the iPad or they say so." : "", this.screenLine(), shown ? "" : this.eyes.recent() || this.notes.recent(), shown ? "" : this.world.recent()].filter(Boolean).join("\n\n"); if (near) ctx.prompt = `${near}\n\n${ctx.prompt}`; if (shown) ctx.prompt = ctx.prompt.includes(goal) ? ctx.prompt.slice(0, ctx.prompt.lastIndexOf(goal)) + said + ctx.prompt.slice(ctx.prompt.lastIndexOf(goal)) : `${said}${goal}\n\n${ctx.prompt}`; }
     const emit = (t: string) => { this.emit({ type: "delta", task, text: t }); onText?.(t); };
     let lastErr = "";
     const tried: string[] = [], own = this.ownAi("answers");
@@ -2872,7 +2878,7 @@ export class Wingman {
     if (ask.do === "how") return yes(`Open ${page} on the computer. It shows six digits. Say them to me, like “connect my computer 123 456”, and it's in.`);
     if (ask.do === "list") { const l = await this.doorway.list(); return yes(l.length ? `${l.length === 1 ? "One is" : `${l.length} are`} signed in: ${l.length < 3 ? l.join(" and ") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`}.` : "No computer is signed in."); }
     if (ask.do === "close") { const n = await this.doorway.close(); if (n) this.audit.log("owner", "door.close", String(n)); this.emit({ type: "doors" }); return yes(n ? `${n === 1 ? "Your computer is" : `All ${n} computers are`} signed out.` : "No computer is signed in."); }
-    const name = await this.doorway.open(ask.code); if (!name) return no("No computer shows that number right now. It changes every five minutes: look at the page once more and say it again.");
+    const name = await this.doorway.open(ask.code); if (name === "") return no("Too many wrong numbers. Try it again in ten minutes."); if (!name) return no("No computer shows that number right now. It changes every five minutes: look at the page once more and say it again.");
     this.audit.log("owner", "door.open", name); this.emit({ type: "doors" }); return yes(`${name} is signed in now. Say “sign my computers out” and it's over.`);
   }
   /** What the last answer set, when it has a time. */

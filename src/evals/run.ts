@@ -21,6 +21,7 @@ import { ChatMsg } from "../core/models.js";
 import { ROUTER_CASES, INJECTIONS, BENIGN, REDACT, RULE_CASES, MEMORY_FACTS, MEMORY_QUERIES, SCREEN_CASES, FLOW_CASES } from "./cases.js";
 import { flowClean } from "../core/flow.js";
 import { fakeMessages } from "./fake-messages.js";
+import { tidy } from "./tidy.js";
 
 process.env.WINGMAN_QUIET = "1";
 const args = new Set(process.argv.slice(2));
@@ -187,4 +188,4 @@ export function gateCheck(r: { pass_rate: number; ack_p95_ms: number; tokens_per
   return { ok: why.length === 0, why: why.length ? why : [`pass ${r.pass_rate} ≥ ${base.pass_rate}, p95 ${r.ack_p95_ms}ms, tokens ${r.tokens_per_task}`] };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch(e => { console.error(e); process.exit(1); });
+if (import.meta.url === `file://${process.argv[1]}`) { tidy(); main().catch(e => { console.error(e); process.exit(1); }); }

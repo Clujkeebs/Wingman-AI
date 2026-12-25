@@ -111,6 +111,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const started = Date.now();
   const connector = connectorPath(w);
 
+  /** Where a request comes from. The host in front writes X-Real-IP itself; in a list of addresses only the last one isn't the caller's own word. */
+  const place = (req: IncomingMessage) => String(req.headers["x-real-ip"] ?? String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",").at(-1)).trim();
   // Whatever a stranger sends, the error is theirs. It never ends this process.
   const tried = new Map<string, { n: number; at: number }>();
   /** So many tries in ten minutes from one place. */
@@ -126,7 +128,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
     res.setHeader("cache-control", "no-store"); const me = door(req)?.id ?? null, view = () => json(res, 200, { list: w.doors.list(person).map(d => ({ id: d.id, name: d.name, made: d.made, last: d.last, ...(d.id === me ? { me: true } : {}) })), page: `${w.publicUrl}/app` });
     if (p === "/v1/doors" && req.method === "GET") return view();
     if (p === "/v1/doors" && req.method === "POST") {
-      const b = z.object({ code: z.string().max(20) }).strict().safeParse(JSON.parse(await body(req, 2000))), d = b.success ? w.doors.open(b.data.code, person) : null; if (!d) return json(res, 410, { error: "No computer shows that number right now. It changes every five minutes." });
+      const b = z.object({ code: z.string().max(20) }).strict().safeParse(JSON.parse(await body(req, 2000))), d = b.success ? w.doors.open(b.data.code, person) : null; if (!d && w.doors.resting(person)) return json(res, 429, { error: "Too many wrong numbers. Wait ten minutes." }); if (!d) return json(res, 410, { error: "No computer shows that number right now. It changes every five minutes." });
       w.audit.log("owner", "door.open", d.name); w.emit({ type: "doors" }); return view();
     }
     const m = p.match(/^\/v1\/doors\/(me|\d+)$/); if (!m || req.method !== "DELETE") return json(res, 404, { error: "not found" }); const id = m[1] === "me" ? me : Number(m[1]);
@@ -156,9 +158,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/desk\/([a-z0-9-]+\.(?:js|css|woff2))$/); if (m && req.method === "GET" && webFile(m[1]!, req, res)) return; }
       // A computer asks to come in. It shows six digits, and they say them where they are in already.
       if (p.startsWith("/door/") && req.method === "POST") {
-        res.setHeader("cache-control", "no-store"); const from = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",").at(-1)!.trim();
+        res.setHeader("cache-control", "no-store"); const from = place(req);
         if (req.headers.origin !== undefined && (() => { try { return new URL(req.headers.origin!).host !== req.headers.host; } catch { return true; } })()) return json(res, 403, { error: "Open Wingman's own page." });
-        if (p === "/door/knock") { if (!tries(from, 20)) return json(res, 429, { error: "Too many tries. Wait ten minutes." }); const k = w.doors.knock(String(req.headers["user-agent"] ?? "")); return k ? json(res, 200, k) : json(res, 429, { error: "Too many computers are asking right now. Wait five minutes." }); }
+        if (p === "/door/knock") { if (!tries(from, 20)) return json(res, 429, { error: "Too many tries. Wait ten minutes." }); const k = w.doors.knock(String(req.headers["user-agent"] ?? ""), from); return k ? json(res, 200, k) : json(res, 429, { error: "Too many computers are asking right now. Wait five minutes." }); }
         const b = z.object({ secret: z.string().max(80).optional(), key: z.string().max(200).optional() }).strict().safeParse(JSON.parse(await body(req, 2000))); if (!b.success) return json(res, 400, { error: "That didn't work." });
         if (p === "/door/wait") { const r = w.doors.claim(b.data.secret ?? ""); if (r.state === "open") { res.setHeader("set-cookie", cookie(req, r.key)); return json(res, 200, { state: "open" }); } return json(res, 200, r); }
         // The long key works too, for whoever set up this server. It is exchanged for a door and never kept in the page.
@@ -189,7 +191,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (people) {
         const j = p.match(/^\/join\/([\w-]{20,40})$/);
         if (j) {
-          if (!people.mayTry(String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",").at(-1)!.trim())) return json(res, 429, { error: "Too many tries. Wait ten minutes." });
+          if (!people.mayTry(place(req))) return json(res, 429, { error: "Too many tries. Wait ten minutes." });
           if (req.method === "POST") { const r = people.join(j[1]!); if (!r) return json(res, 410, { error: "This invitation is over. Ask for a new one." }); w.audit.log("owner", "person.joined", r.name); res.setHeader("cache-control", "no-store"); return json(res, 200, { token: r.token }); }
           res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": JOIN_CSP, "referrer-policy": "no-referrer", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return void res.end(joinPage(people.invited(j[1]!)?.name ?? null, w.publicUrl));
         }
@@ -549,7 +551,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           try {
             accept((await w.handle(text, {
               ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
-              source: b.source === "shortcut" ? "shortcut" : "chat",
+              source: b.source === "shortcut" ? "shortcut" : "chat", desk: b.desk === true,
               device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
               test: b.test === true, tz, onAccept: accept,
             })).task);

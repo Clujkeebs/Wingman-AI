@@ -16,7 +16,7 @@ const root = document.body.appendChild(h("div", { id: "app" }));
 let knocking = 0;
 /** Six digits, said to Wingman where they are in already. */
 async function door(why = "") {
-  hangUp(); cancelAnimationFrame(knocking); const mine = ++knocking, digits = h("p", { class: "digits", "aria-live": "polite" }, "… …"), left = h("p", { class: "dim" }, ""), key = h("input", { type: "password", autocomplete: "off", "aria-label": "Key", placeholder: "Key of your server" }), bad = h("p", { class: "bad", role: "alert" }, why);
+  hangUp(); ui?.field.off(); const mine = ++knocking, digits = h("p", { class: "digits", "aria-live": "polite" }, "… …"), left = h("p", { class: "dim" }, ""), key = h("input", { type: "password", autocomplete: "off", "aria-label": "Key", placeholder: "Key of your server" }), bad = h("p", { class: "bad", role: "alert" }, why);
   root.replaceChildren(h("main", { class: "door" }, h("div", { class: "in" }, mark(WING, { size: 84 }), h("h1", {}, matchMedia("(pointer: coarse)").matches ? "Your Wingman, in this browser" : "Your Wingman, on this computer"), h("p", {}, "On your iPad or iPhone, say to Wingman:"), h("p", { class: "tell" }, "Connect my computer"), digits, left, bad,
     h("details", {}, h("summary", {}, "I set up this server myself"), h("form", { class: "row", onsubmit: async e => { e.preventDefault(); bad.textContent = ""; try { await post("/door/key", { key: key.value.trim() }); knocking++; void start(); } catch (x) { bad.textContent = x.message; } } }, key, h("button", { class: "pill main", type: "submit" }, "Come in"))))));
   const post = async (path, body) => { const r = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? "That didn't work."); return j; };
@@ -35,7 +35,12 @@ const act = { go, room, draw: () => draw(), stop: stopOne, busy: () => !at.agent
   /** One sentence, and there is an agent for it, at work. */
   async make(text) { at.making = text; draw(); try { const a = await api("/v1/agents/make", { body: { text, ref: crypto.randomUUID() } }); await loadHome(); at.making = ""; go({ agent: a.slug }); } catch (e) { at.making = ""; draw(); ui.field.fill(text); note(e.message); } } };
 cardsDo({ say: (t, fill) => fill ? (go({}), ui.field.fill(t)) : void say(t), open: x => x.agent ? go({ agent: x.agent }) : room(x), note });
-async function leave() { try { const reg = await navigator.serviceWorker?.getRegistration("/"); await (await reg?.pushManager.getSubscription())?.unsubscribe(); } catch { /* it had none */ } await api("/v1/doors/me", { method: "DELETE" }).catch(() => {}); location.hash = ""; void door(); }
+/** Only what the server confirms is over: without its answer this computer is still in, and says so. */
+async function leave() {
+  try { await api("/v1/doors/me", { method: "DELETE" }); } catch (e) { if (e.constructor.name !== "Out") return note("This computer is still signed in: Wingman didn’t answer. Try again in a moment."); }
+  try { const reg = await navigator.serviceWorker?.getRegistration("/"); await (await reg?.pushManager.getSubscription())?.unsubscribe(); } catch { /* it had none */ }
+  location.hash = ""; void door();
+}
 
 function build() {
   const side = h("nav", { class: "side", "aria-label": "Who is here" }), who = h("header", { class: "head" }), strip = h("div", { class: "strip" }), list = h("div", { class: "list", role: "log", "aria-label": "The talk" }), ask = h("div", { class: "asks" }), scroll = h("div", { class: "scroll" }, list), beside = h("aside", { class: "room" });
@@ -89,14 +94,14 @@ function draw() {
 }
 
 async function start() {
-  try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door" }, h("div", { class: "in" }, mark(WING, { size: 84, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message), h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
-  knocking++; ui = build(); connect(); const linked = location.hash.match(/^#signedin=(.+)$/); go(hash()); void loadTurns().then(() => ui.bottom(true), () => {});
+  try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, h("div", { class: "in" }, mark(WING, { size: 84, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message), h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
+  knocking++; ui?.field.off(); ui = build(); connect(); const linked = location.hash.match(/^#signedin=(.+)$/); go(hash()); void loadTurns().then(() => ui.bottom(true), () => {});
   if (linked) note(`${decodeURIComponent(linked[1])} is connected.`);
 }
 const hash = () => { const m = location.hash.match(/^#agent=([a-z0-9-]+)$/); return m ? { agent: m[1] } : location.hash === "#new" ? { fresh: true } : {}; };
 // A notification that is clicked brings this page to the agent it is about.
 addEventListener("hashchange", () => { if (ui?.app.isConnected) go(hash()); });
-onOut(() => { if (!document.querySelector(".door")) void door(); });
+onOut(() => { if (!document.querySelector(".door:not(.away)")) void door(); });
 onChange(what => { if (!ui?.app.isConnected) return; if (what === "sent") ui.bottom(true); const k = at.room?.kind; if (what === "doors" && k === "computers" || what === "minis" && k === "mini" || what === "mail" && k === "mail" || what === "notes" && (k === "note" || k === "notes") || what === "home" && ["today", "things"].includes(k)) redraw(); draw(); });
 onVoice(what => { if (!ui) return; if (what === "level") ui.field.level(); else { ui.field.level(); ui.field.draw(); if (what === "speak") changed("speak"); } });
 // What was asked out loud is answered out loud. Reminders always are.

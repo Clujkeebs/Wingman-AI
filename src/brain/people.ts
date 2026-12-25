@@ -113,7 +113,7 @@ export class People {
     const child = spawn(this.o.command[0]!, this.o.command.slice(1), { cwd: home, env, stdio: ["ignore", "ignore", "ignore", "ipc"], ...(root ? { uid, gid: uid } : {}) });
     const ready = up(port, child), r: Running = { child, port, key, ready, at: Date.now() }; this.awake.set(id, r);
     // Their computers come in at this server, so their own process asks here. The digits and the number of the question, nothing else.
-    child.on("message", (m: any) => { const d = this.o.doors; if (!d || !Number.isSafeInteger(m?.door)) return; const back = (answer: unknown) => { if (child.connected) child.send({ door: m.door, answer }, () => {}); }; if (m.do === "open") back(d.open(String(m.code).slice(0, 12), id)?.name ?? null); else if (m.do === "close") back(d.close(id)); else back(d.list(id).map(x => x.name)); });
+    child.on("message", (m: any) => { const d = this.o.doors; if (!d || !Number.isSafeInteger(m?.door)) return; const back = (answer: unknown) => { if (child.connected) child.send({ door: m.door, answer }, () => {}); }; if (m.do === "open") back(d.open(String(m.code).slice(0, 12), id)?.name ?? (d.resting(id) ? "" : null)); else if (m.do === "close") back(d.close(id)); else back(d.list(id).map(x => x.name)); });
     child.on("error", () => {}); child.on("exit", code => { if (this.awake.get(id) === r) { this.awake.delete(id); this.o.log?.(`person ${id}: process ended (${code})`); } });
     ready.catch(() => { if (this.awake.get(id) === r) this.stop(id); });
     await ready; return r;

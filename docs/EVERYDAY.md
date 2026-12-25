@@ -215,12 +215,13 @@ Open `/app` on your server in any browser on a Mac or PC. The page shows six dig
 Wingman on your iPad or iPhone, and it opens. It is the same Wingman: who is there and what each one is doing, the talk, questions
 with buttons, your agents with their browsers live, small apps, files, notes and settings. What you say in one place shows in the
 other at once. Type, click Talk, or hold the space bar; what was asked out loud is answered out loud. Drop a file anywhere, or paste
-a picture. "Ring on this computer" is under Settings, Computers.
+a picture. "Open YouTube", said there, opens a tab there. "Ring on this computer" is under Settings, Computers.
 
 The computer gets a key of its own in a cookie that no script can read, this page's own included. The digits work once and for five
 minutes. Only your own words in the app, or on a computer that is in already, let another one in: a message, another program and a
 model can't. "Sign my computers out" ends all of them at once, also what is open; one that isn't used for three months ends by
-itself. Photos, your calendar and taps on the screen stay with the iPad. `web/`, `src/brain/doors.ts`.
+itself. Ten wrong numbers, and whoever said them waits ten minutes. Photos, your calendar and taps on the screen stay with the iPad.
+`web/`, `src/brain/doors.ts`.
 
 ## Settings, said
 

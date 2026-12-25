@@ -6,8 +6,8 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { DB } from "../core/db.js";
 
 export interface Door { id: number; person: number; name: string; made: number; last: number }
-interface Knock { code: string; name: string; at: number; /** Set once somebody said the digits. */ key?: string }
-const LIVES = 5 * 60_000, UNUSED = 90 * 86_400_000, WAITING = 12, MOST = 20;
+interface Knock { code: string; name: string; at: number; /** Where it comes from. */ from: string; /** Set once somebody said the digits. */ key?: string }
+const LIVES = 5 * 60_000, UNUSED = 90 * 86_400_000, WAITING = 40, HERE = 5, MOST = 20, WRONG = 10, REST = 10 * 60_000;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export const COOKIE = "wingman_door";
 
@@ -20,20 +20,25 @@ export function named(agent: string): string {
 
 export class Doors {
   private waiting = new Map<string, Knock>(); // by what the page keeps to itself
+  private wrong = new Map<number, number[]>(); // when each person said digits that nothing shows
   constructor(private db: DB) { db.exec("create table if not exists doors (id integer primary key autoincrement, person integer not null default 0, name text not null, key text not null unique, made integer not null, last integer not null)"); }
   private sweep(now = Date.now()) { for (const [k, v] of this.waiting) if (now - v.at > LIVES) this.waiting.delete(k); this.db.prepare("delete from doors where last<?").run(now - UNUSED); }
 
   /** A page asks to come in. The digits are shown, the secret stays with the page. Null: too many are asking right now. */
-  knock(agent: string): { code: string; secret: string; seconds: number } | null {
-    this.sweep(); if (this.waiting.size >= WAITING) return null;
+  knock(agent: string, from = ""): { code: string; secret: string; seconds: number } | null {
+    // One place can't fill the hall for the others: its own oldest page gives way.
+    this.sweep(); const near = [...this.waiting].filter(([, v]) => v.from === from); if (near.length >= HERE) this.waiting.delete(near[0]![0]); if (this.waiting.size >= WAITING) return null;
     let code = ""; do code = String(randomInt(1_000_000)).padStart(6, "0"); while ([...this.waiting.values()].some(k => k.code === code));
-    const secret = randomBytes(24).toString("base64url"); this.waiting.set(hash(secret), { code, name: named(agent), at: Date.now() }); return { code, secret, seconds: LIVES / 1000 };
+    const secret = randomBytes(24).toString("base64url"); this.waiting.set(hash(secret), { code, name: named(agent), at: Date.now(), from }); return { code, secret, seconds: LIVES / 1000 };
   }
   /** Is a page showing digits right now? Then six digits alone are meant for it. */
   get asked(): boolean { this.sweep(); return [...this.waiting.values()].some(k => !k.key); }
+  /** Whoever says wrong digits ten times waits ten minutes. Without that, somebody who was invited could try them all and let a computer that
+   *  waits for somebody else into their own Wingman. */
+  resting(person = 0): boolean { const l = (this.wrong.get(person) ?? []).filter(t => Date.now() - t < REST); if (l.length) this.wrong.set(person, l); else this.wrong.delete(person); return l.length >= WRONG; }
   /** Somebody who is in already said the digits. */
   open(code: string, person = 0): Door | null {
-    this.sweep(); const k = [...this.waiting.values()].find(x => !x.key && x.code === code.replace(/\D/g, "")); if (!k) return null;
+    this.sweep(); if (this.resting(person)) return null; const k = [...this.waiting.values()].find(x => !x.key && x.code === code.replace(/\D/g, "")); if (!k) { this.wrong.set(person, [...this.wrong.get(person) ?? [], Date.now()]); return null; }
     const { door, key } = this.make(k.name, person); k.key = key; return door;
   }
   make(name: string, person = 0): { door: Door; key: string } {

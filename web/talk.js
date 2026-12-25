@@ -15,7 +15,8 @@ const agentOf = slug => S.home?.agents.find(a => a.slug === slug);
 
 /** Everything that waits for them, what is most pressing first. */
 export function questions(slug = null) {
-  const own = S.confirms.map(c => ({ key: c.id, agent: c.agent, from: c.from || "Wingman", text: asked(plain(c.text)), detail: (c.because ?? []).join(" "), yes: yes(plain(c.text)), no: "Not yet", ok: () => answer(c.id, true), refuse: () => answer(c.id, false), always: c.always ? () => answer(c.id, true, true) : null, place: c.always, soon: !String(c.id).startsWith("a") }));
+  // An agent's question begins with its name, which is shown above it. The button is about what comes after.
+  const own = S.confirms.map(c => ({ ...c, text: plain(c.from && c.text.startsWith(`${c.from}:`) ? c.text.slice(c.from.length + 1).trim() : c.text) })).map(c => ({ key: c.id, agent: c.agent, from: c.from || "Wingman", text: asked(c.text), detail: (c.because ?? []).join(" "), yes: yes(c.text), no: "Not yet", ok: () => answer(c.id, true), refuse: () => answer(c.id, false), always: c.always ? () => answer(c.id, true, true) : null, place: c.always, soon: !String(c.id).startsWith("a") }));
   const rules = S.rules.map(r => ({ key: `r${r.id}`, from: "Wingman", text: `Keep this as a rule? ${r.text}`, detail: r.effect === "block" ? "I refuse it from now on." : "I ask first from now on.", yes: "Keep it", no: "No", ok: () => rule(r, true), refuse: () => rule(r, false) }));
   const done = n => { n.seen = 1; void api(`/v1/notices/${n.id}/dismissed`, { method: "POST" }).then(homeNow, () => {}); void api("/v1/notices/seen", { body: { ids: [n.id] } }).catch(() => {}); };
   const picks = (S.home?.notices ?? []).filter(n => n.kind === "needs" && !n.approval && n.agent && !n.seen && options(n).length).slice(0, 3).map(n => ({ key: `p${n.id}`, agent: n.agent, from: agentOf(n.agent)?.name ?? "Wingman", text: plain(n.body || n.title), options: options(n), pick: o => { done(n); return toAgent(n.agent, o); }, refuse: () => done(n) }));
@@ -99,7 +100,7 @@ export function note(text) { if (!text) return; noteBox ??= document.body.append
 
 /** `where()`: whom it goes to. */
 export function composer(where, act) {
-  let files = [], hold = 0;
+  let files = [], hold = 0; const over = new AbortController(), once = { signal: over.signal };
   const box = h("textarea", { rows: 1, "aria-label": "Message", autocomplete: "off", enterkeyhint: "send" }), shelf = h("div", { class: "files" }), pick = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { void take([...pick.files]); pick.value = ""; } });
   const bars = h("span", { class: "bars", "aria-hidden": "true" }, Array.from({ length: 5 }, () => h("i"))), word = h("span", {}), main = h("button", { class: "talkkey", type: "button", onclick: () => main.dataset.do === "send" ? void go() : V.on ? stop(true) : void talk() }, bars, word), cancel = h("button", { class: "round", type: "button", "aria-label": "Stop listening", hidden: true, onclick: () => stop(false) }, icon("close"));
   const halt = h("button", { class: "pill dark", type: "button", hidden: true, onclick: () => act.stop() }, "Stop"), form = h("form", { class: "field", onsubmit: e => { e.preventDefault(); void go(); } }, h("button", { class: "round clip", type: "button", "aria-label": "Add files", onclick: () => pick.click() }, icon("clip", 20)), box, cancel, halt, main), whole = h("div", { class: "composer" }, shelf, form, pick);
@@ -124,9 +125,9 @@ export function composer(where, act) {
   box.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } });
   box.addEventListener("paste", e => { const l = [...e.clipboardData.files]; if (l.length) { e.preventDefault(); void take(l); } });
   // Hold the space bar anywhere outside a field and talk. Let go and it is sent.
-  document.addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input,textarea,button,a,summary,[contenteditable]")) { e.preventDefault(); hold = performance.now(); void talk(false); } else if (e.key === "Escape") { if (V.on) stop(false); else hush(); } });
-  document.addEventListener("keyup", e => { if (e.code === "Space" && hold) { const long = performance.now() - hold > 350; hold = 0; stop(long); } });
-  return { el: whole, draw, level, take, fill: t => { box.value = t; grow(); draw(); box.focus(); }, focus: () => box.focus() };
+  document.addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input,textarea,button,a,summary,[contenteditable]")) { e.preventDefault(); hold = performance.now(); void talk(false); } else if (e.key === "Escape") { if (V.on) stop(false); else hush(); } }, once);
+  document.addEventListener("keyup", e => { if (e.code === "Space" && hold) { const long = performance.now() - hold > 350; hold = 0; stop(long); } }, once);
+  return { off: () => { over.abort(); stop(false); }, el: whole, draw, level, take, fill: t => { box.value = t; grow(); draw(); box.focus(); }, focus: () => box.focus() };
 }
 /** A picture as a JPEG of a size that is quickly sent. */
 async function jpeg(file) { const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = h("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height); const url = c.toDataURL("image/jpeg", .82); return { url, data: url.slice(url.indexOf(",") + 1) }; }

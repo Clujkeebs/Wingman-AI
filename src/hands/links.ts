@@ -32,6 +32,12 @@ const FLAT = new Map([...LINKS].map(([n, l]) => [flat(n), l]));
 /** What to open for an app by its name, the best first. Empty: only the screen gets there. */
 export const appLinks = (name: string): string[] => FLAT.get(flat(name)) ?? FLAT.get(flat(name.replace(/\bapp$/i, ""))) ?? [];
 
+/** The same on a computer, where only what has an address on the web can be opened: a site, a page of it, or the way somewhere. */
+export function onTheWeb(step: { tool: string; args: any }): string | null {
+  const at = step.tool === "open_app" ? appLinks(String(step.args.app)).find(u => u.startsWith("https://")) ?? "" : /^open_(?:url|site)$/.test(step.tool) ? String(step.args.url).replace(/^maps:\/\/\?daddr=/, "https://www.google.com/maps/dir/?api=1&destination=").replace(/^https:\/\/m\./, "https://www.") : "";
+  return /^https:\/\/[^\s"'<>\\]+$/.test(at) && at.length < 2000 && mayOpen(at) ? at : null;
+}
+
 /** An address the Wingman app may open. Its own and the screen control's stay out: those start things. */
 export function mayOpen(url: string): boolean {
   const scheme = url.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();

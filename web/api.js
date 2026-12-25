@@ -24,7 +24,7 @@ const mine = t => t.from === "you" || t.from === "elsewhere";
 /** What was asked and what became of it. A question without an answer that is not old is still being worked on. */
 function turnOf(r) {
   const had = S.turns.find(t => t.id === r.id), running = r.done_ms == null && !r.reply && Date.now() - r.ts < 20 * 60_000 && r.ok == null;
-  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, steps: had?.steps ?? S.steps.get(r.id) ?? [], voice: had?.voice, pictures: had?.pictures };
+  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, steps: had?.steps ?? S.steps.get(r.id) ?? [], voice: had?.voice, here: had?.here, pictures: had?.pictures };
 }
 export async function loadTurns(n = 40) {
   const rows = await api(`/v1/tasks?n=${n}`), here = rows.filter(r => mine(r) && r.text && !(r.lane === "control" && !r.reply)).map(turnOf).reverse(), known = new Set(here.map(t => t.id));
@@ -37,14 +37,16 @@ const agentAt = new Map(); const agentSoon = slug => { clearTimeout(agentAt.get(
 let watching = null; export const watch = slug => { watching = slug; };
 
 export async function say(text, { pictures, voice = false } = {}) {
-  const ref = crypto.randomUUID(), t = { id: ref, ts: Date.now(), text, reply: "", ok: true, running: true, steps: [], cards: [], voice, pictures: pictures?.map(p => p.url) }; S.turns.push(t); changed("sent");
-  try { const r = await api("/v1/say", { body: { text, ack: true, ref, tz: S.tz, ...(pictures?.length ? { pictures: pictures.map(p => p.data) } : {}) } }); const early = S.turns.find(x => x.id === r.id); if (early) S.turns = S.turns.filter(x => x !== early); t.id = r.id; if (early) Object.assign(t, { reply: early.reply, running: early.running, steps: early.steps, cards: early.cards }); if (S.done?.has(r.id)) finish(S.done.get(r.id)); soon("talk"); return t; }
+  const ref = crypto.randomUUID(), t = { id: ref, ts: Date.now(), text, reply: "", ok: true, running: true, steps: [], cards: [], voice, pictures: pictures?.map(p => p.url), here: true }; S.turns.push(t); changed("sent");
+  try { const r = await api("/v1/say", { body: { text, ack: true, ref, desk: true, tz: S.tz, ...(pictures?.length ? { pictures: pictures.map(p => p.data) } : {}) } }); const early = S.turns.find(x => x.id === r.id); if (early) S.turns = S.turns.filter(x => x !== early); t.id = r.id; if (early) Object.assign(t, { reply: early.reply, running: early.running, steps: early.steps, cards: early.cards }); if (S.done?.has(r.id)) finish(S.done.get(r.id)); soon("talk"); return t; }
   catch (e) { Object.assign(t, { running: false, ok: false, reply: e.message }); soon("talk"); return t; }
 }
 function finish(e) {
   const t = S.turns.find(x => x.id === e.task); (S.done ??= new Map()).set(e.task, e); if (S.done.size > 50) S.done.delete(S.done.keys().next().value); if (!t) return void loadTurns().catch(() => {});
-  t.running = false; t.ok = e.ok; if (e.say) t.reply = e.say; S.live.delete(e.task); for (const f of answered) f(t); setTimeout(() => loadTurns().catch(() => {}), 300);
+  t.running = false; t.ok = e.ok; if (e.say) t.reply = e.say; if (e.open) openHere(t, e.open); S.live.delete(e.task); for (const f of answered) f(t); setTimeout(() => loadTurns().catch(() => {}), 300);
 }
+/** A page that was asked for here, and only here. */
+function openHere(t, url) { if (!t.here || Date.now() - t.ts > 15_000 || !/^https:\/\//.test(url)) return; t.here = false; const x = window.open(url, "_blank"); if (x) x.opener = null; }
 const answered = new Set(); /** An answer is whole. */ export const onAnswer = f => { answered.add(f); };
 const spoken = new Set(); /** Something has to be said out loud. */ export const onSpeak = f => { spoken.add(f); };
 
