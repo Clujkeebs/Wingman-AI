@@ -22,6 +22,13 @@ enum Dials {
             }
             screen.brightness = CGFloat(aim(from: Double(screen.brightness), to: to, by: by))
             return Double(screen.brightness)
+        case "light":
+            guard let lamp = AVCaptureDevice.default(for: .video), lamp.hasTorch else { throw DeviceTools.Problem("This device has no flashlight.") }
+            guard UIApplication.shared.applicationState == .active else { throw DeviceTools.Problem("iOS lets me use the flashlight only while Wingman is open.") }
+            try lamp.lockForConfiguration()
+            defer { lamp.unlockForConfiguration() }
+            lamp.torchMode = a["on"] as? Bool == false ? .off : .on
+            return lamp.torchMode == .on
         case "volume": return try await volume(to: to, by: by, mute: a["mute"] as? Bool)
         default: throw DeviceTools.Problem("This version of Wingman can’t do that yet.")
         }

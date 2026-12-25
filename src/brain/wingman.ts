@@ -39,6 +39,7 @@ import { Browsers, type Seen, type Told } from "../hands/browser.js";
 import { PadPages } from "../hands/pad.js";
 import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg, fastChat as fastTurn, type Provider } from "../core/models.js";
 import { dialed, type Dial } from "../core/dials.js";
+import { Around } from "./around.js";
 import { onThisScreen, namesApp, route, certainApp, Lane, Step, CORRECTS } from "../core/router.js";
 import { screenLoop, LoopResult, Action, describe, FIELD, SCREEN_SYSTEM, type At } from "../core/screenloop.js";
 import { buildContext, Turn, estTokens } from "../core/context.js";
@@ -170,6 +171,8 @@ export class Wingman {
   readonly notes: Notes;
   readonly looks: LooksRoom;
   readonly eyes: Eyes;
+  /** Their town, the weather and the map around them. */
+  readonly world: Around;
   /** What can be taken back. */
   readonly back: Back;
   readonly shelf: Shelf;
@@ -348,7 +351,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
-    this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -632,7 +635,7 @@ export class Wingman {
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
-      dials: this.has("dial"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
+      dials: this.has("dial"), around: this.has("around"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
   private there = new Set<number>();
@@ -850,11 +853,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1065,6 +1068,7 @@ export class Wingman {
         const a = await hire(this, lane.goal, { signal: this.focus.getStore()?.signal }); this.showAgent(a.slug, task); return { ...none, ok: true, say: hired(a) };
       }
       case "dial": try { return { ...none, ok: true, say: await this.dial(lane.dial) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
+      case "around": try { return { ...none, ok: true, say: await this.world.answer(lane.ask, task) }; } catch (e: any) { if (/^(?:weather \d|The weather service|fetch failed|The operation|I can't tell where)/.test(e.message)) return this.quick(lane.goal, task, onText); return { ...none, ok: false, say: e.message }; }
       case "remind": { const say = this.remind(lane.kind, lane.text, task, this.zoneSent.getStore()); return say ? { ...none, ok: true, say } : this.quick(lane.goal, task, onText); }
       case "offers": {
         const some = few(offers(this)); this.show({ kind: "try", title: "", items: some.map(({ say, what }) => ({ say, what })) }, { task });
@@ -1331,7 +1335,7 @@ export class Wingman {
     }
     const pre = this.prefetched && this.prefetched.key === intentKey(goal) && Date.now() - this.prefetched.at < 20_000 ? this.prefetched : null;
     if (pre) await pre.mem.catch(() => {});
-    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: this.core.scopes(goal), about: this.aboutMe(), lane: "quick" }); { const near = [this.screenLine(), shown ? "" : this.eyes.recent() || this.notes.recent()].filter(Boolean).join("\n\n"); if (near) ctx.prompt = `${near}\n\n${ctx.prompt}`; if (shown) ctx.prompt = ctx.prompt.includes(goal) ? ctx.prompt.slice(0, ctx.prompt.lastIndexOf(goal)) + said + ctx.prompt.slice(ctx.prompt.lastIndexOf(goal)) : `${said}${goal}\n\n${ctx.prompt}`; }
+    const ctx = await buildContext({ goal, history: this.history.slice(0, -1), memory: this.memory, scopes: this.core.scopes(goal), about: this.aboutMe(), lane: "quick" }); { const near = [this.screenLine(), shown ? "" : this.eyes.recent() || this.notes.recent(), shown ? "" : this.world.recent()].filter(Boolean).join("\n\n"); if (near) ctx.prompt = `${near}\n\n${ctx.prompt}`; if (shown) ctx.prompt = ctx.prompt.includes(goal) ? ctx.prompt.slice(0, ctx.prompt.lastIndexOf(goal)) + said + ctx.prompt.slice(ctx.prompt.lastIndexOf(goal)) : `${said}${goal}\n\n${ctx.prompt}`; }
     const emit = (t: string) => { this.emit({ type: "delta", task, text: t }); onText?.(t); };
     let lastErr = "";
     const tried: string[] = [], own = this.ownAi("answers");
@@ -2959,6 +2963,7 @@ export function buildSystem(w: Wingman) {
     "About that label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on.",
     "Show, don't recite: when the answer is three or more things to choose from, a list to tick, numbers to compare or a course over time, call show with a card and say only the one sentence that matters. The card is drawn under your answer, so never repeat what is on it.",
     "When they want to keep track of something (inventory, orders, money, habits, clients, anything with entries), make them a small app with make_app. It is there in seconds, with their numbers on the first screen. When the things lie in front of them, offer nothing and call camera list: they hold them up and it fills itself. After that, what they say about it (\"sold the Charizard for 80\") goes in with app_data.",
+    w.world.line(),
     w.sites.length ? `They are signed in on browser's pages at: ${w.sites.slice(0, 20).join(", ")}.` : "",
     w.mail.linked ? "Their mail is read for them in the background, with replies ready. Use the mail tool for what waits, to change a reply, and to send one." : "",
     "When they want something designed (a page, a flyer, a sign, an invitation, a post, a slide), or versions to choose from, call looks: several finished designs appear side by side in about a minute.",

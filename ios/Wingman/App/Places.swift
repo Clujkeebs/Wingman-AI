@@ -1,5 +1,5 @@
 // "Remind me when I get there": finds the place through Apple Maps. Where you are stays on this device and Apple's Maps;
-// your server only hears the name and address of the place you asked for.
+// your server only hears the name and address of the places you asked for, and the town you are in.
 import CoreLocation
 import EventKit
 import MapKit
@@ -47,8 +47,8 @@ enum Places {
         return ring
     }
 
-    /// Where this device is, only to pick the nearest one. Asked once, and never needed for a full address.
-    private static func here() async -> CLLocation? {
+    /// Where this device is, to pick the nearest one and to know the town. Asked once, and never needed for a full address.
+    static func here() async -> CLLocation? {
         let state = CLLocationManager().authorizationStatus
         guard state != .denied, state != .restricted, UIApplication.shared.applicationState == .active else { return nil }
         let session = CLServiceSession(authorization: .whenInUse)

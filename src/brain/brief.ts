@@ -38,6 +38,7 @@ export async function makeBrief(w: Wingman, kind: "morning" | "evening", now = D
   if (owed[0]) items.push({ text: owed[0].owes === "me" ? `You promised ${owed[0].who} ${line(owed[0].what, 60)}${owed[0].due! < today ? ", that was for before today" : " for today"}` : `${owed[0].who} promised you ${line(owed[0].what, 60)}`, open: { kind: "mail", id: owed[0].thread ?? undefined } });
   if (mails[0]) items.push(ready.length > 1 ? { text: `${many(ready.length, "reply", "replies")} ready to send, the first to ${ready[0]!.who}`, open: { kind: "mail" } } : { text: `${mails[0].who} needs an answer${mails[0].draft ? ", and it is written" : ""}`, open: { kind: "mail", id: mails[0].thread } });
   if (waits) items.push({ text: `${waits === 1 ? "An agent has" : `${waits} agents have`} a question for you`, open: { kind: "agent" } });
+  if (items.length < 3) { const sky = await w.world.warn(); if (sky) items.push({ text: sky }); }
   const top = items.slice(0, 3), later = timed.find(e => day(Date.parse(e.start)) === today);
   return { kind, title: "Your day", items: top, spoken: top.length ? `${words[top.length]} today. ${top.map(i => i.text).join(". ")}.` : all === null ? "" : later ? `Nothing needs you before ${at(later.start)}.` : "Nothing needs you today." };
 }

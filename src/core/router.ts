@@ -3,6 +3,7 @@
 // Everything about the iPad that needs understanding goes to the screen model with the conversation and the screen,
 // and only real reasoning reaches a big model. A lane that turns out wrong hands over to the next one; it never ends
 // the request.
+import { around, type Around } from "./around.js";
 import { dial, type Dial } from "./dials.js";
 import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
@@ -14,6 +15,7 @@ export type Lane =
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
   | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
+  | { lane: "around"; ask: Around; goal: string; say: string } // the weather, what is near, the battery: facts, no model
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
@@ -85,6 +87,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   sees?: boolean;
   /** The app can turn the volume and the brightness itself. */
   dials?: boolean;
+  /** It can tell the town, look on the map and read its battery. */
+  around?: boolean;
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -227,11 +231,12 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "around") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
+  if (ctx.around && !ctx.teaching) { const ask = around(u); if (ask) return { lane: "around", ask, goal: utterance.trim(), say: "" }; }
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
   // In a break, "resume" and "I'm back" are about the session.
@@ -247,6 +252,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   // memory keeps the owner's own casing and punctuation
   const said = unwake(utterance).trim();
   if ((m = said.match(/^(?:please\s+)?remember(?:\s+(?:for (?:later|the future|next time)(?: on)?|from now on))?(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1], say: "Got it." };
+  if ((m = said.match(/^(?:please\s+)?(?:(?:take|make)\s+(?:me\s+)?a\s+(?:quick\s+)?note(?:\s+to\s+(?:self|myself))?(?:\s+that\b|\s*[:,])|note(?:\s+to\s+(?:self|myself)\s*[:,]?|\s+that\b|\s*:)|jot\s+down(?:\s+that\b|\s*[:,])?)\s+(.{3,}?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1]![0]!.toUpperCase() + m[1]!.slice(1), say: "Noted." };
   if ((m = said.match(/^(?:please\s+)?forget(?:\s+that)?(?:\s+about)?[,:]?\s+(.+?)\.?$/i)) && !/^(it|that|everything)$/i.test(m[1])) return { lane: "memory", op: "forget", text: m[1], say: "Forgotten." };
   // To one of his agents by name: "tell Scout to check Reddit too", "Scout, stop looking at that".
   if (ctx.agents?.length) {

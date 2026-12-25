@@ -78,6 +78,13 @@ its open connection and the app answers; nothing opens and nothing moves on the 
 something else. Adding and changing are free, removing an event asks. iOS asks the owner once for each of the three, and only while
 Wingman is in front, so the first time it says so. With the app closed it says that too, instead of falling back to the screen.
 
+## What is around the owner (`core/around.ts`, `brain/around.ts`, `ios/Wingman/App/Around.swift`)
+
+"What's the weather tomorrow", "do I need an umbrella", "where's the nearest post office" and "how much battery do I have" are answered
+from facts, without a model and without the screen. The app tells the town and a position rounded to one digit, searches Apple's map,
+and reads its battery and storage. The forecast comes from api.weather.gov in the US and api.met.no elsewhere, which hear the rounded
+position only. `around` is the same for a model. What was shown last stays at hand for a quarter of an hour, for "call them".
+
 ## When an agent asks
 
 It goes on with the rest and asks once, on the iPad and in its conversation. The question waits for days and holds nothing up.

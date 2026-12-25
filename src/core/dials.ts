@@ -1,6 +1,6 @@
 // "Turn it down", "volume to 30", "make the screen brighter", "pause the music": said a hundred times a day, meant in one way only, and
 // the Wingman app can do them itself. No model, no other app, no screen control.
-export type Dial = { what: "volume" | "brightness"; /** 0 to 1. */ to?: number; /** -1 to 1. */ by?: number; mute?: boolean } | { what: "sound"; play: boolean };
+export type Dial = { what: "volume" | "brightness"; /** 0 to 1. */ to?: number; /** -1 to 1. */ by?: number; mute?: boolean } | { what: "sound"; play: boolean } | { what: "light"; on: boolean };
 
 const MY = "(?:(?:the|my|this) )?(?:ipad'?s? |iphone'?s? |phone'?s? |music |sound |media |screen'?s? |display )?";
 const VOL = `${MY}(?:volume|sound level)`, LIGHT = `${MY}brightness`, SCREEN = "(?:the |my |this )?(?:screen|display|ipad|phone)";
@@ -27,6 +27,7 @@ export function dial(u: string): Dial | null {
     if ((m = u.match(r.step))) return { what, ...step(m[2], /raise|increase/.test(m[1]!)) };
     if ((m = u.match(r.full))) return { what, to: WORDS[m[1]!]! };
   }
+  if ((m = u.match(/^(?:(?:turn|switch|put) )?(on|off) (?:the |my |your )?(?:flash ?light|torch|flash)(?: please)?$/)) || (m = u.match(/^(?:(?:turn|switch|put) )?(?:the |my |your )?(?:flash ?light|torch) (on|off)(?: please)?$/))) return { what: "light", on: m[1] === "on" };
   if ((m = u.match(new RegExp(`^turn it (up|down)${MUCH}$`)))) return { what: "volume", ...step(m[2], m[1] === "up") };
   if ((m = u.match(/^(?:make it |play it |turn it |(?:it's|that's) (?:too|so) )?(?:(a bit|a little|a lot|much|way) )?(louder|quieter|softer|loud|quiet)(?: please)?$/))) {
     const too = /^(?:it's|that's)/.test(u); if (/^(?:loud|quiet)$/.test(m[2]!) && !too) return null; return { what: "volume", ...step(m[1], /loud/.test(m[2]!) !== too) };
@@ -44,6 +45,7 @@ export function dial(u: string): Dial | null {
 export function dialed(d: Dial, now: unknown): string {
   const at = typeof now === "number" ? Math.round(now * 100) : null;
   if (d.what === "sound") return now === "still" ? "That app didn't let me. Tap pause there." : now === "nothing" ? (d.play ? "There is nothing I paused." : "Nothing is playing.") : d.play ? "Playing again." : "Paused.";
+  if (d.what === "light") return d.on ? "The light is on." : "The light is off.";
   if (d.what === "volume" && d.mute != null) return d.mute ? "Muted." : `Sound is back on${at == null ? "" : `, at ${at} percent`}.`;
   const name = d.what === "volume" ? "Volume" : "Brightness"; return at == null ? "Done." : at >= 100 ? `${name} is all the way up.` : at <= 0 ? `${name} is all the way down.` : `${name} ${at} percent.`;
 }
