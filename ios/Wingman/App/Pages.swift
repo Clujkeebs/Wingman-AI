@@ -262,12 +262,11 @@ struct SignInPage: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(want.host).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
-                    Text(want.why.isEmpty ? "Sign in, and Wingman knows you here." : "\(who) needs it: \(want.why)").font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text("Sign in to \(want.host)").headline3().lineLimit(1).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
+                    Text(want.why.isEmpty ? "Once, and Wingman knows you there." : "\(who) needs it \(want.why)").font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                Button { pages.later(want) } label: { QuietLabel(text: "Later") }.buttonStyle(Pressed())
-                Button { Haptics.tick(); pages.done(want) } label: { QuietLabel(text: "I’m signed in", filled: true) }.buttonStyle(Pressed())
+                Button { pages.later(want) } label: { RoundKey(icon: "xmark") }.buttonStyle(Pressed()).accessibilityLabel("Not now")
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
             Rectangle().fill(Palette.line).frame(height: 1)
@@ -279,9 +278,16 @@ struct SignInPage: View {
         }
         .foregroundStyle(Palette.ink).background { Palette.page.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Label("What you type goes to \(want.host) only. Wingman never sees your password.", systemImage: "lock.fill").font(.footnote).foregroundStyle(Palette.ink2)
-                .padding(.horizontal, 20).padding(.vertical, 10).frame(maxWidth: .infinity).background { Palette.page.ignoresSafeArea() }
+            VStack(spacing: 10) {
+                Button { Haptics.tick(); pages.done(want) } label: {
+                    Text("Done, I’m in").font(.body.weight(.semibold)).foregroundStyle(Kin.wing.t).frame(maxWidth: 420, minHeight: 52).background(Kin.wing.c, in: Capsule()).contentShape(Capsule())
+                }
+                .buttonStyle(Pressed())
+                Label("What you type goes to \(want.host) only. Wingman never sees your password.", systemImage: "lock.fill").font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity).background { Palette.page.ignoresSafeArea() }
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom) // the page itself makes way for the keyboard
         .interactiveDismissDisabled()
     }
 }

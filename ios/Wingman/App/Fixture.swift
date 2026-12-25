@@ -84,7 +84,7 @@ enum Fixture {
 
     /// Where the app opens for this picture.
     static let tries: [[String: Any]] = [
-        ["group": "Right now", "say": "Open eBay and show me what I bought", "what": "It goes straight to the page", "short": true],
+        ["group": "Right now", "say": "How much did I sell on eBay this week?", "what": "You sign in once, then it looks things up as you", "short": true],
         ["group": "Right now", "say": "Lock in for 25 minutes on my homework", "what": "Small news waits, and it notices apps that eat your time"],
         ["group": "Your day", "say": "Remind me to buy milk when I get to the supermarket", "what": "It rings when you arrive there", "short": true],
         ["group": "Mail", "say": "What should I answer Maria?", "what": "The reply is written the way you write", "short": true],

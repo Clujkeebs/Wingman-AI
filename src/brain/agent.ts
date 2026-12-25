@@ -69,7 +69,7 @@ export interface AgentResult { acted?: boolean; error?: string; text: string; se
 
 /** Build the in-process MCP servers the agent sees: hands (the iPad) and wingman (memory, autopilot, rules). */
 /** What a browser can be told to do. */
-const PAGE = { do: z.enum(["open", "read", "click", "type", "press", "scroll", "back", "close", "sign_in"]), url: z.string().optional(), n: z.number().int().positive().optional(), text: z.string().max(5000).optional(), key: z.string().optional(), up: z.boolean().optional(), why: z.string().max(200).optional().describe("sign_in only: what you need it for, in a few words they read") };
+const PAGE = { do: z.enum(["open", "read", "click", "type", "press", "scroll", "back", "close", "sign_in"]), url: z.string().optional(), n: z.number().int().positive().optional(), text: z.string().max(5000).optional(), key: z.string().optional(), up: z.boolean().optional(), why: z.string().max(200).optional().describe("sign_in only: what you need it for, a few words that go on after \"needs it\", like \"to see what you sold this week\"") };
 /** A page that wants to know if a person is there, or shows nothing to a server. */
 const WALL = /\b(?:verify (?:that )?you(?:'| a)?re (?:a )?human|are you (?:a )?(?:human|robot)|not a robot|pardon our interruption|unusual (?:traffic|activity)|checking your browser|security (?:check|measure|verification)|complete the captcha|access (?:to this page )?(?:is |has been )?denied|please enable (?:js|javascript|cookies) and)\b/i;
 

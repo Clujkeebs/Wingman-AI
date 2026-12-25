@@ -432,7 +432,7 @@ struct SpokenWords: View {
 struct Hello: View {
     @ObservedObject private var stage = Stage.shared
     /// Until the server has said what works for you.
-    @State private var ideas = [("Open eBay and show me what I bought", "I go straight to the page"),
+    @State private var ideas = [("How much did I sell on eBay this week?", "You sign in once, then I look it up for you"),
                          ("Make an agent that tells me when an iPad Air gets cheaper", "It keeps looking for days, on its own computer"),
                          ("Make me an app for my card sales, with the profit", "It’s there a moment later")]
     var body: some View {

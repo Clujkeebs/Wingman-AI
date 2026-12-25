@@ -8,7 +8,8 @@ export interface Offer { say: string; what: string; group: "Right now" | "Your d
 export function offers(w: Wingman): Offer[] {
   const linked = new Set([...Object.keys(w.mcpAll()), ...w.linkedApps()]), helpers = w.agents.list().filter(a => !["wingman-self", "lookout"].includes(a.slug)), app = w.minis.list()[0], mail = w.mail.linked, waiting = mail ? w.mail.open()[0] : null, screen = !!w.hands.paired, out: Offer[] = [];
   const add = (group: Offer["group"], say: string, what: string) => out.push({ group, say, what });
-  add("Right now", "Open eBay and show me what I bought", "It goes straight to the page");
+  if (w.has("web", "ipad") || w.has("web", "iphone")) add("Right now", "How much did I sell on eBay this week?", w.sites.length ? "It looks it up as you, out of sight" : "You sign in once on the real page. From then on it looks things up as you");
+  else add("Right now", "Open eBay and show me what I bought", "It goes straight to the page");
   if (screen) { add("Right now", "What's on my screen, and what should I do here?", "It looks and says what it thinks"); }
   add("Right now", "Set a timer for ten minutes", "It rings over every app");
   if (w.canHear) add("Right now", "Take notes of this meeting", "It listens along. After it you get the short version and the to-dos");
@@ -25,6 +26,7 @@ export function offers(w: Wingman): Offer[] {
   add("Lists and small apps", app ? "Make me an app for my workouts, with a chart" : "Make me an app for my card sales, with the profit", "It's there a moment later, and you just talk to fill it");
   if (helpers[0]) add("Agents", `What did ${helpers[0].name} find?`, "Ask any of your agents by name");
   add("Agents", "Make an agent that tells me what's new in trading cards every morning", "It works on its own computer, also while your iPad is off");
+  if (w.has("web", "ipad") || w.has("web", "iphone")) add("Agents", "Make an agent that answers my buyers on eBay", "It writes the replies and asks before it sends, until you say that it needn't");
   add("Agents", "Make an agent that finds ten shops that could sell my pottery", "It works in its own browser and hands you the list");
   if (LooksRoom.here) add("Building", "Make me three versions of a flyer for my shop", "Three finished designs side by side, you pick one");
   add("Building", linked.has("github") || w.github.token ? "Build me a page for my shop, and show me before it goes live" : "Connect my GitHub", linked.has("github") || w.github.token ? "It writes, tests and shows it to you" : "Then it can build and fix things for days");
