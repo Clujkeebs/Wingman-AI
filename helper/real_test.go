@@ -192,6 +192,9 @@ func TestHandsForReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
+	if x, y := s.Cursor(); abs(x-(field.X+field.W/2)) > 3 && v.Display == 0 || abs(y-(field.Y+field.H/2)) > 3 && v.Display == 0 {
+		t.Fatalf("the mouse is at %d %d, not in the text at %+v", x, y, field)
+	}
 	words := "Hällo — it's “me” 🙂 $x `y`"
 	if err := keys(words+"\nsecond", false); err != nil {
 		t.Fatal(err)
@@ -204,6 +207,14 @@ func TestHandsForReal(t *testing.T) {
 		time.Sleep(400 * time.Millisecond)
 	}
 	got, err := sys.Pasted()
+	if err != nil || !strings.Contains(got, words) {
+		for _, x := range see().Things {
+			if x.Kind == "TextView" || x.Kind == "TextField" {
+				t.Logf("what stands there: %+v", x)
+			}
+		}
+		t.Log(diagnose())
+	}
 	if err != nil || !strings.Contains(got, words) || !strings.Contains(got, "second") || !strings.Contains(got, "first line") {
 		t.Fatalf("typed: %q %v", got, err)
 	}
@@ -276,5 +287,9 @@ func TestHandsForReal(t *testing.T) {
 	if _, err := shot(); err == nil {
 		t.Fatal("looked into it")
 	}
-	_, _ = sys.Quit(v.App)
+	if runtime.GOOS == "darwin" { // on a PC the build machine itself runs in such a window
+		_, _ = sys.Quit(v.App)
+	}
 }
+
+func abs(n int) int { return max(n, -n) }
