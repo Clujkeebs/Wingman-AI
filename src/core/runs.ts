@@ -7,7 +7,7 @@ import { redactPrivate } from "./redact.js";
 
 /** done. partial: it says itself that something is missing. asked: it waits for an answer. nothing: there was nothing new. limit: the steps or the plan ran out. */
 export type Outcome = "done" | "partial" | "asked" | "nothing" | "failed" | "limit" | "stopped";
-export interface Run { id: number; agent: number; why: string; asked: string; start: number; end: number | null; outcome: Outcome | null; result: string; error: string; steps: number; fails: number; tokens: number; /** Something suspicious was read: only how it ended is ever told. */ odd: number }
+export interface Run { id: number; agent: number; why: string; asked: string; start: number; end: number | null; outcome: Outcome | null; result: string; error: string; steps: number; fails: number; tokens: number; /** The owner had to put it right. */ fixed: number; /** Something suspicious was read: only how it ended is ever told. */ odd: number }
 export interface Item { id: number; agent: number; what: string; /** How it will know that it is done. */ done_when: string; /** What of the owner's it serves. */ serves: string; at: number; closed: number | null; proof: string; state: "open" | "done" | "dropped" }
 
 export class Runs {
@@ -25,6 +25,10 @@ export class Runs {
     this.db.prepare("delete from agent_runs where agent=(select agent from agent_runs where id=?) and id not in (select id from agent_runs where agent=(select agent from agent_runs where id=?) order by id desc limit 400)").run(id, id);
   }
   list(agent: number, n = 20): Run[] { return this.db.prepare("select * from agent_runs where agent=? and end is not null order by id desc limit ?").all(agent, n) as unknown as Run[]; }
+  /** The one that goes on right now. */
+  current(agent: number): Run | null { return (this.db.prepare("select * from agent_runs where agent=? and end is null order by id desc limit 1").get(agent) as unknown as Run | undefined) ?? null; }
+  /** Tokens by agent since then. */
+  spent(since: number): { agent: number; runs: number; tokens: number }[] { return (this.db.prepare("select agent, count(*) runs, sum(tokens) tokens from agent_runs where start>=? group by agent order by tokens desc").all(since) as any[]).map(r => ({ agent: Number(r.agent), runs: Number(r.runs), tokens: Number(r.tokens ?? 0) })); }
   get(id: number, agent: number): Run | null { return (this.db.prepare("select * from agent_runs where id=? and agent=?").get(id, agent) as unknown as Run | undefined) ?? null; }
   /** The owner had to put its last run right. */
   corrected(agent: number) { this.db.prepare("update agent_runs set fixed=1 where id=(select id from agent_runs where agent=? and end is not null and why<>'group' and end>? order by id desc limit 1)").run(agent, Date.now() - 86_400_000); }

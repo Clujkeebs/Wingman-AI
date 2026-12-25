@@ -60,6 +60,10 @@ repository is public.
   `POST /v1/agents/:slug/goal`). Agents ask each other (`colleague`, a thread of two in `groups.ts`), keep tables (`src/core/tables.ts`,
   `my_data`, `/v1/agents/:slug/data`), and learn from a post only what the owner says yes to (`src/brain/tips.ts`, `posts.ts`, `learn_from`,
   `/v1/learn`). `GET /v1/agents/:slug` has `goal`, `items`, `data`, `how`. The apps don't show these four yet.
+- One lead, many at work (`docs/LEAD.md`): the board (`src/brain/board.ts`, `GET /v1/board`), the desk in front of a busy agent (`weigh`), the
+  quiet step that puts words in order and may not change a fact (`src/brain/sharpen.ts`, `keepsFacts`), effort and Auto (`src/core/gauge.ts`,
+  `src/brain/auto.ts`), usage (`GET /v1/usage`, tool `usage`), the free AI without a key (preset `kilo` in `src/core/ais.ts`; `leaky()` keeps
+  everything private away from it).
 - What the iPad app does without the helper, seen from the brain: `src/brain/native.ts`, `src/core/tunes.ts`.
 
 ## Being built
@@ -70,6 +74,8 @@ repository is public.
 | What | Where | What is left |
 |---|---|---|
 | iPad app: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing, "What Wingman can use" | in `ios/`, built by `ios.yml` since commit `63d65dd` | Read the build, fix what Xcode refuses, look at the pictures (`Wingman-screens-*`), put the green run's id into `release/ipad-run`, push. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs the machine's own |
+| The apps for all of it: board, goal, tables, tips, waiting messages, AIs with Auto, usage, logins and cards, hosted things | contract in `handover/contract-more.md`; two helpers build it (web and iPad), patches `handover/desk2.patch`, `ipad2.patch` | Take over, check, build |
+| Logins (encrypted, tied to their site, typed in by code), cards only in the iPad's Keychain, `/privacy` and `/terms`, hosting with a database and accounts, "Install" for .ipa files | contract in `handover/contract-more.md` | The brain's side is next |
 | Lessons from failed runs of agents | `src/brain/ship.ts` (`weekly`, `evidence`) can read `agent_runs` | Not begun |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 

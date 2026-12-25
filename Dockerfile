@@ -6,6 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
  && apt-get update && apt-get install -y --no-install-recommends gh \
  && npm i -g @railway/cli vercel netlify-cli --no-audit --no-fund \
  && rm -rf /var/lib/apt/lists/*
+# What agents need for real files: spreadsheets, Word, slides, PDFs, charts, reading scans. Ready, so nobody installs it each time.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr imagemagick zip unzip fonts-dejavu-core fonts-liberation && rm -rf /var/lib/apt/lists/* \
+ && pip3 install --no-cache-dir --break-system-packages pandas openpyxl matplotlib python-docx python-pptx reportlab pypdf pdfplumber pillow beautifulsoup4 lxml
 WORKDIR /app
 COPY package.json package-lock.json ./
 ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip

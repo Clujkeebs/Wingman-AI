@@ -10,5 +10,5 @@ export function tidy(): string {
   process.on("exit", () => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* something in it is still open */ } }); return dir;
 }
 // Tapping in other apps is off until somebody wants it (wingman.ts, taps). The tests and evals are mostly about when it is on.
-process.env.WINGMAN_TAPS ??= "1";
+process.env.WINGMAN_TAPS ??= "1"; process.env.WINGMAN_SHARPEN ??= "off"; // no model in tests
 if (process.env.NODE_TEST_CONTEXT) tidy();

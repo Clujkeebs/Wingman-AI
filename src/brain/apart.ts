@@ -199,7 +199,7 @@ export class Relay extends Door<{ base: string; key: string; header: "bearer" | 
   protected no(r: ServerResponse, code: number, why: string) { r.writeHead(code, { "content-type": "application/json" }); r.end(JSON.stringify({ type: "error", error: { type: code === 401 ? "authentication_error" : "api_error", message: why } })); }
   protected async pass(q: IncomingMessage, r: ServerResponse, to: { base: string; key: string; header: "bearer" | "x-api-key" }) {
     const path = q.url ?? "/"; if (!/^\/v1\/(?:messages|models)(?:[/?]|$)/.test(path) || path.includes("..")) { r.writeHead(404); return void r.end(); }
-    const headers = { ...this.headers(q), ...(to.header === "bearer" ? { authorization: `Bearer ${to.key}` } : { "x-api-key": to.key }) };
+    const headers = { ...this.headers(q), ...(!to.key ? {} : to.header === "bearer" ? { authorization: `Bearer ${to.key}` } : { "x-api-key": to.key }) };
     const parts: Buffer[] = []; for await (const c of q) parts.push(c); const gone = new AbortController(); r.on("close", () => gone.abort());
     await this.back(await this.fetcher(to.base + path, { method: q.method, headers, ...(parts.length ? { body: Buffer.concat(parts) } : {}), redirect: "error", signal: gone.signal }), r);
   }

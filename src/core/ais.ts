@@ -10,9 +10,13 @@ import { redact } from "./redact.js";
 export interface Preset { id: string; name: string; /** Speaks the usual chat format here. */ url: string; /** Where he makes a key. */ keys: string;
   /** The same service in the format that agents with tools need. Without it, it can answer and drive the screen only. */
   agents?: string;
+  /** It works without a key, and others may keep what is written there. */
+  free?: boolean; note?: string;
   /** Only voices: it answers nothing. */
   voices?: boolean }
 export const PRESETS: Preset[] = [
+  { id: "kilo", name: "Free AI", url: "https://api.kilo.ai/api/gateway", keys: "https://app.kilo.ai", agents: "https://api.kilo.ai/api/gateway", free: true,
+    note: "Free and without a key, by way of Kilo. The companies behind these free models may keep what is written there and train with it. So Wingman never gives it your mail, notes, contacts, calendar or what it knows about you, and about 200 questions an hour are the limit." },
   { id: "anthropic", name: "Claude", url: "https://api.anthropic.com/v1", keys: "https://console.anthropic.com/settings/keys", agents: "https://api.anthropic.com" },
   { id: "openai", name: "OpenAI", url: "https://api.openai.com/v1", keys: "https://platform.openai.com/api-keys" },
   { id: "gemini", name: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", keys: "https://aistudio.google.com/apikey" },
@@ -45,6 +49,7 @@ export async function publicUrl(raw: string, look: typeof lookup = lookup): Prom
 
 /** A service's own words about what went wrong, in his. */
 export function plainWhy(name: string, status: number, text: string): string {
+  if (status === 429 && name === "Free AI") return "The free AI has had enough for this hour. It goes on after that, or connect one of your own.";
   if (status === 401 || status === 403) return `${name} didn't accept the key.`;
   if (status === 402 || /insufficient|credit|quota|billing|balance/i.test(text)) return `The ${name} account has no credit left.`;
   if (status === 429) return `${name} is busy or over its limit right now.`;
@@ -66,17 +71,19 @@ export class Ais {
   }
   role(r: Role): Ai | null { const a = this.get(Number(kvGet(this.db, `ai:${r}`)) || null); return a && a.model && a.preset !== "elevenlabs" && (r !== "agents" || this.canRunAgents(a)) ? a : null; }
   setRole(r: Role, id: number | null) { const a = this.get(id); if (id && !a) throw new Error("That AI is gone."); if (a?.preset === "elevenlabs") throw new Error("ElevenLabs only has voices. Pick one under Voice."); if (a && r === "agents" && !this.canRunAgents(a)) throw new Error(`${a.name} can answer, but it can't run agents. OpenRouter can, with the same models.`); kvSet(this.db, `ai:${r}`, id ? String(id) : ""); }
+  /** Whoever runs it may keep what it reads. Nothing private goes there. */
+  leaky(a: Ai): boolean { return !!PRESETS.find(p => p.id === a.preset)?.free && (!a.key || /free/i.test(a.model)) || /[:/-]free$/i.test(a.model); }
   canRunAgents(a: Ai): boolean { return !!PRESETS.find(p => p.id === a.preset)?.agents; }
   /** For the app and for models: everything but the key. */
   view() {
     const roles = Object.fromEntries(ROLES.map(r => [r, this.role(r)?.id ?? null])) as Record<Role, number | null>;
-    return { roles, presets: PRESETS.map(p => ({ id: p.id, name: p.name, keys: p.keys, agents: !!p.agents, voices: !!p.voices || p.id === "openai" })), list: this.all().map(a => ({ id: a.id, preset: a.preset, name: a.name, model: a.model, key: a.key ? `…${a.key.slice(-4)}` : "", ok: !!a.ok, why: a.why, agents: this.canRunAgents(a) })) };
+    return { roles, presets: PRESETS.map(p => ({ id: p.id, name: p.name, keys: p.keys, agents: !!p.agents, voices: !!p.voices || p.id === "openai", ...(p.free ? { free: true, note: p.note } : {}) })), list: this.all().map(a => ({ id: a.id, preset: a.preset, name: a.name, model: a.model, key: a.key ? `…${a.key.slice(-4)}` : "", ok: !!a.ok, why: a.why, agents: this.canRunAgents(a), ...(this.leaky(a) ? { free: true } : {}) })) };
   }
   private headers(a: Ai): Record<string, string> { if (a.preset === "elevenlabs") return { "content-type": "application/json", "xi-api-key": a.key }; return { "content-type": "application/json", ...(a.key ? { authorization: `Bearer ${a.key}`, ...(a.preset === "anthropic" ? { "x-api-key": a.key, "anthropic-version": "2023-06-01" } : {}) } : {}) }; }
   /** Checks the key by asking for the list of models, then keeps it. */
   async add(o: { preset: string; key: string; url?: string; name?: string; model?: string }): Promise<{ id: number; models: string[] }> {
     const p = PRESETS.find(x => x.id === o.preset); if (!p) throw new Error("That service isn't known.");
-    const key = o.key.trim(); if (!key && p.id !== "other") throw new Error("The key is missing."); if (/\s/.test(key) || key.length > 400) throw new Error("That doesn't look like a key.");
+    const key = o.key.trim(); if (!key && p.id !== "other" && !p.free) throw new Error("The key is missing."); if (p.free && !key) { const there = this.all().find(x => x.preset === p.id && !x.key); if (there) return { id: there.id, models: [there.model] }; } if (/\s/.test(key) || key.length > 400) throw new Error("That doesn't look like a key.");
     const a: Ai = { id: 0, preset: p.id, name: (o.name?.trim() || p.name).slice(0, 40), url: p.id === "other" ? await publicUrl(o.url ?? "", this.look) : p.url, model: "", key, ok: 1, why: "" };
     const models = await this.models(a), model = o.model && models.includes(o.model) ? o.model : best(p.id, models);
     const id = Number(this.db.prepare("insert into ais(preset,name,url,model,key) values(?,?,?,?,?)").run(a.preset, a.name, a.url, model, key).lastInsertRowid);
@@ -87,7 +94,7 @@ export class Ais {
     const r = await this.fetcher(`${a.url}/models`, { headers: this.headers(a), signal: AbortSignal.timeout(20_000), redirect: "error" }).catch(() => { throw new Error(`${a.name} can't be reached.`); });
     if (!r.ok) throw new Error(plainWhy(a.name, r.status, await r.text().catch(() => "")));
     const j = await r.json().catch(() => null) as any, rows = Array.isArray(j) ? j : j?.data ?? j?.models ?? [];
-    const ids = [...new Set((rows as any[]).filter(m => !m?.type || /^(?:model|chat|language)$/.test(m.type)).map(m => String(m?.id ?? m?.name ?? "").replace(/^models\//, "")).filter(Boolean))].filter(m => !NOT_CHAT.test(m));
+    const ids = [...new Set((rows as any[]).filter(m => !PRESETS.find(p => p.id === a.preset)?.free || a.key || m?.isFree === true && (m?.supported_parameters ?? []).includes("tools")).filter(m => !m?.type || /^(?:model|chat|language)$/.test(m.type)).map(m => String(m?.id ?? m?.name ?? "").replace(/^models\//, "")).filter(Boolean))].filter(m => !NOT_CHAT.test(m));
     if (!ids.length) throw new Error(`${a.name} lists no models for this key.`);
     return ids.sort();
   }
@@ -133,7 +140,7 @@ export class Ais {
 const NOT_CHAT = /embed|whisper|tts|audio|realtime|dall-?e|image|imagen|veo|sora|moderation|guard|rerank|transcri|babbage|davinci|aqa|-ocr|lyria|flux|stable-diffusion/i;
 /** A sensible first pick: something current and quick. He can change it. */
 function best(preset: string, models: string[]): string {
-  const want: Record<string, RegExp[]> = { anthropic: [/^claude-sonnet/, /^claude/], openai: [/^gpt-[5-9][\d.]*-mini$/, /^gpt-[5-9]/, /^gpt-4\.1-mini$/, /^gpt/], gemini: [/^gemini-[\d.]+-flash$/, /^gemini.*flash/], openrouter: [/^anthropic\/claude-sonnet/, /^google\/gemini.*flash/], groq: [/^openai\/gpt-oss-120b$/, /llama.*70b/], xai: [/^grok.*fast/, /^grok/], deepseek: [/chat$/, /flash/], mistral: [/^mistral-medium-latest$/, /large-latest$/], moonshot: [/^kimi-k/], zai: [/^glm-[\d.]+$/], minimax: [/^MiniMax-M/i] };
+  const want: Record<string, RegExp[]> = { kilo: [/^kilo-auto\/free$/, /:free$/], anthropic: [/^claude-sonnet/, /^claude/], openai: [/^gpt-[5-9][\d.]*-mini$/, /^gpt-[5-9]/, /^gpt-4\.1-mini$/, /^gpt/], gemini: [/^gemini-[\d.]+-flash$/, /^gemini.*flash/], openrouter: [/^anthropic\/claude-sonnet/, /^google\/gemini.*flash/], groq: [/^openai\/gpt-oss-120b$/, /llama.*70b/], xai: [/^grok.*fast/, /^grok/], deepseek: [/chat$/, /flash/], mistral: [/^mistral-medium-latest$/, /large-latest$/], moonshot: [/^kimi-k/], zai: [/^glm-[\d.]+$/], minimax: [/^MiniMax-M/i] };
   // The newest of a family sorts last.
   for (const re of want[preset] ?? []) { const m = models.filter(x => re.test(x)).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1); if (m) return m; }
   return models[0]!;

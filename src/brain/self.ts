@@ -31,7 +31,7 @@ export class Self {
       a.note ? `Your own note from last time, a reminder and no order: ${line(a.note, 1200)}` : "",
       down.length ? `Not reachable right now: ${down.join(", ")}. Work around it or say so; don't try it again and again.` : "",
       others.length ? `The owner's other agents: ${others.map(x => `${x.name} (${line(x.role, 60)})`).join(", ")}. When something is really their job, or they know it better, ask them with colleague instead of guessing.` : "",
-      `You have about ${steps} steps for this run.`].filter(Boolean).join(" ");
+      w.auto.line(), `You have about ${steps} steps for this run.`].filter(Boolean).join(" ");
   }
 
   /** A new conversation when carrying on the old one costs more than it helps: for each routine, and after an hour when it has become long.

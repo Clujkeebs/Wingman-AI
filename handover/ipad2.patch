@@ -1,0 +1,638 @@
+diff --git a/handover/contract-more.md b/handover/contract-more.md
+new file mode 100644
+index 0000000..553f980
+--- /dev/null
++++ b/handover/contract-more.md
+@@ -0,0 +1,76 @@
++# More the brain tells the apps: the board, being locked in, tables, tips, usage, Auto
++
++Everything is additive. An app that doesn't know a field ignores it; a page that doesn't find a route leaves that part out.
++
++## The board: who does what
++GET /v1/board -> { at, rows: [Row] }     again after each "agents" or "groups" event, at most once a second
++Row { slug, name, bird, state: "blocked"|"running"|"queued"|"failed"|"done"|"paused"|"idle",
++      task: string            // what it is on, or was on last, in a few words
++      now: string|null        // the step it does this moment
++      progress: { done, all } | null      // from its own list, when it has one
++      needs: string|null      // what blocks it: the question or what is missing. ask: the id of the yes/no question (a12) when there is one, as in /v1/confirms
++      ask: string|null
++      next: string|null       // "Every day at 8:00", "next: Book a viewing", "goes on by itself, round 3 of 12"
++      last: { at, text } | null           // the last thing it said, first sentence
++      files: [{ id, name }]   // the newest two it made
++      waiting: number         // messages of the owner it reads when it is done with this
++      locked: bool, ai: string|null, since: number|null (when this run began) }
++Order: blocked first, then running, queued, failed, done, paused, idle. `idle` rows are quiet: fold them away behind "4 more, nothing to do".
++Where: when Wingman itself is the open talk, the right column (wide windows) is this board; elsewhere a tap on the line under "Wingman" at the
++top ("2 working, 1 needs you") opens it. Looking never disturbs an agent. A tap on a row opens that agent.
++
++## An agent's page (GET /v1/agents/:slug has these beside routines, notes, apps)
++goal: null | { what, since, until|null, runs, most, state: "on"|"done"|"stuck"|"over", said, ended|null }
++items: [{ id, what, done_when, state: "open"|"done"|"dropped", proof, at }]
++data: [{ name, rows, columns: [string], at, last }]
++how: { days: 30, runs, done, failed, fixed, steps }          fixed: how often the owner had to put it right
++POST /v1/agents/:slug/goal { what, until?: ISO, rounds?: 1-40 } -> { goal }        DELETE -> lets it go (and stops it)
++GET /v1/agents/:slug/data/:name?n=200 -> { name, columns, total, rows: [{ at, cells: [string|number|bool|null] }] } (oldest first)
++GET /v1/agents/:slug/data/:name.csv (a file)       DELETE /v1/agents/:slug/data/:name
++Show: while `goal.state` is "on", one card on top of Details: "Locked in", the goal, "round 3 of 12, until 9 PM", its list with ticks (open ones first;
++a done one shows its proof small), and "Let it go". Without a goal one quiet line: "Lock in on something" that opens a field ("Until it's done, or until a time"). Ended in
++the last day: how it ended in one line. "Its tables": name, how many rows, the last one; a tap opens the table, with a small line chart when a column is
++numbers and there are more than three rows, "Take as a file" and "Remove". "How it's doing": one line, "27 runs in 30 days, 25 done, you put 1 right". Nothing of this shows when there is nothing.
++
++## Messages to an agent that is at work
++In `messages` a message of the owner can have `state: "waits"`: it hasn't read it, because it is on something. Show it lighter with "Reads this when it's done with that" and two small
++buttons: "Tell it now" (POST /v1/agents/:slug/now) and, on the web only on hover, "Take back" (DELETE /v1/agents/:slug/waiting/:id -> { text }, put the text back into the field).
++A message can have `told: string`: how it reached the agent, when a quiet step made it clearer. Not shown by itself; in the message's menu: "What it was told".
++
++## Learning from a post
++Card kind under an answer: { kind: "tips", id, from, to: slug|null, tips: [{ n, rule, why }] }. GET /v1/learn/:id -> { ..., kept: null | [n] }. POST /v1/learn/:id { keep: "all" | [n] } -> { say }
++Show: "From Kim on X" and each rule with a tick (all on), why small below, and "Keep these" / "None of it". After that: the kept ones with a tick, no buttons.
++Sending one: POST /v1/learn { link?, text?, pictures?: [base64 JPEG], about?, agent?: slug } -> { offer|null, say }. In an agent's plus menu and in Wingman's: "Learn from a post" (link or screenshot).
++
++## Usage and AIs
++GET /v1/usage -> { plan: { name, day: { used: 0-100, resets: ms }|null, week: {...}|null, at }|null, today: [{ ai, requests, tokens }], agents: [{ slug, name, runs, tokens }], tact: { used, limit, unlimited }|null, limited: { ai, until }|null }
++GET /v1/ais gets: auto: { on: bool, last: [{ at, what, ai, why }] }, and in `presets` one with free: true (id "kilo", name "Free AI", note: string): POST /v1/ais { preset: "kilo", key: "" } adds it without a key. In `list` such an AI has free: true.
++POST /v1/ais/auto { on: bool }
++Show in Settings, AIs: on top "Auto" with a switch ("Picks the AI for each thing you ask, and changes it when one is slow, busy or used up") and, when on, the last three picks in one quiet line each. "Free AI" is the first
++thing to add, one tap, and its note is shown before the tap: others may keep what is written there and train with it, so Wingman never gives it mail, notes, contacts or your calendar.
++Usage: two thin bars (today's window and this week) with when they start again, then who used most today. Also in Wingman's own details.
++
++## Groups
++A group with `pair: true` is two agents sorting something out between themselves. Show it as one small line under Groups ("Scout and Echo, 2 messages"), without a dot.
++
++## Logins and cards (Settings, "Logins and cards")
++Logins lie encrypted on the owner's own server. No route ever gives a password back, no model sees one: code types it into the page of exactly that site.
++GET /v1/vault -> { items: [{ id, site: "ebay.com", label, user: "k…@example.com" (shortened), code: bool (has a one-time-code secret), allow: "ask"|"always", used: ms|null, by: string|null (which agent used it last) }] }
++POST /v1/vault { site, user, password, label?, code?: "otpauth or base32 secret" } -> { id }   PATCH /v1/vault/:id { allow?, label?, password? }   DELETE /v1/vault/:id
++Show: a list with site, shortened name, "asks each time" or "may use it by itself", "last used by Scout, today". Adding: three fields; the password field is a real password field (autofill allowed, never logged, cleared
++after sending). One sentence above: "Your agents can sign in with these. They never see them: Wingman types them in, only on that site." After saving, nothing shows the password again.
++Cards (iPad and iPhone only): they stay in this device's Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly, with a SecAccessControl of .userPresence) and are never sent to the server except for the one payment
++they just said yes to. New word in `can`: "card".
++"card" { do: "have" } -> [{ id, brand, last4, label }]      { do: "pay", id?, shop, host, amount: "38.90 USD", what } -> { number, month, year, code, name, zip } after a full-screen sheet that shows shop, amount and what for, and
++       then Face ID; throws "You said no." or "No card is kept on this iPad." The security code (CVC) is never kept: they type it on the sheet each time (that is a rule of the card companies).
++Show in the same page: "Cards stay on this iPad. Each payment asks for your face." with add (number, expiry, name, zip; checked with Luhn), and remove. The computer page says: "Cards are kept on your iPad or iPhone."
++
++## An iOS app an agent built
++A file whose name ends in .ipa has `install: string` in GET /v1/files and in file cards: a sidestore:// address. Show "Install" next to it (UIApplication.open; when it can't be opened: "SideStore isn't on this device. Its guide: sidestore.io").
++On the computer page: "Open this on your iPad to install it".
++
++## Hosted things
++GET /v1/hosted -> [{ slug, name, url, at, by: agent slug|null, data: bool, people: number (accounts on it), rows: number }]. Show under My things as "Online": name, address, "12 people have an account, 340 entries", open, "Take offline" (DELETE /v1/hosted/:slug).
++
++## Paper
++Settings has at the bottom two quiet links: "Privacy" (publicUrl/privacy) and "Terms" (publicUrl/terms).
+diff --git a/ios/Wingman/App/Board.swift b/ios/Wingman/App/Board.swift
+new file mode 100644
+index 0000000..954e38f
+--- /dev/null
++++ b/ios/Wingman/App/Board.swift
+@@ -0,0 +1,309 @@
++// Who does what, at one glance: what each agent is on, how far it is, what blocks it, and what comes next. Beside the talk with
++// Wingman in a wide window, else a sheet. Looking never disturbs: nothing here sends an agent anything.
++import QuickLook
++import SwiftUI
++
++private func moment(_ v: Any?) -> Date? { (v as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) } }
++private func words(_ v: Any?) -> String { (v as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
++
++struct BoardRow: Identifiable, Equatable {
++    enum State: String { case blocked, running, queued, failed, done, paused, idle }
++    struct Paper: Identifiable, Equatable { let id: Int, name: String }
++    let slug: String, name: String, bird: Bird?, state: State
++    /// What it is on, or was on last. The step it does this moment.
++    let task: String, now: String
++    /// From its own list, when it has one.
++    let done: Int, all: Int
++    /// What blocks it, and the question that would unblock it.
++    let needs: String, ask: String
++    let next: String, said: String, saidAt: Date?
++    let files: [Paper]
++    /// Your messages it reads when it is done with this.
++    let waiting: Int
++    let locked: Bool, since: Date?
++    var id: String { slug }
++
++    init?(_ row: [String: Any]) {
++        guard let slug = row["slug"] as? String, let name = row["name"] as? String else { return nil }
++        self.slug = slug; self.name = name; bird = Bird(row["bird"])
++        state = State(rawValue: words(row["state"])) ?? .idle // a word this version doesn't know is nothing to act on
++        task = words(row["task"]); now = words(row["now"])
++        let far = row["progress"] as? [String: Any]
++        all = max(0, far?["all"] as? Int ?? 0); done = min(all, max(0, far?["done"] as? Int ?? 0))
++        needs = words(row["needs"]); ask = words(row["ask"]); next = words(row["next"])
++        let last = row["last"] as? [String: Any]
++        said = words(last?["text"]); saidAt = moment(last?["at"])
++        files = (row["files"] as? [[String: Any]] ?? []).compactMap { f in
++            guard let id = f["id"] as? Int, let name = f["name"] as? String else { return nil }
++            return Paper(id: id, name: name)
++        }
++        waiting = row["waiting"] as? Int ?? 0; locked = row["locked"] as? Bool ?? false; since = moment(row["since"])
++    }
++    /// "2 working, 1 needs you". Empty when nobody is at it.
++    static func sum(_ rows: [BoardRow]) -> String {
++        let busy = rows.filter { $0.state == .running }.count, held = rows.filter { $0.state == .blocked }.count
++        let parts = [busy == 0 ? "" : "\(busy) working", held == 0 ? "" : held == 1 ? "1 needs you" : "\(held) need you"]
++        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
++    }
++}
++
++@MainActor
++final class Board: ObservableObject {
++    static let shared = Board()
++    /// Blocked first, as the server sorts them. Empty from a server that has no board.
++    @Published private(set) var rows: [BoardRow] = []
++    private var looked = Date.distantPast
++    private var later: Task<Void, Never>?
++    /// Those with something to say. The others are folded away.
++    var live: [BoardRow] { rows.filter { $0.state != .idle } }
++    var quiet: [BoardRow] { rows.filter { $0.state == .idle } }
++
++    func take(_ list: [[String: Any]]) {
++        let now = list.compactMap(BoardRow.init)
++        if now != rows { withAnimation(Spring.answer) { rows = now } }
++    }
++    func load() async {
++        guard !Fixture.on, SharedConfig.configured else { return }
++        looked = Date()
++        guard let r = try? await SharedConfig.get("/v1/board") as? [String: Any], let list = r["rows"] as? [[String: Any]] else { return }
++        take(list)
++    }
++    /// Something changed. However much does, it looks once a second at most.
++    func soon() {
++        guard later == nil else { return }
++        let wait = max(0.2, 1 - Date().timeIntervalSince(looked))
++        later = Task { [weak self] in
++            try? await Task.sleep(for: .seconds(wait))
++            self?.later = nil
++            await self?.load()
++        }
++    }
++    func forget() { rows = [] }
++}
++
++// MARK: - On the page
++
++/// The board beside the talk.
++struct BoardRoom: View {
++    @ObservedObject private var stage = Stage.shared
++    var body: some View {
++        ScrollView {
++            BoardList().padding(.horizontal, 20).padding(.top, 26).padding(.bottom, 32).frame(maxWidth: 560).frame(maxWidth: .infinity)
++        }
++        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
++        .overlay(alignment: .topTrailing) {
++            Button { withAnimation(Spring.room) { stage.board = false } } label: { RoundKey(icon: "xmark", size: 44) }.buttonStyle(Pressed()).padding(14).accessibilityLabel("Close the board")
++        }
++        .foregroundStyle(Palette.ink)
++    }
++}
++
++/// The same over the talk, where there is no place beside it. Here a question can be answered too: the talk is behind it.
++struct BoardSheet: View {
++    @ObservedObject private var stage = Stage.shared
++    var body: some View {
++        ScrollView { BoardList(answers: true).padding(.horizontal, 20).padding(.top, 26).padding(.bottom, 32) }
++            .scrollIndicators(.hidden)
++            .overlay(alignment: .topTrailing) { Button { stage.who = false } label: { RoundKey(icon: "xmark", size: 44) }.buttonStyle(Pressed()).padding(14).accessibilityLabel("Close") }
++            .foregroundStyle(Palette.ink).tint(Palette.signal).background { Palette.room.ignoresSafeArea() }
++            .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
++    }
++}
++
++struct BoardList: View {
++    var answers = false
++    @ObservedObject private var board = Board.shared
++    @State private var all = false
++    var body: some View {
++        VStack(alignment: .leading, spacing: 20) {
++            Text("Who does what").headline2().lineLimit(1).minimumScaleFactor(0.7).padding(.trailing, 52).accessibilityAddTraits(.isHeader)
++            if board.live.isEmpty { Text("Nobody is at work right now.").font(.callout).foregroundStyle(Palette.ink2) } else { rows }
++            if !board.quiet.isEmpty { quiet }
++        }
++        .frame(maxWidth: .infinity, alignment: .leading)
++        .task { await board.load() }
++    }
++    private var rows: some View {
++        PanelCard {
++            ForEach(board.live) { r in
++                BoardLine(row: r, answers: answers)
++                if r.id != board.live.last?.id { RowLine() }
++            }
++        }
++    }
++    private var quiet: some View {
++        VStack(alignment: .leading, spacing: 4) {
++            Button { withAnimation(Spring.answer) { all.toggle() } } label: {
++                HStack(spacing: 8) {
++                    Text(board.live.isEmpty ? "\(board.quiet.count) with nothing to do" : "\(board.quiet.count) more, nothing to do").font(.callout)
++                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).rotationEffect(.degrees(all ? 180 : 0)).accessibilityHidden(true)
++                }
++                .foregroundStyle(Palette.ink2).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
++            }
++            .buttonStyle(.plain).accessibilityHint(all ? "Folds them away" : "Shows who")
++            if all { PanelCard { ForEach(board.quiet) { r in QuietRow(row: r); if r.id != board.quiet.last?.id { RowLine() } } } }
++        }
++    }
++}
++
++/// Opens that agent, and puts the sheet away.
++@MainActor private func visit(_ slug: String) { Stage.shared.who = false; Stage.shared.go(.agent(slug)) }
++
++private struct BoardFace: View {
++    let row: BoardRow, size: CGFloat
++    @ObservedObject private var feed = HomeFeed.shared
++    var body: some View {
++        Group {
++            if let a = feed.agents.first(where: { $0.slug == row.slug }) { AgentFace(agent: a, size: size, behind: Palette.raised) }
++            else if let bird = row.bird { BirdView(bird: bird, size: size) }
++            else { Mark(size: size) }
++        }
++        .frame(width: size + 4, height: size + 4)
++    }
++}
++
++private struct QuietRow: View {
++    let row: BoardRow
++    var body: some View {
++        Button { visit(row.slug) } label: {
++            HStack(spacing: 12) {
++                BoardFace(row: row, size: 30)
++                VStack(alignment: .leading, spacing: 1) {
++                    Text(row.name).font(.callout.weight(.medium)).lineLimit(1)
++                    if !row.next.isEmpty { Text(row.next).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading) }
++                }
++                Spacer(minLength: 0)
++            }
++            .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 48).contentShape(Rectangle())
++        }
++        .buttonStyle(.plain)
++    }
++}
++
++/// One agent on the board.
++struct BoardLine: View {
++    let row: BoardRow
++    var answers = false
++    @EnvironmentObject private var brain: Brain
++    @ObservedObject private var feed = HomeFeed.shared
++    @State private var shown: URL?
++
++    /// The step in hand. The live one of this device is quicker than the board.
++    private var doing: String {
++        if let run = feed.agents.first(where: { $0.slug == row.slug })?.run, let step = brain.jobSteps[run]?.last.flatMap({ OwnerStep.shown($0.text) }) { return Self.flat(step) }
++        return Self.flat(OwnerStep.shown(row.now) ?? "")
++    }
++    private static func flat(_ s: String) -> String { Doing.flat(Speech.plain(s)) }
++    private var ask: PendingConfirm? { answers && !row.ask.isEmpty ? brain.confirms.first { $0.id == row.ask } : nil }
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: 10) {
++            Button { visit(row.slug) } label: { label }.buttonStyle(.plain).accessibilityHint("Opens \(row.name)")
++            if let ask { choice(ask).padding(.leading, 56) }
++            if !row.files.isEmpty { papers.padding(.leading, 56) }
++        }
++        .padding(.horizontal, 14).padding(.vertical, 14).quickLookPreview($shown)
++    }
++    private var label: some View {
++        HStack(alignment: .top, spacing: 12) {
++            BoardFace(row: row, size: 40)
++            VStack(alignment: .leading, spacing: 3) {
++                head
++                if !row.task.isEmpty { Text(Self.flat(row.task)).font(.callout).lineLimit(2) }
++                if !line.isEmpty { Text(line).font(.subheadline).foregroundStyle(tone).lineLimit(row.state == .blocked ? 4 : 2).contentTransition(.opacity) }
++                if row.all > 0 { far.padding(.top, 3) }
++                ForEach(foot, id: \.self) { Text($0).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2) }
++            }
++            .multilineTextAlignment(.leading)
++        }
++        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
++    }
++    private var head: some View {
++        HStack(alignment: .firstTextBaseline, spacing: 6) {
++            Text(row.name).font(.body.weight(.medium)).lineLimit(1)
++            if row.locked { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(Palette.ink2).accessibilityLabel("Locked in") }
++            Spacer(minLength: 6)
++            state.font(.footnote.weight(.medium)).foregroundStyle(row.state == .blocked ? Palette.holdText : row.state == .failed ? Palette.bad : Palette.ink2).lineLimit(1).fixedSize()
++        }
++    }
++    @ViewBuilder private var state: some View {
++        switch row.state {
++        case .blocked: Text("Needs you")
++        case .running: TimelineView(.periodic(from: .now, by: 30)) { _ in Text(Doing.spell(row.since).isEmpty ? "Working" : Doing.spell(row.since)).monospacedDigit() }
++        case .queued: Text("Up next")
++        case .failed: Text("Stopped")
++        case .done: Text(row.saidAt.map(Self.clock) ?? "Done")
++        case .paused: Text("Paused")
++        case .idle: EmptyView()
++        }
++    }
++    private static func clock(_ at: Date) -> String {
++        Calendar.current.isDateInToday(at) ? at.formatted(date: .omitted, time: .shortened) : at.formatted(.dateTime.day().month(.abbreviated))
++    }
++    /// The one thing worth knowing about it now: what blocks it, the step in hand, or what came of it.
++    private var line: String {
++        switch row.state {
++        case .blocked: return Self.flat(row.needs.isEmpty ? "Waits for your answer" : row.needs)
++        case .running: return doing
++        case .queued: return "Starts when there is a place free"
++        case .failed, .done: return Self.flat(row.said)
++        case .paused, .idle: return ""
++        }
++    }
++    private var tone: Color { row.state == .blocked ? Palette.holdText : row.state == .done ? Palette.ink : Palette.ink2 }
++    private var far: some View {
++        HStack(spacing: 10) {
++            ProgressView(value: Double(row.done), total: Double(row.all)).tint(Palette.accent).frame(maxWidth: 180).accessibilityHidden(true)
++            Text("\(row.done) of \(row.all)").font(.footnote.monospacedDigit()).foregroundStyle(Palette.ink2).fixedSize()
++        }
++    }
++    private var foot: [String] {
++        let letters = row.waiting == 0 ? "" : row.waiting == 1 ? "Reads your message when it’s done with this" : "Reads your \(row.waiting) messages when it’s done with this"
++        return [Self.flat(row.next), letters].filter { !$0.isEmpty }
++    }
++    private func choice(_ c: PendingConfirm) -> some View {
++        HStack(spacing: 8) {
++            Button { Haptics.tick(); withAnimation(Spring.answer) { brain.answer(c, true) } } label: { QuietLabel(text: Answer.yes(c.plain), filled: true) }
++            Button { Haptics.tick(); withAnimation(Spring.answer) { brain.answer(c, false) } } label: { QuietLabel(text: "Not yet") }
++        }
++        .buttonStyle(Pressed())
++    }
++    /// The newest two it made.
++    private var papers: some View {
++        VStack(alignment: .leading, spacing: 0) {
++            ForEach(row.files.prefix(2)) { f in
++                Button { open(f) } label: {
++                    HStack(spacing: 8) { Image(systemName: "doc.fill").font(.caption).foregroundStyle(Palette.ink2); Text(f.name).font(.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle) }
++                        .frame(minHeight: 44).contentShape(Rectangle())
++                }
++                .buttonStyle(.plain).accessibilityLabel("Open \(f.name)")
++            }
++        }
++        .padding(.vertical, -8)
++    }
++    private func open(_ f: BoardRow.Paper) {
++        guard let file = ShelfFile(["id": f.id, "name": f.name]) else { return }
++        Task { shown = await Shelf.shared.local(file) }
++    }
++}
++
++/// "2 working, 1 needs you", above the talk where the board isn't beside it. Not there while nobody is at it.
++struct BoardStrip: View {
++    let open: () -> Void
++    @ObservedObject private var board = Board.shared
++    var body: some View {
++        let sum = BoardRow.sum(board.rows)
++        if !sum.isEmpty {
++            Button(action: open) {
++                HStack(spacing: 10) {
++                    HStack(spacing: -8) { ForEach(board.live.prefix(3)) { BoardFace(row: $0, size: 24) } }.accessibilityHidden(true)
++                    Text(sum).font(.subheadline.weight(.medium)).contentTransition(.opacity)
++                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
++                }
++                .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
++            }
++            .buttonStyle(Pressed()).accessibilityHint("Shows who does what")
++            .frame(maxWidth: .infinity).background { Palette.page.ignoresSafeArea(edges: .top) }
++        }
++    }
++}
+diff --git a/ios/Wingman/App/Brain.swift b/ios/Wingman/App/Brain.swift
+index aa5d89f..c9d8f10 100644
+--- a/ios/Wingman/App/Brain.swift
++++ b/ios/Wingman/App/Brain.swift
+@@ -413,7 +413,8 @@ final class Brain: ObservableObject {
+         case "notice":
+             HomeFeed.shared.soon()
+             if let n = NoticeItem(e) { Notify.shared.notice(n, job: e["job"] as? Int, several: (e["more"] as? Int ?? 0) > 0, ids: e["ids"] as? [Int] ?? [n.id]) }
+-        case "agents", "groups", "reminders": HomeFeed.shared.soon()
++        case "agents", "groups": HomeFeed.shared.soon(); Board.shared.soon()
++        case "reminders": HomeFeed.shared.soon()
+         case "ask": // the server wants something from this device's own calendar, reminders or contacts
+             guard let id = e["id"] as? String, let what = e["do"] as? String else { return }
+             let args = e["args"] as? [String: Any] ?? [:], window = CommandWindow()
+diff --git a/ios/Wingman/App/Feed.swift b/ios/Wingman/App/Feed.swift
+index eab406f..fe03aae 100644
+--- a/ios/Wingman/App/Feed.swift
++++ b/ios/Wingman/App/Feed.swift
+@@ -62,7 +62,7 @@ final class HomeFeed: ObservableObject {
+     func empty() {
+         agents = []; groups = []; notices = []; reminders = []; work = []; busy = []
+         lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
+-        MiniApps.shared.list = []; Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
++        MiniApps.shared.list = []; Board.shared.forget(); Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
+         Stage.shared.drafts = [:]; Stage.shared.photo = nil
+     }
+ 
+diff --git a/ios/Wingman/App/Fixture.swift b/ios/Wingman/App/Fixture.swift
+index 382a838..8b034da 100644
+--- a/ios/Wingman/App/Fixture.swift
++++ b/ios/Wingman/App/Fixture.swift
+@@ -95,6 +95,8 @@ enum Fixture {
+         ["group": "Agents", "say": "Make an agent that tells me what's new in trading cards every morning", "what": "It works on its own computer, also while your iPad is off", "short": true],
+         ["group": "Your AIs", "say": "Ask all my AIs which laptop I should get", "what": "Every AI you connected answers, side by side", "short": true],
+     ]
++    /// The window of this picture has a place beside the talk.
++    @MainActor private static var beside: Bool { let s = window ?? UIScreen.main.bounds.size; return Page(width: s.width, height: s.height).three }
+     @MainActor static func place() {
+         let stage = Stage.shared
+         switch scene {
+@@ -105,6 +107,7 @@ enum Fixture {
+             stage.at = .agent("scout")
+             AgentChat.open("scout").part = scene == "agentmore" ? .more : .details
+             AgentChat.open("scout").details = true
++        case "board": stage.who = !beside
+         case "group", "groupsheet": stage.at = .group("mugs")
+         case "newgroup": stage.at = .newGroup
+         case "new": stage.at = .new
+@@ -191,6 +194,7 @@ enum Fixture {
+         case "code": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
+         case "asks": brain.requests = [dentist]; brain.confirms = [ready, buy].compactMap { $0 }; feed.notices += [NoticeItem(["id": 9, "kind": "idea", "title": "Take the earlier train on Friday?", "body": "Yours is 40 minutes late. There is one at 14:05 with seats.", "ts": ms - 12 * minute])].compactMap { $0 }
+         case "agent": brain.confirms = [buy].compactMap { $0 }
++        case "board": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
+         case "group", "groupsheet": brain.confirms = [PendingConfirm(["id": "a21", "text": "Inbox: Send the mail about the new mugs to 14 people", "agent": "inbox", "from": "Inbox"])].compactMap { $0 }
+         case "crew": brain.requests = [done("k", "What did everybody get done?", "Three of them were busy. Two things need you.", 60, task: 90)]
+             Cards.shared.take(cards(1, ["kind": "crew", "title": "Since yesterday", "rows": [["slug": "inbox", "did": "Sorted 41 mails and drafted 3 answers", "needs": "Read 2 drafts"], ["slug": "scout", "did": "Compared five stores. The iPad Air is down to $479", "needs": NSNull()], ["slug": "shop-page", "did": "Made the product page load in 0.9 seconds and added a size guide", "needs": "A yes to put it live"], ["slug": "trips", "did": "Nothing. It is paused", "needs": NSNull()]]]))
+@@ -264,9 +268,24 @@ enum Fixture {
+                                   TodayItem(id: "s", title: "Pick up the parcel", at: t.addingTimeInterval(8 * 3600), event: false)]
+         Brain.shared.jobSteps[41] = ["Read the last prices", "Opened the first store", "Comparing three stores"].compactMap { Brain.JobStep(["qid": 41, "text": $0]) }
+         seedCorners(feed)
++        if ["board", "home"].contains(scene) { Board.shared.take(board) }
+         if scene == "strip" { feed.reminders = [ReminderItem(["id": 3, "at": now + 6 * minute, "kind": "timer", "text": "Pasta"])].compactMap { $0 }; feed.work = [WorkItem(id: 7, title: "Research the best-selling card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")] }
+     }
+ 
++    /// Who does what in the sample team.
++    private static var board: [[String: Any]] {
++        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
++        let asks = scene == "board"
++        let owl = ["shape": "owl", "kin": "cobalt"], peck = ["shape": "woodpecker", "kin": "leaf"], pelican = ["shape": "pelican", "kin": "raspberry"], flamingo = ["shape": "flamingo", "kin": "tangerine"]
++        return [
++            ["slug": "shop-page", "name": "Shop page", "bird": peck, "state": asks ? "blocked" : "done", "task": "Make the product page load faster and add a size guide", "progress": ["done": 5, "all": 6],
++             "needs": asks ? "Put the new product page live?" : NSNull(), "ask": asks ? "a5" : NSNull(), "last": ["at": now - 6 * minute, "text": "The page now loads in 0.9 seconds."], "files": [["id": 31, "name": "Size guide.pdf"]], "waiting": 0, "locked": false],
++            ["slug": "scout", "name": "Scout", "bird": owl, "state": "running", "task": "Compare the iPad Air in five stores", "now": "Comparing three stores", "progress": ["done": 3, "all": 7], "next": "Goes on by itself, round 3 of 12", "files": [[String: Any]](), "waiting": 1, "locked": true, "since": now - 4 * minute],
++            ["slug": "inbox", "name": "Inbox", "bird": pelican, "state": "done", "task": "Sort new mail and draft answers", "last": ["at": now - 34 * minute, "text": "Two answers are drafted."], "next": "Every hour", "files": [[String: Any]](), "waiting": 0, "locked": false],
++            ["slug": "trips", "name": "Trips", "bird": flamingo, "state": "idle", "task": "Plan my travel", "files": [[String: Any]](), "waiting": 0, "locked": false],
++        ]
++    }
++
+     /// An ordinary web page, as a helper's browser would show it.
+     @MainActor static func page(_ slug: String) -> UIImage? {
+         #if DEBUG
+diff --git a/ios/Wingman/App/Stage.swift b/ios/Wingman/App/Stage.swift
+index 5cded0f..32d9d11 100644
+--- a/ios/Wingman/App/Stage.swift
++++ b/ios/Wingman/App/Stage.swift
+@@ -27,6 +27,19 @@ final class Stage: ObservableObject {
+     @Published var details = Fixture.on || UserDefaults.standard.object(forKey: "agentDetails") as? Bool ?? true {
+         didSet { if !Fixture.on { UserDefaults.standard.set(details, forKey: "agentDetails") } }
+     }
++    /// The board stands beside the talk with Wingman in a wide window, until you put it away.
++    @Published var board = Fixture.on || UserDefaults.standard.object(forKey: "boardBeside") as? Bool ?? true {
++        didSet { if !Fixture.on { UserDefaults.standard.set(board, forKey: "boardBeside") } }
++    }
++    /// The board lies over the talk, where there is no place beside it.
++    @Published var who = false
++    /// Shows who does what: beside the talk when that place is free, else over it.
++    func openBoard(beside: Bool) {
++        Haptics.tick()
++        guard beside, !acting else { who = true; return }
++        cornerTyping = false
++        withAnimation(Spring.room) { corner = .day; board = true }
++    }
+     /// Is there something to look at beside the talk, or above it?
+     func room(_ agents: [AgentItem]) -> Bool {
+         switch at {
+@@ -136,6 +149,7 @@ struct ShellView: View {
+     @ObservedObject private var tact = TactDesk.shared
+     @ObservedObject private var apps = MiniApps.shared
+     @ObservedObject private var pages = Pages.shared
++    @ObservedObject private var board = Board.shared
+     @Environment(\.scenePhase) private var phase
+     /// The window without the keyboard: typing never changes the shape of the app.
+     @State private var window = CGSize.zero
+@@ -213,6 +227,7 @@ struct ShellView: View {
+         } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
+         .sheet(isPresented: coding) { CodeSheet() }
+         .sheet(isPresented: $services.mailForm) { MailForm() }
++        .sheet(isPresented: $stage.who) { BoardSheet() }
+         .sheet(item: $pages.showing) { SignInPage(want: $0).presentationSizing(.page) }
+         .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
+     }
+@@ -257,11 +272,17 @@ struct ShellView: View {
+     }
+ 
+     /// An agent has its details there, whether or not there is a page to look at.
+-    private var beside: Bool { if case .agent = stage.at { return stage.details } else { return stage.room(feed.agents) } }
++    private var beside: Bool {
++        if case .agent = stage.at { return stage.details }
++        return stage.room(feed.agents) || boarded
++    }
++    /// The board is there: nothing else needs its place, and somebody has something to do.
++    private var boarded: Bool { stage.at == .wingman && stage.board && !board.live.isEmpty }
+ 
+     /// How wide the talk is beside something that is open.
+     private func talkWidth(_ rest: CGFloat) -> CGFloat {
+         if stage.at == .settings { return max(260, rest * 0.33) }
++        if boarded, stage.corner == .day, !stage.acting { return max(360, rest - 410) } // a list needs less than a screen does
+         return min(560, max(360, rest * 0.475))
+     }
+ 
+@@ -327,6 +348,7 @@ struct ShellView: View {
+             await updates.check()
+             updates.offer { atRest }
+             await feed.load()
++            await board.load()
+             await TodayFeed.shared.load()
+             do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
+         }
+@@ -346,7 +368,7 @@ struct MiddleColumn: View {
+         case .new: NewTalk(page: page)
+         case .newGroup: NewGroup(page: page)
+         case .settings: SettingsIndex()
+-        default: WingmanTalk(page: page)
++        default: WingmanTalk(page: page, board: panel ? .beside : .over)
+         }
+     }
+ }
+@@ -363,7 +385,9 @@ struct RoomColumn: View {
+                 if shape == .side { AgentPanel(slug: slug, page: page, close: { withAnimation(Spring.room) { stage.details = false } }).modifier(RoomBack(shape: shape)).id(slug).transition(.opacity) }
+                 else { AgentScreen(slug: slug, page: page).id(slug).transition(.opacity) }
+             case .settings: SettingsRoom().modifier(RoomBack(shape: shape)).transition(.opacity)
+-            default: DayRoom(page: page, shape: shape)
++            default:
++                if shape == .side, stage.corner == .day, !stage.acting { BoardRoom().modifier(RoomBack(shape: shape)).transition(.opacity) }
++                else { DayRoom(page: page, shape: shape) }
+             }
+         }
+         // Above the talk it already has the height that is left, and an agent's details have fields low down.
+@@ -648,14 +672,12 @@ struct PhoneTop: View {
+     @EnvironmentObject private var voice: Voice
+     @ObservedObject private var stage = Stage.shared
+     @ObservedObject private var feed = HomeFeed.shared
++    @ObservedObject private var board = Board.shared
+ 
+     var body: some View {
+         VStack(alignment: .leading, spacing: short ? 4 : 10) {
+             HStack(spacing: 4) {
+-                VStack(alignment: .leading, spacing: 0) {
+-                    Text("Wingman").headline3().accessibilityAddTraits(.isHeader)
+-                    Text(WingmanLine.of(brain, voice, feed)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
+-                }
++                title
+                 Spacer(minLength: 8)
+                 key("square.grid.2x2.fill", "My things") { stage.show(.things) }
+                 key("gearshape.fill", "Settings") { stage.go(.settings) }
+@@ -666,6 +688,21 @@ struct PhoneTop: View {
+         .padding(.top, 6).padding(.bottom, short ? 6 : 12)
+         .background { UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }
+     }
++    /// Its name and how things stand. With a board behind it, a tap shows who does what.
++    @ViewBuilder private var title: some View {
++        let sum = BoardRow.sum(board.rows), rest = WingmanLine.mood(brain, voice) == .idle
++        let words = VStack(alignment: .leading, spacing: 0) {
++            Text("Wingman").headline3().accessibilityAddTraits(.isHeader)
++            HStack(spacing: 5) {
++                Text(rest && !sum.isEmpty ? sum : WingmanLine.of(brain, voice, feed)).font(.subheadline).lineLimit(1)
++                if !board.rows.isEmpty { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true) }
++            }
++            .foregroundStyle(Palette.ink2)
++        }
++        if board.rows.isEmpty { words } else {
++            Button { stage.openBoard(beside: false) } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows who does what")
++        }
++    }
+     /// In a low window only the faces, so that the talk keeps its place.
+     private var size: CGFloat { short ? 34 : 50 }
+     private var faces: some View {
+diff --git a/ios/Wingman/App/Talk.swift b/ios/Wingman/App/Talk.swift
+index 0047d01..9e3c2bb 100644
+--- a/ios/Wingman/App/Talk.swift
++++ b/ios/Wingman/App/Talk.swift
+@@ -329,7 +329,10 @@ struct NewsBlock: View {
+ // MARK: - The talk with Wingman
+ 
+ struct WingmanTalk: View {
++    enum BoardPlace { case beside, over }
+     let page: Page
++    /// Where the board opens. Nil: the line above this talk opens it already.
++    var board: BoardPlace?
+     @EnvironmentObject var brain: Brain
+     @EnvironmentObject var voice: Voice
+     @EnvironmentObject var relay: Relay
+@@ -397,11 +400,17 @@ struct WingmanTalk: View {
+         .onChange(of: newest) { _, _ in withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } }
+         .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
+         .refreshable { await brain.recover(); await feed.load() }
+-        .safeAreaInset(edge: .top, spacing: 0) { LiveStrip().padding(.horizontal, page.gutter) }
++        .safeAreaInset(edge: .top, spacing: 0) { above }
+         .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page) }
+         .animation(Spring.answer, value: questions.map(\.id))
+         .task(id: fresh) { await seen(fresh) }
+     }
++    private var above: some View {
++        VStack(spacing: 0) {
++            if let board, board == .over || !stage.board || stage.corner != .day || stage.acting { BoardStrip { stage.openBoard(beside: board == .beside) } }
++            LiveStrip().padding(.horizontal, page.gutter)
++        }
++    }
+     /// The list that says "Offline" is not there in every window. The talk is.
+     @ViewBuilder private var link: some View {
+         if !brain.connected, brain.offline {

@@ -32,6 +32,7 @@ import { randomBytes } from "node:crypto";
 import { COOKIE, named, type Door } from "./doors.js";
 import { lines, script } from "./helper.js";
 import { whichOnes } from "./tips.js";
+import { board } from "./board.js";
 import { CODE, MANIFEST, ROBOTS, SITE, webFile } from "./web.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
@@ -480,7 +481,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (!b.success) return json(res, 400, { error: "Pick a service and paste its key." });
           try { const r = await w.ais.add(b.data); w.audit.log("owner", "ai.add", b.data.preset); w.emit({ type: "ais" }); return json(res, 200, { ...w.ais.view(), added: r.id, models: r.models }); } catch (e: any) { return json(res, 400, { error: e.message }); }
         }
-        return json(res, 200, w.ais.view());
+        return json(res, 200, { ...w.ais.view(), auto: w.auto.view() });
       }
       if (p === "/v1/ais/roles" && req.method === "POST") {
         const b = z.object({ role: z.enum(["answers", "screen", "agents"]), id: z.number().int().nullable() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Pick what it is for." });
@@ -553,6 +554,11 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         return json(res, 200, w.web.where(scope));
       } }
+      if (p === "/v1/board" && req.method === "GET") return json(res, 200, { at: Date.now(), rows: board(w) });
+      if (p === "/v1/usage" && req.method === "GET") return json(res, 200, await w.usageView());
+      if (p === "/v1/ais/auto" && req.method === "POST") { const b = z.object({ on: z.boolean() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "On or off?" }); w.auto.set(b.data.on); return json(res, 200, { ...w.ais.view(), auto: w.auto.view() }); }
+      // What waits for an agent that is at work: it hears it now, or it is taken back.
+      { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(now)|waiting\/(\d+))$/); if (m) { const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." }); if (m[2] && req.method === "POST") { w.hearNow(a); return json(res, 200, { ok: true }); } if (m[3] && req.method === "DELETE") { const text = w.agents.unsay(Number(m[3]), a.id); if (text === null) return json(res, 409, { error: "It has read that already." }); w.emit({ type: "agents" }); return json(res, 200, { text }); } return json(res, 405, { error: "not that way" }); } }
       // What it is locked in on, and the tables it keeps.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(goal)|data\/([^/]{1,200}?)(\.csv)?)$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
@@ -587,7 +593,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null; if (o && which) { w.agents.read(w.agents.say(a.id, "owner", t)); w.agents.say(a.id, "agent", w.tips.keep(o.id, which)); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); } if (!await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
         if (!m[2] && (req.method === "POST" || req.method === "PATCH")) {
           const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));

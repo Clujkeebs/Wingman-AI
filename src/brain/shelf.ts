@@ -50,6 +50,8 @@ export class Shelf {
   private rows(where: string, ...a: any[]): Shown[] { return (this.db.prepare(`select id, card, state from cards where ${where} order by id`).all(...a) as any[]).map(r => ({ id: r.id, card: JSON.parse(r.card), state: JSON.parse(r.state) })); }
   ofTask(task: number) { return this.rows("task=?", task); }
   /** The ones that belong between two messages of an agent. */
+  /** The newest files an agent made. */
+  madeBy(agent: number, n: number): { id: number; name: string }[] { return (this.db.prepare("select id, name from files where src='agent' and agent=? and path<>'' order by id desc limit ?").all(agent, n) as any[]).map(r => ({ id: Number(r.id), name: String(r.name) })); }
   ofAgent(agent: number) { return (this.db.prepare("select id, ts, card, state from cards where agent=? order by id desc limit 40").all(agent) as any[]).map(r => ({ id: r.id, ts: r.ts, card: JSON.parse(r.card), state: JSON.parse(r.state) })).reverse(); }
   get(id: number): Shown | null { return this.rows("id=?", id)[0] ?? null; }
   /** What was ticked or picked, so it is still so tomorrow and on the other device. */

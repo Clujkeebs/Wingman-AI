@@ -1,0 +1,851 @@
+diff --git a/handover/contract-more.md b/handover/contract-more.md
+new file mode 100644
+index 0000000..553f980
+--- /dev/null
++++ b/handover/contract-more.md
+@@ -0,0 +1,76 @@
++# More the brain tells the apps: the board, being locked in, tables, tips, usage, Auto
++
++Everything is additive. An app that doesn't know a field ignores it; a page that doesn't find a route leaves that part out.
++
++## The board: who does what
++GET /v1/board -> { at, rows: [Row] }     again after each "agents" or "groups" event, at most once a second
++Row { slug, name, bird, state: "blocked"|"running"|"queued"|"failed"|"done"|"paused"|"idle",
++      task: string            // what it is on, or was on last, in a few words
++      now: string|null        // the step it does this moment
++      progress: { done, all } | null      // from its own list, when it has one
++      needs: string|null      // what blocks it: the question or what is missing. ask: the id of the yes/no question (a12) when there is one, as in /v1/confirms
++      ask: string|null
++      next: string|null       // "Every day at 8:00", "next: Book a viewing", "goes on by itself, round 3 of 12"
++      last: { at, text } | null           // the last thing it said, first sentence
++      files: [{ id, name }]   // the newest two it made
++      waiting: number         // messages of the owner it reads when it is done with this
++      locked: bool, ai: string|null, since: number|null (when this run began) }
++Order: blocked first, then running, queued, failed, done, paused, idle. `idle` rows are quiet: fold them away behind "4 more, nothing to do".
++Where: when Wingman itself is the open talk, the right column (wide windows) is this board; elsewhere a tap on the line under "Wingman" at the
++top ("2 working, 1 needs you") opens it. Looking never disturbs an agent. A tap on a row opens that agent.
++
++## An agent's page (GET /v1/agents/:slug has these beside routines, notes, apps)
++goal: null | { what, since, until|null, runs, most, state: "on"|"done"|"stuck"|"over", said, ended|null }
++items: [{ id, what, done_when, state: "open"|"done"|"dropped", proof, at }]
++data: [{ name, rows, columns: [string], at, last }]
++how: { days: 30, runs, done, failed, fixed, steps }          fixed: how often the owner had to put it right
++POST /v1/agents/:slug/goal { what, until?: ISO, rounds?: 1-40 } -> { goal }        DELETE -> lets it go (and stops it)
++GET /v1/agents/:slug/data/:name?n=200 -> { name, columns, total, rows: [{ at, cells: [string|number|bool|null] }] } (oldest first)
++GET /v1/agents/:slug/data/:name.csv (a file)       DELETE /v1/agents/:slug/data/:name
++Show: while `goal.state` is "on", one card on top of Details: "Locked in", the goal, "round 3 of 12, until 9 PM", its list with ticks (open ones first;
++a done one shows its proof small), and "Let it go". Without a goal one quiet line: "Lock in on something" that opens a field ("Until it's done, or until a time"). Ended in
++the last day: how it ended in one line. "Its tables": name, how many rows, the last one; a tap opens the table, with a small line chart when a column is
++numbers and there are more than three rows, "Take as a file" and "Remove". "How it's doing": one line, "27 runs in 30 days, 25 done, you put 1 right". Nothing of this shows when there is nothing.
++
++## Messages to an agent that is at work
++In `messages` a message of the owner can have `state: "waits"`: it hasn't read it, because it is on something. Show it lighter with "Reads this when it's done with that" and two small
++buttons: "Tell it now" (POST /v1/agents/:slug/now) and, on the web only on hover, "Take back" (DELETE /v1/agents/:slug/waiting/:id -> { text }, put the text back into the field).
++A message can have `told: string`: how it reached the agent, when a quiet step made it clearer. Not shown by itself; in the message's menu: "What it was told".
++
++## Learning from a post
++Card kind under an answer: { kind: "tips", id, from, to: slug|null, tips: [{ n, rule, why }] }. GET /v1/learn/:id -> { ..., kept: null | [n] }. POST /v1/learn/:id { keep: "all" | [n] } -> { say }
++Show: "From Kim on X" and each rule with a tick (all on), why small below, and "Keep these" / "None of it". After that: the kept ones with a tick, no buttons.
++Sending one: POST /v1/learn { link?, text?, pictures?: [base64 JPEG], about?, agent?: slug } -> { offer|null, say }. In an agent's plus menu and in Wingman's: "Learn from a post" (link or screenshot).
++
++## Usage and AIs
++GET /v1/usage -> { plan: { name, day: { used: 0-100, resets: ms }|null, week: {...}|null, at }|null, today: [{ ai, requests, tokens }], agents: [{ slug, name, runs, tokens }], tact: { used, limit, unlimited }|null, limited: { ai, until }|null }
++GET /v1/ais gets: auto: { on: bool, last: [{ at, what, ai, why }] }, and in `presets` one with free: true (id "kilo", name "Free AI", note: string): POST /v1/ais { preset: "kilo", key: "" } adds it without a key. In `list` such an AI has free: true.
++POST /v1/ais/auto { on: bool }
++Show in Settings, AIs: on top "Auto" with a switch ("Picks the AI for each thing you ask, and changes it when one is slow, busy or used up") and, when on, the last three picks in one quiet line each. "Free AI" is the first
++thing to add, one tap, and its note is shown before the tap: others may keep what is written there and train with it, so Wingman never gives it mail, notes, contacts or your calendar.
++Usage: two thin bars (today's window and this week) with when they start again, then who used most today. Also in Wingman's own details.
++
++## Groups
++A group with `pair: true` is two agents sorting something out between themselves. Show it as one small line under Groups ("Scout and Echo, 2 messages"), without a dot.
++
++## Logins and cards (Settings, "Logins and cards")
++Logins lie encrypted on the owner's own server. No route ever gives a password back, no model sees one: code types it into the page of exactly that site.
++GET /v1/vault -> { items: [{ id, site: "ebay.com", label, user: "k…@example.com" (shortened), code: bool (has a one-time-code secret), allow: "ask"|"always", used: ms|null, by: string|null (which agent used it last) }] }
++POST /v1/vault { site, user, password, label?, code?: "otpauth or base32 secret" } -> { id }   PATCH /v1/vault/:id { allow?, label?, password? }   DELETE /v1/vault/:id
++Show: a list with site, shortened name, "asks each time" or "may use it by itself", "last used by Scout, today". Adding: three fields; the password field is a real password field (autofill allowed, never logged, cleared
++after sending). One sentence above: "Your agents can sign in with these. They never see them: Wingman types them in, only on that site." After saving, nothing shows the password again.
++Cards (iPad and iPhone only): they stay in this device's Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly, with a SecAccessControl of .userPresence) and are never sent to the server except for the one payment
++they just said yes to. New word in `can`: "card".
++"card" { do: "have" } -> [{ id, brand, last4, label }]      { do: "pay", id?, shop, host, amount: "38.90 USD", what } -> { number, month, year, code, name, zip } after a full-screen sheet that shows shop, amount and what for, and
++       then Face ID; throws "You said no." or "No card is kept on this iPad." The security code (CVC) is never kept: they type it on the sheet each time (that is a rule of the card companies).
++Show in the same page: "Cards stay on this iPad. Each payment asks for your face." with add (number, expiry, name, zip; checked with Luhn), and remove. The computer page says: "Cards are kept on your iPad or iPhone."
++
++## An iOS app an agent built
++A file whose name ends in .ipa has `install: string` in GET /v1/files and in file cards: a sidestore:// address. Show "Install" next to it (UIApplication.open; when it can't be opened: "SideStore isn't on this device. Its guide: sidestore.io").
++On the computer page: "Open this on your iPad to install it".
++
++## Hosted things
++GET /v1/hosted -> [{ slug, name, url, at, by: agent slug|null, data: bool, people: number (accounts on it), rows: number }]. Show under My things as "Online": name, address, "12 people have an account, 340 entries", open, "Take offline" (DELETE /v1/hosted/:slug).
++
++## Paper
++Settings has at the bottom two quiet links: "Privacy" (publicUrl/privacy) and "Terms" (publicUrl/terms).
+diff --git a/web/accounts.js b/web/accounts.js
+new file mode 100644
+index 0000000..d397806
+--- /dev/null
++++ b/web/accounts.js
+@@ -0,0 +1,73 @@
++// In the settings: which AIs there are and how much of them is used, and the logins an agent can sign in with.
++import { api, S } from "./api.js";
++import { clock, dayOf, h, icon, link, moment, span, sure } from "./dom.js";
++import { face } from "./faces.js";
++import { dim, load, meter, page, part, segment, SETTINGS, toggle, tryIt } from "./page.js";
++import { note } from "./talk.js";
++
++const all = () => S.home?.agents ?? [], when = t => dayOf(t) === "today" ? `at ${clock(t)}` : moment(t).startsWith("Tomorrow") ? `tomorrow at ${clock(t)}` : `on ${new Date(t).toLocaleDateString(undefined, { weekday: "long" })}`;
++
++// ---------- how much is used ----------
++/** Two thin lines and when they begin again, then who used most today. `small`: for the foot of the board. */
++export function usage(act, small = false) {
++  const bar = (t, w) => w ? h("div", { class: "use" }, h("div", { class: "row" }, h("span", {}, t), h("b", {}, `${Math.round(w.used)}%`)), meter(w.used, 100, `${t}: ${Math.round(w.used)}% used`), h("small", {}, `Starts again ${when(w.resets)}`)) : null;
++  return load("/v1/usage", u => {
++    const l = [...(u.agents ?? [])].sort((a, b) => b.tokens - a.tokens), sum = l.reduce((n, a) => n + a.tokens, 0), most = small ? [] : l.filter(a => a.tokens).slice(0, 4), p = u.plan, tact = u.tact && !small ? h("p", { class: "none" }, `Tact: ${u.tact.used.toLocaleString()} ${u.tact.unlimited ? "used, without a limit" : `of ${u.tact.limit.toLocaleString()} used`}.`) : null;
++    if (!p?.day && !p?.week && !most.length && !tact && !u.limited) return small ? null : dim("Nothing has been used yet.");
++    return part(small ? "Used so far" : p?.name ? `Used so far of ${p.name}` : "Used so far", h("div", { class: "box uses2" }, u.limited ? h("p", { class: "none asks" }, `${u.limited.ai} is used up${u.limited.until ? `. It starts again ${when(u.limited.until)}` : ""}.`) : null, p?.day || p?.week ? h("div", { class: "bars2" }, bar("Now", p.day), bar("This week", p.week)) : null,
++      most.length ? h("div", { class: "most" }, h("small", {}, "Most today"), most.map(a => { const x = all().find(y => y.slug === a.slug); return h("button", { class: "row", type: "button", onclick: () => x && act.go({ agent: a.slug }) }, x ? face(x, all(), { size: 24, dot: false, state: "still" }) : null, h("span", { class: "w" }, a.name), h("small", {}, `${a.runs} run${a.runs === 1 ? "" : "s"}`), h("b", {}, `${Math.round(100 * a.tokens / sum)}%`)); })) : null, tact,
++      small ? h("button", { class: "line", type: "button", onclick: () => act.room({ kind: "ais" }) }, h("b", {}, "AIs and usage"), icon("next", 16)) : null));
++  });
++}
++
++// ---------- the AIs ----------
++function ais(_r, act) {
++  const box = h("div", { class: "loads" }), again = () => api("/v1/ais").then(draw, e => box.replaceChildren(dim(e.message))); let open = null;
++  /** One that is there: which model it is, and a way to take it out. */
++  const mine = (a, now) => {
++    const on = open === a.id, top = h("div", { class: "line" }, h("button", { class: "w", type: "button", "aria-expanded": String(on), onclick: () => { open = on ? null : a.id; draw(now); } }, h("b", {}, a.name), h("small", { class: a.ok ? "" : "bad" }, a.ok ? [a.free ? "Costs nothing" : a.model, a.key ? `key ${a.key}` : ""].filter(Boolean).join(", ") : a.why || "It doesn’t answer")), a.ok ? icon("check", 18) : null); if (!on) return h("li", {}, top);
++    const pick = h("select", { "aria-label": "Which model", disabled: true }, h("option", {}, a.model || "One moment")); void api(`/v1/ais/${a.id}/models`).then(m => { pick.replaceChildren(...[...new Set([a.model, ...m.models])].filter(Boolean).map(x => h("option", { value: x, ...(x === a.model ? { selected: true } : {}) }, x))); pick.disabled = false; }, () => {}); pick.onchange = () => tryIt(async () => { await api(`/v1/ais/${a.id}`, { body: { model: pick.value } }); await again(); });
++    return h("li", { class: "open" }, top, h("div", { class: "fold" }, a.free && a.model === "auto" ? null : h("div", { class: "label" }, h("span", {}, "Which model"), pick), sure("bin", "Take it out", a.key ? "Its key is deleted here. Whoever used it goes on with the usual AI." : "Whoever used it goes on with the usual AI.", "Take it out", () => tryIt(async () => { await api(`/v1/ais/${a.id}`, { method: "DELETE" }); open = null; await again(); }))));
++  };
++  /** One that can be added with a key of theirs. The key goes in here and is never shown again. */
++  const more = (p, now) => {
++    const id = `add-${p.id}`, on = open === id, top = h("button", { class: "line", type: "button", "aria-expanded": String(on), onclick: () => { open = on ? null : id; draw(now); box.querySelector(`[data-ai="${p.id}"] input`)?.focus(); } }, h("b", {}, p.name), p.voices && !p.agents && p.id !== "openai" ? h("small", {}, "Voices") : null, icon(on ? "up" : "down", 16)); if (!on) return h("li", {}, top);
++    const url = p.id === "other" ? h("input", { type: "url", placeholder: "https://…/v1", "aria-label": "Address" }) : null, key = h("input", { type: "password", autocomplete: "off", placeholder: "Key", "aria-label": `Key for ${p.name}` }), go = h("button", { class: "pill main quiet", type: "submit" }, "Add"), bad = h("p", { class: "bad", role: "alert", hidden: true });
++    return h("li", { class: "open", "data-ai": p.id }, top, h("form", { class: "entry fold", onsubmit: async e => { e.preventDefault(); go.disabled = true; bad.hidden = true; try { await api("/v1/ais", { body: { preset: p.id, key: key.value.trim(), ...(url ? { url: url.value.trim() } : {}) } }); key.value = ""; open = null; note(`${p.name} is there.`); await again(); } catch (x) { bad.textContent = x.message; bad.hidden = false; go.disabled = false; } } }, url, key, bad, h("div", { class: "row wrap" }, go, p.keys ? link(p.keys, "Get a key there") : null)));
++  };
++  function draw(v) {
++    const held = box.querySelector("details")?.open, free = v.presets.find(p => p.free), has = free && v.list.some(a => a.free || a.preset === free.id), l = v.list, roles = v.roles ?? {}, set = (role, id) => tryIt(async () => { await api("/v1/ais/roles", { body: { role, id: id ? Number(id) : null } }); await again(); });
++    const role = (r, t, fit) => { const can = l.filter(a => a.preset !== "elevenlabs" && fit(a)); return can.length ? h("label", { class: "line" }, h("b", {}, t), h("select", { onchange: e => set(r, e.target.value) }, h("option", { value: "" }, "The usual one"), can.map(a => h("option", { value: a.id, ...(roles[r] === a.id ? { selected: true } : {}) }, a.name)))) : null; };
++    box.replaceChildren(...[v.auto ? h("div", { class: "box" }, toggle("Auto", v.auto.on, on => tryIt(async () => { await api("/v1/ais/auto", { body: { on } }); await again(); }), "Picks the AI for each thing you ask, and changes it when one is slow, busy or used up."), v.auto.on && v.auto.last?.length ? h("ul", { class: "picks" }, v.auto.last.slice(0, 3).map(x => h("li", {}, h("b", {}, x.ai), h("span", {}, `for “${x.what}”${x.why ? `, ${x.why}` : ""}`), h("small", {}, span(Date.now() - x.at))))) : null) : null,
++      (!v.auto || !v.auto.on) && l.length ? part("Who does what", h("div", { class: "box" }, role("answers", "Answers you", () => true), role("screen", "Works in your apps", () => true), role("agents", "Runs your agents", a => a.agents))) : null,
++      free && !has ? part("", h("div", { class: "box free" }, h("h3", {}, free.name), h("p", {}, free.note), h("button", { class: "pill main quiet", type: "button", onclick: e => { const b = e.currentTarget; b.disabled = true; void tryIt(async () => { await api("/v1/ais", { body: { preset: free.id, key: "" } }); note(`${free.name} is there.`); await again(); }).finally(() => { b.disabled = false; }); } }, `Add ${free.name}`))) : null,
++      l.length ? part("Yours", h("div", { class: "box" }, h("ul", { class: "rows" }, l.map(a => mine(a, v))))) : null, has && free.note ? dim(free.note) : null,
++      h("details", { class: "others", open: held || !!open?.startsWith?.("add-") }, h("summary", {}, "Add one with your own key"), h("div", { class: "box" }, h("ul", { class: "rows" }, v.presets.filter(p => !p.free).map(p => more(p, v)))))].filter(Boolean));
++  }
++  void again(); return page("AIs", act, SETTINGS, box, usage(act));
++}
++
++// ---------- logins ----------
++function vault(_r, act) {
++  const fields = () => { const site = h("input", { placeholder: "ebay.com", "aria-label": "Site", autocomplete: "off", autocapitalize: "off", spellcheck: "false" }), user = h("input", { placeholder: "Name or mail address", "aria-label": "Name or mail address", autocomplete: "username", autocapitalize: "off", spellcheck: "false" }), pass = h("input", { type: "password", placeholder: "Password", "aria-label": "Password", autocomplete: "current-password" }), code = h("input", { type: "password", placeholder: "The long key under “can’t scan it?”", "aria-label": "Key for one-time codes", autocomplete: "off" }); return { site, user, pass, code }; };
++  let open = null, adding = false;
++  return page("Logins and cards", act, SETTINGS, dim("Your agents can sign in with these. They never see them: Wingman types them in, only on that site."), load("/v1/vault", (v, again) => {
++    const box = h("div", { class: "loads" }), draw = () => box.replaceChildren(...[v.items.length ? h("div", { class: "box" }, h("ul", { class: "rows" }, v.items.map(one))) : null, add()].filter(Boolean));
++    const one = x => {
++      const on = open === x.id, top = h("div", { class: "line" }, h("span", { class: "letter" }, x.site[0].toUpperCase()), h("button", { class: "w", type: "button", "aria-expanded": String(on), onclick: () => { open = on ? null : x.id; draw(); } }, h("b", {}, x.label || x.site), h("small", {}, [x.label ? x.site : "", x.user, x.allow === "always" ? "may use it by itself" : "asks each time"].filter(Boolean).join(", ")), x.used ? h("small", {}, `Last used${x.by ? ` by ${x.by}` : ""}, ${dayOf(x.used)}`) : null), icon(on ? "up" : "down", 16)); if (!on) return h("li", {}, top);
++      const path = `/v1/vault/${x.id}`, pass = h("input", { type: "password", placeholder: "New password", "aria-label": `New password for ${x.site}`, autocomplete: "new-password" });
++      return h("li", { class: "open" }, top, h("div", { class: "fold" }, whole(segment(`May they sign in to ${x.site}?`, [["ask", "Ask me each time"], ["always", "By itself"]], x.allow, allow => tryIt(async () => { const had = x.allow; x.allow = allow; try { await api(path, { method: "PATCH", body: { allow } }); } catch (e) { x.allow = had; draw(); throw e; } }))), x.code ? h("p", { class: "dim" }, "Wingman makes the one-time code for it too.") : null,
++        h("form", { class: "row", onsubmit: e => { e.preventDefault(); const p = pass.value; pass.value = ""; if (p) void tryIt(async () => { await api(path, { method: "PATCH", body: { password: p } }); note("The new password is kept."); }); } }, pass, h("button", { class: "pill quiet", type: "submit" }, "Change")), sure("bin", "Remove", `Nobody can sign in to ${x.site} for you any more.`, "Remove", () => tryIt(async () => { await api(path, { method: "DELETE" }); open = null; again(); }))));
++    };
++    const add = () => {
++      if (!adding) return h("div", { class: "box" }, h("button", { class: "line", type: "button", onclick: () => { adding = true; draw(); box.querySelector("form.adds input")?.focus(); } }, icon("plus"), h("b", {}, "Add a login")));
++      const f = fields(), bad = h("p", { class: "bad", role: "alert", hidden: true }), go = h("button", { class: "pill main quiet", type: "submit" }, "Keep it");
++      return h("div", { class: "box" }, h("form", { class: "entry fold adds", onsubmit: async e => { e.preventDefault(); if (!f.site.value.trim() || !f.pass.value) return (f.site.value.trim() ? f.pass : f.site).focus(); const body = { site: f.site.value.trim(), user: f.user.value.trim(), password: f.pass.value, ...(f.code.value.trim() ? { code: f.code.value.trim() } : {}) }; f.pass.value = f.code.value = ""; go.disabled = true; bad.hidden = true; try { await api("/v1/vault", { body }); adding = false; note(`The login for ${body.site} is kept.`); again(); } catch (x) { bad.textContent = `${x.message} The password was cleared, type it once more.`; bad.hidden = false; go.disabled = false; } } },
++        f.site, f.user, f.pass, h("details", {}, h("summary", {}, "It also asks for a code"), h("p", { class: "dim" }, "Where the site shows a square to scan, it also shows a long key. With it Wingman makes the codes."), f.code), bad, h("div", { class: "row" }, go, h("button", { class: "pill quiet", type: "button", onclick: () => { adding = false; draw(); } }, "Cancel"))));
++    };
++    draw(); return [box, h("h2", {}, "Cards"), dim("Cards are kept on your iPad or iPhone, never here. Each payment asks for your face there.")];
++  }));
++}
++/** Over the whole width. */
++const whole = el => { el.classList.add("whole"); return el; };
++export const ACCOUNTS = { ais, vault };
+diff --git a/web/api.js b/web/api.js
+index 57afca9..198e4f1 100644
+--- a/web/api.js
++++ b/web/api.js
+@@ -2,7 +2,7 @@
+ // the browser. The key of this computer is a cookie that no script can read, this one included.
+ import { plain } from "./dom.js";
+ 
+-export const S = { ready: false, online: false, home: null, turns: [], agents: new Map(), /** null: this brain knows no groups. */ groups: null, talks: new Map(), confirms: [], rules: [], live: new Map(), steps: new Map(), minis: [], guest: false, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
++export const S = { ready: false, online: false, home: null, turns: [], agents: new Map(), /** null: this brain knows no groups. */ groups: null, /** Who does what. null: not known, or this brain has no board. */ board: null, talks: new Map(), confirms: [], rules: [], live: new Map(), steps: new Map(), minis: [], guest: false, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
+ const hears = new Set(); let due = 0;
+ /** Called after anything changed, once for many changes. */
+ export const onChange = f => { hears.add(f); return () => hears.delete(f); };
+@@ -15,8 +15,10 @@ export async function api(path, { method, body, raw, headers, signal } = {}) {
+   catch (e) { if (e.name === "AbortError") throw e; throw new Error("Wingman can't be reached. Check the internet connection."); }
+   if (r.status === 401) { out(); throw new Out("This computer is signed out."); }
+   const j = (r.headers.get("content-type") ?? "").includes("json") ? await r.json().catch(() => ({})) : r;
+-  if (!r.ok) throw new Error(j.error || "That didn't work."); return j;
++  if (!r.ok) throw Object.assign(new Error(j.error || "That didn't work."), { status: r.status }); return j;
+ }
++/** Whether the brain knows this at all. Asked once. */
++const knows = new Map(); export const have = path => { if (!knows.has(path)) knows.set(path, api(path).then(() => true, e => e.status !== 404)); return knows.get(path); };
+ let out = () => {}; export const onOut = f => { out = f; };
+ 
+ // ---------- the talk ----------
+@@ -24,7 +26,7 @@ const mine = t => t.from === "you" || t.from === "elsewhere";
+ /** What was asked and what became of it. A question without an answer that is not old is still being worked on. */
+ function turnOf(r) {
+   const had = S.turns.find(t => t.id === r.id), running = r.done_ms == null && !r.reply && Date.now() - r.ts < 20 * 60_000 && r.ok == null;
+-  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, steps: had?.steps ?? S.steps.get(r.id) ?? [], voice: had?.voice, here: had?.here, pictures: had?.pictures };
++  return { id: r.id, ts: r.ts, text: r.text, reply: r.reply ?? "", ok: r.ok !== 0, error: r.error, running, cards: r.cards ?? [], back: r.back, steps: had?.steps ?? S.steps.get(r.id) ?? [], told: r.told, voice: had?.voice, here: had?.here, pictures: had?.pictures };
+ }
+ export async function loadTurns(n = 40) {
+   const rows = await api(`/v1/tasks?n=${n}`), here = rows.filter(r => mine(r) && r.text && !(r.lane === "control" && !r.reply)).map(turnOf).reverse(), known = new Set(here.map(t => t.id));
+@@ -36,6 +38,10 @@ export async function loadGroup(slug) { const g = await api(`/v1/groups/${slug}?
+ let homeAt = 0; const homeSoon = () => { clearTimeout(homeAt); homeAt = setTimeout(() => loadHome().catch(() => {}), 120); };
+ const laterAt = new Map(), later = (key, f) => { clearTimeout(laterAt.get(key)); laterAt.set(key, setTimeout(() => f().catch(() => {}), 200)); };
+ const agentSoon = slug => later(`a:${slug}`, async () => { if (watching.agent === slug) await loadAgent(slug); }), groupSoon = slug => later(`g:${slug}`, async () => { if (watching.group === slug) await loadGroup(slug); });
++/** The board is asked for again after something changed, at most once a second, and only while it is looked at. */
++let boardAt = 0, boardDue = 0, noBoard = false; export const looksAtBoard = { now: () => false };
++export async function loadBoard() { if (noBoard) return; boardAt = Date.now(); try { S.board = await api("/v1/board"); soon("board"); } catch (e) { if (e.status === 404) noBoard = true; } }
++export const boardSoon = () => { if (noBoard || boardDue || document.hidden || !looksAtBoard.now()) return; boardDue = setTimeout(() => { boardDue = 0; void loadBoard(); }, Math.max(150, 1000 - (Date.now() - boardAt))); };
+ /** Whose talk is open: an agent's, a group's, or neither. */
+ let watching = {}; export const watch = who => { watching = who ?? {}; }; const watchedSoon = () => { if (watching.agent) agentSoon(watching.agent); if (watching.group) groupSoon(watching.group); };
+ 
+@@ -71,7 +77,7 @@ function hear(e) {
+       if (e.qid) { const a = S.home?.agents.find(x => x.run === e.qid); if (a) { a.step = w; const o = S.agents.get(a.slug); if (o) (o.steps ??= []).at(-1) !== w && o.steps.push(w); } } soon("step"); break;
+     }
+     case "card": if (e.agent && watching.agent === e.agent) agentSoon(e.agent); else if (e.task) { const t = S.turns.find(x => x.id === e.task); if (t && !t.cards.some(c => c.id === e.id)) t.cards = [...t.cards, { id: e.id, card: e.card, state: e.state ?? {} }]; soon("talk"); } break;
+-    case "confirm": case "confirm-closed": case "agents": case "reminders": case "lock": case "notice": case "mail": case "groups": homeSoon(); watchedSoon(); if (e.type === "mail") soon("mail"); break;
++    case "confirm": case "confirm-closed": case "agents": case "reminders": case "lock": case "notice": case "mail": case "groups": homeSoon(); watchedSoon(); boardSoon(); if (e.type === "mail") soon("mail"); break;
+     case "minis": homeSoon(); soon("minis"); break;
+     case "rule-proposed": S.rules = [...S.rules.filter(r => r.id !== e.id), e]; soon("rules"); break;
+     case "back": { const t = S.turns.find(x => x.id === e.task); if (t) t.back = e.id; soon("talk"); break; }
+@@ -88,7 +94,7 @@ export function connect() {
+   sock.onmessage = m => { let e; try { e = JSON.parse(m.data); } catch { return; } hear(e); };
+   sock.onclose = () => { if (ws !== sock) return; S.online = false; soon("online"); beat = setTimeout(() => { api("/v1/home").then(h => { S.home = h; connect(); }, e => { if (!(e instanceof Out)) { wait = Math.min(wait * 1.7, 15_000); sock.onclose(); } }); }, wait); };
+ }
+-export const refresh = () => Promise.all([loadHome(), loadTurns(), watching.agent ? loadAgent(watching.agent) : null, watching.group ? loadGroup(watching.group) : null]).catch(() => {});
++export const refresh = () => Promise.all([loadHome(), looksAtBoard.now() ? loadBoard() : null, loadTurns(), watching.agent ? loadAgent(watching.agent) : null, watching.group ? loadGroup(watching.group) : null]).catch(() => {});
+ export function hangUp() { clearTimeout(beat); if (ws) { ws.onclose = null; ws.close(); ws = null; } S.ready = false; }
+ document.addEventListener("visibilitychange", () => { if (!document.hidden && S.ready) { if (ws?.readyState !== 1) connect(); else void refresh(); } });
+ 
+@@ -96,4 +102,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && S.
+ export async function answer(id, ok, always = false) { S.confirms = S.confirms.filter(c => c.id !== id); soon("home"); try { await api("/v1/confirm", { body: { id, ok, ...(always ? { always: true } : {}) } }); } finally { homeSoon(); } }
+ export async function toAgent(slug, text) { const a = S.agents.get(slug); if (a) { a.messages.push({ id: `n${Date.now()}`, ts: Date.now(), who: "owner", text }); a.steps = []; soon("agent"); } await api(`/v1/agents/${slug}/say`, { body: { text } }); homeSoon(); agentSoon(slug); }
+ export async function toGroup(slug, text) { const g = S.talks.get(slug); if (g) { g.messages.push({ id: `n${Date.now()}`, ts: Date.now(), who: "owner", agent: null, text, to: [] }); soon("group"); } await api(`/v1/groups/${slug}/say`, { body: { text } }); homeSoon(); groupSoon(slug); }
++/** What it hasn't read yet: read it now and not when it is done, or give it back. */
++export const tellNow = async slug => { await api(`/v1/agents/${slug}/now`, { method: "POST" }); homeSoon(); await loadAgent(slug); };
++export const takeBack = async (slug, id) => { const { text } = await api(`/v1/agents/${slug}/waiting/${id}`, { method: "DELETE" }); await loadAgent(slug); return text; };
+ export const homeNow = homeSoon;
+diff --git a/web/board.js b/web/board.js
+new file mode 100644
+index 0000000..91192cb
+--- /dev/null
++++ b/web/board.js
+@@ -0,0 +1,44 @@
++// Who does what, at one glance: what stands in somebody's way first, then who is at work and how far, then what came of the rest. Looking at
++// it disturbs nobody. Who has nothing to do is folded away.
++import { have, S, shown } from "./api.js";
++import { h, icon, plain, span, sync } from "./dom.js";
++import { face } from "./faces.js";
++import { usage } from "./accounts.js";
++import { meter, page } from "./page.js";
++import { note, questions } from "./talk.js";
++
++const all = () => S.home?.agents ?? [], big = t => t ? t[0].toUpperCase() + t.slice(1) : "", list = ["blocked", "running", "queued"];
++/** "2 working, 1 needs you", or nothing when neither is so. */
++export function tally() {
++  const need = new Set([...questions().filter(q => q.agent).map(q => q.agent), ...all().filter(a => a.status === "waiting").map(a => a.slug)]), work = all().filter(a => a.status === "working" && !need.has(a.slug)).length;
++  return [need.size > 0, [work ? `${work} working` : "", need.size ? `${need.size} need${need.size === 1 ? "s" : ""} you` : ""].filter(Boolean).join(", ")];
++}
++let whole = false;
++export function boardPanel(_r, act) {
++  const first = h("div", { class: "jobs" }), rest = h("ul", { class: "rows jobrows" }), quiet = h("div", { class: "quiet" }), used = h("div", {}), box = page("Who does what", act, null, first, rest, quiet, used); box.classList.add("board");
++  const bird = (r, size, state) => { const a = all().find(x => x.slug === r.slug) ?? { slug: r.slug, name: r.name, bird: r.bird }; return state ? face(a, all(), { size, dot: false, state }) : face(a, all(), { size, dot: false }); };
++  const name = (r, ...more) => h("button", { class: "opens", type: "button", onclick: () => act.go({ agent: r.slug }) }, h("b", {}, r.name), more);
++  const files = r => (r.files ?? []).length ? h("div", { class: "made" }, r.files.map(f => h("a", { href: `/v1/files/${f.id}`, download: f.name }, icon("file", 15), h("span", {}, f.name)))) : null;
++  /** Someone at work, or stopped by something. */
++  function job(r) {
++    const live = all().find(a => a.slug === r.slug), q = r.state === "blocked" && !matchMedia("(min-width: 1181px)").matches ? questions(r.slug).find(x => !r.ask || x.key === r.ask) : null, now = r.state === "running" ? shown(live?.step) || shown(r.now) : null, foot = [big(r.next ?? ""), r.waiting ? `${r.waiting === 1 ? "One message" : `${r.waiting} messages`} of yours ${r.waiting === 1 ? "waits" : "wait"}` : "", r.ai ? `Thinks with ${r.ai}` : ""].filter(Boolean);
++    const answer = f => async e => { const b = e.currentTarget.closest(".jobcard"); b.classList.add("gone"); try { await f(); } catch (x) { b.classList.remove("gone"); note(x.message); } };
++    return h("article", { class: `jobcard is-${r.state}`, "data-kin": r.bird?.kin }, bird(r, 32, r.state === "running" ? "working" : "still"), h("div", { class: "w" },
++      h("div", { class: "row" }, name(r, r.locked ? h("span", { class: "locked", title: "Locked in" }, icon("lock", 14), h("span", { class: "unseen" }, "Locked in")) : null), h("span", { class: "ago" }, r.state === "running" ? r.since ? span(Date.now() - r.since) : "" : r.state === "queued" ? "Next in line" : "Needs you")),
++      r.task ? h("p", { class: "task" }, r.task) : null, r.state === "blocked" ? h("p", { class: "needs" }, r.needs || "Waits for your answer") : now && now !== r.task ? h("p", { class: "now" }, now) : null,
++      r.progress?.all ? h("div", { class: "far" }, meter(r.progress.done, r.progress.all), h("span", {}, `${r.progress.done} of ${r.progress.all}`)) : null,
++      q && !q.options ? h("div", { class: "row answers" }, h("button", { class: "pill main quiet", type: "button", onclick: answer(q.ok) }, q.yes), h("button", { class: "pill quiet", type: "button", onclick: answer(q.refuse) }, q.no)) : null, files(r), foot.length ? h("p", { class: "foot2" }, foot.join(". ")) : null));
++  }
++  /** Someone who is through, stopped or resting: one or two quiet lines. */
++  function line(r) {
++    const said = plain(r.last?.text ?? ""), tone = r.state === "failed" ? "bad" : "", text = r.state === "failed" ? `Stopped: ${r.needs || said || r.task}` : r.state === "paused" ? "Paused" : r.state === "done" ? said || r.task : big(r.next ?? "") || "Works when you ask";
++    return h("li", {}, h("div", { class: "line" }, bird(r, 28), h("div", { class: "w" }, h("div", { class: "row" }, name(r), r.last && r.state !== "idle" && r.state !== "paused" ? h("span", { class: "ago" }, span(Date.now() - r.last.at)) : null), h("small", { class: tone }, text), r.state === "done" && r.next ? h("small", {}, big(r.next)) : null, r.waiting ? h("small", {}, `${r.waiting === 1 ? "One message of yours waits" : `${r.waiting} messages of yours wait`}`) : null, files(r))));
++  }
++  const key = (r, make) => ({ key: r.slug, sig: JSON.stringify([r, r.state === "running" ? all().find(a => a.slug === r.slug)?.step : "", r.since ? span(Date.now() - r.since) : "", r.last ? span(Date.now() - r.last.at) : ""]), make: () => make(r) });
++  box.redraw = () => {
++    const l = S.board?.rows ?? [], idle = l.filter(r => r.state === "idle"), some = l.filter(r => !list.includes(r.state) && r.state !== "idle"), n = idle.length; sync(first, l.filter(r => list.includes(r.state)).map(r => key(r, job))); sync(rest, some.map(r => key(r, line))); rest.hidden = !some.length;
++    const sig = JSON.stringify([whole, idle]); if (quiet.dataset.sig === sig) return; quiet.dataset.sig = sig; const held = quiet.contains(document.activeElement);
++    quiet.replaceChildren(...(n ? [h("button", { class: "folds", type: "button", "aria-expanded": String(whole), onclick: () => { whole = !whole; box.redraw(); } }, h("span", {}, l.length === n ? `${n === 1 ? "One agent" : `${n} agents`}, nothing to do` : `${n} more, nothing to do`), icon(whole ? "up" : "down", 16)), ...(whole ? [h("ul", { class: "rows jobrows" }, idle.map(line))] : [])] : [])); if (held) quiet.querySelector("button")?.focus();
++  };
++  box.redraw(); void have("/v1/usage").then(there => { if (there && box.isConnected !== false) used.append(usage(act, true)); }); return box;
++}
+diff --git a/web/cards.js b/web/cards.js
+index 86696d6..3a64a72 100644
+--- a/web/cards.js
++++ b/web/cards.js
+@@ -2,6 +2,7 @@
+ import { api, S } from "./api.js";
+ import { h, icon, link, plain, rich, s, size, table } from "./dom.js";
+ import { face } from "./faces.js";
++import { installer, IOS } from "./page.js";
+ 
+ let act = { say: () => {}, open: () => {}, note: () => {} };
+ /** What a card may ask of the page: say something, open a room, tell them something. */
+@@ -23,7 +24,7 @@ const KINDS = {
+   facts: c => [head(c), h("dl", { class: "facts" }, c.items.map(f => h("div", {}, h("dd", {}, f.value, f.trend && f.trend !== "flat" ? h("span", { class: `trend ${f.trend}` }, f.trend === "up" ? " ↑" : " ↓") : null), h("dt", {}, f.label), f.note ? h("small", {}, f.note) : null)))],
+   chart: c => [head(c), chart(c)],
+   text: c => [h("div", { class: "written" }, h("div", { class: "row" }, h("h3", {}, c.title || "Written for you"), h("button", { class: "pill quiet", type: "button", onclick: e => copy(c.text, e.currentTarget) }, "Copy")), h("div", { class: "words" }, c.text))],
+-  file(c) { const f = h("div", { class: "file" }, icon("file"), h("span", { class: "w" }, h("b", {}, "A file"))); api("/v1/files").then(l => { const x = l.find(y => y.id === c.id); f.replaceChildren(icon("file"), h("span", { class: "w" }, h("b", {}, x?.name ?? "That file is gone"), x ? h("small", {}, size(x.size)) : null), ...(x ? [h("a", { class: "pill quiet", href: `/v1/files/${x.id}`, download: x.name }, "Save")] : [])); }, () => {}); return [f]; },
++  file(c) { const f = h("div", { class: "file" }, icon("file"), h("span", { class: "w" }, h("b", {}, "A file"))); api("/v1/files").then(l => { const x = l.find(y => y.id === c.id); f.replaceChildren(icon("file"), h("span", { class: "w" }, h("b", {}, x?.name ?? "That file is gone"), x ? h("small", {}, x.install && !IOS ? "Open this on your iPad to install it" : size(x.size)) : null), ...(x ? [installer(x) ?? "", h("a", { class: "pill quiet", href: `/v1/files/${x.id}`, download: x.name }, "Save")] : [])); }, () => {}); return [f]; },
+   mini(c) { const m = S.minis.find(x => x.slug === c.slug); return [h("button", { class: "mini", type: "button", onclick: () => act.open({ kind: "mini", slug: c.slug }) }, h("b", {}, m?.title ?? "Your small app"), m?.totals?.[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : null, m?.totals?.[0] ? h("small", {}, m.totals[0].label) : h("small", {}, "Open it"))]; },
+   mail: () => [h("button", { class: "pill", type: "button", onclick: () => act.open({ kind: "mail" }) }, "Open the reply")],
+   voices: c => [head(c), h("div", { class: "voices" }, c.items.map((v, i) => h("details", { open: i === 0 }, h("summary", {}, v.name), v.why ? h("p", { class: "dim" }, v.why) : rich(v.text))))],
+@@ -40,6 +41,15 @@ const KINDS = {
+     const a = S.home?.agents.find(x => x.slug === c.slug); if (!a) return [h("p", { class: "dim" }, "That agent is gone.")];
+     return [h("button", { class: "who", type: "button", onclick: () => act.open({ agent: a.slug }) }, face(a, S.home.agents, { size: 38 }), h("span", { class: "w" }, h("b", {}, a.name), h("small", {}, a.status === "working" ? plain(a.step) || "Getting started" : plain(a.last?.text) || "Ready")), icon("next", 18))];
+   },
++  /** What could be taken from a post. All of it is ticked, they leave out what they don't want. */
++  tips(c) {
++    const box = h("div", { class: "tipsbox" }), who = c.to ? S.home?.agents.find(a => a.slug === c.to)?.name : "", on = new Set(c.tips.map(t => t.n)), head2 = h("p", { class: "from2" }, icon("bulb", 18), h("b", {}, `From ${c.from}`), who ? h("small", {}, `for ${who}`) : null);
++    const kept = l => box.replaceChildren(head2, l.length ? h("ul", { class: "tipped" }, c.tips.filter(t => l.includes(t.n)).map(t => h("li", {}, icon("check", 17), h("span", {}, t.rule)))) : h("p", { class: "dim" }, "You kept none of it."));
++    const go = h("button", { class: "pill main", type: "button" }, "Keep these"), no = h("button", { class: "pill", type: "button" }, "None of it"), send = async keep => { go.disabled = no.disabled = true; try { const r = await api(`/v1/learn/${c.id}`, { body: { keep } }); kept(keep === "all" ? c.tips.map(t => t.n) : keep); act.note(r.say); } catch (e) { act.note(e.message); go.disabled = !on.size; no.disabled = false; } };
++    go.onclick = () => send(on.size === c.tips.length ? "all" : [...on]); no.onclick = () => send([]);
++    box.append(head2, h("ul", { class: "ticks" }, c.tips.map(t => h("li", {}, h("label", {}, h("input", { type: "checkbox", checked: true, onchange: e => { e.target.checked ? on.add(t.n) : on.delete(t.n); go.disabled = !on.size; } }), h("span", { class: "w" }, h("span", {}, t.rule), t.why ? h("small", {}, t.why) : null))))), h("div", { class: "row" }, go, no));
++    void api(`/v1/learn/${c.id}`).then(o => { if (o.kept) kept(o.kept); }, () => {}); return [box];
++  },
+   /** The morning table: who did what, and what needs them. */
+   crew: c => [head(c), h("div", { class: "crewbox" }, h("div", { class: "crewhead", "aria-hidden": "true" }, h("span", {}, "Agent"), h("span", {}, "What it did"), h("span", {}, "Needs you")), h("ul", {}, (c.rows ?? []).map(r => {
+     const a = S.home?.agents.find(x => x.slug === r.slug), who = [face(a ?? { slug: r.slug, name: r.slug }, S.home?.agents, { size: 28, state: "still" }), h("b", {}, a?.name ?? "Someone who left")];
+@@ -56,7 +66,7 @@ export function card(c, to = t => act.say(t)) {
+ }
+ 
+ /** Lines or bars with one scale. Every point says its number when the pointer is near, and a screen reader gets the list. */
+-function chart(c) {
++export function chart(c) {
+   const W = innerWidth < 560 ? 350 : 600, H = innerWidth < 560 ? 190 : 220, L = 8, R = 52, T = 14, Bm = 26, names = c.series[0].points.map(p => p[0]), all = c.series.flatMap(x => x.points.map(p => p[1])), unit = c.unit ?? "", said = n => /^[$€£¥]$/.test(unit) ? `${unit}${big(n)}` : `${big(n)}${unit ? ` ${unit}` : ""}`;
+   let lo = Math.min(...all), hi = Math.max(...all); if (c.type === "bar" || lo > 0 && lo < hi * .25) lo = Math.min(0, lo); if (lo === hi) { hi += 1; lo -= lo ? 1 : 0; }
+   const step = nice((hi - lo) / 3), from = Math.floor(lo / step) * step, to = Math.ceil(hi / step) * step, y = v => T + (H - T - Bm) * (1 - (v - from) / (to - from || 1)), n = names.length, x = i => c.type === "bar" ? L + (W - L - R) * (i + .5) / n : L + (W - L - R) * (n < 2 ? .5 : i / (n - 1));
+diff --git a/web/desk.js b/web/desk.js
+index c0d10ef..2942dd6 100644
+--- a/web/desk.js
++++ b/web/desk.js
+@@ -1,16 +1,17 @@
+ // Wingman on a computer: who is there and what each one is doing on the left, the talk in the middle, and the details of whoever you talk
+ // to on the right. The same people as on the iPad.
+-import { api, changed, connect, hangUp, homeNow, loadAgent, loadGroup, loadHome, loadTurns, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
++import { api, changed, connect, hangUp, homeNow, loadAgent, loadBoard, loadGroup, loadHome, loadTurns, looksAtBoard, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
++import { tally } from "./board.js";
+ import { cardsDo } from "./cards.js";
+ import { clock, h, icon, isPopped, menu, moment, plain, span, sync } from "./dom.js";
+ import { face, faceOf, mark, pair, perch, stateOf, WING } from "./faces.js";
+ import { finder, KEY } from "./finder.js";
+-import { drawGroup, groupHead, groupAsks, groupLine, groupMaker, groupMenu, groupOf, members } from "./groups.js";
++import { drawGroup, groupHead, groupAsks, groupLine, groupMaker, groupMenu, groupOf, members, pairLine } from "./groups.js";
+ import { HOW, install, offered, quiet, way } from "./install.js";
+ import { agentMenu } from "./panel.js";
+ import { ROOMS } from "./rooms.js";
+ import { scene } from "./scene.js";
+-import { agentHead, block, composer, drawAgent, drawTalk, note, questions, topLine } from "./talk.js";
++import { agentHead, block, composer, details, drawAgent, drawTalk, note, questions, topLine } from "./talk.js";
+ import { fit, hold, swipe } from "./touch.js";
+ import { hush, listen, onVoice, sign, speak, stop, V } from "./voice.js";
+ 
+@@ -57,14 +58,16 @@ function room(r) {
+ /** Closes what lies over the talk, or stands beside it. */
+ function shutAll() { const n = wide.matches ? 0 : history.state?.over ?? 0; if (n) return history.go(-n); if (at.room) at.room = null; else shut(); step(false); draw(); }
+ /** The details stand beside the talk in a wide window until they are closed there. In a narrower one they are a sheet that is asked for. */
+-const besideOpen = () => localStorage.getItem("details") !== "0", detailed = () => !!(at.agent || at.group) && (wide.matches ? besideOpen() : at.sheet), shut = () => { at.sheet = false; if (wide.matches) localStorage.setItem("details", "0"); };
++const theirs = () => at.agent || at.group ? "details" : "board", besideOpen = () => localStorage.getItem(theirs()) !== "0", detailed = () => (at.agent || at.group ? true : board()) && (wide.matches ? besideOpen() : at.sheet), shut = () => { at.sheet = false; if (wide.matches) localStorage.setItem(theirs(), "0"); };
++/** With Wingman itself, who does what stands there. Nothing does while there is nobody. */
++const board = () => !at.fresh && !at.agent && !at.group && !!S.board?.rows.length;
+ /** Its computer shows by itself while there is something on it, until another part was picked. */
+ const tabOf = slug => at.tabs.get(slug) ?? (agentOf(slug)?.browser?.url ? "computer" : "details");
+ function side(tab, asked) {
+-  const was = detailed() && !at.room; if (was && !tab) return shutAll(); act.asked = asked ?? null; if (tab && at.agent) at.tabs.set(at.agent, tab); at.room = null; at.sheet = true; if (wide.matches) localStorage.setItem("details", "1"); if (asked) ui.open = ""; step(!was, "talk"); draw();
++  const was = detailed() && !at.room; if (was && !tab) return shutAll(); act.asked = asked ?? null; if (tab && at.agent) at.tabs.set(at.agent, tab); at.room = null; at.sheet = true; if (wide.matches) localStorage.setItem(theirs(), "1"); if (asked) ui.open = ""; step(!was, "talk"); draw();
+ }
+ const stopOne = a => { if (a) return void api(`/v1/agents/${a.slug}/say`, { body: { text: "stop" } }).then(homeNow, e => note(e.message)); hush(); void api("/v1/say", { body: { text: "cancel", tz: S.tz } }).then(refresh, e => note(e.message)); };
+-const act = { go, room, side, shutSide: shutAll, list, draw: () => draw(), stop: stopOne, busy: () => !at.agent && !at.group && !at.fresh && S.turns.some(t => t.running), fill: t => { if (!wide.matches && at.room) { shutAll(); setTimeout(() => ui.field.fill(t), 60); } else ui.field.fill(t); }, leave, open: r => room(r), /** Someone is gone: whoever looked at them is with Wingman again. */ left: x => { if (x.agent ? x.agent === at.agent : x.group === at.group) go({}); },
++const act = { go, room, /** One page back, to what lies under it. */ back: () => !wide.matches && history.state?.over > 1 ? history.back() : room(null), board: () => !!S.board?.rows.length, side, shutSide: shutAll, list, draw: () => draw(), stop: stopOne, busy: () => !at.agent && !at.group && !at.fresh && S.turns.some(t => t.running), fill: t => { if (!wide.matches && at.room) { shutAll(); setTimeout(() => ui.field.fill(t), 60); } else ui.field.fill(t); }, leave, open: r => room(r), /** Someone is gone: whoever looked at them is with Wingman again. */ left: x => { if (x.agent ? x.agent === at.agent : x.group === at.group) go({}); },
+   beside: () => detailed() && !at.room, /** What waits in another talk: a question that isn't shown here, or news. */
+   elsewhere: () => questions().some(q => at.agent ? q.agent !== at.agent : at.group ? !(S.talks.get(at.group)?.asks ?? []).includes(q.key) : at.fresh) ? "wants" : agents().some(a => a.unseen && a.slug !== at.agent) || S.groups?.some(g => g.unseen && g.slug !== at.group) ? "news" : "", groups: () => !!S.groups && agents().filter(a => !a.own).length > 1,
+   /** What was just made is in the list before it is opened. */
+@@ -92,18 +95,19 @@ function build() {
+ }
+ /** One line for each: what it asks, what it does, or what it said last. */
+ function line(a) { const q = questions(a.slug)[0]; if (q) return ["asks", `Asks: ${q.text}`]; if (a.status === "waiting") return ["asks", "Waits for your answer"]; if (a.status === "working") return ["on", shown(a.step) || "Getting started"]; if (a.status === "paused") return ["", a.until ? `Paused until ${moment(a.until)}` : "Paused"]; const t = plain(a.last?.who === "note" ? "" : a.last?.text); return a.unseen ? ["on", `${a.failed ? "" : "Done: "}${t}`] : ["", t || (a.next ? `Works again ${moment(a.next)}` : "Ready")]; }
+-const wingState = () => { const busy = S.turns.findLast?.(t => t.running); return [!!busy, !S.online ? "Not connected" : questions().some(q => !q.agent) ? "Needs your answer" : busy ? shown(busy.steps?.at(-1)) || "Thinking" : S.home?.paused ? "Paused" : "Ready when you are"]; };
++const wingState = () => { const busy = S.turns.findLast?.(t => t.running); return [!!busy, !S.online ? "Not connected" : questions().some(q => !q.agent) ? "Needs your answer" : busy ? shown(busy.steps?.at(-1)) || "Thinking" : S.home?.paused ? "Paused" : tally()[1] || "Ready when you are", S.online && !busy && !S.home?.paused && !questions().some(q => !q.agent) && tally()[0]]; };
+ function drawSide() {
+-  const rowOf = (key, on, sig, make) => ({ key, sig: JSON.stringify([on, sig]), make: () => { const el = make(); if (on) el.setAttribute("aria-current", "page"); return el; } }), title = (key, t) => ({ key, sig: "1", make: () => h("h2", {}, t) }), all = agents(), [busy, state] = wingState();
++  const rowOf = (key, on, sig, make) => ({ key, sig: JSON.stringify([on, sig]), make: () => { const el = make(); if (on) el.setAttribute("aria-current", "page"); return el; } }), title = (key, t) => ({ key, sig: "1", make: () => h("h2", {}, t) }), all = agents(), [busy, state, need] = wingState();
+   const row = (to, pic, name, [tone, text], time, dot) => h("button", { class: "who", type: "button", onclick: () => go(to) }, pic, h("span", { class: "w" }, h("span", { class: "row" }, h("b", {}, name), time ? h("span", { class: "ago" }, time) : null), h("small", { class: tone }, text)), dot ? h("i", { class: `dot${dot === "asks" ? " wants" : ""}`, role: "img", "aria-label": dot === "asks" ? "Asks you something" : "Has news" }) : null);
+-  const wing = rowOf("wing", !at.agent && !at.group && !at.fresh, [state, busy], () => { const b = row({}, mark(WING, { size: 36, state: busy ? "working" : "still" }), "Wingman", ["", state]); b.classList.add("wingman"); return b; });
++  const wing = rowOf("wing", !at.agent && !at.group && !at.fresh, [state, busy, need], () => { const b = row({}, mark(WING, { size: 36, state: busy ? "working" : "still" }), "Wingman", [need ? "asks" : "", state]); b.classList.add("wingman"); return b; });
+   const rows = all.map(a => { const l = line(a), f = faceOf(a, all), time = a.status === "working" && a.since ? span(Date.now() - a.since) : "", st = questions(a.slug).length ? "asks" : stateOf(a); return rowOf(`a-${a.slug}`, at.agent === a.slug, [a.name, a.status, l, time, st, f], () => { const b = row({ agent: a.slug }, face(a, all, { size: 36, dot: false }), a.name, l, time, ["asks", "news"].includes(st) ? st : ""); return hold(b, () => agentMenu(b, agentOf(a.slug) ?? a, act)); }); });
+-  const groups = (S.groups ?? []).map(g => { const l = groupLine(g), in_ = members(g).slice(0, 2).map(a => [faceOf(a, all), a.status === "paused"]); return rowOf(`g-${g.slug}`, at.group === g.slug, [g.name, l, g.unseen > 0, groupAsks(g), in_], () => { const b = row({ group: g.slug }, pair(g, all, { size: 27 }), g.name, l, "", groupAsks(g) ? "asks" : g.unseen ? "news" : ""); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }); });
++  const two = (S.groups ?? []).filter(g => g.pair).map(g => rowOf(`p-${g.slug}`, at.group === g.slug, pairLine(g), () => { const b = h("button", { class: "who pairs", type: "button", onclick: () => go({ group: g.slug }) }, h("small", {}, pairLine(g))); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }));
++  const groups = (S.groups ?? []).filter(g => !g.pair).map(g => { const l = groupLine(g), in_ = members(g).slice(0, 2).map(a => [faceOf(a, all), a.status === "paused"]); return rowOf(`g-${g.slug}`, at.group === g.slug, [g.name, l, g.unseen > 0, groupAsks(g), in_], () => { const b = row({ group: g.slug }, pair(g, all, { size: 27 }), g.name, l, "", groupAsks(g) ? "asks" : g.unseen ? "news" : ""); return hold(b, () => groupMenu(b, groupOf(g.slug) ?? g, act)); }); });
+   if (!ui.side.children.length) ui.side.append(h("button", { class: "find", type: "button", onclick: find }, icon("search", 17), h("span", {}, "Find"), h("kbd", {}, KEY)), h("div", { class: "people" }), h("div", { class: "ends" }, h("button", { class: "pill things", type: "button", onclick: () => room(isThings(at.room?.kind) ? null : { kind: "things" }) }, icon("grid", 18), h("span", {}, "My things")), h("button", { class: "round cog", type: "button", "aria-label": "Settings", title: "Settings", onclick: () => room(SET.has(at.room?.kind) ? null : { kind: "settings" }) }, icon("gear", 20))));
+-  sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length ? [title("groups", "Groups")] : []), ...groups, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
++  sync(ui.side.children[1], [wing, ...(all.length ? [title("title", "Your agents")] : []), ...rows, ...(groups.length + two.length ? [title("groups", "Groups")] : []), ...groups, ...two, rowOf("new", !!at.fresh, [all.length > 0, act.groups()], () => h("button", { class: "who new", type: "button", ...(act.groups() ? { "aria-haspopup": "menu" } : {}), onclick: e => act.groups() ? menu(e.currentTarget, [["plus", "New agent", () => go({ fresh: "agent" }), "One job, its own computer"], ["people", "New group", () => go({ fresh: "group" }), "Some of your agents in one talk"]]) : go({ fresh: "agent" }) }, h("span", { class: "plus" }, icon("plus", 18)), h("span", { class: "w" }, h("b", {}, act.groups() ? "New" : "New agent"), all.length ? null : h("small", {}, "Say what it should do"))))]);
+   const k = at.room?.kind; ui.side.querySelector(".things").classList.toggle("on", isThings(k)); ui.side.querySelector(".cog").classList.toggle("on", SET.has(k));
+ }
+-const SET = new Set(["settings", "apps", "mailbox", "alone", "voice", "computers"]), isThings = k => !!k && k !== "ideas" && !SET.has(k);
++const SET = new Set(["settings", "ais", "vault", "apps", "mailbox", "alone", "voice", "computers"]), isThings = k => !!k && !["ideas", "learn", "board", "table"].includes(k) && !SET.has(k);
+ 
+ function drawStrip() {
+   const now = Date.now(), away = at.agent || at.group || at.fresh, l = away ? [] : (S.home?.reminders ?? []).filter(r => r.kind === "timer" && r.at - now < 2 * 3_600_000 && r.at > now - 60_000), lock = away ? null : S.home?.lock;
+@@ -120,16 +124,19 @@ const fresh = () => at.making ? h("div", { class: "hello making" }, mark({ shape
+ function drawRoom() {
+   // What they are writing in the details stays, also when its browser opens meanwhile.
+   const e = document.activeElement, now = ui.open ? JSON.parse(ui.open) : null; if (now?.kind === "agent" && now.slug === at.agent && !at.tabs.has(at.agent) && ui.beside.contains(e) && e.matches("input,textarea,select")) at.tabs.set(at.agent, now.tab);
+-  const r = at.room ?? (detailed() ? at.agent ? agentOf(at.agent) || S.agents.has(at.agent) ? { kind: "agent", slug: at.agent, tab: tabOf(at.agent), live: tabOf(at.agent) === "computer" && agentOf(at.agent)?.browser ? agentOf(at.agent).browser.pad ? "pad" : "here" : "" } : null : groupOf(at.group) ? { kind: "group", slug: at.group } : null : null), key = r ? JSON.stringify(r) : "";
+-  ui.app.classList.toggle("three", !!r); ui.app.classList.toggle("broad", !!r?.live); ui.app.classList.toggle("paged", !!at.room);
++  const r = at.room ?? (detailed() ? at.agent ? agentOf(at.agent) || S.agents.has(at.agent) ? { kind: "agent", slug: at.agent, tab: tabOf(at.agent), live: tabOf(at.agent) === "computer" && agentOf(at.agent)?.browser ? agentOf(at.agent).browser.pad ? "pad" : "here" : "" } : null : at.group ? groupOf(at.group) ? { kind: "group", slug: at.group } : null : { kind: "board" } : null), key = r ? JSON.stringify(r) : "";
++  ui.app.classList.toggle("three", !!r); ui.app.classList.toggle("broad", !!r?.live); ui.app.classList.toggle("paged", !!at.room); looksAt();
+   if (ui.open === key) return ui.panel?.redraw?.(); const same = now && r?.kind === "agent" && now.slug === r.slug; ui.open = key; ui.panel = r ? ROOMS[r.kind]?.(r, act) ?? null : null; if (!same) ui.beside.classList.remove("in"); ui.beside.replaceChildren(...(ui.panel ? [ui.panel] : [])); ui.beside.scrollTop = 0; if (r && !same) requestAnimationFrame(() => ui.beside.classList.add("in"));
+ }
+ function redraw() { ui.open = ""; }
++/** The board is kept up to date only while it is in sight. */
++let looked = false; const looksAt = () => { const now = looksAtBoard.now(); if (now && !looked) void loadBoard(); looked = now; };
++looksAtBoard.now = () => !!ui?.app.isConnected && (at.room?.kind === "board" || !at.room && board() && detailed());
+ 
+ function drawHead(here) {
+-  const narrowOnly = () => { const [busy, state] = wingState(); return at.fresh ? topLine(act, null, at.fresh === "group" ? "New group" : "New agent", "") : topLine(act, mark(WING, { size: 34, state: busy ? "working" : "still" }), "Wingman", state); };
+-  const top = at.agent ? agentHead(at.agent, act) : at.group ? groupHead(at.group, act) : narrowOnly(), a = agentOf(at.agent), g = groupOf(at.group), sig = JSON.stringify([here, wide.matches, detailed() && !at.room, act.elsewhere(), a ? [a.name, a.status, a.step, a.next, a.until, a.browser?.url ? 1 : 0, faceOf(a, agents()), questions(at.agent)[0]?.text] : g ? [g.name, g.status, members(g).map(m => [m.name, faceOf(m, agents()), m.status === "paused"]), S.talks.get(at.group)?.asks, questions().length] : wingState()]);
+-  if (ui.who.dataset.sig === sig) return; const had = document.activeElement?.closest?.(".head") ? document.activeElement.getAttribute("aria-label") : null; ui.who.dataset.sig = sig; ui.who.replaceChildren(...(top ?? [])); ui.who.classList.toggle("thin", !at.agent && !at.group); if (had) [...ui.who.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === had)?.focus();
++  const narrowOnly = () => { const [busy, state, need] = wingState(); return at.fresh ? topLine(act, null, at.fresh === "group" ? "New group" : "New agent", "") : topLine(act, mark(WING, { size: 34, state: busy ? "working" : "still" }), "Wingman", state, need ? "asks" : "", ...(board() ? [details(act, "", "Who does what")] : [])); };
++  const top = at.agent ? agentHead(at.agent, act) : at.group ? groupHead(at.group, act) : narrowOnly(), a = agentOf(at.agent), g = groupOf(at.group), sig = JSON.stringify([here, wide.matches, board(), detailed() && !at.room, act.elsewhere(), a ? [a.name, a.status, a.step, a.next, a.until, a.browser?.url ? 1 : 0, faceOf(a, agents()), questions(at.agent)[0]?.text] : g ? [g.name, g.status, members(g).map(m => [m.name, faceOf(m, agents()), m.status === "paused"]), S.talks.get(at.group)?.asks, questions().length] : wingState()]);
++  if (ui.who.dataset.sig === sig) return; const had = document.activeElement?.closest?.(".head") ? document.activeElement.getAttribute("aria-label") : null; ui.who.dataset.sig = sig; ui.who.replaceChildren(...(top ?? [])); ui.who.classList.toggle("thin", !at.agent && !at.group && !board()); if (had) [...ui.who.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === had)?.focus();
+ }
+ function draw() {
+   if (!ui) return; const here = at.fresh ? `new ${at.fresh}` : at.agent ? `a ${at.agent}` : at.group ? `g ${at.group}` : "wing", moved = ui.shown !== here; ui.shown = here; if (moved) ui.list.replaceChildren(); drawSide(); drawStrip(); drawHead(here);
+@@ -142,7 +149,7 @@ function draw() {
+ 
+ async function start() {
+   try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, scene(LAND, perch(CREW.slice(1, 3), 68), h("div", { class: "window in" }, mark(WING, { size: 56, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message.replace(/^Wingman can.t be reached\. /, "")), h("p", {}, h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
+-  knocking++; ui?.field.off(); ui = build(); connect(); const word = location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
++  knocking++; ui?.field.off(); ui = build(); connect(); void loadBoard(); const word = location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
+   const linked = location.hash.match(/^#signedin=(.+)$/); arrive(); void loadTurns().then(() => ui.bottom(true), () => {});
+   if (linked) note(`${decodeURIComponent(linked[1])} is connected.`);
+ }
+diff --git a/web/dom.js b/web/dom.js
+index 59a34e8..5746819 100644
+--- a/web/dom.js
++++ b/web/dom.js
+@@ -24,6 +24,8 @@ export function s(tag, props = {}, ...kids) {
+ export const art = text => document.importNode(new DOMParser().parseFromString(text, "image/svg+xml").documentElement, true);
+ 
+ const PATHS = {
++  note2: "M6 4h12a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 18 20H6a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 6 4ZM8.5 8.5h7M8.5 12h7M8.5 15.5h4",
++  lock: "M7.5 11V8a4.5 4.5 0 0 1 9 0v3M7 11h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 17 20H7a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 7 11Z", list: "M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01", key: "M9.5 18.5a4.5 4.5 0 1 0-3.2-7.7 4.5 4.5 0 0 0 3.2 7.7ZM12.7 10.8L20 3.5M16.5 7l2.5 2.5", globe: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM3.5 12h17M12 3.5c2.5 2.5 3.5 5.3 3.5 8.5s-1 6-3.5 8.5c-2.5-2.5-3.5-5.3-3.5-8.5s1-6 3.5-8.5Z",
+   chat: "M6 5h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6l-4.5 4v-4H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z",
+   photo: "M4 8.5a1.5 1.5 0 0 1 1.5-1.5H8l1.5-2.5h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", bulb: "M9.5 17.5a6.5 6.5 0 1 1 5 0V19h-5zM10 21.5h4", up: "M6 14.5l6-6 6 6", enter: "M19 6v5a2 2 0 0 1-2 2H6M10 9l-4 4 4 4", erase: "M9 6h10v12H9l-5-6zM12 10l4 4M16 10l-4 4", at: "M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM15.5 8.5V13a2.5 2.5 0 0 0 5 0v-1a8.5 8.5 0 1 0-3.5 6.9", app: "M7 3h10a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 17 21H7a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 7 3ZM12 7v6M9.5 10.5L12 13l2.5-2.5M10 17.5h4",
+   search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.3 15.3L20 20", panel: "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 5 5ZM14.5 5v14", pause: "M9 6v12M15 6v12", play: "M8 5.5v13l10.5-6.5z", pen: "M5 19l1-4L16 5l3 3L9 18zM14 7l3 3", code: "M8.5 8L4 12l4.5 4M15.5 8L20 12l-4.5 4", people: "M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11ZM3.5 19c.300-3.2 2.5-5 5.5-5s5.2 1.8 5.5 5M16 11a2.7 2.7 0 1 0-.800-5.3M17 14.2c2 .400 3.3 2 3.5 4.8", down: "M6 9.5l6 6 6-6", brain: "M12 4.5a7.5 7.5 0 0 0-4 13.8V21h8v-2.7a7.5 7.5 0 0 0-4-13.8ZM9.5 21h5",
+diff --git a/web/finder.js b/web/finder.js
+index 5cfb2ce..82aa9b2 100644
+--- a/web/finder.js
++++ b/web/finder.js
+@@ -1,26 +1,28 @@
+ // Anywhere in the page: Command or Ctrl and K, a few letters, Enter, and you are there.
+-import { S } from "./api.js";
++import { have, S } from "./api.js";
+ import { h, icon } from "./dom.js";
+ import { face, mark, pair, WING } from "./faces.js";
+ 
+ export const KEY = /Mac|iP(?:hone|ad)/.test(navigator.platform) ? "⌘K" : "Ctrl K";
++/** Pages that not every brain has yet. Asked once, when this is opened for the first time. */
++const there = new Map(), ask = again => { for (const p of ["/v1/ais", "/v1/vault", "/v1/hosted"]) if (!there.has(p)) { there.set(p, false); void have(p).then(x => { there.set(p, x); if (x) again(); }); } };
+ /** Everything one can go to: its picture, its name, more words it is found by, what it is, and the way there. */
+ function places(act) {
+   const all = S.home?.agents ?? [], room = (ic, t, words, r) => [() => icon(ic), t, words, "", () => act.open(r)];
+   return [[() => mark(WING, { size: 30 }), "Wingman", "home talk", "", () => act.go({})], ...all.map(a => [() => face(a, all, { size: 30, dot: false }), a.name, a.role, "Agent", () => act.go({ agent: a.slug })]), ...(S.groups ?? []).map(g => [() => pair(g, all, { size: 24 }), g.name, g.about ?? "", "Group", () => act.go({ group: g.slug })]),
+     [() => icon("plus"), "New agent", "make add hire", "", () => act.go({ fresh: "agent" })], ...(act.groups() ? [[() => icon("people"), "New group", "make add together", "", () => act.go({ fresh: "group" })]] : []),
+-    room("day", "Today", "reminders timers alarms", { kind: "today" }), ...(S.home?.mail?.linked ? [room("reply", "Replies", "mail inbox answers", { kind: "mail" })] : []), room("file", "Files", "documents downloads", { kind: "files" }), room("note", "Notes", "meetings class", { kind: "notes" }), ...S.minis.map(m => [() => icon("grid"), m.title, "app", "Small app", () => act.open({ kind: "mini", slug: m.slug })]), ...(S.home?.tact?.linked ? [room("tact", "Tact", "memory", { kind: "tact" })] : []),
+-    room("bulb", "What you can ask", "ideas help features", { kind: "ideas" }), room("gear", "Settings", "sign out", { kind: "settings" }), room("link", "Apps and accounts", "connect sign in gmail calendar", { kind: "apps" }), room("hand", "What it may do alone", "ask rules quiet night", { kind: "alone" }), room("say", "Voice", "read aloud sound", { kind: "voice" }), room("desk", "Computers", "mac pc sign out ring", { kind: "computers" })];
++    ...(act.board() ? [room("list", "Who does what", "board working busy status", { kind: "board" })] : []), room("day", "Today", "reminders timers alarms", { kind: "today" }), ...(S.home?.mail?.linked ? [room("reply", "Replies", "mail inbox answers", { kind: "mail" })] : []), room("file", "Files", "documents downloads", { kind: "files" }), room("note", "Notes", "meetings class", { kind: "notes" }), ...S.minis.map(m => [() => icon("grid"), m.title, "app", "Small app", () => act.open({ kind: "mini", slug: m.slug })]), ...(S.home?.tact?.linked ? [room("tact", "Tact", "memory", { kind: "tact" })] : []),
++    ...(there.get("/v1/hosted") ? [room("globe", "Online", "website hosted page address", { kind: "hosted" })] : []), room("note2", "Learn from a post", "teach tip screenshot", { kind: "learn" }), room("bulb", "What you can ask", "ideas help features", { kind: "ideas" }), room("gear", "Settings", "sign out", { kind: "settings" }), ...(there.get("/v1/ais") ? [room("brain", "AIs", "auto model usage free key", { kind: "ais" })] : []), ...(there.get("/v1/vault") ? [room("key", "Logins and cards", "password sign in pay", { kind: "vault" })] : []), room("link", "Apps and accounts", "connect sign in gmail calendar", { kind: "apps" }), room("hand", "What it may do alone", "ask rules quiet night", { kind: "alone" }), room("say", "Voice", "read aloud sound", { kind: "voice" }), room("desk", "Computers", "mac pc sign out ring", { kind: "computers" })];
+ }
+ /** How well `q` fits: the start of the name, the start of a word in it, somewhere in it, the words around it. */
+ const fits = (q, t, words) => { const n = t.toLowerCase(); return !q ? 1 : n.startsWith(q) ? 5 : n.split(/\s+/).some(w => w.startsWith(q)) ? 4 : n.includes(q) ? 3 : words.toLowerCase().split(/\s+/).some(w => w.startsWith(q)) ? 1 : 0; };
+ 
+ let open = null;
+ export function finder(act) {
+-  if (open) return open.close(); const from = places(act); let hits = [], on = 0;
++  if (open) return open.close(); let from = places(act); let hits = [], on = 0;
+   const box = h("input", { type: "text", placeholder: "Find an agent, a group or a page", "aria-label": "Find an agent, a group or a page", role: "combobox", "aria-expanded": "true", "aria-controls": "found", autocomplete: "off", spellcheck: "false" }), list = h("ul", { id: "found", role: "listbox", "aria-label": "What was found" }), el = open = h("dialog", { class: "finder", "aria-label": "Find" }, h("div", { class: "row" }, icon("search", 20), box, h("kbd", {}, "Esc")), list);
+   const go = () => { const x = hits[on]; el.close(); x?.[4](); }, light = () => { [...list.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === on))); const li = list.children[on]; li?.scrollIntoView({ block: "nearest" }); if (li?.id) box.setAttribute("aria-activedescendant", li.id); };
+   const draw = () => { const q = box.value.trim().toLowerCase(); hits = from.map((x, i) => [x, fits(q, x[1], x[2]), i]).filter(x => x[1]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(x => x[0]).slice(0, q ? 8 : 40); on = 0; list.replaceChildren(...hits.map((x, i) => h("li", { role: "option", id: `found-${i}`, onpointermove: () => { if (on !== i) { on = i; light(); } }, onclick: () => { on = i; go(); } }, h("span", { class: "pic" }, x[0]()), h("b", {}, x[1]), x[3] ? h("small", {}, x[3]) : null))); if (!hits.length) list.append(h("li", { class: "none" }, `Nothing here is called “${box.value.trim()}”.`)); light(); };
+   box.oninput = draw; box.onkeydown = e => { if (e.isComposing) return; if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (hits.length) on = (on + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; light(); } else if (e.key === "Enter") { e.preventDefault(); go(); } };
+-  el.addEventListener("close", () => { open = null; el.remove(); }); el.addEventListener("click", e => { if (e.target === el) el.close(); }); document.body.append(el); el.showModal(); draw(); box.focus();
++  el.addEventListener("close", () => { open = null; el.remove(); }); el.addEventListener("click", e => { if (e.target === el) el.close(); }); document.body.append(el); el.showModal(); draw(); box.focus(); ask(() => { if (open === el) { from = places(act); draw(); } });
+ }
+diff --git a/web/groups.js b/web/groups.js
+index c4d0596..85534fe 100644
+--- a/web/groups.js
++++ b/web/groups.js
+@@ -2,7 +2,7 @@
+ import { api, homeNow, loadGroup, S, shown, toGroup } from "./api.js";
+ import { clock, h, icon, menu, plain, rich, sure, sureAt, sync } from "./dom.js";
+ import { face, faceOf, mark, pair, perch } from "./faces.js";
+-import { part } from "./panel.js";
++import { part } from "./page.js";
+ import { block, details, note, questions, times, topLine } from "./talk.js";
+ 
+ const all = () => S.home?.agents ?? [], agentOf = slug => all().find(a => a.slug === slug), tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
+@@ -17,6 +17,8 @@ export function groupLine(g) {
+   return [g.unseen ? "on" : "", l.who === "agent" ? `${agentOf(l.agent)?.name ?? "Someone"}: ${plain(l.text)}` : l.who === "owner" ? `You: ${plain(l.text)}` : plain(l.text)];
+ }
+ 
++/** Two of them sort something out between themselves: one small line in the list, not a talk of its own. */
++export const pairLine = g => `${listed(members(g).map(a => a.name))}${g.count ? `, ${g.count} message${g.count === 1 ? "" : "s"}` : ""}`;
+ /** It waits for them: it says so itself, or one of its questions is known to be open. */
+ export const groupAsks = g => g.status === "waiting" || questions().some(q => (S.talks.get(g.slug)?.asks ?? []).includes(q.key));
+ 
+@@ -59,7 +61,7 @@ export function groupPanel({ slug }, act) {
+   const path = `/v1/groups/${slug}`, set = body => tryIt(async () => { try { const v = await api(path, { method: "PATCH", body }); S.groups = S.groups?.map(x => x.slug === slug ? { ...x, ...v } : x) ?? null; } finally { box.redraw(true); homeNow(); void loadGroup(slug).catch(() => {}); } });
+   name.onchange = () => { const t = name.value.trim(); if (t) void set({ name: t }); else name.value = groupOf(slug)?.name ?? ""; }; about.onchange = () => set({ about: about.value.trim() }); name.onkeydown = e => { if (e.key === "Enter") name.blur(); };
+   const box = h("section", { class: "page person", "aria-label": "Details" }, h("button", { class: "round shut", type: "button", "aria-label": "Close the details", onclick: () => act.shutSide() }, icon("close", 18)), hero,
+-    h("div", { class: "inside" }, part("Who is in it", h("div", { class: "box" }, who)), part("Who answers", how), part("Name and what it is about", h("div", { class: "box fields" }, name, about)), part("", h("div", { class: "box" }, sure("bin", "Remove this group", GOES, "Remove", () => drop(slug, act))))));
++    h("div", { class: "inside" }, ...(g0?.pair ? [h("p", { class: "none" }, "They ask each other things here while they work. You can read along, and say something too.")] : [part("Who is in it", h("div", { class: "box" }, who)), part("Who answers", how), part("Name and what it is about", h("div", { class: "box fields" }, name, about))]), part("", h("div", { class: "box" }, sure("bin", "Remove this group", GOES, "Remove", () => drop(slug, act))))));
+   box.redraw = hard => {
+     const g = groupOf(slug); if (!g) return; const sig = JSON.stringify([g.name, g.about, g.members, g.answers, g.lead, all().map(a => [a.slug, a.name, a.bird, a.status === "paused"])]); if (!hard && box.dataset.sig === sig) return; box.dataset.sig = sig;
+     hero.replaceChildren(pair(g, all(), { size: 72, max: 4 }), h("div", { class: "w" }, h("h1", {}, g.name), h("p", { class: "job" }, g.about || `${listed(members(g).map(a => a.name))}, in one talk`))); if (document.activeElement !== name) name.value = g.name; if (document.activeElement !== about) about.value = g.about ?? "";
+diff --git a/web/learn.js b/web/learn.js
+new file mode 100644
+index 0000000..4228143
+--- /dev/null
++++ b/web/learn.js
+@@ -0,0 +1,19 @@
++// A post they saw about how an agent should work: sent here by its link, as words or as a screenshot. What could be taken from it is offered,
++// and only what they keep holds from then on.
++import { api, S } from "./api.js";
++import { card } from "./cards.js";
++import { h, icon } from "./dom.js";
++import { dim, page } from "./page.js";
++import { jpeg } from "./talk.js";
++
++export function learnRoom({ agent }, act) {
++  const name = S.home?.agents.find(a => a.slug === agent)?.name, box = h("textarea", { rows: 4, "aria-label": "The post", placeholder: "Paste its link, or what it says" }), pick = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true }), shots = h("div", { class: "files" }), out = h("div", { class: "loads" }), go = h("button", { class: "pill main", type: "submit" }, "Read it"); let pics = [];
++  const show = () => shots.replaceChildren(...pics.map(p => h("span", { class: "chip" }, h("img", { src: p.url, alt: "" }), h("span", {}, "Screenshot"), h("button", { type: "button", "aria-label": "Leave it out", onclick: () => { pics = pics.filter(x => x !== p); show(); } }, icon("close", 14))))), take = async l => { for (const f of l) if (/^image\//.test(f.type) && pics.length < 4) try { pics.push(await jpeg(f)); } catch { /* not a picture after all */ } show(); };
++  pick.onchange = () => { void take([...pick.files]); pick.value = ""; }; box.addEventListener("paste", e => { const l = [...e.clipboardData.files]; if (l.length) { e.preventDefault(); void take(l); } });
++  const form = h("form", { class: "entry", onsubmit: async e => {
++    e.preventDefault(); const t = box.value.trim(); if (!t && !pics.length) return box.focus(); const only = /^https?:\/\/\S+$/.test(t); go.disabled = true; out.replaceChildren(h("div", { class: "row" }, h("i", { class: "spin" }), h("span", {}, "Reading it")));
++    try { const r = await api("/v1/learn", { body: { ...(only ? { link: t } : t ? { text: t } : {}), ...(pics.length ? { pictures: pics.map(p => p.data) } : {}), ...(agent ? { agent } : {}) } }), o = r.offer; out.replaceChildren(o ? card({ id: 0, state: {}, card: { kind: "tips", id: o.id, from: o.from, to: agent ?? null, tips: o.tips } }) : dim(r.say)); if (o) { box.value = ""; pics = []; show(); } } catch (x) { out.replaceChildren(h("p", { class: "bad", role: "alert" }, x.message)); }
++    go.disabled = false;
++  } }, box, shots, h("div", { class: "row" }, go, h("button", { class: "pill", type: "button", onclick: () => pick.click() }, icon("photo", 18), "Screenshot"), pick));
++  return page("Learn from a post", act, agent ? () => act.back() : null, dim(name ? `Something you saw about how an agent should work. ${name} reads it and says what it would take from it.` : "Something you saw about how an agent should work. Wingman reads it and says what everybody here would take from it."), form, out);
++}
+diff --git a/web/page.js b/web/page.js
+new file mode 100644
+index 0000000..8b09af2
+--- /dev/null
++++ b/web/page.js
+@@ -0,0 +1,25 @@
++// What every page beside the talk is made of: a title with a way back, soft cards with lines, and something to look at while it loads.
++import { api, have } from "./api.js";
++import { h, icon } from "./dom.js";
++import { note } from "./talk.js";
++
++/** `back`: the page before this one, or a function that leads there. */
++export const page = (title, act, back, ...kids) => h("section", { class: "page", "aria-label": title }, h("header", {}, back ? h("button", { class: "round", type: "button", "aria-label": "Back", onclick: () => typeof back === "function" ? back() : act.room(back) }, icon("back", 20)) : null, h("h1", {}, title), h("button", { class: "round shut", type: "button", "aria-label": "Close", onclick: () => act.shutSide() }, icon("close", 18))), h("div", { class: "inside" }, kids));
++export const dim = t => h("p", { class: "dim" }, t), rows = (...l) => h("ul", { class: "rows" }, l.flat().filter(Boolean)), row = (ic, title, side, go) => h("li", {}, h(go ? "button" : "div", { class: "line", ...(go ? { type: "button", onclick: go } : {}) }, ic ? icon(ic) : null, h("b", {}, title), side ? h("span", { class: "side" }, side) : null, go ? icon("next", 16) : null));
++export const THINGS = { kind: "things" }, SETTINGS = { kind: "settings" };
++/** Asks, and says in the page itself when that failed, with a way to try again. */
++export function load(path, draw, box = h("div", { class: "loads" }, h("i", { class: "spin" }))) { const go = () => api(path).then(d => box.replaceChildren(...[draw(d, go)].flat(9).filter(Boolean)), e => box.replaceChildren(dim(e.message), h("button", { class: "pill", type: "button", onclick: go }, "Try again"))); void go(); return box; }
++export const tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
++export const toggle = (label, on, set, about) => h("label", { class: "line toggle" }, h("span", { class: "w" }, h("b", {}, label), about ? h("small", {}, about) : null), h("input", { type: "checkbox", role: "switch", checked: on, onchange: e => set(e.target.checked) }));
++/** A part of a panel: its title, and a soft card with what is in it. */
++export const part = (title, ...kids) => h("section", { class: "part" }, title ? h("h2", {}, title) : null, kids);
++let choices = 0;
++/** Two or three words to choose between, the arrow keys go from one to the next. */
++export const segment = (label, l, now, set) => { const name = `s${choices++}`; return h("div", { class: "segment", role: "radiogroup", "aria-label": label }, l.map(([v, t]) => h("label", {}, h("input", { type: "radio", name, checked: v === now, onchange: () => set(v) }), h("span", {}, t)))); };
++/** How far something is, as a thin line. */
++export const meter = (done, all, label) => h("div", { class: "meter", role: "img", "aria-label": label ?? `${done} of ${all}` }, h("i", { style: { width: `${Math.round(100 * Math.min(1, all ? done / all : 0))}%` } }));
++/** A part that is there only when the brain knows it. It is taken away again when it turns out that it doesn't. */
++export function maybe(path, el) { void have(path).then(there => { if (!there) el.remove(); }); return el; }
++/** An iPhone or iPad: what an agent built for it can be put on it from here. */
++export const IOS = /iP(?:hone|ad|od)/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1;
++export const installer = f => !f?.install ? null : IOS && /^sidestore:\/\//.test(f.install) ? h("a", { class: "pill quiet", href: f.install }, "Install") : null;
+diff --git a/web/panel.js b/web/panel.js
+index e7bf567..e9b3401 100644
+--- a/web/panel.js
++++ b/web/panel.js
+@@ -4,20 +4,17 @@ import { api, changed, homeNow, loadAgent, S } from "./api.js";
+ import { dayOf, h, icon, menu, moment, pop, sure, sureAt, sync } from "./dom.js";
+ import { face, faceOf, keep, KINS, mark, NAMES, SHAPES } from "./faces.js";
+ import { ground } from "./scene.js";
++import { part, segment } from "./page.js";
+ import { note } from "./talk.js";
++import { work } from "./work.js";
+ 
+ const agentOf = slug => S.home?.agents.find(a => a.slug === slug) ?? S.agents.get(slug), tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
+-/** A part of a panel: its title, and a soft card with what is in it. */
+-export const part = (title, ...kids) => h("section", { class: "part" }, title ? h("h2", {}, title) : null, kids);
+ /** One field that adds something. What is wrong stands right under it. */
+-function adder(hint, label, f, word = "Add") {
++export function adder(hint, label, f, word = "Add") {
+   const box = h("input", { placeholder: hint, "aria-label": label, autocomplete: "off", maxlength: 1000 }), go = h("button", { class: "pill main quiet", type: "submit", hidden: true }, word), bad = h("p", { class: "bad", role: "alert", hidden: true });
+   box.addEventListener("input", () => { go.hidden = !box.value.trim(); bad.hidden = true; });
+   return h("form", { class: "adder", onsubmit: async e => { e.preventDefault(); const t = box.value.trim(); if (!t || go.disabled) return; go.disabled = true; try { await f(t); box.value = ""; go.hidden = true; } catch (x) { bad.textContent = x.message; bad.hidden = false; } go.disabled = false; box.focus(); } }, h("div", { class: "row" }, icon("plus", 18), box, go), bad);
+ }
+-/** Two or three words to choose between, the arrow keys go from one to the next. */
+-let choices = 0;
+-export const segment = (label, l, now, set) => { const name = `s${choices++}`; return h("div", { class: "segment", role: "radiogroup", "aria-label": label }, l.map(([v, t]) => h("label", {}, h("input", { type: "radio", name, checked: v === now, onchange: () => set(v) }), h("span", {}, t)))); };
+ const flip = (label, on, set) => h("input", { type: "checkbox", role: "switch", "aria-label": label, checked: on, onchange: e => set(e.target.checked) });
+ 
+ // ---------- what can be done with it, here and in the small menu in the list ----------
+@@ -61,7 +58,7 @@ export function agentPanel({ slug, tab, live: on }, act) {
+   const redraw = { details, computer, more }[tab](); box.redraw = () => { top(); redraw(); }; box.redraw(); return box;
+ 
+   function details() {
+-    const routines = h("ul", { class: "rows" }), notes = h("ul", { class: "rows" }), apps = h("ul", { class: "rows" }), wait = h("i", { class: "spin" }), hoursOnly = h("div", {});
++    const routines = h("ul", { class: "rows" }), notes = h("ul", { class: "rows" }), apps = h("ul", { class: "rows" }), wait = h("i", { class: "spin" }), hoursOnly = h("div", {}), job = work(slug, act);
+     const now = () => S.agents.get(slug), again = () => loadAgent(slug).catch(() => {}), name = agentOf(slug)?.name ?? "it";
+     const one = part("Routines", h("div", { class: "box" }, routines, adder("Check prices every Monday at 9", "Add a routine", async t => { const { routine } = await api(`${path}/routines`, { body: { say: t } }); now()?.routines?.push(routine); draw(); void again(); })));
+     const two = part("What it remembers", h("div", { class: "box" }, notes, adder(`Tell ${name} something to remember`, `Tell ${name} something to remember`, async t => { const { note: n } = await api(`${path}/notes`, { body: { text: t } }); now()?.notes?.unshift(n); draw(); void again(); }, "Keep")));
+@@ -85,13 +82,13 @@ export function agentPanel({ slug, tab, live: on }, act) {
+     };
+     const app = x => h("li", {}, h("div", { class: "line" }, h("b", {}, x.name), segment(`May it use ${x.name}?`, [["all", "Yes"], ["read", "Only look"], ["off", "No"]], x.use, use => tryIt(async () => { const had = x.use; x.use = use; try { await api(path, { method: "PATCH", body: { apps: { [x.id]: use } } }); } catch (e) { x.use = had; draw(); throw e; } }))));
+     const draw = () => {
+-      const d = now(); wait.hidden = !!d; one.hidden = !d?.routines; two.hidden = !d?.notes; three.hidden = !d?.apps?.length; if (!d) return; /* What is being written in stays as it is, whatever comes in. */ const l = (x, make, open = false, edit = false) => ({ key: String(x.id), sig: edit ? "edit" : JSON.stringify([x, open]), make: () => make(x) });
++      const d = now(); wait.hidden = !!d; one.hidden = !d?.routines; two.hidden = !d?.notes; three.hidden = !d?.apps?.length; if (!d) return; job.draw(); /* What is being written in stays as it is, whatever comes in. */ const l = (x, make, open = false, edit = false) => ({ key: String(x.id), sig: edit ? "edit" : JSON.stringify([x, open]), make: () => make(x) });
+       sync(routines, d.routines?.length ? d.routines.map(r => l(r, routine, at.routine === r.id, at.edit === r.id)) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It works when you ask.") }]);
+       sync(notes, d.notes?.length ? d.notes.map(n => l(n, memory, false, at.note === n.id)) : [{ key: "none", sig: "1", make: () => h("li", { class: "none" }, "Nothing yet. It notes what you tell it and what it learns on the way.") }]);
+       sync(apps, (d.apps ?? []).map(x => l(x, app)));
+       hoursOnly.hidden = !!d.routines; const v = agentOf(slug), sig = JSON.stringify([v?.hours, v?.next]); if (!d.routines && hoursOnly.dataset.sig !== sig) { hoursOnly.dataset.sig = sig; hoursOnly.replaceChildren(part("When it works by itself", h("div", { class: "box" }, h("p", { class: "none" }, v?.hours ? `${v.hours[0].toUpperCase()}${v.hours.slice(1)}.${v.next ? ` Next: ${moment(v.next)}.` : ""}` : "Only when you ask."), h("button", { class: "line", type: "button", onclick: () => { act.side("more", "edit"); } }, icon("pen"), h("b", {}, "Change it"))))); }
+     };
+-    body.append(wait, hoursOnly, one, two, three); if (act.asked === "routine") { act.asked = null; setTimeout(() => one.querySelector(".adder input").focus(), 60); } return draw;
++    body.append(wait, job.goal, hoursOnly, one, job.tables, two, three, job.how); if (act.asked === "routine") { act.asked = null; setTimeout(() => one.querySelector(".adder input").focus(), 60); } return draw;
+   }
+ 
+   function computer() {
+diff --git a/web/rooms.js b/web/rooms.js
+index afa0367..3b89bc3 100644
+--- a/web/rooms.js
++++ b/web/rooms.js
+@@ -1,31 +1,35 @@
+ // What opens beside the talk: the details of an agent or a group, everything that is yours, and the settings. One page at a time, each with a
+ // way back.
++import { ACCOUNTS } from "./accounts.js";
+ import { api, homeNow, S } from "./api.js";
++import { boardPanel } from "./board.js";
+ import { copy, total } from "./cards.js";
+-import { h, icon, link, moment, size, span } from "./dom.js";
++import { h, icon, link, moment, size, span, sure } from "./dom.js";
+ import { groupPanel } from "./groups.js";
+ import { HOW, install, way } from "./install.js";
++import { learnRoom } from "./learn.js";
++import { dim, installer, IOS, load, maybe, page, row, rows, SETTINGS, THINGS, toggle, tryIt } from "./page.js";
+ import { agentPanel } from "./panel.js";
++import { tableRoom } from "./work.js";
+ import { note } from "./talk.js";
+ import { allowMic, setAloud, setVoice, speak, V } from "./voice.js";
+ 
+-const page = (title, act, back, ...kids) => h("section", { class: "page", "aria-label": title }, h("header", {}, back ? h("button", { class: "round", type: "button", "aria-label": "Back", onclick: () => act.room(back) }, icon("back", 20)) : null, h("h1", {}, title), h("button", { class: "round shut", type: "button", "aria-label": "Close", onclick: () => act.room(null) }, icon("close", 18))), h("div", { class: "inside" }, kids));
+-const dim = t => h("p", { class: "dim" }, t), rows = (...l) => h("ul", { class: "rows" }, l.flat().filter(Boolean)), row = (ic, title, side, go) => h("li", {}, h(go ? "button" : "div", { class: "line", ...(go ? { type: "button", onclick: go } : {}) }, ic ? icon(ic) : null, h("b", {}, title), side ? h("span", { class: "side" }, side) : null, go ? icon("next", 16) : null));
+ /** What this is, in the words on the page. */
+ const THIS = /Android|iPhone|iPod/.test(navigator.userAgent) && /Mobi/.test(navigator.userAgent) ? "phone" : matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches ? "tablet" : "computer";
+-const THINGS = { kind: "things" }, SETTINGS = { kind: "settings" };
+-/** Asks, and says in the page itself when that failed, with a way to try again. */
+-function load(path, draw, box = h("div", { class: "loads" }, h("i", { class: "spin" }))) { const go = () => api(path).then(d => box.replaceChildren(...[draw(d, go)].flat(9).filter(Boolean)), e => box.replaceChildren(dim(e.message), h("button", { class: "pill", type: "button", onclick: go }, "Try again"))); void go(); return box; }
+-const tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
+-const toggle = (label, on, set, about) => h("label", { class: "line toggle" }, h("span", { class: "w" }, h("b", {}, label), about ? h("small", {}, about) : null), h("input", { type: "checkbox", role: "switch", checked: on, onchange: e => set(e.target.checked) }));
+ 
+ export const ROOMS = {
+-  agent: agentPanel, group: groupPanel,
++  agent: agentPanel, group: groupPanel, board: boardPanel, table: tableRoom, learn: learnRoom, ...ACCOUNTS,
+   things(_r, act) {
+     const open = k => () => act.room({ kind: k }), mail = S.home?.mail, own = (S.home?.reminders ?? []).filter(r => r.kind !== "lock");
+-    return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
++    return page("My things", act, null, rows(row("day", "Today", own.length ? `${own.length} reminder${own.length === 1 ? "" : "s"}` : "", open("today")), mail?.linked ? row("reply", "Replies", mail.open ? `${mail.open} wait${mail.open === 1 ? "s" : ""} for you` : "", open("mail")) : null, row("file", "Files", "", open("files")), row("note", "Notes", "", open("notes")), maybe("/v1/hosted", row("globe", "Online", "", open("hosted"))), S.home?.tact?.linked ? row("tact", "Tact", "What all your AIs know about you", open("tact")) : null),
+       S.minis.length ? [h("h2", {}, "Small apps"), h("div", { class: "minis" }, S.minis.map(m => h("button", { class: "mini", type: "button", onclick: () => act.room({ kind: "mini", slug: m.slug }) }, h("b", {}, m.title), m.totals[0] ? h("span", { class: "n" }, total(m.totals[0], m.currency)) : h("span", { class: "n" }, String(m.count)), h("small", {}, m.totals[0]?.label ?? "entries"))))] : null);
+   },
++  /** What they and their agents have put on the internet. */
++  hosted(_r, act) {
++    return page("Online", act, THINGS, load("/v1/hosted", (l, again) => l.length ? l.map(x => { const by = S.home?.agents.find(a => a.slug === x.by)?.name, has = [x.people ? `${x.people.toLocaleString()} ${x.people === 1 ? "person has" : "people have"} an account` : "", x.rows ? `${x.rows.toLocaleString()} ${x.rows === 1 ? "entry" : "entries"}` : ""].filter(Boolean).join(", ");
++      return h("div", { class: "box site" }, h("a", { class: "line", href: /^https?:/.test(x.url) ? x.url : undefined, target: "_blank", rel: "noopener noreferrer" }, icon("globe"), h("span", { class: "w" }, h("b", {}, x.name), h("small", {}, x.url.replace(/^https?:\/\//, "")), h("small", {}, [has, by ? `made by ${by}` : ""].filter(Boolean).join(", ") || `Since ${moment(x.at)}`)), icon("link", 16)),
++        sure("bin", "Take offline", `Nobody can open ${x.name} any more.${x.people || x.rows ? " What people entered goes with it." : ""}`, "Take offline", () => tryIt(async () => { await api(`/v1/hosted/${x.slug}`, { method: "DELETE" }); again(); }))); }) : dim("Nothing is online yet. Say “build me a page for my shop and put it online”.")));
++  },
+   /** Things to say that work right now, by what they are about. A tap puts one into the field. */
+   ideas(_r, act) {
+     return page("What you can ask", act, null, load("/v1/offers", l => [...new Set(l.map(o => o.group))].map(g => [h("h2", {}, g), h("ul", { class: "rows" }, l.filter(o => o.group === g).map(o => h("li", {}, h("button", { class: "line", type: "button", onclick: () => act.fill(o.say) }, h("span", { class: "w" }, h("b", {}, o.say), h("small", {}, o.what))))))])));
+@@ -46,7 +50,7 @@ export const ROOMS = {
+     }
+   },
+   files(_r, act) {
+-    return page("Files", act, THINGS, load("/v1/files", (l, again) => l.length ? h("ul", { class: "todo kept" }, l.map(f => h("li", {}, icon("file"), h("span", { class: "w" }, h("b", {}, f.name), h("small", {}, `${f.from ? `${f.from}, ` : ""}${size(f.size)}, ${moment(f.ts)}`)), h("a", { class: "round", href: `/v1/files/${f.id}`, download: f.name, "aria-label": `Save ${f.name}` }, icon("load", 18)), h("button", { class: "round", type: "button", "aria-label": `Delete ${f.name}`, onclick: () => tryIt(async () => { await api(`/v1/files/${f.id}`, { method: "DELETE" }); again(); }) }, icon("bin", 18))))) : dim("What your agents make is here. To hand one over yourself, drop it anywhere on this page.")));
++    return page("Files", act, THINGS, load("/v1/files", (l, again) => l.length ? h("ul", { class: "todo kept" }, l.map(f => h("li", {}, icon("file"), h("span", { class: "w" }, h("b", {}, f.name), h("small", {}, `${f.from ? `${f.from}, ` : ""}${size(f.size)}, ${moment(f.ts)}`), f.install && !IOS ? h("small", {}, "Open this on your iPad to install it") : null), installer(f), h("a", { class: "round", href: `/v1/files/${f.id}`, download: f.name, "aria-label": `Save ${f.name}` }, icon("load", 18)), h("button", { class: "round", type: "button", "aria-label": `Delete ${f.name}`, onclick: () => tryIt(async () => { await api(`/v1/files/${f.id}`, { method: "DELETE" }); again(); }) }, icon("bin", 18))))) : dim("What your agents make is here. To hand one over yourself, drop it anywhere on this page.")));
+   },
+   notes(_r, act) {
+     return page("Notes", act, THINGS, load("/v1/notes", l => l.length ? rows(l.map(n => row("note", n.title || "Notes", moment(n.at), () => act.room({ kind: "note", id: n.id })))) : dim("Say “take notes” on your iPad in a meeting or a class. The short version and the to-dos are here afterwards.")));
+@@ -73,9 +77,10 @@ export const ROOMS = {
+   // ---------- settings ----------
+   settings(_r, act) {
+     const open = k => () => act.room({ kind: k });
+-    return page("Settings", act, null, rows(row("link", "Apps and accounts", "", open("apps")), row("hand", "What it may do alone", "", open("alone")), row("say", "Voice", "", open("voice")), row("desk", "Computers", "", open("computers"))), dim("Everything else is in Wingman on your iPad. You can also just say it: “be quiet at night”, “always ask before sending”."),
++    return page("Settings", act, null, rows(maybe("/v1/ais", row("brain", "AIs", "", open("ais"))), row("link", "Apps and accounts", "", open("apps")), maybe("/v1/vault", row("key", "Logins and cards", "", open("vault"))), row("hand", "What it may do alone", "", open("alone")), row("say", "Voice", "", open("voice")), row("desk", "Computers", "", open("computers"))), dim("Everything else is in Wingman on your iPad. You can also just say it: “be quiet at night”, “always ask before sending”."),
+       way() ? h("div", { class: "box" }, h("div", { class: "line" }, icon("app"), h("span", { class: "w" }, h("b", {}, "Install Wingman"), h("small", {}, way() === "ask" ? "It gets its own window and its own icon." : HOW)), way() === "ask" ? h("button", { class: "pill quiet", type: "button", onclick: () => void install() }, "Install") : null)) : null,
+-      h("p", {}, h("button", { class: "pill", type: "button", onclick: () => act.leave() }, `Sign this ${THIS} out`)));
++      h("p", {}, h("button", { class: "pill", type: "button", onclick: () => act.leave() }, `Sign this ${THIS} out`)),
++      h("p", { class: "paper" }, maybe("/privacy", h("a", { href: "/privacy", target: "_blank", rel: "noopener" }, "Privacy")), maybe("/terms", h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms"))));
+   },
+   apps(_r, act) {
+     const find = h("input", { type: "search", placeholder: "Find an app", "aria-label": "Find an app" }); let all = [];
+diff --git a/web/talk.js b/web/talk.js
+index 8392ec6..9de6832 100644
+--- a/web/talk.js
++++ b/web/talk.js
+@@ -1,10 +1,11 @@
+ // The talk: your words on the right, Wingman's plain on the left, news from your agents with their bird, and what needs you last, right above
+ // the field, with buttons that say what they do. The same for one agent. A group's talk is in groups.js.
+-import { answer, api, homeNow, loadAgent, loadTurns, S, say, shown, toAgent, toGroup } from "./api.js";
++import { answer, api, homeNow, loadAgent, loadTurns, S, say, shown, takeBack, tellNow, toAgent, toGroup } from "./api.js";
+ import { card, copy } from "./cards.js";
+-import { h, icon, menu, moment, plain, rich, sync } from "./dom.js";
++import { h, icon, menu, moment, plain, pop, rich, sync } from "./dom.js";
+ import { face, faceOf, mark, pair, perch, WING } from "./faces.js";
+ import { scene } from "./scene.js";
++import { hold as rests } from "./touch.js";
+ import { hush, listen, speak, stop, V } from "./voice.js";
+ 
+ // ---------- questions ----------
+@@ -37,13 +38,25 @@ export function block(q, small = false) {
+ }
+ 
+ // ---------- what was said ----------
++/** What can be done with one message: three dots beside it for a mouse, a long press for a finger. */
++function withMenu(el, text, { told, more = [], loud = false } = {}) {
++  const open2 = by => menu(by, [...more, ["copy", "Copy", () => navigator.clipboard.writeText(text).then(() => note("Copied"), () => note("This browser didn’t let me copy it."))], loud ? ["say", "Read aloud", () => void speak(text)] : null, told ? ["list", "What it was told", () => heard2(by, told)] : null], { side: "right" });
++  const dots = h("button", { class: "round small dots", type: "button", "aria-label": "More about this message", "aria-haspopup": "menu", onclick: () => open2(dots) }, icon("more", 17)), box = h("div", { class: `msg${el.classList.contains("you") ? " mine" : ""}` }, el, dots); rests(el, () => open2(el), true); return box;
++}
++/** How their words reached it, when a quiet step had made them clearer. */
++const heard2 = (by, told) => { pop(by, h("div", { class: "told", role: "dialog", "aria-label": "What it was told" }, h("small", {}, "What it was told"), h("p", {}, told)), { side: "right" }); };
++/** It is on something and hasn't read this yet. */
++function waits(m, slug, act) {
++  const now = e => { const b = e?.currentTarget; if (b) b.disabled = true; return tellNow(slug).catch(x => { note(x.message); if (b) b.disabled = false; }); }, back = () => takeBack(slug, m.id).then(t => act.fill(t || m.text), x => note(x.message));
++  return h("div", { class: "waits" }, withMenu(h("div", { class: "you" }, m.text), m.text, { told: m.told, more: [["send", "Tell it now", () => now()], ["back", "Take back", back]] }), h("p", {}, h("span", {}, "Reads this when it’s done with that"), h("button", { type: "button", onclick: now }, "Tell it now"), h("button", { class: "takeback", type: "button", onclick: back }, "Take back")));
++}
+ const open = new Set();
+ const step = (t, now) => h("li", { class: now ? "now" : "" }, now ? h("i", { class: "spin" }) : icon("check", 16), h("span", {}, t));
+ function turn(t, newest, act) {
+   const steps = t.steps ?? [], whole = open.has(t.id), wait = t.running && questions().some(q => q.soon);
+   return h("article", { class: "turn" },
+     t.pictures?.length ? h("div", { class: "shots" }, t.pictures.map(u => h("img", { src: u, alt: "What you showed" }))) : null,
+-    h("div", { class: "you" }, t.text),
++    withMenu(h("div", { class: "you" }, t.text), t.text, { told: t.told }),
+     t.running || whole && steps.length ? h("ol", { class: "steps" }, (whole ? steps : steps.slice(t.running ? -4 : 0, t.running ? -1 : undefined)).map(x => step(x)), t.running && !t.reply ? wait ? h("li", { class: "held" }, icon("hand", 16), h("span", {}, "Waiting for you")) : step(steps.at(-1) ?? "Thinking", true) : null) : null,
+     t.reply ? h("div", { class: `said${t.ok ? "" : " bad"}` }, rich(t.reply)) : null,
+     (t.cards ?? []).map(c => card(c)),
+@@ -75,14 +88,14 @@ function hello(act) {
+ // ---------- one agent ----------
+ export function drawAgent(box, slug, act) {
+   const a = S.agents.get(slug), v = agentOf(slug) ?? a; if (!a || !v) return sync(box, [{ key: "wait", sig: "1", make: () => h("p", { class: "time" }, "One moment") }]); const steps = a.steps ?? [];
+-  const said = a.messages.filter(m => m.who !== "note" && m.text).map(m => ({ ts: m.ts, key: `m${m.id}`, sig: m.text, make: () => m.who === "owner" ? h("div", { class: "you" }, m.text) : h("div", { class: "said" }, rich(m.text)) }));
++  const said = a.messages.filter(m => m.who !== "note" && m.text).map(m => ({ ts: m.ts, key: `m${m.id}`, sig: JSON.stringify([m.text, m.state, m.told]), make: () => m.state === "waits" ? waits(m, slug, act) : m.who === "owner" ? withMenu(h("div", { class: "you" }, m.text), m.text, { told: m.told }) : withMenu(h("div", { class: "said" }, rich(m.text)), plain(m.text), { loud: true }) }));
+   const cards = (a.cards ?? []).map(c => ({ ts: c.ts, key: `c${c.id}`, sig: String(c.id), make: () => card(c, t => toAgent(slug, t)) ?? h("span") }));
+   const all = [...said, ...cards].sort((x, y) => x.ts - y.ts), last = [...new Set([...steps.slice(-4), shown(v.step)].filter(Boolean))];
+   sync(box, [...times(all), ...(v.status === "working" ? [{ key: "now", sig: JSON.stringify(last), make: () => h("ol", { class: "steps" }, last.slice(0, -1).map(x => step(x)), step(last.at(-1) ?? "Getting started", true)) }] : [])]); box.classList.toggle("empty", false);
+ }
+ /** The line on top of a talk: who it is, how it stands, and what can be done right now. In a narrow window it leads back to the list. */
+ export const topLine = (act, mark, title, state, tone, ...tools) => [h("div", { class: "row" }, h("button", { class: "round back", type: "button", "aria-label": "Back to the list", onclick: () => act.list() }, icon("back"), act.elsewhere() ? h("i", { class: `dot is-${act.elsewhere()}` }) : null), h("div", { class: "whois", onclick: tools.length ? () => act.side() : undefined }, mark, h("div", { class: "w" }, h("h1", {}, title), state ? h("p", { class: tone ?? "" }, state) : null)), ...tools)];
+-export const details = (act, name) => h("button", { class: "round", type: "button", "aria-label": `Details of ${name}`, title: "Details", "aria-pressed": String(act.beside()), onclick: () => act.side() }, icon(matchMedia("(min-width: 1181px)").matches ? "panel" : "more", 20));
++export const details = (act, name, label = `Details of ${name}`) => h("button", { class: "round", type: "button", "aria-label": label, title: name ? "Details" : label, "aria-pressed": String(act.beside()), onclick: () => act.side() }, icon(matchMedia("(min-width: 1181px)").matches ? "panel" : "more", 20));
+ export function agentHead(slug, act) {
+   const a = agentOf(slug) ?? S.agents.get(slug); if (!a) return null; const q = questions(slug)[0];
+   const state = q ? `Asks: ${q.text}` : a.status === "waiting" ? "Waits for your answer" : a.status === "working" ? shown(a.step) || "Working" : a.status === "paused" ? `Paused${a.until ? ` until ${moment(a.until)}` : ""}` : a.next ? `Works again ${today(a.next) ? "today at" : ""} ${moment(a.next)}`.replace("  ", " ") : "Ready";
+@@ -100,7 +113,7 @@ export function composer(where, act) {
+   let files = [], hold = 0, near = [], pickAt = -1, on = 0, left = -1; const over = new AbortController(), once = { signal: over.signal };
+   const box = h("textarea", { rows: 1, "aria-label": "Message", autocomplete: "off", enterkeyhint: "send" }), shelf = h("div", { class: "files" }), pick = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { void take([...pick.files]); pick.value = ""; } }), snap = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: () => { void take([...snap.files]); snap.value = ""; } });
+   const bars = h("span", { class: "bars", "aria-hidden": "true" }, Array.from({ length: 5 }, () => h("i"))), word = h("span", {}), main = h("button", { class: "talkkey", type: "button", onclick: () => main.dataset.do === "send" ? void go() : V.on ? stop(true) : void talk() }, bars, word), cancel = h("button", { class: "round", type: "button", "aria-label": "Stop listening", hidden: true, onclick: () => stop(false) }, icon("close"));
+-  const halt = h("button", { class: "pill halt", type: "button", hidden: true, onclick: () => act.stop() }, "Stop"), form = h("form", { class: "field", onsubmit: e => { e.preventDefault(); void go(); } }, h("button", { class: "round plusone", type: "button", "aria-label": "Add something", title: "Add something", "aria-haspopup": "menu", onclick: e => { const w = where(); menu(e.currentTarget, w.group ? [["at", "Name somebody", () => { box.focus(); const s = box.selectionStart, gap = s && !/\s/.test(box.value[s - 1]) ? " " : ""; box.setRangeText(`${gap}@`, s, box.selectionEnd, "end"); box.dispatchEvent(new Event("input")); }, "Then only they answer"]] : [["clip", "A file or a picture", () => pick.click()], matchMedia("(pointer: coarse)").matches ? ["photo", "Take a photo", () => snap.click()] : null, w.slug && S.agents.get(w.slug)?.routines ? ["timer", "A routine", () => act.side("details", "routine"), "It does it again and again"] : null, w.slug ? null : ["bulb", "What you can ask", () => act.room({ kind: "ideas" })]], { side: "top" }); } }, icon("plus", 20)), box, cancel, halt, main), names = h("ul", { class: "names", id: "names", role: "listbox", "aria-label": "Who is in the group", hidden: true }), whole = h("div", { class: "composer" }, names, shelf, form, pick, snap);
++  const halt = h("button", { class: "pill halt", type: "button", hidden: true, onclick: () => act.stop() }, "Stop"), form = h("form", { class: "field", onsubmit: e => { e.preventDefault(); void go(); } }, h("button", { class: "round plusone", type: "button", "aria-label": "Add something", title: "Add something", "aria-haspopup": "menu", onclick: e => { const w = where(); menu(e.currentTarget, w.group ? [["at", "Name somebody", () => { box.focus(); const s = box.selectionStart, gap = s && !/\s/.test(box.value[s - 1]) ? " " : ""; box.setRangeText(`${gap}@`, s, box.selectionEnd, "end"); box.dispatchEvent(new Event("input")); }, "Then only they answer"]] : [["clip", "A file or a picture", () => pick.click()], matchMedia("(pointer: coarse)").matches ? ["photo", "Take a photo", () => snap.click()] : null, w.slug && S.agents.get(w.slug)?.routines ? ["timer", "A routine", () => act.side("details", "routine"), "It does it again and again"] : null, w.make ? null : ["note2", "Learn from a post", () => act.room({ kind: "learn", ...(w.slug ? { agent: w.slug } : {}) }), "Its link, or a screenshot"], w.slug ? null : ["bulb", "What you can ask", () => act.room({ kind: "ideas" })]], { side: "top" }); } }, icon("plus", 20)), box, cancel, halt, main), names = h("ul", { class: "names", id: "names", role: "listbox", "aria-label": "Who is in the group", hidden: true }), whole = h("div", { class: "composer" }, names, shelf, form, pick, snap);
+   /** The member whose name is being written after an @, if there is one. */
+   const offer = () => {
+     const w = where(), m = w.members && box.selectionStart === box.selectionEnd && box.value.slice(0, box.selectionStart).match(/(?:^|[\s(])@([\p{L}\d][\p{L}\d ]{0,24}|)$/u), at = m ? box.selectionStart - m[1].length - 1 : -1, q = m?.[1].toLowerCase() ?? "";
+@@ -135,4 +148,4 @@ export function composer(where, act) {
+   return { off: () => { over.abort(); stop(false); }, el: whole, draw, level, take, fill: t => { box.value = t; draw(); grow(); box.focus(); }, focus: () => box.focus() };
+ }
+ /** A picture as a JPEG of a size that is quickly sent. */
+-async function jpeg(file) { const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = h("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height); const url = c.toDataURL("image/jpeg", .82); return { url, data: url.slice(url.indexOf(",") + 1) }; }
++export async function jpeg(file) { const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = h("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height); const url = c.toDataURL("image/jpeg", .82); return { url, data: url.slice(url.indexOf(",") + 1) }; }
+diff --git a/web/touch.js b/web/touch.js
+index 938d5d3..7bf7add 100644
+--- a/web/touch.js
++++ b/web/touch.js
+@@ -1,9 +1,9 @@
+ // What a finger expects: a long press for the small menu, a sheet that is pulled away, and a page that ends above the keyboard.
+ 
+-/** Right click, the menu key, or a finger that rests on it. */
+-export function hold(el, f) {
++/** Right click, the menu key, or a finger that rests on it. `finger`: only the finger, where a right click belongs to the browser. */
++export function hold(el, f, finger = false) {
+   let at = 0, x = 0, y = 0, did = 0; const go = () => { if (performance.now() - did < 900) return; did = performance.now(); navigator.vibrate?.(8); f(); }, off = () => clearTimeout(at);
+-  el.addEventListener("contextmenu", e => { e.preventDefault(); off(); go(); });
++  el.addEventListener("contextmenu", e => { if (finger && e.pointerType !== "touch") return; e.preventDefault(); off(); go(); });
+   el.addEventListener("touchstart", e => { off(); if (e.touches.length > 1) return; x = e.touches[0].clientX; y = e.touches[0].clientY; at = setTimeout(go, 480); }, { passive: true });
+   el.addEventListener("touchmove", e => { if (Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 9) off(); }, { passive: true });
+   // The finger that opened the menu doesn't also open what is under it.
+diff --git a/web/work.js b/web/work.js
+new file mode 100644
+index 0000000..6e8f019
+--- /dev/null
++++ b/web/work.js
+@@ -0,0 +1,55 @@
++// What an agent is at beside its routines: the one thing it is locked in on, with its own list, the tables it fills, and how it is doing.
++import { api, homeNow, loadAgent, S } from "./api.js";
++import { chart } from "./cards.js";
++import { clock, dayOf, h, icon, moment, sure, table } from "./dom.js";
++import { dim, load, meter, page, part, segment, tryIt } from "./page.js";
++
++const until = t => dayOf(t) === "today" ? clock(t) : moment(t), DAY = 864e5;
++/** The parts of the details that belong to its work. Each is empty while there is nothing. */
++export function work(slug, act) {
++  const path = `/v1/agents/${slug}`, goal = h("div", {}), tables = h("div", {}), how = h("div", {}); let form = false, more = false;
++  const items = (l, all) => { const open = l.filter(i => i.state === "open"), done = l.filter(i => i.state === "done").sort((a, b) => b.at - a.at), some = all ? done : done.slice(0, 3);
++    return [h("ul", { class: "items" }, open.map(i => h("li", {}, h("i", { class: "ring" }), h("span", { class: "w" }, h("span", {}, i.what), i.done_when ? h("small", {}, `Done when ${i.done_when}`) : null))), some.map(i => h("li", { class: "done" }, icon("check", 17), h("span", { class: "w" }, h("span", {}, i.what), i.proof ? h("small", {}, i.proof) : null)))), done.length > 3 && !all ? h("button", { class: "folds", type: "button", onclick: () => { more = true; draw(); } }, h("span", {}, `${done.length - 3} more done`), icon("down", 16)) : null]; };
++  const far = l => { const n = l.filter(i => i.state !== "dropped"), d = n.filter(i => i.state === "done").length; return n.length ? h("div", { class: "far" }, meter(d, n.length), h("span", {}, `${d} of ${n.length}`)) : null; };
++  /** Only one thing until it is done, or until a time. */
++  function ask() {
++    const what = h("textarea", { rows: 3, maxlength: 600, "aria-label": "What it should get done", placeholder: "Find a two-room flat under $2,000 and get me three viewings" }), at = h("input", { type: "time", value: "18:00", "aria-label": "Until", hidden: true }), go = h("button", { class: "pill main quiet", type: "submit" }, "Lock in"), bad = h("p", { class: "bad", role: "alert", hidden: true }); let timed = false;
++    const form2 = h("form", { class: "entry fold", onsubmit: async e => { e.preventDefault(); const t = what.value.trim(); if (!t) return what.focus(); let end = null; if (timed) { const [H, M] = at.value.split(":"); end = new Date(); end.setHours(Number(H), Number(M), 0, 0); if (end <= Date.now()) end.setDate(end.getDate() + 1); } go.disabled = true; bad.hidden = true; try { const { goal: g } = await api(`${path}/goal`, { body: { what: t, ...(end ? { until: end.toISOString() } : {}) } }); const d = S.agents.get(slug); if (d) d.goal = g; form = false; homeNow(); draw(); await loadAgent(slug); } catch (x) { bad.textContent = x.message; bad.hidden = false; go.disabled = false; } } },
++      what, segment("How long", [["done", "Until it’s done"], ["time", "Until a time"]], "done", v => { timed = v === "time"; at.hidden = !timed; }), at, bad, h("div", { class: "row" }, go, h("button", { class: "pill quiet", type: "button", onclick: () => { form = false; draw(); goal.querySelector("button")?.focus(); } }, "Cancel")));
++    form2.querySelector(".segment").classList.add("whole"); return form2;
++  }
++  const line = () => form ? h("div", { class: "box" }, h("p", { class: "none first" }, "It goes on by itself, round after round, along its own list, and comes back when it’s done or stuck."), ask()) : h("div", { class: "box" }, h("button", { class: "line", type: "button", onclick: () => { form = true; draw(); goal.querySelector("textarea")?.focus(); } }, icon("lock"), h("b", {}, "Lock in on something")));
++  const ENDS = { done: ["check", "It got it done"], stuck: ["hand", "It got stuck"], over: ["timer", "Its time was up"] };
++  function top(d) {
++    const g = d.goal, l = d.items ?? [], open = l.some(i => i.state === "open");
++    if (g?.state === "on") return part("", h("div", { class: "box goal" }, h("div", { class: "row head2" }, icon("lock", 18), h("b", {}, "Locked in"), h("span", { class: "side" }, `Round ${Math.min(g.runs + 1, g.most)} of ${g.most}${g.until ? `, until ${until(g.until)}` : ""}`)), h("h3", {}, g.what), far(l), l.length ? items(l, more) : h("p", { class: "none" }, "It is writing its list."),
++      sure("stop", "Let it go", "It stops working on this. What it has found so far stays.", "Let it go", () => tryIt(async () => { await api(`${path}/goal`, { method: "DELETE" }); const n = S.agents.get(slug); if (n) n.goal = null; draw(); homeNow(); await loadAgent(slug); }))));
++    const e = g && g.ended > Date.now() - DAY ? ENDS[g.state] : null;
++    return part("", e ? h("div", { class: "box" }, h("div", { class: "line ended" }, icon(e[0]), h("span", { class: "w" }, h("b", {}, `${e[1]}, ${dayOf(g.ended) === "today" ? clock(g.ended) : dayOf(g.ended)}`), h("span", {}, g.said || g.what)))) : null, open ? h("div", { class: "box goal" }, h("div", { class: "row head2" }, icon("list", 18), h("b", {}, "Its list")), far(l), items(l, more)) : null, line());
++  }
++  const draw = () => {
++    const d = S.agents.get(slug); if (!d) return; goal.hidden = d.goal === undefined; const sig = form && d.goal?.state !== "on" ? "form" : JSON.stringify([d.goal, d.items, more]); if (goal.dataset.sig !== sig) { goal.dataset.sig = sig; if (d.goal !== undefined) goal.replaceChildren(top(d)); }
++    const t = JSON.stringify(d.data ?? []); if (tables.dataset.sig !== t) { tables.dataset.sig = t; tables.replaceChildren(...(d.data?.length ? [part("Its tables", h("div", { class: "box" }, h("ul", { class: "rows" }, d.data.map(x => h("li", {}, h("button", { class: "line", type: "button", onclick: () => act.room({ kind: "table", slug, name: x.name }) }, h("span", { class: "w" }, h("b", {}, x.name), h("small", {}, `${x.rows.toLocaleString()} row${x.rows === 1 ? "" : "s"}${x.last ? `, last: ${x.last}` : ""}`)), icon("next", 16)))))))] : [])); }
++    const w = d.how, n = w?.runs ? `${w.runs} run${w.runs === 1 ? "" : "s"} in ${w.days} days, ${w.done} done${w.failed ? `, ${w.failed} went wrong` : ""}${w.fixed ? `, you put ${w.fixed} right` : ""}` : ""; if (how.dataset.sig !== n) { how.dataset.sig = n; how.replaceChildren(...(n ? [part("How it’s doing", h("p", { class: "howline" }, `${n}.`))] : [])); }
++  };
++  return { goal, tables, how, draw };
++}
++
++// ---------- one table ----------
++const say = v => v === null || v === undefined ? "" : v === true ? "Yes" : v === false ? "No" : typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(v);
++/** Numbers over time. When every row also says one of a few names, each name has a line of its own. */
++function lines(t, i) {
++  const l = t.rows.filter(r => typeof r.cells[i] === "number"), by = t.columns.findIndex((_, c) => { const n = new Map(); for (const r of l) { const v = r.cells[c]; if (typeof v !== "string" || !v) return false; n.set(v, (n.get(v) ?? 0) + 1); } return n.size > 1 && n.size < 5 && [...n.values()].every(x => x > 2); });
++  const at = [...new Set(l.map(r => r.at))], days = new Set(at.map(x => new Date(x).toDateString())).size, label = x => days > 1 ? new Date(x).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : clock(x);
++  if (by < 0) return [{ points: l.map(r => [label(r.at), r.cells[i]]) }];
++  return [...new Set(l.map(r => r.cells[by]))].map(name => { let last = l.find(r => r.cells[by] === name).cells[i]; return { name, points: at.map(x => { const r = l.find(y => y.at === x && y.cells[by] === name); if (r) last = r.cells[i]; return [label(x), last]; }) }; });
++}
++export function tableRoom({ slug, name }, act) {
++  const path = `/v1/agents/${slug}/data/${encodeURIComponent(name)}`, who = S.home?.agents.find(a => a.slug === slug)?.name ?? "Its details";
++  return page(name, act, () => act.back(), load(`${path}?n=200`, t => {
++    const nums = t.columns.map((c, i) => [c, i]).filter(([, i]) => { const v = t.rows.map(r => r.cells[i]).filter(x => x !== null && x !== ""); return v.length > 3 && v.every(x => typeof x === "number"); }).slice(0, 3), box = h("div", {}), show = i => box.replaceChildren(chart({ type: "line", title: t.columns[i], series: lines(t, i) })); if (nums.length) show(nums[0][1]);
++    return [nums.length ? h("div", { class: "box drawn" }, h("div", { class: "row" }, h("b", {}, nums.length > 1 ? "Over time" : t.columns[nums[0][1]]), nums.length > 1 ? segment("Which numbers", nums.map(([c, i]) => [i, c]), nums[0][1], show) : null), box) : null,
++      h("div", { class: "box grid2" }, table(["When", ...t.columns], [...t.rows].reverse().map(r => [moment(r.at), ...r.cells.map(say)]))), t.total > t.rows.length ? dim(`The newest ${t.rows.length} of ${t.total.toLocaleString()} rows.`) : null,
++      h("div", { class: "box" }, h("a", { class: "line", href: `${path}.csv`, download: `${name}.csv` }, icon("load"), h("b", {}, "Take as a file")), sure("bin", "Remove", `The table goes, with everything in it. ${who} starts a new one when it needs it.`, "Remove", () => tryIt(async () => { await api(path, { method: "DELETE" }); await loadAgent(slug); act.back(); })))];
++  }));
++}
