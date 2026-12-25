@@ -273,8 +273,9 @@ struct MiniRoom: View {
                     }
                 }
             }
-            HStack(spacing: 10) {
+            Flow(spacing: 10) {
                 Button { Stage.shared.listen(for: nil, before: "In my app \(m.title): ") } label: { key("Say it", "mic.fill", kin.button, kin.buttonText) }
+                Button { Stage.shared.show(.eyes); Eyes.shared.write(app: m.title) } label: { key("Show it", "camera.fill", kin.t.opacity(0.13), kin.t) }
                 Button { withAnimation(Spring.answer) { writing = 0 } } label: { key("Type it in", "plus", kin.t.opacity(0.13), kin.t) }
             }
             .buttonStyle(Pressed())
@@ -286,7 +287,6 @@ struct MiniRoom: View {
     }
     private func menu(_ m: Mini) -> some View {
         Menu {
-            Button("Fill it with the camera", systemImage: "camera") { Stage.shared.show(.eyes); Eyes.shared.write(app: m.title) }
             if m.count > 0 { Button("Find out what they’re worth", systemImage: "tag") { apps.prices(m) } }
             Button("Change how it works", systemImage: "wand.and.stars") { Stage.shared.edit("Change my app \(m.title): ") }
             if let file { ShareLink(item: file, preview: SharePreview(m.title)) { Label("Send this app to someone", systemImage: "square.and.arrow.up") } }
