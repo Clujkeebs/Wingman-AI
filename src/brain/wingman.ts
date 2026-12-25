@@ -2397,7 +2397,7 @@ export class Wingman {
     const site = (u: string) => { try { return new URL(u); } catch { return null; } }, here = seen ? site(seen.url) : null;
     const ask = async (op: Doing["op"], text: string | undefined, how: { controls?: { kind: string; text: string }[]; field?: string; leaves?: boolean; declared?: Does["kind"]; place?: string; box?: string } = {}) => {
       // After "go on with this job", looking around goes on. What could carry something out still asks, each time.
-      const site2 = here?.hostname.split(".").slice(-2, -1)[0], soft = taint.on && !!taint.shown && scope === "me" && !!site2 && (this.ownerWords(scope) ?? "").toLowerCase().includes(site2), out = taint.on && !!how.leaves && !soft, odd = taint.on && (out || !this.trusts(scope));
+      const soft = taint.on && !!taint.shown && scope === "me" && !!here && namesSite(this.ownerWords(scope) ?? "", here.hostname), out = taint.on && !!how.leaves && !soft, odd = taint.on && (out || !this.trusts(scope));
       const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "", mark: here ? `${pageOf(here)}\n${seen?.filled ?? ""}` : "", box: how.box ?? web.field(scope), soft });
       if (!d.allow) throw new Error(d.reason ?? "The owner has to say yes to that first.");
     };
@@ -2945,6 +2945,8 @@ export class Wingman {
 export const HELPER = "1.3";
 /** A countdown and a counter in brackets go on while they decide: "Pay $45.00 (9:59)", "Send in 5 s", "Messages (3)". */
 const calm = (s: string) => s.replace(/\(\s*\d{1,3}(?::\d\d){0,2}\s*(?:s|sec|seconds|m|min|minutes)?\s*\)|\b(in|expires in|ends in|left:?)\s+\d+(?::\d\d){0,2}\s*(?:s|sec|seconds?|m|min|minutes?)?\b|\b\d+(?::\d\d){0,2}\s*(?:s|sec|seconds?|min|minutes?)? left\b/gi, "$1 #").replace(/\s+/g, " ").trim();
+/** "List this on eBay" names ebay.co.uk. A short or an everyday word is no name of a site. */
+export const namesSite = (words: string, host: string): boolean => { const p = host.toLowerCase().split("."), name = p.length > 2 && p.at(-1)!.length === 2 && /^(?:co|com|org|net|ac|gov|edu)$/.test(p.at(-2)!) ? p.at(-3)! : p.at(-2) ?? ""; return name.length > 2 && !/^(?:the|this|shop|store|card|cards|sale|list|page|site|web|online|market|item|items|photo|picture)$/.test(name) && ` ${words.toLowerCase().replace(/[^a-z0-9.]+/g, " ")} `.includes(` ${name}`); };
 /** Which page of a site, without what changes at every visit. */
 const pageOf = (u: URL) => { const q = [...u.searchParams].filter(([k, v]) => v.length <= 60 && !/^(?:_|utm|ref|src|source|trk|sid|session|token|nonce|csrf|state|ts|t|time|cb|rand|click|fbclid|gclid)/i.test(k)).sort().map(([k, v]) => `${k}=${v}`).join("&"); return `${u.pathname}?${q}${u.hash.length > 1 && u.hash.length < 200 ? u.hash : ""}`; };
 /** Where a yes for good holds, in words: "on ebay.com", "in Messages", "with Gmail". Empty where one name stands for everything at once. */

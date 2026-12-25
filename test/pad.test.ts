@@ -11,7 +11,7 @@ import { openDb } from "../src/core/db.ts";
 import { Browsers } from "../src/hands/browser.ts";
 import { EAR } from "../src/hands/pad.ts";
 import { buildServers } from "../src/brain/agent.ts";
-import { buildSystem, Wingman } from "../src/brain/wingman.ts";
+import { buildSystem, namesSite, Wingman } from "../src/brain/wingman.ts";
 
 process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 const skip = Browsers.here ? false : "no browser is installed here";
@@ -142,12 +142,13 @@ test("\"ask me before it sends\" takes back every yes for good, also by voice; a
 });
 
 test("listing what they hold up: filling it in on the site they named asks nothing, putting it up asks once", { skip }, async () => {
-  const { w, go, taint } = await rig(); w.ownerWords = () => "List this card on 127.0.0.1 for 45 dollars"; w.eyes.hold([Buffer.from("x")]); let p = await go({ do: "open", url: at("/list") }); taint.on = true; taint.shown = true;
+  const { w, go, taint } = await rig(); w.ownerWords = () => "List this card on Cardhub for 45 dollars"; w.pad.reach = async (h: string) => h; w.eyes.hold([Buffer.from("x")]); let p = await go({ do: "open", url: at("/list").replace("127.0.0.1", "cardhub.localhost") }); taint.on = true; taint.shown = true;
   const quick = async (x: any) => { const r = await Promise.race([go(x), new Promise<string>(r => setTimeout(() => r("ASKED"), 1500))]); assert.notEqual(r, "ASKED", JSON.stringify(x)); return r; }; p = await quick({ do: "type", n: num(p, "Item title"), text: "Luka Doncic Prizm" }); p = await quick({ do: "type", n: num(p, "Format"), text: "Buy It Now" }); p = await quick({ do: "type", n: num(p, "Price"), text: "45" }); p = await quick({ do: "attach", n: num(p, "photos"), file: "photo" });
   const up = go({ do: "click", n: num(p, "List it") }); await until(() => w.pendingApprovals().length); assert.equal(w.pendingApprovals().length, 1); assert.match(w.pendingApprovals()[0].text, /^List “Luka Doncic Prizm” for \$45 in Create/); w.answerConfirm(w.pendingApprovals()[0].id, false); await up;
+  assert.equal(namesSite("List this card on eBay in good condition", "www.ebay.co.uk"), true); assert.equal(namesSite("in good condition", "www.evil.co.uk"), false); assert.equal(namesSite("list this card", "list.card.com"), false); assert.equal(namesSite("post it on x", "x.com"), false);
   // Any other site, or a page that was caught giving orders: each word that leaves asks again.
   w.ownerWords = () => "What is this card worth?"; void go({ do: "type", n: num(p, "Item title"), text: "secret" }); await until(() => w.pendingApprovals().length); assert.equal(w.pendingApprovals().length, 1); w.answerConfirm(w.pendingApprovals()[0].id, false);
-  w.ownerWords = () => "List this card on 127.0.0.1 for 45 dollars"; taint.shown = false; void go({ do: "type", n: num(p, "Item title"), text: "secret" }); await until(() => w.pendingApprovals().length); assert.equal(w.pendingApprovals().length, 1); w.answerConfirm(w.pendingApprovals()[0].id, false);
+  w.ownerWords = () => "List this card on Cardhub for 45 dollars"; taint.shown = false; void go({ do: "type", n: num(p, "Item title"), text: "secret" }); await until(() => w.pendingApprovals().length); assert.equal(w.pendingApprovals().length, 1); w.answerConfirm(w.pendingApprovals()[0].id, false);
 });
 
 test("a picture they showed goes into a page whole, on both kinds of pages; an agent has only its own", { skip }, async () => {
