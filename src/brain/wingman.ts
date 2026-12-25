@@ -40,6 +40,7 @@ import { PadPages } from "../hands/pad.js";
 import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatMsg, fastChat as fastTurn, type Provider } from "../core/models.js";
 import { dialed, type Dial } from "../core/dials.js";
 import { Around } from "./around.js";
+import { Day } from "./day.js";
 import { onThisScreen, namesApp, route, certainApp, Lane, Step, CORRECTS } from "../core/router.js";
 import { screenLoop, LoopResult, Action, describe, FIELD, SCREEN_SYSTEM, type At } from "../core/screenloop.js";
 import { buildContext, Turn, estTokens } from "../core/context.js";
@@ -173,6 +174,7 @@ export class Wingman {
   readonly eyes: Eyes;
   /** Their town, the weather and the map around them. */
   readonly world: Around;
+  readonly day: Day;
   /** What can be taken back. */
   readonly back: Back;
   readonly shelf: Shelf;
@@ -351,7 +353,7 @@ export class Wingman {
     this.extraMcp = safeJson(process.env.WINGMAN_EXTRA_MCP) ?? {};
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
-    this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -635,7 +637,7 @@ export class Wingman {
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
-      dials: this.has("dial"), around: this.has("around"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
+      dials: this.has("dial"), around: this.has("around"), day: this.day.there, recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
   private there = new Set<number>();
@@ -853,11 +855,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1069,6 +1071,7 @@ export class Wingman {
       }
       case "dial": try { return { ...none, ok: true, say: await this.dial(lane.dial) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "around": try { return { ...none, ok: true, say: await this.world.answer(lane.ask, task) }; } catch (e: any) { if (/^(?:weather \d|The weather service|fetch failed|The operation|I can't tell where)/.test(e.message)) return this.quick(lane.goal, task, onText); return { ...none, ok: false, say: e.message }; }
+      case "day": try { const say = await this.day.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "remind": { const say = this.remind(lane.kind, lane.text, task, this.zoneSent.getStore()); return say ? { ...none, ok: true, say } : this.quick(lane.goal, task, onText); }
       case "offers": {
         const some = few(offers(this)); this.show({ kind: "try", title: "", items: some.map(({ say, what }) => ({ say, what })) }, { task });

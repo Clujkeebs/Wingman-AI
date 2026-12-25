@@ -3,6 +3,7 @@
 // Everything about the iPad that needs understanding goes to the screen model with the conversation and the screen,
 // and only real reasoning reaches a big model. A lane that turns out wrong hands over to the next one; it never ends
 // the request.
+import { agenda, type Agenda } from "./agenda.js";
 import { around, type Around } from "./around.js";
 import { dial, type Dial } from "./dials.js";
 import { lockWords, type Ask } from "./lockin.js";
@@ -16,6 +17,7 @@ export type Lane =
   | { lane: "direct"; steps: Step[]; say: string }          // no model: URL scheme / Shortcut / app launch
   | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
   | { lane: "around"; ask: Around; goal: string; say: string } // the weather, what is near, the battery: facts, no model
+  | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
   | { lane: "local"; op: "hello" | "thanks" | "time" | "date"; goal: string; say: string } // answered on the brain, no model
   | { lane: "control"; op: "stop" | "kill" | "pause" | "resume" | "status" | "letgo" | "hold"; say: string } // letgo and hold: the helper that uses the screen
   | { lane: "control"; op: "yes" | "no"; say: string; /** What he said after the no. */ then?: string } // answers the open question
@@ -89,6 +91,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   dials?: boolean;
   /** It can tell the town, look on the map and read its battery. */
   around?: boolean;
+  /** Their calendar or their list can be read. */
+  day?: boolean;
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -231,12 +235,13 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "around") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "around" || l.lane === "day") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (ctx.around && !ctx.teaching) { const ask = around(u); if (ask) return { lane: "around", ask, goal: utterance.trim(), say: "" }; }
+  if (ctx.day && !ctx.teaching && !ctx.eyes) { const ask = agenda(u, unwake(utterance).trim()); if (ask) return { lane: "day", ask, goal: utterance.trim(), say: "" }; }
   if (/^(stop|stop everything|kill( it| switch)?|abort|emergency stop)$/.test(u)) return { lane: "control", op: "kill", say: "Stopped everything." };
   if (/^(cancel|never ?mind|forget it|stop that)$/.test(u)) return { lane: "control", op: "stop", say: "Cancelled." };
   // In a break, "resume" and "I'm back" are about the session.

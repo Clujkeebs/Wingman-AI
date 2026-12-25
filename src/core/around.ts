@@ -8,7 +8,7 @@ export type Around = ({ what: "weather"; about: "sky" | "rain" | "snow" | "temp"
   | { what: "device"; of: "battery" | "storage" | "system" };
 
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-const WHEN = `(?:right now|now|at the moment|currently|outside|out there|out|today|tonight|tomorrow(?: morning| afternoon| evening| night)?|this (?:morning|afternoon|evening|week|weekend)|the (?:week|weekend)|in the (?:morning|afternoon|evening)|(?:on |this |next )?(?:${DAYS.join("|")})(?: morning| afternoon| evening| night)?)`;
+export const WHEN = `(?:right now|now|at the moment|currently|outside|out there|out|today|tonight|tomorrow(?: morning| afternoon| evening| night)?|this (?:morning|afternoon|evening|week|weekend)|the (?:week|weekend)|in the (?:morning|afternoon|evening)|(?:on |this |next )?(?:${DAYS.join("|")})(?: morning| afternoon| evening| night)?)`;
 /** "tomorrow afternoon", "on friday", "tonight". Null: it is no time of these. */
 export function when(s: string): When | null {
   const w = s.toLowerCase().trim(); if (!w) return { day: "today" }; if (!new RegExp(`^(?:for |over |during )?${WHEN}$`).test(w)) return null;

@@ -1,7 +1,7 @@
 // Where they are (the town, never more), what the weather does there, what is near them, and how their device is doing. The place, the
 // map and the battery come from the Wingman app; the forecast from two public weather services, which hear a rounded position and nothing else.
 import { kvGet, kvSet } from "../core/db.js";
-import { asData } from "../core/firewall.js";
+import { asData, scan } from "../core/firewall.js";
 import { far, fromMet, fromNws, tellDevice, tellWeather, when, type Around as Ask, type Facts, type Hour, type Spot } from "../core/around.js";
 import type { Wingman } from "./wingman.js";
 
@@ -41,7 +41,7 @@ export class Around {
   }
   async near(what: string, nearest = false): Promise<Near[]> {
     const v: any = await this.w.onDeviceApp("around", { do: "near", what: one(what, 60), nearest }, 12_000, this.w.device.name); if (!Array.isArray(v)) throw new Error("The map doesn't answer right now.");
-    const list = v.slice(0, 8).map((x: any) => ({ name: one(x.name), address: one(x.address, 120), phone: one(x.phone, 30) || undefined, url: /^https?:\/\//.test(x.url ?? "") ? one(x.url, 300) : undefined, meters: Number.isFinite(x.meters) ? Number(x.meters) : undefined, go: /^https:\/\/maps\.apple\.com\//.test(x.go ?? "") ? one(x.go, 400) : undefined })).filter(x => x.name);
+    const list = v.slice(0, 8).map((x: any) => ({ name: one(x.name), address: one(x.address, 120), phone: one(x.phone, 30) || undefined, url: /^https?:\/\//.test(x.url ?? "") ? one(x.url, 300) : undefined, meters: Number.isFinite(x.meters) ? Number(x.meters) : undefined, go: /^https:\/\/maps\.apple\.com\//.test(x.go ?? "") ? one(x.go, 400) : undefined })).filter(x => x.name && !scan(`${x.name} ${x.address}`).flagged);
     this.shown = list.length ? { at: Date.now(), list, of: what } : null; return list;
   }
   async device(): Promise<Facts> { return await this.w.onDeviceApp("around", { do: "device" }, 5000, this.w.device.name) as Facts; }

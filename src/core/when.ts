@@ -40,7 +40,7 @@ function local(at: number, tz: string) {
   return { y: +p.year!, mo: +p.month!, d: +p.day!, h: +p.hour!, mi: +p.minute!, wd: DAYS.indexOf(p.weekday!.toLowerCase()) };
 }
 /** That clock time on that day, as a moment. Right across a change of the clocks too. */
-function moment(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
+export function moment(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
   const want = Date.UTC(y, mo - 1, d, h, mi);
   let at = want;
   for (let i = 0; i < 3; i++) { const l = local(at, tz); at += want - Date.UTC(l.y, l.mo - 1, l.d, l.h, l.mi); }
