@@ -75,7 +75,7 @@ struct DayPage: View {
             VStack(alignment: .leading, spacing: low ? 12 : 22) {
                 Text(now.formatted(.dateTime.weekday(.wide))).headline1().accessibilityAddTraits(.isHeader)
                 layout {
-                    VStack(alignment: .leading, spacing: low ? 14 : 24) { DayList(kin: .wing); DayCorners() }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: low ? 14 : 24) { DayList(kin: .wing); NewsCard(); DayCorners() }.frame(maxWidth: .infinity, alignment: .leading)
                     if watch || !feed.work.isEmpty { VStack(alignment: .leading, spacing: 16) { if watch { windows }; background }.frame(maxWidth: across ? 260 : .infinity, alignment: .leading) }
                 }
             }

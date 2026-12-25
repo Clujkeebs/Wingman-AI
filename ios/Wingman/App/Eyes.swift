@@ -60,6 +60,7 @@ final class Eyes: ObservableObject {
     func run(again: Bool = false) async {
         guard !Fixture.on, rooms > 0, again || !on else { return }
         trouble = ""; settings = false
+        guard !LocalAnswer.on else { trouble = "Private is on, and the model on this device can’t see. Turn it off in Settings to use the camera."; on = false; return }
         do { try await lens.start(front: front) } catch {
             trouble = error.localizedDescription; settings = (error as? Lens.Problem)?.settings == true
             return
