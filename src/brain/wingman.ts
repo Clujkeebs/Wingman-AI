@@ -616,7 +616,7 @@ export class Wingman {
     // "Undo that" is about the last thing that was asked. Anything older is for a model that knows the talk.
     const last = this.back.last(), newest = this.db.prepare("select id, ts from tasks where coalesce(origin,'')<>'wingman' and lane<>'control' order by id desc limit 1").get() as { id: number; ts: number } | undefined;
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
-    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
+    return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
       question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
       recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
@@ -743,7 +743,7 @@ export class Wingman {
     if (!OWNER_SOURCES.includes(source)) throw new Error("commands come only from the owner's channels");
     const t0 = performance.now();
     const pictures = opts.pictures?.length ? opts.pictures : undefined; if (pictures) this.eyes.hold(pictures[0]!);
-    let lane: Lane = route(text, this.around(source, opts.tz));
+    let lane: Lane = route(text, { ...this.around(source, opts.tz), sees: !!pictures });
     // They show something, so what they say is about that and not about what is on the screen.
     if (pictures && /^(?:screen|replay|round|autopilot|team|remind|flow|memory)$/.test(lane.lane) && !/\b(?:tap|swipe|scroll|(?:my|the) screen|open (?:my |the )?\w+ and|in the app)\b/i.test(text)) lane = { lane: "quick", goal: text.trim(), say: "" };
     if (lane.lane === "control" && (lane.op === "yes" || lane.op === "no")) {
@@ -2326,6 +2326,7 @@ export class Wingman {
   get canHear() { return [...this.apps_.values()].some(a => a.can.includes("notes")); }
   /** An app with a camera is there. */
   get canSee() { return [...this.apps_.values()].some(a => a.can.includes("eyes")); }
+  get canWatch() { return [...this.apps_.values()].some(a => a.can.includes("watch")); }
   answered(id: string, ok: boolean, value: unknown) { const a = this.asked.get(id); if (!a) return; this.asked.delete(id); if (ok) a.resolve(value); else a.reject(new Error(String(value))); }
   /** Asks the app on his iPad, else the one on another device. */
   async onDeviceApp(what: string, args: object, ms = 20_000, on = "ipad"): Promise<unknown> {
@@ -2351,11 +2352,13 @@ export class Wingman {
     return { ok: true, say: { start: "I'm listening and writing along. Say stop taking notes when it's over.", stop: "Done. The short version is ready in a moment.", pause: "Paused. Say go on with the notes to carry on.", resume: "Writing along again." }[op] };
   }
   /** The camera is on the device, and iOS only gives it to an app that is in front. */
-  async camera(op: "open" | "list" | "close" | "paper", about = "", app = "", ask = ""): Promise<{ ok: boolean; say: string }> {
-    const list = op === "list" ? this.eyes.start(about, app) : null, done = op === "close" ? this.eyes.end() : "";
-    try { await this.onDeviceApp("eyes", { do: op, ...(list ? { list: this.eyes.view(list) } : {}), ...(ask ? { ask } : {}) }, op === "close" ? 4000 : 30_000, this.device.name); }
-    catch (e: any) { if (list) this.eyes.end(list.id); return op === "close" && done ? { ok: true, say: done } : { ok: false, say: e.message }; }
-    return { ok: true, say: op === "close" ? done || "Closed." : op === "list" ? "Hold them up one after the other. I write them down." : op === "paper" ? "Hold it over the page. Then tell me what to do with it." : ask ? "Let me look." : "I'm looking. Ask me about anything you see." };
+  async camera(op: "open" | "list" | "close" | "paper" | "watch", about = "", app = "", ask = ""): Promise<{ ok: boolean; say: string }> {
+    if (op === "watch" && !about.trim()) return { ok: false, say: "Say what I should wait for." };
+    if (op === "watch" && this.canSee && !this.canWatch) return { ok: false, say: "For that Wingman on your iPad has to be updated first." };
+    const list = op === "list" ? this.eyes.start(about, app) : null, eye = op === "watch" ? this.eyes.watch(about) : null, done = op === "close" ? this.eyes.unwatch() ? "I stopped watching." : this.eyes.end() : "";
+    try { await this.onDeviceApp("eyes", { do: op, ...(list ? { list: this.eyes.view(list) } : {}), ...(eye ? { watch: { id: eye.id, what: eye.what } } : {}), ...(ask ? { ask } : {}) }, op === "close" ? 4000 : 30_000, this.device.name); }
+    catch (e: any) { if (list) this.eyes.end(list.id); if (eye) this.eyes.unwatch(eye.id); return op === "close" && done ? { ok: true, say: done } : { ok: false, say: e.message }; }
+    return { ok: true, say: op === "close" ? done || "Closed." : op === "list" ? "Hold them up one after the other. I write them down." : op === "watch" ? "I'm watching. Leave Wingman open, and I tell you." : op === "paper" ? "Hold it over the page. Then tell me what to do with it." : ask ? "Let me look." : "I'm looking. Ask me about anything you see." };
   }
   /** A helper made for one thing, told what it is. `flagged`: something in it looked like orders from somebody else. */
   agentWith(o: { name: string; role: string }, first: string, flagged = false): Agent { const a = this.makeAgent(o); if (flagged) this.agentTaint(a).on = true; this.tellAgent(a, first); return a; }

@@ -318,11 +318,11 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/minis" && req.method === "POST") try { const b = z.object({ wingman: z.literal(1), app: z.unknown() }).parse(JSON.parse(await body(req))), m = w.minis.bring(b.app); w.audit.log("owner", "app.import", m.slug); w.emit({ type: "minis" }); return json(res, 200, w.minis.view(m)); } catch (e: any) { return json(res, 400, { error: e instanceof z.ZodError || e instanceof SyntaxError ? "That isn't a Wingman app." : e.message }); }
       // The camera: a list that writes itself while they hold things up.
       if (p === "/v1/eyes" && req.method === "GET") return json(res, 200, { list: w.eyes.view() });
-      if (p === "/v1/eyes" && req.method === "POST") { const b = z.object({ about: z.string().max(400).default(""), app: z.string().max(60).default("") }).parse(JSON.parse(await body(req))); return json(res, 200, w.eyes.view(w.eyes.start(b.about, b.app))); }
-      { const m = p.match(/^\/v1\/eyes\/([0-9a-f-]{36})\/(show|end)$/); if (m && req.method === "POST") {
-        if (m[2] === "end") return json(res, 200, { say: w.eyes.end(m[1]!) });
+      if (p === "/v1/eyes" && req.method === "POST") { const b = z.object({ about: z.string().max(400).default(""), app: z.string().max(60).default(""), watch: z.string().trim().max(300).optional() }).parse(JSON.parse(await body(req))); if (b.watch) { const s = w.eyes.watch(b.watch); return json(res, 200, { id: s.id, what: s.what }); } return json(res, 200, w.eyes.view(w.eyes.start(b.about, b.app))); }
+      { const m = p.match(/^\/v1\/eyes\/([0-9a-f-]{36})\/(show|check|end)$/); if (m && req.method === "POST") {
+        if (m[2] === "end") return json(res, 200, { say: w.eyes.unwatch(m[1]!) ? "" : w.eyes.end(m[1]!) });
         const jpg = await rawBody(req, 2_500_001).catch(() => null); if (!jpg || !isJpeg(jpg)) return json(res, 400, { error: "I can't read that picture." });
-        try { return json(res, 200, await w.eyes.show(m[1]!, jpg)); } catch (e: any) { return json(res, /closed|gone/.test(e.message) ? 410 : 503, { error: e.message }); }
+        try { return json(res, 200, m[2] === "check" ? await w.eyes.check(m[1]!, jpg) : await w.eyes.show(m[1]!, jpg)); } catch (e: any) { return json(res, /closed|gone/.test(e.message) ? 410 : 503, { error: e.message }); }
       } }
       { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})\/(?:rows\/(\d+)\/picture|prices)$/); if (m) {
         if (m[2] && req.method === "GET") { const jpg = w.eyes.picture(m[1]!, Number(m[2])); if (!jpg) return json(res, 404, { error: "no picture" }); res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", "content-length": jpg.length }); return void res.end(jpg); }

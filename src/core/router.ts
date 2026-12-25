@@ -7,7 +7,7 @@ import { lockWords, type Ask } from "./lockin.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
   | { lane: "notes"; op: "start" | "stop" | "pause" | "resume"; title: string; say: string } // listen to the room and write along
-  | { lane: "eyes"; op: "open" | "list" | "close" | "paper"; about: string; app: string; ask: string; say: string } // the camera: ask about what is there, or hold things up for a list
+  | { lane: "eyes"; op: "open" | "list" | "close" | "paper" | "watch"; about: string; app: string; ask: string; say: string } // the camera: ask about what is there, or hold things up for a list
   | { lane: "offers"; say: string }                            // "what can you do?"
   | { lane: "back"; say: string }                              // what Wingman just did, turned around
   | { lane: "lock"; ask: Ask; goal: string; say: string }    // a stretch of time for one thing
@@ -75,6 +75,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   looks?: boolean;
   /** A list is being written with the camera. */
   eyes?: boolean;
+  /** They show something with these words: the camera is open, or a photo goes along. */
+  sees?: boolean;
   /** For times in what he says, and whether he is locked in now. */
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
@@ -167,9 +169,13 @@ export function notesWords(said: string, on: boolean): { op: "start" | "stop" | 
 }
 
 /** The camera, asked for in words that can't mean something else: "scan these cards", "what am I holding?", "let me show you something". `on`: a list is open. */
-export function eyesWords(said: string, on: boolean): { op: "open" | "list" | "close" | "paper"; about: string; app: string; ask: string } | null {
+export function eyesWords(said: string, on: boolean, sees = false): { op: "open" | "list" | "close" | "paper" | "watch"; about: string; app: string; ask: string } | null {
   const whole = said.replace(/’/g, "'").trim(), t = whole.replace(/[.!?]+$/, "").replace(/^(?:(?:please|okay|ok|now|and|so|hey|can you|could you|will you|would you|i want you to|i need you to|i want to|i need to|help me|let's|let me)[, ]+)+/i, "").replace(/(?:[, ]+(?:please|now|for me|right now))+$/i, "").trim(), is = (re: string) => new RegExp(`^${re}$`, "i").test(t), none = { about: "", app: "", ask: "" };
   if (on && (is("(?:stop|end|finish|quit|close)(?: (?:the|my|this|with the|with))? ?(?:scan|scanning|list|counting|camera)") || is("(?:that's|that was|that is|those are|those were) (?:all(?: of (?:them|it))?|it|everything|the last (?:one|of them))(?: for (?:now|today))?") || is("(?:i'm|we're|i am|we are|all) (?:done|finished)(?: (?:scanning|with (?:them|these|the list|the \\w+)))?") || is("done"))) return { op: "close", ...none };
+  if (on && is("(?:stop|quit|end) (?:watching|looking)(?: (?:it|this|that|now))?")) return { op: "close", ...none };
+  // "Keep an eye on this and tell me when it boils." Without the camera open only when it can't be a price or a page.
+  const wait = t.match(/^(?:(?:watch|keep (?:an|your) eyes? on|look after|guard) (this|it|that|here|.+?)(?: for me)?(?:,? and |, ))?(?:tell|warn|call|alert|ping|wake|notify) me (?:when|once|if|as soon as|the moment|before) (.+?)(?: (?:with|through|using) (?:the|my|your) camera)?$/i) ?? t.match(/^(?:(?:watch|keep (?:an|your) eyes? on|look after|guard) (this|it|that|here|.+?)(?: for me)?(?:,? and |, ))?(?:let me know|shout|say something) (?:when|once|if|as soon as|the moment) (.+?)(?: (?:with|through|using) (?:the|my|your) camera)?$/i);
+  if (wait && !/\b(?:prices?|sale|stock|sells?|sold|costs?|mails?|e-?mails?|writes?|answers?|repl(?:y|ies)|texts?|calls?|messages?|releases?|tickets?|websites?|pages?|online|auction|bids?|news|score|game|minutes?|hours?|o'clock|tomorrow|today|i (?:get|arrive|leave|am|'m))\b/i.test(`${wait[1] ?? ""} ${wait[2]}`) && (sees || / camera$/i.test(t) || /^(?:this|it|that|here)$/i.test(wait[1] ?? ""))) return { op: "watch", ...none, about: `${wait[2]}${wait[1] && !/^(?:this|it|that|here)$/i.test(wait[1]) ? ` (${wait[1]})` : ""}` };
   if (is("(?:close|turn off|switch off|shut off|stop) (?:the|your|wingman's) (?:camera|eyes)")) return { op: "close", ...none };
   if (is("(?:open|turn on|switch on|start|use) (?:your|the wingman|wingman's) (?:camera|eyes)") || is("(?:look|see) through (?:the|my|your|this) camera") || is("(?:use|open) (?:the |my )?camera (?:and|to) (?:look|see)(?: at (?:this|it|what i have))?") || is("(?:show you (?:something|this|what i (?:have|got|mean)))") || /^i(?:'ll| will|'m going to| am going to|'d like to)? show you (?:something|this)$/i.test(t)) return { op: "open", ...none };
   if (is("(?:what(?:'s| is) (?:this|that|it)|what|who) (?:is )?(?:(?:that |which )?(?:i'm|i am|am i) holding(?: up)?|in my hands?)(?: (?:here|up|right now|in my hands?))*") || is("what am i holding(?: up)?(?: in my hands?)?") || is("(?:look at|read|tell me (?:about|what)|what(?:'s| is)(?: this)?|how much is) (?:this |the thing |what )?(?:is )?(?:thing |one )?(?:that )?(?:i'm|i am) holding(?: up)?(?: in my hands?)?(?: worth)?") || is("(?:scan|read) (?:this |the |a )?(?:qr|bar) ?code")) return { op: "open", ...none, ask: whole };
@@ -222,7 +228,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   if (undo && (ctx.back === "now" || !ctx.active)) return ctx.back === "now" ? { lane: "back", say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
   if (/^(?:undo|take back|revert|roll back) (?:that|the last|your last|the) (?:change|update|improvement)(?: (?:you made|to yourself|to wingman))?$/.test(u)) return { lane: "self", op: "undo", text: said, say: "" };
   if (ctx.lock && !ctx.teaching) { const ask = lockWords(said, ctx.lock.on, ctx.lock.now, ctx.lock.tz, ctx.lock.rest, ctx.lock.mine); if (ask) return { lane: "lock", ask, goal: said, say: "" }; }
-  if (!ctx.teaching) { const e = eyesWords(said, !!ctx.eyes); if (e) return { lane: "eyes", ...e, say: "" }; }
+  if (!ctx.teaching) { const e = eyesWords(said, !!ctx.eyes, !!ctx.sees); if (e) return { lane: "eyes", ...e, say: "" }; }
   if (!ctx.teaching) { const n = notesWords(said, !!ctx.notes); if (n) return { lane: "notes", ...n, say: "" }; if (ctx.notes && notesWords(said.replace(/,? and .*$/i, ""), true)?.op === "stop") return { lane: "quick", goal: utterance.trim(), say: "" }; } // "stop the notes and text Lena": both
   if (aboutWingman(utterance, u)) return { lane: "self", op: "improve", text: said, say: "" };
   if ((m = said.match(/^(?:new|create|make|start a new) project[,:]?\s+(.+?)\s*[:\-–]\s*(.+)$/i))) return { lane: "project", op: "create", name: m[1].trim(), goal: m[2].trim(), say: `Project ${m[1].trim()} created.` };

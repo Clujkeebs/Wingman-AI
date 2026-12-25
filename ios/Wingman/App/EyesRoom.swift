@@ -33,7 +33,7 @@ struct EyesRoom: View {
         }
         .buttonStyle(Pressed())
     }
-    private var title: String { eyes.list.map { $0.title.isEmpty ? "New list" : $0.title } ?? "Look" }
+    private var title: String { eyes.watching != nil ? "Watching" : eyes.list.map { $0.title.isEmpty ? "New list" : $0.title } ?? "Look" }
 
     // MARK: The live picture
 
@@ -51,7 +51,7 @@ struct EyesRoom: View {
         .accessibilityElement(children: .contain).accessibilityLabel("The camera")
     }
     private var line: String {
-        guard eyes.on, eyes.list != nil else { return "" }
+        guard eyes.on, eyes.list != nil else { return eyes.on && eyes.watching == nil ? eyes.hint : "" }
         return !eyes.hint.isEmpty ? eyes.hint : eyes.times == 0 && eyes.shots.isEmpty ? "Hold up the first one" : ""
     }
     private var shutter: some View {
@@ -71,18 +71,29 @@ struct EyesRoom: View {
     // MARK: Beside or under it
 
     @ViewBuilder private var under: some View {
-        if let l = eyes.list { listing(l) } else { asks }
+        if let e = eyes.watching { guarding(e) } else if let l = eyes.list { listing(l) } else { asks }
     }
-    private static let quick = ["What is this?", "Read it to me", "What is it worth?", "Put it in my calendar"]
+    private static let quick = ["What is this?", "Read it to me", "What is it worth?"]
     private var asks: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Ask about anything you see.").font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             Flow(spacing: 8) {
                 ForEach(Self.quick, id: \.self) { q in Button { Haptics.tick(); brain.say(q) } label: { QuietLabel(text: q) } }
+                Button { Stage.shared.edit("Tell me when ") } label: { QuietLabel(text: "Tell me when…") }
                 Button { eyes.write() } label: { QuietLabel(text: eyes.starting ? "One moment" : "Make a list of things", filled: true) }.disabled(eyes.starting)
             }
             .buttonStyle(Pressed()).disabled(!eyes.on)
             Text("One picture goes along when you ask. Nothing is recorded.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func guarding(_ e: Eyes.Watching) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("I’ll tell you when \(e.what)").font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            if !e.see.isEmpty { Text("Now: \(e.see)").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).contentTransition(.opacity) }
+            Button { Haptics.tick(); eyes.stopWatching() } label: { QuietLabel(text: "Stop watching", filled: true) }.buttonStyle(Pressed())
+            Text("Leave Wingman open and the iPad where it stands. iOS takes the camera away behind other apps.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

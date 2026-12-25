@@ -108,6 +108,7 @@ enum Fixture {
         case "looksroom": stage.corner = .looks("x")
         case "eyes": Eyes.shared.seed(nil); stage.corner = .eyes
         case "eyeslist": Eyes.shared.seed(Eyes.Listing(id: "l", slug: "table", title: "Cards for the show"), hint: "Charizard 1st Edition", times: 4); stage.corner = .eyes
+        case "eyeswatch": Eyes.shared.seed(watching: "the water boils", see: "a pot on the stove, small bubbles"); stage.corner = .eyes
         case "minipics": stage.corner = .mini("table")
         case "review": stage.page = "review"; stage.at = .settings
         default: break

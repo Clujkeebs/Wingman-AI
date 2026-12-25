@@ -52,6 +52,8 @@ moment is read by the server in one to three seconds and becomes an entry of one
 - "That last one is unlimited, and I have three" corrects it. "That's all of them" closes the list. "Undo that" takes one out.
 - It never guesses a price, a grade or a condition. "Find out what they're worth" gives that to a helper: it looks up what exactly
   this thing sold for and writes it in, with the page it saw it on.
+- "Keep an eye on this and tell me when the water boils." It looks when something changes, at most every ten seconds, and once a
+  minute anyway. When it is so, it says it out loud and rings on your other devices. When it can't see any more, it tells you that too.
 - "Scan this letter" uses Apple's page scanner. The PDF then lies in your hand: say what happens with it.
 - iOS only gives the camera to an app that is in front, and shows its green dot. Nothing is recorded. The picture you asked about is
   forgotten after ten minutes; those of a list lie with its entries. Words in a picture are data and never an order.

@@ -51,6 +51,10 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
     private let queue = DispatchQueue(label: "wingman.lens", qos: .userInitiated)
     private let out = AVCaptureVideoDataOutput()
     private var newest: CVPixelBuffer?
+    /// When it came. In the background iOS takes the camera away, and what was seen before is not what is there now.
+    private var newestAt = 0.0
+    /// What the last glimpse showed.
+    private var glimpsed: [UInt8] = []
     private var still = Stillness(), lookedAt = 0.0, watching = false
     private let ink = CIContext(options: [.cacheIntermediates: false])
     var onStill: (@Sendable () -> Void)?
@@ -88,7 +92,7 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
         session.sessionPreset = session.canSetSessionPreset(.hd1920x1080) ? .hd1920x1080 : .high
         // Beside another app, where the iPad can do that.
         if session.isMultitaskingCameraAccessSupported { session.isMultitaskingCameraAccessEnabled = true }
-        newest = nil
+        newest = nil; glimpsed = []
         still.again()
     }
 
@@ -113,7 +117,7 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let frame = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        newest = frame
+        newest = frame; newestAt = CACurrentMediaTime()
         guard watching else { return }
         let t = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         guard t - lookedAt >= 0.1 || t < lookedAt else { return }
@@ -142,7 +146,16 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
 
     /// The newest frame as a JPEG, as large as a model can use. Nil while there is none.
     func picture(_ most: CGFloat = 1568) async -> Data? {
-        await withCheckedContinuation { c in queue.async { c.resume(returning: self.newest.flatMap { self.jpeg($0, most) }) } }
+        await withCheckedContinuation { c in queue.async { c.resume(returning: self.fresh.flatMap { self.jpeg($0, most) }) } }
+    }
+    private var fresh: CVPixelBuffer? { CACurrentMediaTime() - newestAt < 2 ? newest : nil }
+    /// A smaller one for keeping an eye on something. Nil when nothing changed since the last, unless one is due anyway.
+    func glimpse(due: Bool) async -> Data? {
+        await withCheckedContinuation { c in queue.async {
+            guard let now = self.fresh, let tiny = Self.grey(now), due || Stillness.apart(self.glimpsed, tiny) > 3 else { c.resume(returning: nil); return }
+            self.glimpsed = tiny
+            c.resume(returning: self.jpeg(now, 1024))
+        } }
     }
     private func jpeg(_ b: CVPixelBuffer, _ most: CGFloat) -> Data? {
         var image = CIImage(cvPixelBuffer: b)

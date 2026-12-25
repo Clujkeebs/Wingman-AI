@@ -14,11 +14,15 @@ final class Eyes: ObservableObject {
         static func == (a: Shot, b: Shot) -> Bool { a.id == b.id && a.why == b.why }
     }
 
+    /// Something it keeps an eye on for you.
+    struct Watching: Equatable { let id: String, what: String; let since = Date(); var see = "", looks = 0 }
+
     @Published private(set) var on = false
     @Published private(set) var trouble = ""
     /// The trouble is settled in the iPad's settings.
     @Published private(set) var settings = false
     @Published private(set) var list: Listing?
+    @Published private(set) var watching: Watching?
     @Published private(set) var shots: [Shot] = []
     /// What just happened, or what to do so that it can be read.
     @Published private(set) var hint = ""
@@ -34,6 +38,7 @@ final class Eyes: ObservableObject {
     private var asking = ""
     /// Something was held still while three others were still being read.
     private var missed = false
+    private var guarding: Task<Void, Never>?
 
     // MARK: Open and closed
 
@@ -46,6 +51,7 @@ final class Eyes: ObservableObject {
             on = false; lens.stop()
             UIApplication.shared.isIdleTimerDisabled = false
             if let l = list { list = nil; tidy(); await end(l) } // left with the arrow: what is in it stays
+            stopWatching()
         }
     }
     func flip() { front.toggle(); Haptics.tick(); Task { await run(again: true) } }
@@ -78,13 +84,14 @@ final class Eyes: ObservableObject {
 
     func obey(_ what: String, _ a: [String: Any]) async throws {
         if what == "close" {
-            if let l = list { list = nil; tidy(); leave(l) } else if Stage.shared.corner == .eyes { Stage.shared.show(.day) }
+            if watching != nil { stopWatching() } else if let l = list { list = nil; tidy(); leave(l) } else if Stage.shared.corner == .eyes { Stage.shared.show(.day) }
             return
         }
         for _ in 0..<15 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
         guard UIApplication.shared.applicationState == .active else { throw Lens.Problem("iOS only gives me the camera while Wingman is in front. Open Wingman and say it again.") }
         if what == "paper" { try Paper.shared.open(); return }
         if what == "list", let l = a["list"] as? [String: Any], let id = l["id"] as? String { begin(Listing(id: id, slug: l["slug"] as? String ?? "", title: l["title"] as? String ?? "")) }
+        if what == "watch", let e = a["watch"] as? [String: Any], let id = e["id"] as? String { guardOver(id, e["what"] as? String ?? "") }
         asking = a["ask"] as? String ?? ""
         Stage.shared.show(.eyes)
         if on { if !asking.isEmpty { Task { await answer() } }; return }
@@ -117,6 +124,7 @@ final class Eyes: ObservableObject {
     private func tidy() { shots = []; hint = ""; times = 0; missed = false; lens.watch(false) }
     /// The server settled which app it goes into, or closed the list.
     func take(_ r: [String: Any]?, ended: String? = nil) {
+        if let e = watching, e.id == ended { guarding?.cancel(); withAnimation(Spring.answer) { watching = nil } }
         if let l = list, l.id == ended { list = nil; tidy(); leave(l) }
         guard let r, let id = r["id"] as? String else { return }
         if list?.id == id { settle(r["slug"] as? String ?? "", r["title"] as? String ?? "") }
@@ -189,7 +197,47 @@ final class Eyes: ObservableObject {
         await HomeFeed.shared.load()
     }
 
+    // MARK: An eye on something
+
+    private func guardOver(_ id: String, _ what: String) {
+        if list != nil { list = nil; tidy() }
+        hint = ""
+        withAnimation(Spring.answer) { watching = Watching(id: id, what: what) }
+        guarding?.cancel()
+        guarding = Task { [weak self] in
+            var last = Date.distantPast
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, self.watching?.id == id else { return }
+                let gone = Date().timeIntervalSince(last)
+                // When something changed at most every ten seconds, else once a minute.
+                guard self.on, gone >= 10, let data = await self.lens.glimpse(due: gone >= 60) else { continue }
+                last = Date()
+                await self.look(id, data)
+            }
+        }
+    }
+    private func look(_ id: String, _ data: Data) async {
+        do {
+            let r = try await SharedConfig.upload("/v1/eyes/\(id)/check", data, name: "picture")
+            guard watching?.id == id else { return }
+            watching?.looks += 1; watching?.see = r["see"] as? String ?? ""
+            guard r["so"] as? Bool == true else { return }
+            guarding?.cancel()
+            withAnimation(Spring.answer) { watching = nil; hint = r["say"] as? String ?? "" }
+        } catch let e as SharedConfig.APIError {
+            if watching?.id == id { watching?.see = e.localizedDescription }
+        } catch {} // the net is gone for a moment: the next look comes in ten seconds
+    }
+    func stopWatching() {
+        guard let e = watching else { return }
+        guarding?.cancel()
+        withAnimation(Spring.answer) { watching = nil }
+        Task { _ = try? await SharedConfig.post("/v1/eyes/\(e.id)/end", timeout: 20) }
+    }
+
     /// For the pictures of the build.
+    func seed(watching what: String, see: String) { watching = Watching(id: "w", what: what, see: see, looks: 14); on = true }
     func seed(_ l: Listing?, hint: String = "", times: Int = 0) { list = l; self.hint = hint; self.times = times; on = true; if l != nil { shots = [Shot(data: Data(), small: nil)] } }
 }
 
