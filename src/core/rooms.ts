@@ -28,5 +28,12 @@ export function room(u: string, minis: readonly { slug: string; title: string }[
   const k = flat(said.replace(/^(?:my|the|our) /, "").replace(/ (?:app|list|tracker|page)$/, "")), whole = flat(said.replace(/^(?:my|the|our) /, "")), hit = minis.filter(a => { const t = flat(a.title), s = flat(a.title.replace(/ (?:app|list|tracker)$/i, "")); return t === whole || t === k || s === k; });
   return hit.length ? { to: `mini:${hit[0]!.slug}`, name: hit[0]!.title } : null;
 }
+/** "Delete my card sales app": the slugs of the small apps that go. A title of one word needs "my" or "app", because it may be anything. */
+export function clearing(u: string, minis: readonly { slug: string; title: string }[]): string[] | null {
+  const m = u.toLowerCase().replace(/[’]/g, "'").replace(/[.!?,]+$/g, "").replace(/\s+/g, " ").trim().match(/^(?:(?:please|can you|could you|will you|would you|now|okay|ok|hey) )*(?:delete|remove|get rid of|trash|erase|ditch|scrap|throw away|i don't (?:need|want)) (.{2,60}?)(?: (?:please|now|for me|anymore|any more|completely|for good))*$/); if (!m || !minis.length) return null;
+  const said = m[1]!; if (/^(?:all|every(?: one)?)(?: of)? (?:my |the )?(?:(?:small|little|mini) apps?|apps you (?:made|built))$/.test(said)) return minis.map(a => a.slug);
+  const sure = /^(?:my|our) | (?:app|list|tracker)$/.test(said), k = flat(said.replace(/^(?:my|the|our) /, "")), short = flat(said.replace(/^(?:my|the|our) /, "").replace(/ (?:app|list|tracker)$/, "")), hit = minis.filter(a => { const t = flat(a.title), s = flat(a.title.replace(/ (?:app|list|tracker)$/i, "")); return (t === k || t === short || s === short) && (sure || / /.test(a.title)); });
+  return hit.length === 1 ? [hit[0]!.slug] : null;
+}
 /** Where it is, for an app that can't go there by itself yet. */
 export const whereIs = (r: Room): string => r.to === "settings" ? "That's behind the gear at the top." : r.to.startsWith("settings:") ? `That's behind the gear at the top, ${/^settings:(?:memory|activity)$/.test(r.to) ? `under More, ${r.name}` : `under ${r.name}`}.` : r.to === "things" ? "That's behind the four squares at the top." : r.to === "home" ? "That's here." : `That's behind the four squares at the top, under ${r.name}.`;

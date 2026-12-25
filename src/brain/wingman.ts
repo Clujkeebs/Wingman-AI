@@ -889,11 +889,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew", "room", "gone"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew", "room", "gone"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1136,6 +1136,7 @@ export class Wingman {
         if (there) return { ...none, ok: true, say: there === "behind" ? "It's open in Wingman." : "Here it is." }; if (mini) { this.show({ kind: "mini", slug: mini }, { task }); return { ...none, ok: true, say: "Here it is." }; }
         if (r.to === "today" && this.day.there) return this.runLane({ lane: "day", ask: agenda("what's on my calendar today", "what's on my calendar today")!, goal: lane.goal, say: "" }, task, onText); return { ...none, ok: true, say: whereIs(r) };
       }
+      case "gone": return { ...none, ok: true, say: this.dropMinis(lane.minis, task) };
       case "crew": try { return { ...none, ...await this.crew.do(lane.ask, task) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "team": {
         const a = this.agents.get(lane.agent);
@@ -2143,7 +2144,7 @@ export class Wingman {
     // A restart or a stop in the middle of the checks: they start again, for exactly the same change.
     const cut = kvGet(this.db, "self:shipping");
     if (self && cut && !this.shipping && !this.paused && !this.db.prepare("select 1 from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").get(self.id)) void this.ship(self, JSON.parse(cut).approved).catch(e => this.log("ship: " + e.message));
-    this.crew.wake(now); this.crew.clear(null, now);
+    this.crew.wake(now); this.crew.clear(null, now); this.minis.clear(now);
     if (this.paused) return;
     for (const [i, at] of (process.env.WINGMAN_LOOK ?? "daily 09:10, daily 16:10").split(",").entries()) {
       if (at.trim() === "off") break;
@@ -2378,6 +2379,11 @@ export class Wingman {
   }
   /** Something to look at or pick from, under the answer it belongs to. */
   show(card: ShownCard, by: { task?: number | null; agent?: Agent | null }) { const task = by.task ?? (by.agent ? null : this.parentTask.getStore() ?? null), s = this.shelf.show(card, { task, agent: by.agent?.id }); this.emit({ type: "card", id: s.id, task, agent: by.agent?.slug ?? null, card, state: {} }); return s.id; }
+  /** Small apps go with what is in them, and "undo" brings them back for a day. */
+  dropMinis(slugs: string[], task: number | null = this.warmTask): string {
+    const gone = slugs.map(s => this.minis.put_away(s)).filter((a): a is NonNullable<typeof a> => !!a); if (!gone.length) return "That app is gone already."; for (const a of gone) { this.back.note({ on: "mini", id: a.id }, `${a.spec.title} is back, with everything in it.`, task); this.audit.log("owner", "app.remove", a.slug); }
+    this.emit({ type: "minis" }); const one = gone.length === 1 ? gone[0]! : null; return one ? `${one.spec.title} is gone${one.rows ? `, with ${one.rows === 1 ? "the one entry" : `the ${one.rows} entries`} in it` : ""}.` : `All ${gone.length} are gone.`;
+  }
   /** Shows a place inside Wingman on the device they talk from. Null: that app can't yet, or is closed. */
   async goTo(to: string): Promise<"there" | "behind" | null> { if (!this.has("go", this.device.name)) return null; try { return await this.onDeviceApp("go", { to }, 4000, this.device.name) === "behind" ? "behind" : "there"; } catch (e: any) { this.log(`go: ${e.message}`); return null; } }
   /** Once under an answer, however often it was told something there. */

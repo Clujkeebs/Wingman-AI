@@ -338,7 +338,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/minis\/([a-z0-9-]{1,40})(?:\/(rows|undo)(?:\/(\d+))?)?$/); if (m) {
         const a = w.minis.get(m[1]!); if (!a) return json(res, 404, { error: "That app is gone." }); const now = () => { w.emit({ type: "minis" }); return json(res, 200, w.minis.view(w.minis.get(a.slug)!)); };
         try {
-          if (!m[2]) { if (req.method === "DELETE") { w.minis.remove(a.slug); w.audit.log("owner", "app.remove", a.slug); w.emit({ type: "minis" }); return json(res, 200, { ok: true }); } return json(res, 200, w.minis.view(a)); }
+          if (!m[2]) { if (req.method === "DELETE") { w.dropMinis([a.slug], null); return json(res, 200, { ok: true }); } return json(res, 200, w.minis.view(a)); }
           if (m[2] === "undo" && req.method === "POST") { w.minis.undo(a.slug); return now(); }
           if (m[2] === "rows" && req.method === "DELETE" && m[3]) { w.minis.drop(a, Number(m[3])); return now(); }
           if (m[2] === "rows" && req.method === "POST") { const d = z.record(z.string().max(40), z.union([z.string().max(4000), z.number(), z.boolean(), z.null()])).parse(JSON.parse(await body(req))); if (m[3]) w.minis.set(a, Number(m[3]), d); else w.minis.add(a, d); return now(); }

@@ -18,7 +18,7 @@ import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
 import { voicing, type Voicing } from "./voicing.js";
 import { lockWords, type Ask } from "./lockin.js";
-import { room, type Room } from "./rooms.js";
+import { clearing, room, type Room } from "./rooms.js";
 import { steer, type Steer, type Team } from "./steer.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
@@ -50,6 +50,7 @@ export type Lane =
   | { lane: "rule"; text: string; say: string }
   | { lane: "remind"; kind: "timer" | "alarm" | "reminder"; text: string; goal: string; say: string } // Wingman's own, no model and no other app
   | { lane: "room"; room: Room; goal: string; say: string }                    // a place inside Wingman itself: the app goes there
+  | { lane: "gone"; minis: string[]; goal: string; say: string }               // a small app they made here goes, and can come back
   | { lane: "crew"; ask: Steer; goal: string; say: string }                    // stop, pause, reschedule, rename or remove his agents, or hear what one found: no model
   | { lane: "team"; agent: string; text: string; goal: string; say: string }   // said to one of his agents by name
   | { lane: "hire"; goal: string; say: string }                                 // wants an agent; empty: did not say for what
@@ -267,9 +268,12 @@ export function eyesWords(said: string, on: boolean, sees = false): { op: "open"
 /** The whole sentence first. Only when no rule knew it, it is looked at again without what people say around a request. A model always hears every word. */
 export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   const l = found(utterance, ctx);
-  // What is said about their agents is never something to do on the screen.
-  return l.lane === "screen" && ctx.crew?.agents.length && !ctx.teaching && ABOUT_AGENTS(ctx.crew).test(utterance) ? { lane: "quick", goal: l.goal, say: "" } : l;
+  // What is said about their agents or the small apps they made here is never something to do on the screen.
+  return l.lane === "screen" && !ctx.teaching && (ctx.crew?.agents.length && ABOUT_AGENTS(ctx.crew).test(utterance) || ctx.minis?.length && ABOUT_MINIS(ctx.minis).test(utterance)) ? { lane: "quick", goal: l.goal, say: "" } : l;
 }
+const safe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** "My runs", "the runs app", and a title of two words by itself. */
+const ABOUT_MINIS = (l: { title: string }[]) => new RegExp(l.map(m => m.title.trim()).filter(t => t.length > 2).map(t => / /.test(t) ? `\\b${safe(t)}\\b` : `\\bmy ${safe(t)}\\b|\\b${safe(t)} (?:app|list|tracker)\\b`).join("|") || "$^", "i");
 const ABOUT_AGENTS = (t: Team) => new RegExp(`\\b(?:(?:my|the|that|this|which|an?|another|all) (?:\\w+ )?agents?|${t.agents.filter(a => !t.else?.(a.name.toLowerCase())).map(a => a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "$^"})\\b`, "i");
 function found(utterance: string, ctx: RouteCtx): Lane {
   const whole = ways(utterance, ctx), own = unwake(utterance).trim(); if (ctx.question !== undefined || ctx.teaching || utterance.length > 400) return whole;
@@ -289,7 +293,7 @@ function found(utterance: string, ctx: RouteCtx): Lane {
   return whole;
 }
 /** What may start by itself in a sentence that was looked at again. */
-const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew|room)$/;
+const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew|room|gone)$/;
 function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -302,12 +306,12 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew" || l.lane === "room" || l.lane === "gone") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct" || l.lane === "crew") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.crew && !ctx.teaching) { const ask = steer(unwake(utterance), ctx.crew); if (ask) return { lane: "crew", ask, goal: utterance.trim(), say: "" }; }
-  if (ctx.minis && !ctx.teaching) { const r = room(unwake(utterance), ctx.minis); if (r) return { lane: "room", room: r, goal: utterance.trim(), say: "" }; }
+  if (ctx.minis && !ctx.teaching) { const r = room(unwake(utterance), ctx.minis); if (r) return { lane: "room", room: r, goal: utterance.trim(), say: "" }; const g = clearing(unwake(utterance), ctx.minis); if (g) return { lane: "gone", minis: g, goal: utterance.trim(), say: "" }; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; const c = clock(u, figures); if (c) return { lane: "clock", ask: c, goal: utterance.trim(), say: "" };
     const l = live(u); if (l) return { lane: "live", ask: l, goal: utterance.trim(), say: "" };

@@ -102,10 +102,11 @@ export class Minis {
     db.exec(`create table if not exists minis (id integer primary key, slug text unique not null, spec text not null, before text, made integer not null, at integer not null);
       create table if not exists mini_rows (id integer primary key, app integer not null, at integer not null, data text not null); create index if not exists mini_rows_by on mini_rows(app, id);
       create table if not exists mini_pics (app integer not null, row integer not null, file text not null, box text, primary key(app, row));`);
+    if (!(db.prepare("pragma table_info(minis)").all() as any[]).some(c => c.name === "gone")) db.exec("alter table minis add column gone integer");
   }
   private one(r: any): MiniApp | null { return r ? { id: r.id, slug: r.slug, spec: JSON.parse(r.spec), made: r.made, at: r.at, undo: !!r.before, rows: Number((this.db.prepare("select count(*) n from mini_rows where app=?").get(r.id) as any).n) } : null; }
-  list(): MiniApp[] { return (this.db.prepare("select * from minis order by at desc").all() as any[]).map(r => this.one(r)!); }
-  get(slug: string): MiniApp | null { return this.one(this.db.prepare("select * from minis where slug=?").get(slug)); }
+  list(): MiniApp[] { return (this.db.prepare("select * from minis where gone is null order by at desc").all() as any[]).map(r => this.one(r)!); }
+  get(slug: string): MiniApp | null { return this.one(this.db.prepare("select * from minis where slug=? and gone is null").get(slug)); }
   /** By its name, however it was said. */
   find(said: string): MiniApp | null { const flat = (s: string) => s.toLowerCase().replace(/\b(?:my|the|app|list)\b/g, "").replace(/[^a-z0-9]/g, ""), k = flat(said), all = this.list(); return this.get(said) ?? all.find(a => flat(a.spec.title) === k) ?? all.find(a => k.length > 2 && (flat(a.spec.title).includes(k) || k.includes(flat(a.spec.title)))) ?? null; }
   /** Makes an app, or changes the one with this name. What the rows already hold stays. */
@@ -120,7 +121,13 @@ export class Minis {
   bring(raw: unknown): MiniApp { const spec = checkMini(raw), names = new Set(this.list().map(a => a.spec.title.toLowerCase())), base = spec.title.slice(0, 36); let t = base; for (let i = 2; names.has(t.toLowerCase()); i++) t = `${base} ${i}`; return this.save({ ...spec, title: t }); }
   /** The app as it was before the last change. Rows are not touched. */
   undo(slug: string): MiniApp { const r = this.db.prepare("select id, spec, before from minis where slug=?").get(slug) as any; if (!r?.before) throw new Error("There is nothing to go back to."); this.db.prepare("update minis set spec=before, before=spec, at=? where id=?").run(Date.now(), r.id); return this.get(slug)!; }
-  remove(slug: string) { const a = this.get(slug); if (!a) return; this.db.prepare("delete from mini_rows where app=?").run(a.id); this.db.prepare("delete from mini_pics where app=?").run(a.id); this.db.prepare("delete from minis where id=?").run(a.id); }
+  /** Out of sight, with everything in it, for a day: until then it can come back. */
+  put_away(slug: string, now = Date.now()): MiniApp | null { const a = this.get(slug); if (a) this.db.prepare("update minis set gone=?, slug=slug||'~'||id where id=?").run(now, a.id); return a; }
+  revive(id: number): MiniApp { const r = this.db.prepare("select slug from minis where id=? and gone is not null").get(id) as any; if (!r) throw new Error("That app is gone for good."); const base = String(r.slug).split("~")[0]!; let s = base; for (let i = 2; this.db.prepare("select 1 from minis where slug=?").get(s); i++) s = `${base}-${i}`; this.db.prepare("update minis set gone=null, slug=? where id=?").run(s, id); return this.get(s)!; }
+  /** Those that were put away more than a day ago. */
+  clear(now = Date.now()) { for (const r of this.db.prepare("select id from minis where gone < ?").all(now - 86_400_000) as any[]) this.erase(r.id); }
+  remove(slug: string) { const a = this.get(slug); if (a) this.erase(a.id); }
+  private erase(id: number) { const a = { id }; this.db.prepare("delete from mini_rows where app=?").run(a.id); this.db.prepare("delete from mini_pics where app=?").run(a.id); this.db.prepare("delete from minis where id=?").run(a.id); }
 
   /** Rows with every worked-out field filled in. */
   rows(a: MiniApp): Row[] {

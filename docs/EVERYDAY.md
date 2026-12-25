@@ -37,6 +37,9 @@ App Forge.
 "Send this app to someone" makes a `.wingman` file of it, without your entries. Whoever opens it in their Wingman is asked, and
 has the same app. It is only the description, checked again on arrival, so it can't do anything or see anything.
 
+"Open my card sales app", "show my replies", "go to your settings", "show me what you remember": Wingman goes there itself
+(`src/core/rooms.ts`). "Delete my card sales app" takes it away with what is in it, and for a day "undo" brings all of it back.
+
 ## Cards
 
 An answer can bring things to pick, a checklist, a table, numbers, a chart, a file, a mail or a small app. The brain sends a
