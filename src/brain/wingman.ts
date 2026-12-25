@@ -43,6 +43,7 @@ import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js
 import { Clocks } from "./clock.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
+import { LiveFacts } from "./live.js";
 import { VOICES } from "./speech.js";
 import { Around } from "./around.js";
 import { theirFiles } from "./attach.js";
@@ -863,11 +864,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1079,6 +1080,7 @@ export class Wingman {
       }
       case "dial": try { return { ...none, ok: true, say: await this.dial(lane.dial) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "voice": try { return { ...none, ok: true, say: await this.voice(lane.ask) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
+      case "live": { const say = await this.facts.answer(lane.ask, task, this.zoneSent.getStore()).catch(e => { this.log(`live: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "photos": try { const say = await this.photos.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "clock": { const say = await this.clocks.answer(lane.ask, this.zoneSent.getStore()).catch(e => { this.log(`clock: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "around": try { const say = await this.world.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { if (/^(?:weather \d|Maps finds no place|The weather service|fetch failed|The operation|I can't tell where)/.test(e.message)) return this.quick(lane.goal, task, onText); return { ...none, ok: false, say: e.message }; }
@@ -2515,6 +2517,7 @@ export class Wingman {
   readonly clocks = new Clocks(this);
   readonly photos = new PhotoRoll(this);
   readonly out = new Outbox(this);
+  readonly facts = new LiveFacts(this);
   /** Listening to the room happens on the device, which says itself when it can't. */
   async noting(op: "start" | "stop" | "pause" | "resume", title = ""): Promise<{ ok: boolean; say: string }> {
     // Only the device knows if it really listens: it may be paused, or gone since.

@@ -8,6 +8,7 @@ import { around, pick, type Around } from "./around.js";
 import { clock, type Clock } from "./clock.js";
 import { dial, type Dial } from "./dials.js";
 import { finds, plain } from "./finds.js";
+import { live, type Live } from "./live.js";
 import { photos, type Photos } from "./photos.js";
 import { reach, type Reach } from "./reach.js";
 import { figures, sums } from "./sums.js";
@@ -24,6 +25,7 @@ export type Lane =
   | { lane: "dial"; dial: Dial; goal: string; say: string } // volume, brightness, what is playing: the app itself, no model
   | { lane: "voice"; ask: Voicing; goal: string; say: string } // how Wingman itself speaks, no model
   | { lane: "clock"; ask: Clock; goal: string; say: string } // the time elsewhere, days until, the sun, a rate or a price
+  | { lane: "live"; ask: Live; goal: string; say: string } // a score, when they play next, the news: read at the source
   | { lane: "photos"; ask: Photos; goal: string; say: string } // their own pictures, found, shown or deleted on the device
   | { lane: "around"; ask: Around; goal: string; say: string } // the weather, what is near, the battery: facts, no model
   | { lane: "day"; ask: Agenda; goal: string; say: string } // their calendar and their list, no model
@@ -256,12 +258,13 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "around" || l.lane === "day") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
   if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; const c = clock(u, figures); if (c) return { lane: "clock", ask: c, goal: utterance.trim(), say: "" };
+    const l = live(u); if (l) return { lane: "live", ask: l, goal: utterance.trim(), say: "" };
     const p = ctx.photos ? photos(u, ctx.lock?.now ?? Date.now(), ctx.lock?.tz ?? "America/New_York", ctx.photos === "shown") : null; if (p && (!inside(ctx) || /\b(?:my|our|i|we|those|these|them)\b/.test(u))) return { lane: "photos", ask: p, goal: utterance.trim(), say: "" }; }
   if (ctx.around && !ctx.teaching) { const ask = around(u) ?? (ctx.places ? pick(u, ctx.places) : null); if (ask) return { lane: "around", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.day && !ctx.teaching && !ctx.eyes) { const ask = agenda(u, unwake(utterance).trim()); if (ask && !(ask.what === "event" && ctx.agents?.some(a => ask.text.toLowerCase().startsWith(a.name.toLowerCase())))) return { lane: "day", ask, goal: utterance.trim(), say: "" }; }

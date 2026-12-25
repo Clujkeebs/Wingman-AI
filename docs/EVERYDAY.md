@@ -116,6 +116,8 @@ What is asked every day and means one thing only is done in a moment, without an
 - Sums: "What's 15 percent of 240?", "Split 86 dollars by 4 with a 20 percent tip", "How many ounces in a pound?"
 - Dates, times and prices: "What time is it in Tokyo?", "How many days until Christmas?", "When does it get dark?", "50 euros in dollars",
   "What's Bitcoin at?"
+- Games and news: "Did the Lakers win?", "When do the Bruins play next?", "What NBA games are on tonight?", "What's the news?". Scores come from ESPN,
+  headlines from The New York Times and the BBC, each with a tap to read on or to hear more.
 - A search on the site you name: "Search YouTube for card grading", "Find a Charizard under 500 on eBay", "Search eBay sold listings for…"
 - The device: "How much battery do I have?", "How much storage is left?", "Turn on the flashlight", "Play Drake on Spotify".
 
