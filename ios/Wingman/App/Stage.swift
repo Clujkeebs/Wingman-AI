@@ -1,5 +1,6 @@
-// The shape of the app. Left: who is there. Middle: what was said. Right: the room of whoever you are with, which always shows
-// the work itself: your day, a helper's browser, the thing being built. Nothing opens on top of anything.
+// The shape of the app. Left: who is there and what each of them is doing right now. Beside it: the talk, which has the page to itself.
+// Only when there is something to look at does a room open next to it: your screen while Wingman uses it, an agent's browser, a file, a
+// list. When that is over the room is gone again.
 import SwiftUI
 
 enum Place: Hashable { case wingman, agent(String), new, lock, settings }
@@ -10,16 +11,29 @@ final class Stage: ObservableObject {
     @Published var at: Place = .wingman
     /// The page of Settings that is open.
     @Published var page: String?
-    /// What the room beside the talk with Wingman shows: your day, or one of its corners.
+    /// What you opened beside the talk with Wingman. `.day` is nothing: the talk is all there is.
     @Published var corner = Corner.day
     /// You are writing something in that corner.
     @Published var cornerTyping = false
-    /// How tall the day is with everything on it, and whether the room shows the screen Wingman works on instead.
-    @Published private(set) var dayTall: CGFloat = 0
-    @Published var acting = false
-    func day(_ tall: CGFloat) {
-        guard abs(tall - dayTall) > 0.5 else { return }
-        if dayTall == 0 { dayTall = tall } else { withAnimation(Spring.room) { dayTall = tall } }
+    /// Where Wingman acts on this screen right now. Kept between two steps, so the map stays put.
+    @Published private(set) var spot: Aim?
+    /// Your screen is in use: the room shows where, and Stop.
+    var acting: Bool { spot != nil }
+    func acts(_ aim: Aim?, running: Bool) {
+        let now = running ? aim ?? spot : nil
+        if (now == nil) != (spot == nil) { withAnimation(Spring.room) { spot = now } } else if now != spot { spot = now }
+    }
+    /// Is there something to show beside the talk?
+    func room(_ agents: [AgentItem]) -> Bool {
+        switch at {
+        case .wingman: return corner != .day || acting
+        case .settings: return true
+        case .new, .lock: return false
+        case .agent(let slug):
+            if AgentChat.open(slug).panel != .none { return true }
+            guard let a = agents.first(where: { $0.slug == slug }) else { return false }
+            return a.browserURL != nil && (!a.browserClosed || a.waiting)
+        }
     }
     /// The list is folded to faces.
     @Published var folded = false
@@ -123,7 +137,6 @@ struct ShellView: View {
     @EnvironmentObject var voice: Voice
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
-    @ObservedObject private var today = TodayFeed.shared
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
@@ -168,7 +181,9 @@ struct ShellView: View {
         .onChange(of: brain.showApproval, initial: true) { _, on in if on { brain.showApproval = false; if brain.pressing.isEmpty { toTalk() } else { stage.go(.wingman) } } }
         // What you ask Wingman, and what it has to ask you, are said where you can see them.
         .onChange(of: brain.pressing.map(\.id)) { was, now in if now.count > was.count { stage.go(.wingman) } }
-        .onChange(of: brain.requests.first?.id) { _, _ in if stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() } }
+        .onChange(of: brain.aim, initial: true) { _, now in stage.acts(now, running: brain.requests.contains(where: \.running)) }
+        .onChange(of: brain.requests.contains(where: \.running)) { _, on in stage.acts(brain.aim, running: on) }
+        .onChange(of: brain.requests.first?.id) { _, _ in if !Fixture.on { stage.acts(nil, running: false) }; if stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() } }
         .onChange(of: feed.wanted, initial: true) { _, slug in
             guard let slug else { return }
             feed.wanted = nil
@@ -180,70 +195,63 @@ struct ShellView: View {
             looks.newest = nil
             if Page(width: window.width, height: window.height).three, stage.at == .wingman, stage.corner == .day { stage.show(.looks(id)) }
         }
+        .onChange(of: feed.hiring) { _, on in if on { feed.hiring = false; stage.go(.new) } } // "make me an agent", without what for
         .onChange(of: feed.linking, initial: true) { _, _ in openLink() }
         .onChange(of: feed.agents.map(\.slug)) { _, now in if case .agent(let slug) = stage.at, !now.contains(slug), !Fixture.on { stage.go(.wingman) } }
         .onChange(of: brain.connected) { _, on in if on, services.list.isEmpty { Task { await loadLinks() } } }
     }
 
-    /// Where everything that was said and asked stands. Beside three columns it always does; else an open corner makes way.
+    /// Where everything that was said and asked stands. In a wide window it always does; else what you opened makes way.
     private func toTalk() {
         if !Page(width: window.width, height: window.height).three { stage.show(.day) }
         stage.go(.wingman)
     }
 
-    // MARK: Three columns
+    // MARK: Wide
 
     private func wide(_ page: Page) -> some View {
-        let folded = stage.folded || page.width < 1040, side: CGFloat = folded ? 92 : 264, rest = page.width - side
-        let share: CGFloat = stage.at == .settings ? 0.33 : 0.475
-        let middle = min(560, max(stage.at == .settings ? 260 : 360, rest * share))
+        let open = stage.room(feed.agents), folded = stage.folded || page.width < 940, side: CGFloat = folded ? 92 : 300, rest = page.width - side
+        let settings = stage.at == .settings
+        let middle = !open ? rest : settings ? max(260, rest * 0.33) : min(560, max(360, rest * 0.475))
         return HStack(spacing: 0) {
-            SideList(style: folded ? .faces : .full, canFold: page.width >= 1040).frame(width: side).background { Palette.side.ignoresSafeArea() }
+            SideList(style: folded ? .faces : .full, canFold: page.width >= 940).frame(width: side).background { Palette.side.ignoresSafeArea() }
             MiddleColumn(page: Page(width: middle, height: page.height)).frame(width: middle)
-            RoomColumn(page: Page(width: rest - middle, height: page.height), shape: .side).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if open { RoomColumn(page: Page(width: rest - middle, height: page.height), shape: .side).frame(maxWidth: .infinity, maxHeight: .infinity).transition(.move(edge: .trailing)) }
         }
+        .animation(Spring.room, value: open)
     }
 
-    // MARK: Upright: faces, and the room above the talk
+    // MARK: Upright: the list, and the talk with the room above it
 
     private func tall(_ page: Page) -> some View {
-        let side: CGFloat = 104, rest = page.width - side
+        let named = page.width >= 760, side: CGFloat = named ? 264 : 104, rest = page.width - side
         // With the keyboard up there may be place for only one of the two: the one you type in. The room stays the same view, so
         // its field keeps the keyboard and you stay in control of its page.
-        let room = stage.inRoom && !stage.typing, whole = page.short && room
-        // A corner has the window to itself, with what you say to Wingman in one strip below it.
-        let deep = stage.at == .wingman && stage.corner != .day
-        let most = roomMost(page), high = whole ? page.height : fits(most)
+        let used = stage.inRoom && !stage.typing, whole = page.short && used, open = stage.room(feed.agents)
+        // What you opened has the window to itself, with what you say to Wingman in one strip below it.
+        let deep = stage.at == .wingman && stage.corner != .day && !stage.acting
+        let high = whole ? page.height : roomMost(page)
         return HStack(spacing: 0) {
-            SideList(style: .names, canFold: false).frame(width: side).background { Palette.side.ignoresSafeArea() }
+            SideList(style: named ? .full : .names, canFold: false).frame(width: side).background { Palette.side.ignoresSafeArea() }
             if stage.at == .settings { SettingsStack().frame(maxWidth: .infinity) } else {
                 VStack(spacing: 0) {
-                    if deep || room || !page.short {
-                        RoomColumn(page: Page(width: rest, height: deep ? page.height - 130 : whole ? high : most), shape: .top).frame(minHeight: deep ? 0 : high, maxHeight: deep ? .infinity : high)
+                    if open, deep || used || !page.short {
+                        RoomColumn(page: Page(width: rest, height: deep ? page.height - 130 : high), shape: .top).frame(minHeight: deep ? 0 : high, maxHeight: deep ? .infinity : high)
                     }
                     if deep { if !stage.cornerTyping || !page.short || !brain.pressing.isEmpty { CornerFoot(page: Page(width: rest, height: page.height)) } }
-                    else if !whole { MiddleColumn(page: Page(width: rest, height: page.short ? page.height : page.height - high)) }
+                    else if !whole { MiddleColumn(page: Page(width: rest, height: page.short || !open ? page.height : page.height - high)) }
                 }
                 // The room stands under the clock, so the time and the battery never lie on its colours.
-                .background(alignment: .top) { Palette.side.frame(height: page.short ? 0 : 60).ignoresSafeArea(edges: .top) }
+                .background(alignment: .top) { Palette.side.frame(height: page.short || !open ? 0 : 60).ignoresSafeArea(edges: .top) }
             }
         }
     }
 
     private func roomMost(_ page: Page) -> CGFloat {
         switch stage.at {
-        case .new: return min(page.height * 0.56, 640)
-        case .agent(let slug):
-            if AgentChat.open(slug).inUse { return page.height * 0.62 }
-            let browses = feed.agents.first { $0.slug == slug }?.browserURL != nil
-            return browses ? min(page.height * 0.52, 610) : min(page.height * 0.42, 500)
-        default: return min(page.height * 0.42, 500)
+        case .agent(let slug): return AgentChat.open(slug).inUse ? page.height * 0.62 : min(page.height * 0.52, 610)
+        default: return min(page.height * 0.46, 540)
         }
-    }
-    /// A short day leaves its place to the talk.
-    private func fits(_ most: CGFloat) -> CGFloat {
-        guard stage.at == .wingman, stage.dayTall > 0, !stage.acting else { return most }
-        return min(most, stage.dayTall)
     }
 
     // MARK: Keeping up
@@ -275,7 +283,7 @@ struct ShellView: View {
             await updates.check()
             updates.offer { atRest }
             await feed.load()
-            await today.load()
+            await TodayFeed.shared.load()
             do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
         }
     }
@@ -295,7 +303,7 @@ struct MiddleColumn: View {
     }
 }
 
-/// The room of whoever you are with.
+/// What there is to look at, of whoever you are with.
 struct RoomColumn: View {
     enum Side { case side, top }
     let page: Page, shape: Side
@@ -304,7 +312,6 @@ struct RoomColumn: View {
         ZStack {
             switch stage.at {
             case .agent(let slug): HelperRoom(slug: slug, page: page).modifier(RoomBack(shape: shape, look: look(slug))).id(slug).transition(.spread)
-            case .new: PickRoom(page: page).modifier(RoomBack(shape: shape, look: (.wings, .wing))).transition(.spread)
             case .settings: SettingsRoom().modifier(RoomBack(shape: shape, look: nil, square: true)).transition(.opacity)
             default: DayRoom(page: page, shape: shape)
             }
@@ -342,7 +349,7 @@ struct RoomBack: ViewModifier {
     }
 }
 
-// MARK: - Who is there
+// MARK: - Who is there, and what each one is doing
 
 struct SideList: View {
     enum Style { case full, faces, names }
@@ -366,14 +373,13 @@ struct SideList: View {
             }
             .frame(height: canFold ? 44 : 16)
             ScrollView {
-                VStack(spacing: style == .names ? 10 : 2) {
-                    SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), hot: false, on: stage.at == .wingman, kin: .wing, tall: true, takes: .wingman) {
+                VStack(spacing: style == .names ? 10 : 4) {
+                    SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), on: stage.at == .wingman, kin: .wing, takes: .wingman) {
                         Companion(mood: WingmanLine.mood(brain, voice), level: voice.level, size: 48)
                     } go: { if stage.at == .wingman { stage.show(.day) } else { stage.go(.wingman) } }
-                    ForEach(feed.team) { a in row(a) }
-                    if !feed.sessions.isEmpty { Color.clear.frame(height: style == .names ? 2 : 10) }
-                    ForEach(feed.sessions) { a in row(a) }
-                    SideRow(style: style, title: "New helper", line: "", hot: false, on: stage.at == .new, kin: .wing, tall: false) { NewFace(size: 48) } go: { stage.go(.new) }
+                    if style == .full, !feed.agents.isEmpty { head("Your agents") }
+                    ForEach(feed.team + feed.sessions) { a in row(a) }
+                    SideRow(style: style, title: "New agent", line: feed.agents.isEmpty && style == .full ? "Say what it should do" : "", on: stage.at == .new, kin: .wing) { NewFace(size: 48) } go: { stage.go(.new) }
                 }
                 .padding(.top, 4).padding(.bottom, 12)
             }
@@ -383,40 +389,58 @@ struct SideList: View {
         .padding(.horizontal, style == .full ? 10 : 8).padding(.bottom, 12)
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
-
+    private func head(_ text: String) -> some View {
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink2).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.top, 16).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
+    }
     private func row(_ a: AgentItem) -> some View {
-        SideRow(style: style, title: a.name, line: line(a), hot: a.waiting || a.unseen > 0, on: stage.at == .agent(a.slug), kin: Faces.of(a).kin, tall: false, takes: .agent(a.slug)) {
+        SideRow(style: style, title: a.name, line: Doing.of(a, brain), since: a.working ? a.since : nil, tone: a.waiting ? .asks : a.working ? .works : a.unseen > 0 ? .new : .rests, on: stage.at == .agent(a.slug), kin: Faces.of(a).kin, takes: .agent(a.slug)) {
             AgentFace(agent: a, behind: stage.at == .agent(a.slug) ? Faces.of(a).kin.tint : Palette.side)
         } go: { stage.go(.agent(a.slug)) }
     }
-    /// A question in its own words, else what it does now or said last.
-    private func line(_ a: AgentItem) -> String {
-        if let q = brain.confirms.first(where: { $0.agent == a.slug }) { return Answer.asked(q.plain) }
-        if a.working, let run = a.run, let step = brain.jobSteps[run]?.last.flatMap({ OwnerStep.shown($0.text) }) { return Speech.plain(step).replacing("\n", with: " ") }
-        return a.line
-    }
 
     @ViewBuilder private var foot: some View {
-        let lock = Button { stage.go(.lock) } label: {
+        let things = stage.at == .wingman && stage.corner != .day
+        let mine = Button { if things, stage.corner == .things { stage.show(.day) } else { stage.show(.things) } } label: {
             HStack(spacing: 10) {
-                if feed.lock.on { LockPie(lock: feed.lock, left: Palette.accent, gone: Palette.accent.opacity(0.22)).frame(width: 22, height: 22) }
-                else { Image(systemName: "timer").font(.body.weight(.semibold)) }
-                if style == .full { Text(feed.lock.on ? "Locked in" : "Lock in").font(.body.weight(.semibold)).lineLimit(1); Spacer(minLength: 0) }
+                Image(systemName: "square.grid.2x2.fill").font(.body.weight(.semibold))
+                if style == .full { Text("My things").font(.body.weight(.semibold)).lineLimit(1); Spacer(minLength: 0) }
             }
-            .padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 52, minHeight: 52).background(Palette.line, in: Capsule()).contentShape(Capsule())
+            .foregroundStyle(things ? Palette.page : Palette.ink).padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 52, minHeight: 52).background(things ? Palette.ink : Palette.line, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(.plain).accessibilityLabel(feed.lock.on ? "Your session" : "Lock in")
+        .buttonStyle(.plain).accessibilityLabel("My things")
         let gear = Button { stage.go(.settings) } label: {
             Image(systemName: "gearshape.fill").font(.body.weight(.semibold)).foregroundStyle(stage.at == .settings ? Palette.page : Palette.ink).frame(width: 52, height: 52)
                 .background(stage.at == .settings ? Palette.ink : Palette.line, in: Circle()).contentShape(Circle())
         }
         .buttonStyle(.plain).accessibilityLabel("Settings")
-        if style == .full { HStack(spacing: 8) { lock; gear } } else { VStack(spacing: 8) { lock; gear } }
+        if style == .full { HStack(spacing: 8) { mine; gear } } else { VStack(spacing: 8) { mine; gear } }
+    }
+}
+
+/// What an agent is doing, in words that need nothing else to be understood.
+@MainActor
+enum Doing {
+    static func of(_ a: AgentItem, _ brain: Brain) -> String {
+        if let q = brain.confirms.first(where: { $0.agent == a.slug }) { return "Asks: " + Answer.asked(q.plain) }
+        if a.waiting { return a.question.isEmpty ? "Waits for your answer" : "Asks: " + a.question }
+        if a.working, let run = a.run, let step = brain.jobSteps[run]?.last.flatMap({ OwnerStep.shown($0.text) }) { return flat(Speech.plain(step)) }
+        return a.line
+    }
+    static func flat(_ s: String) -> String { s.replacing("\n", with: " ") }
+    /// "for 4 min", from the first minute on.
+    static func spell(_ since: Date?, now: Date = Fixture.now ?? Date()) -> String {
+        guard let since else { return "" }
+        let m = Int(now.timeIntervalSince(since) / 60)
+        return m < 1 ? "" : m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
     }
 }
 
 private struct SideRow<Face: View>: View {
-    let style: SideList.Style, title: String, line: String, hot: Bool, on: Bool, kin: Kin, tall: Bool
+    enum Tone { case plain, works, asks, new, rests }
+    let style: SideList.Style, title: String, line: String
+    var since: Date?
+    var tone = Tone.plain
+    let on: Bool, kin: Kin
     /// Who gets what you drop on it.
     var takes: Place?
     @ViewBuilder let face: () -> Face
@@ -427,16 +451,7 @@ private struct SideRow<Face: View>: View {
         Button(action: go) {
             Group {
                 switch style {
-                case .full:
-                    HStack(spacing: 14) {
-                        face().frame(width: 52, height: 52)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(title).font(tall ? .title3.weight(.bold) : .body.weight(.semibold)).lineLimit(1)
-                            if !line.isEmpty { Text(line).font(.subheadline.weight(hot ? .semibold : .regular)).foregroundStyle(hot ? Palette.ink : Palette.ink2).lineLimit(1) }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 10).frame(minHeight: tall ? 78 : 68)
+                case .full: full
                 case .faces: face().frame(width: 72, height: 68)
                 case .names:
                     VStack(spacing: 6) { face().frame(width: 52, height: 52); Text(title).font(.footnote.weight(.semibold)).lineLimit(1) }
@@ -448,6 +463,25 @@ private struct SideRow<Face: View>: View {
         }
         .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? title : title + ", " + line).accessibilityAddTraits(on ? .isSelected : [])
         .modifier(Takes(place: takes, over: $over))
+    }
+    private var full: some View {
+        HStack(alignment: .top, spacing: 14) {
+            face().frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).font(.body.weight(.bold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if tone == .works { TimelineView(.periodic(from: .now, by: 30)) { _ in Text(Doing.spell(since)).font(.footnote.monospacedDigit()).foregroundStyle(Palette.ink2).lineLimit(1).fixedSize() } }
+                }
+                if !line.isEmpty {
+                    // A question and the work in hand are worth two lines. What rests needs one.
+                    Text(line).font(.subheadline.weight(tone == .asks || tone == .new ? .semibold : .regular)).foregroundStyle(tone == .asks ? Palette.signal : tone == .works || tone == .new ? Palette.ink : Palette.ink2)
+                        .lineLimit(tone == .rests || tone == .plain ? 1 : 2).multilineTextAlignment(.leading).contentTransition(.opacity)
+                }
+            }
+            .frame(minHeight: 52, alignment: .center)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 10)
     }
 }
 
@@ -485,7 +519,7 @@ enum WingmanLine {
         case .working: return brain.requests.first(where: \.running)?.progress ?? "Working"
         case .paused: return "Offline"
         case .connecting: return "Connecting"
-        default: return !feed.problem.isEmpty ? "Out of date" : feed.paused ? "Helpers are paused" : "Ready when you are"
+        default: return !feed.problem.isEmpty ? "Out of date" : feed.paused ? "Everything is paused" : "Ready when you are"
         }
     }
 }
@@ -500,146 +534,74 @@ struct PhoneShell: View {
     var body: some View {
         switch stage.at {
         case .settings: SettingsStack(back: { stage.go(.wingman) })
-        case .agent(let slug):
-            VStack(spacing: 0) {
-                if let a = feed.agents.first(where: { $0.slug == slug }) {
-                    let kin = Faces.of(a).kin
-                    bar(a.name, kin.room, text: kin.roomText) { AgentFace(agent: a, size: 34, behind: kin.room, plain: true) } menu: { AgentMenu(slug: slug, kin: kin) }
-                }
-                AgentTalk(slug: slug, page: page, alone: true).id(slug)
-            }
-        case .new:
-            VStack(spacing: 0) {
-                bar("New helper", Palette.room) { EmptyView() } menu: { EmptyView() }
-                NewTalk(page: page, alone: true)
-            }
+        case .agent(let slug): AgentTalk(slug: slug, page: page, alone: true).id(slug)
+        case .new: NewTalk(page: page, alone: true)
         default:
             if stage.corner != .day {
                 CornerRoom(corner: stage.corner, page: page).background { Palette.room.ignoresSafeArea() }
                     .safeAreaInset(edge: .bottom, spacing: 0) { if !stage.cornerTyping || !brain.pressing.isEmpty { CornerFoot(page: page) } }
             } else {
                 VStack(spacing: 0) {
-                    PhoneBand(short: page.short)
+                    PhoneTop(short: page.short)
+                    if stage.acting { DayRoom(page: Page(width: page.width, height: min(340, page.height * 0.42)), shape: .top).frame(height: min(340, page.height * 0.42)) }
                     WingmanTalk(page: page)
                 }
             }
         }
     }
-    private func bar<Face: View, Menu: View>(_ title: String, _ color: Color, text: Color = Palette.ink, @ViewBuilder face: () -> Face, @ViewBuilder menu: () -> Menu) -> some View {
-        HStack(spacing: 10) {
-            Button { stage.go(.wingman) } label: { Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel("Back to Wingman")
-            face()
-            Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            menu()
-        }
-        .padding(.leading, 4).padding(.trailing, 12).frame(height: 56)
-        .background { UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24, style: .continuous).fill(color).ignoresSafeArea(edges: .top) }
-        .foregroundStyle(text)
-    }
 }
 
-/// The day in one line and everyone's face. Pull it down for the whole day.
-struct PhoneBand: View {
+/// Everyone's face with a word on what they do, and the way to your things and Settings.
+struct PhoneTop: View {
     let short: Bool
+    @EnvironmentObject private var brain: Brain
+    @EnvironmentObject private var voice: Voice
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
-    @ObservedObject private var today = TodayFeed.shared
-    @State private var open = false
-    /// How tall the whole day is.
-    @State private var tall: CGFloat = 200
-    private var now: Date { Fixture.now ?? Date() }
-    private var next: String {
-        guard let first = today.items.first else { return "" }
-        let at = first.when(now)
-        return first.title + (at.isEmpty ? "" : ", " + at)
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: short ? 6 : 14) {
-            if !short { title }
-            if open { day }
-            else if !short { PhoneNews() }
-            faces
-            if !short { handle }
+        VStack(alignment: .leading, spacing: short ? 4 : 10) {
+            HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Wingman").headline3().accessibilityAddTraits(.isHeader)
+                    Text(WingmanLine.of(brain, voice, feed)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                key("square.grid.2x2.fill", "My things") { stage.show(.things) }
+                key("gearshape.fill", "Settings") { stage.go(.settings) }
+            }
+            .padding(.leading, 20).padding(.trailing, 12)
+            if !short { faces }
         }
-        .padding(.top, 8).padding(.bottom, short ? 10 : 0)
-        .background { UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32, style: .continuous).fill(Palette.room).ignoresSafeArea(edges: .top) }
-        .gesture(DragGesture(minimumDistance: 20).onEnded { d in
-            if abs(d.translation.height) > abs(d.translation.width) { withAnimation(Spring.room) { open = d.translation.height > 0 } }
-        })
-    }
-    /// As tall as it needs to be. A long day scrolls, so it never runs over the weekday and the faces.
-    private var day: some View {
-        ScrollView { DayList(kin: .wing).padding(.horizontal, 20).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
-            .frame(height: min(tall, 320)).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-    }
-    private var title: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(now.formatted(.dateTime.weekday(.wide))).modifier(Sized(32, .bold, .largeTitle, tight: 0.028)).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 12)
-            if !open { Text(next).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink2).lineLimit(1) }
-        }
-        .padding(.horizontal, 20)
+        .padding(.top, 6).padding(.bottom, short ? 6 : 12)
+        .background { UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }
     }
     private var faces: some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
                 ForEach(feed.team + feed.sessions) { a in
-                    face(a.name) { AgentFace(agent: a, size: 54, behind: Palette.room) } go: { stage.go(.agent(a.slug)) }
+                    face(a.name, a.waiting ? "Asks you" : a.working ? "Working" : a.unseen > 0 ? "Done" : "") { AgentFace(agent: a, size: 50, behind: Palette.side) } go: { stage.go(.agent(a.slug)) }
                 }
-                face("New") { NewFace(size: 54) } go: { stage.go(.new) }
-                face(feed.lock.on ? "Session" : "Lock in") { round("timer") } go: { stage.go(.lock) }
-                face("Settings") { round("gearshape.fill") } go: { stage.go(.settings) }
+                face("New agent", "") { NewFace(size: 50) } go: { stage.go(.new) }
             }
-            .padding(.horizontal, 20).padding(.top, 6)
+            .padding(.horizontal, 14).padding(.top, 4)
         }
         .scrollIndicators(.hidden)
     }
-    private var handle: some View {
-        Button { withAnimation(Spring.room) { open.toggle() } } label: {
-            Capsule().fill(Palette.ink2.opacity(0.35)).frame(width: 44, height: 5).frame(maxWidth: .infinity, minHeight: 24).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityLabel(open ? "Fold the day" : "Show the whole day")
+    private func key(_ icon: String, _ name: String, go: @escaping () -> Void) -> some View {
+        Button(action: go) { Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.ink).frame(width: 44, height: 44).background(Palette.line, in: Circle()).frame(width: 48, height: 48).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(name)
     }
-    private func round(_ icon: String) -> some View {
-        Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 54, height: 54).background(Palette.line, in: Circle())
-    }
-    private func face<Face: View>(_ name: String, @ViewBuilder _ mark: () -> Face, go: @escaping () -> Void) -> some View {
+    private func face<Face: View>(_ name: String, _ state: String, @ViewBuilder _ mark: () -> Face, go: @escaping () -> Void) -> some View {
         let picture = mark()
         return Button(action: go) {
-            VStack(spacing: 6) { picture; Text(name).font(.footnote.weight(.semibold)).lineLimit(1) }.frame(width: 68).contentShape(Rectangle())
+            VStack(spacing: 4) {
+                picture
+                Text(name).font(.footnote.weight(.semibold)).lineLimit(1)
+                if !state.isEmpty { Text(state).font(.caption2.weight(.medium)).foregroundStyle(state == "Asks you" ? Palette.signal : Palette.ink2).lineLimit(1) }
+            }
+            .frame(width: 76).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// What waits for you, as chips under the weekday. Each opens its corner.
-struct PhoneNews: View {
-    @ObservedObject private var feed = HomeFeed.shared
-    @ObservedObject private var apps = MiniApps.shared
-    @ObservedObject private var desk = TactDesk.shared
-    @ObservedObject private var shelf = Shelf.shared
-    @ObservedObject private var notes = Notes.shared
-    var body: some View {
-        if feed.mail > 0 || desk.count > 0 || !apps.list.isEmpty || !shelf.files.isEmpty || !notes.list.isEmpty || notes.live != nil {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    if let l = notes.live { chip(l.deaf ? "I can’t hear the room" : l.paused ? "Notes paused" : "Taking notes", Palette.accent, .white, .note(l.id)) }
-                    if feed.mail > 0 { chip(feed.mail == 1 ? "1 reply waiting" : "\(feed.mail) replies waiting", Palette.ink, Palette.page, .mail) }
-                    ForEach(apps.list) { m in chip(m.title + (m.totals.first.map { "  " + m.written($0) } ?? ""), m.kin.c, m.kin.t, .mini(m.slug)) }
-                    if desk.count > 0 { chip("\(desk.count) still open", Palette.line, Palette.ink, .tact) }
-                    if let n = notes.list.first { chip(notes.list.count == 1 ? n.title : "\(notes.list.count) notes", Palette.line, Palette.ink, notes.list.count == 1 ? .note(n.id) : .notes) }
-                    if !shelf.files.isEmpty { chip(shelf.files.count == 1 ? "1 file" : "\(shelf.files.count) files", Palette.line, Palette.ink, .files) }
-                }
-                .padding(.horizontal, 20)
-            }
-            .scrollIndicators(.hidden)
-        }
-    }
-    private func chip(_ text: String, _ back: Color, _ ink: Color, _ to: Corner) -> some View {
-        Button { Stage.shared.show(to) } label: { Text(text).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(ink).padding(.horizontal, 16).frame(minHeight: 40).background(back, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
     }
 }
 

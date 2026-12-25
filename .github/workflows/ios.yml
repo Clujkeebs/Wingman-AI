@@ -121,25 +121,25 @@ jobs:
         include:
           - part: phone
             device: iPhone 16 Pro
-            scenes: home asks empty agent code new full listen answer long locked settings ais screen pair setup bubble door mail mini cards round looks looksroom eyes eyeslist eyeswatch minipics news undo try lists pick connections mailform noting notes
+            scenes: home asks empty agent quiet code new making full listen answer long locked settings more ais screen things today strip bubble door mail mini cards looksroom eyes undo try pick connections noting notes
           - part: ipad   # 820x1180
             device: iPad Air 11-inch (M3)
-            scenes: home asks empty agent code new full listen lock locked settings ais setup hud door mail mini cards looks looksroom eyes eyeslist eyeswatch minipics news noting notes
+            scenes: home asks empty agent quiet code new making full listen lock locked settings ais things today strip hud door mail mini cards looksroom eyes noting notes
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820
-            scenes: home asks empty signin agent inbox code new acting full listen answer lock locked ais screen connections alone more door mail mini tact files cards round looks looksroom eyes eyeslist eyeswatch minipics news undo try tries lists pick whens mailform noting notes notelist
+            scenes: home asks empty agent quiet code new making acting full listen answer locked ais screen connections alone more things today strip mail mini tact files cards looksroom eyes undo try pick noting notes
           - part: ipad-small   # Stage Manager windows
             device: iPad Air 11-inch (M3)
             scenes: >-
               home@620x680 asks@620x680 agent@620x680 full@620x680 locked@620x680 ais@620x680
-              home@380x480 asks@380x480 agent@380x480 full@380x480 locked@380x480 settings@380x480 setup@380x480 mail@380x480 mini@380x480 door@380x480 mini@620x680 cards@620x680
+              home@380x480 asks@380x480 agent@380x480 full@380x480 settings@380x480 mail@380x480 new@380x480 new@620x680 things@620x680 cards@620x680
           - part: ipad-large-text
             look: light
             device: iPad Air 11-inch (M3)
             text: accessibility-large
             scenes: >-
-              home asks empty agent new full answer locked setup ais asks@380x480 home@1180x820 agent@1180x820 mail@1180x820 mini cards door
+              home asks empty agent new full answer ais asks@380x480 home@1180x820 agent@1180x820 things@1180x820 mini cards
     steps:
       - uses: actions/download-artifact@v4
         with: { name: Wingman-simulator }

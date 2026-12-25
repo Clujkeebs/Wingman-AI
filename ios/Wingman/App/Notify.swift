@@ -39,6 +39,7 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             UNNotificationAction(identifier: "do", title: "Take notes", options: [.authenticationRequired, .foreground]),
             UNNotificationAction(identifier: "no", title: "No thanks", options: [.destructive]),
         ], intentIdentifiers: [], options: .customDismissAction), UNNotificationCategory(identifier: "agent", actions: [reply], intentIdentifiers: [], options: .customDismissAction),
+        UNNotificationCategory(identifier: "open", actions: [UNNotificationAction(identifier: "open", title: "Open", options: [.foreground])], intentIdentifiers: []),
         // iOS says when one of these is swiped away: news you never open stops ringing.
         UNNotificationCategory(identifier: "news", actions: [], intentIdentifiers: [], options: .customDismissAction)]
     }
@@ -143,16 +144,15 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         post("approval-" + id, "Needs your OK", text, category: "approval", info: ["confirm": id], quiet: quiet)
     }
     @MainActor func finished(_ title: String, _ text: String) { post(UUID().uuidString, title, text) }
-    /// Only a tap can start the helper: iOS lets Wingman open it from the front alone. False when Wingman is on
-    /// screen, which already shows it.
-    @MainActor func helperStopped() -> Bool {
-        guard UIApplication.shared.applicationState != .active else { return false }
-        post("runner-down", "Wingman’s helper stopped", "Tap to start it.", category: "runner")
-        return true
+    /// You asked for an app or a page while you are in another one. The newest takes the place of the one before.
+    @MainActor func opens(_ urls: [URL], name: String) {
+        var info = ["open": urls.map(\.absoluteString).joined(separator: "\n")]
+        info["name"] = name
+        post("open", name.isEmpty || name == "it" ? "Tap to open it" : "Tap to open \(name)", "", category: "open", info: info)
     }
-    /// You asked for something in another app and the helper isn't running. One tap starts it, and the request goes on.
+    /// You asked for something that needs your screen while you are in another app. One tap, and it goes on.
     @MainActor func wantsScreen(_ why: String) {
-        post("runner-down", why.isEmpty ? "Tap to let Wingman use your screen" : why, why.isEmpty ? "Then go back to your app. It carries on there." : "Tap to start, then go back to your app.", category: "runner")
+        post("runner-down", "Tap so I can do it", why.isEmpty ? "I need your screen for that." : why, category: "runner")
     }
     func helperBack() {
         center.removePendingNotificationRequests(withIdentifiers: ["runner-down"])
@@ -252,6 +252,10 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         let info = response.notification.request.content.userInfo
+        if let list = info["open"] as? String {
+            Task { @MainActor in if action != UNNotificationDismissActionIdentifier { Opener.tapped(list.split(separator: "\n").map(String.init)) }; done() }
+            return
+        }
         if let id = (info["notice"] as? String).flatMap({ Int($0) }) {
             let agent = info["agent"] as? String ?? "", notes = info["notes"] as? String ?? "", chosen = info[action] as? String
             let words = chosen ?? (response as? UNTextInputNotificationResponse)?.userText ?? "" // an answer you tapped is what you say

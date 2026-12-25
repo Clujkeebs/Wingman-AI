@@ -225,7 +225,7 @@ struct WaitingProvider: TimelineProvider {
 struct WaitingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "WingmanWaiting", provider: WaitingProvider()) { WaitingView(entry: $0) }
-            .configurationDisplayName("What waits for you").description("Questions, replies and what your helpers are doing.")
+            .configurationDisplayName("What waits for you").description("Questions, replies and what your agents are doing.")
             .supportedFamilies([.systemMedium, .systemSmall, .accessoryRectangular])
     }
 }

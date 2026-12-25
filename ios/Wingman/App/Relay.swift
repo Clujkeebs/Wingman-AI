@@ -53,7 +53,7 @@ final class Relay: ObservableObject {
         task.resume()
         receive(task)
         // Installing through SideStore can change the bundle id, so the server learns the real one from here.
-        send(["type": "hello", "bundle": Bundle.main.bundleIdentifier ?? "", "starts": true], on: task)
+        send(["type": "hello", "bundle": Bundle.main.bundleIdentifier ?? "", "starts": true, "front": UIApplication.shared.applicationState == .active], on: task)
         send(["type": "ping"], on: task)
         sendDisplay(on: task)
         watchDisplays()
@@ -68,6 +68,9 @@ final class Relay: ObservableObject {
         ws?.cancel(with: .goingAway, reason: nil); ws = nil
         connected = false; runnerUp = false; reported = nil
     }
+
+    /// While Wingman itself is what you look at, nothing needs your screen, and the label can go.
+    func front(_ on: Bool) { if let ws { send(["type": "front", "on": on], on: ws) } }
 
     /// Call on every way back in: the app opens, an intent runs, the network changes. A socket that does
     /// not answer within 700 ms is replaced at once.

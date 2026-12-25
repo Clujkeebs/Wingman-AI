@@ -1,8 +1,8 @@
-// The corners of your own room: the mail that waits, your small apps, files, and Tact. Each fills the room, the talk stays
-// beside it, and the arrow leads back to the day.
+// Your things: everything Wingman and your agents made or keep for you, on one page behind one button. What you open fills the room
+// beside the talk, and the arrow leads back.
 import SwiftUI
 
-enum Corner: Hashable { case day, mail, mini(String), files, tact, notes, note(String), looks(String), eyes }
+enum Corner: Hashable { case day, things, today, mail, mini(String), files, tact, notes, note(String), looks(String), eyes }
 
 /// A round key in a room.
 struct RoundKey: View {
@@ -18,7 +18,7 @@ struct RoundKey: View {
 /// One corner: the way back, its name, what it can do, and what is in it.
 struct CornerPage<Actions: View, Content: View>: View {
     let title: String, page: Page
-    var back = Corner.day
+    var back = Corner.things
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let content: () -> Content
     private var low: Bool { page.height < 460 }
@@ -26,7 +26,7 @@ struct CornerPage<Actions: View, Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: low ? 16 : 24) {
                 HStack(spacing: 14) {
-                    Button { Stage.shared.show(back) } label: { RoundKey(icon: "chevron.left") }.buttonStyle(Pressed()).accessibilityLabel(back == .day ? "Back to your day" : "Back")
+                    Button { Stage.shared.show(back) } label: { RoundKey(icon: back == .day ? "xmark" : "chevron.left") }.buttonStyle(Pressed()).accessibilityLabel(back == .day ? "Close" : "Back")
                     if !title.isEmpty { Text(title).headline2().lineLimit(1).accessibilityAddTraits(.isHeader) }
                     Spacer(minLength: 0)
                     actions()
@@ -43,6 +43,8 @@ struct CornerRoom: View {
     let corner: Corner, page: Page
     var body: some View {
         switch corner {
+        case .things: ThingsRoom(page: page)
+        case .today: TodayRoom(page: page)
         case .mail: MailRoom(page: page)
         case .mini(let slug): MiniRoom(slug: slug, page: page).id(slug)
         case .files: FilesRoom(page: page)
@@ -56,41 +58,53 @@ struct CornerRoom: View {
     }
 }
 
-/// Under the day: what waits in the mail, what your other AIs left, your small apps and the files. Only what there is.
-struct DayCorners: View {
-    /// The room is low: apps stand side by side.
-    var low = false
+/// Everything that is yours, one line each. What there is none of stays out, except what starts something.
+struct ThingsRoom: View {
+    let page: Page
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var apps = MiniApps.shared
-    @ObservedObject private var desk = TactDesk.shared
     @ObservedObject private var shelf = Shelf.shared
     @ObservedObject private var notes = Notes.shared
+    @ObservedObject private var today = TodayFeed.shared
+    private var next: String {
+        let rings = feed.reminders.filter { $0.kind != "lock" }.count
+        if let first = today.items.first { return first.title + (first.when(Fixture.now ?? Date()).isEmpty ? "" : ", " + first.when(Fixture.now ?? Date())) }
+        return rings == 0 ? "" : rings == 1 ? "1 reminder" : "\(rings) reminders"
+    }
 
     var body: some View {
-        let any = feed.mail > 0 || desk.count > 0 || !shelf.files.isEmpty || !notes.list.isEmpty
-        VStack(alignment: .leading, spacing: 18) {
-            if any {
+        CornerPage(title: "My things", page: page, back: .day) { EmptyView() } content: {
+            VStack(alignment: .leading, spacing: 26) {
                 VStack(spacing: 0) {
-                    if feed.mail > 0 { line("envelope.fill", feed.mail == 1 ? "1 reply is waiting" : "\(feed.mail) replies are waiting", .mail) }
-                    if desk.count > 0 { line("arrow.triangle.branch", desk.count == 1 ? "1 thing is still open" : "\(desk.count) things are still open", .tact) }
-                    if let n = notes.list.first { line("waveform", notes.list.count == 1 ? n.title : "\(notes.list.count) notes", notes.list.count == 1 ? .note(n.id) : .notes) }
-                    if !shelf.files.isEmpty { line("tray.full.fill", shelf.files.count == 1 ? shelf.files[0].name : "\(shelf.files.count) files for you", .files) }
+                    line("calendar", "Today", next, .today)
+                    if feed.mail > 0 { line("envelope.fill", "Replies", feed.mail == 1 ? "1 waits for you" : "\(feed.mail) wait for you", .mail) }
+                    if !shelf.files.isEmpty { line("tray.full.fill", "Files", shelf.files.count == 1 ? shelf.files[0].name : "\(shelf.files.count)", .files) }
+                    line("waveform", "Notes", notes.list.isEmpty ? "Wingman listens and writes along" : notes.list.count == 1 ? notes.list[0].title : "\(notes.list.count)", .notes)
+                    line("camera.fill", "Show it something", "Hold it up and ask", .eyes)
+                    row("timer", "Lock in", feed.lock.on ? "You’re in a session" : "Time for one thing") { Stage.shared.go(.lock) }
+                    line("arrow.triangle.branch", "Tact", "What all your AIs know about you", .tact)
+                }
+                if !apps.list.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Small apps").headline3().accessibilityAddTraits(.isHeader)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 260), spacing: 12)], alignment: .leading, spacing: 12) { ForEach(apps.list) { MiniTile(mini: $0) } }
+                    }
                 }
             }
-            if !apps.list.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 260), spacing: 12)], alignment: .leading, spacing: 12) { ForEach(apps.list) { MiniTile(mini: $0) } }
-            }
         }
+        .task { await shelf.load(); await notes.load(); await today.load() }
     }
-    private func line(_ icon: String, _ text: String, _ to: Corner) -> some View {
-        Button { Stage.shared.show(to) } label: {
+    private func line(_ icon: String, _ text: String, _ detail: String, _ to: Corner) -> some View { row(icon, text, detail) { Stage.shared.show(to) } }
+    private func row(_ icon: String, _ text: String, _ detail: String, go: @escaping () -> Void) -> some View {
+        Button(action: go) {
             HStack(spacing: 16) {
-                Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.signal).frame(width: 26)
-                Text(text).font(.body.weight(.semibold)).lineLimit(1).contentTransition(.numericText())
+                Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.signal).frame(width: 28)
+                Text(text).font(.body.weight(.semibold)).lineLimit(1).fixedSize()
                 Spacer(minLength: 8)
+                Text(detail).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
                 Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
             }
-            .frame(minHeight: 52).contentShape(Rectangle())
+            .frame(minHeight: 56).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

@@ -23,6 +23,8 @@ final class HomeFeed: ObservableObject {
     @Published var busy: Set<Int> = []
     /// An agent to open, asked for from a notification. Empty is Home itself.
     @Published var wanted: String?
+    /// You asked for an agent out loud, without saying what for.
+    @Published var hiring = false
     /// An account to sign in to, asked for by voice.
     @Published var linking: String?
     /// The account something is waiting for, until you sign in to it.
@@ -34,7 +36,7 @@ final class HomeFeed: ObservableObject {
     @Published var mail = 0
     /// iOS shows no notifications of Wingman.
     @Published var muted = false
-    /// You said stop: helpers and everything else in the background wait until you say resume.
+    /// You said stop: agents and everything else in the background wait until you say resume.
     @Published var paused = false
     /// The conversation on screen: it needs no notification.
     var reading = ""
@@ -53,7 +55,7 @@ final class HomeFeed: ObservableObject {
     func empty() {
         agents = []; notices = []; reminders = []; work = []; busy = []
         lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
-        MiniApps.shared.list = []; Cards.shared.forget(); Notes.shared.empty()
+        MiniApps.shared.list = []; Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
         Stage.shared.drafts = [:]; Stage.shared.photo = nil
     }
 
@@ -122,6 +124,7 @@ final class HomeFeed: ObservableObject {
         SharedConfig.defaults.set(id, forKey: "freshStart")
         Brain.shared.forgetAll()
         Vocabulary.shared.forgetAll()
+        TodayFeed.shared.leave()
     }
 
     func stop(_ item: WorkItem) {
@@ -134,7 +137,7 @@ final class HomeFeed: ObservableObject {
         }
     }
 
-    /// Helpers and everything else in the background go on.
+    /// Agents and everything else in the background go on.
     func resume() {
         guard !frozen else { return }
         Task {
@@ -172,7 +175,7 @@ final class HomeFeed: ObservableObject {
 @MainActor
 final class Prefs: ObservableObject {
     static let shared = Prefs()
-    @Published private(set) var proactive = true
+    @Published private(set) var proactive = false
     @Published private(set) var ask = "big"
     @Published private(set) var quiet = "22-8"
     @Published private(set) var loaded = Fixture.on

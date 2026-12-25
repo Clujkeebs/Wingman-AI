@@ -427,7 +427,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
             misses = 2
             setup()
             if await open() { return }
-            problem = "iPadOS won’t open the bubble right now. Go to Wingman’s first screen and try again."
+            problem = "iPadOS won’t open the bubble right now. Go back to Wingman and try again."
         }
     }
 

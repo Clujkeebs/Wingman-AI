@@ -52,6 +52,7 @@ struct WingmanApp: App {
                     Diary.note(p == .active ? "active" : p == .background ? "background" : "inactive")
                     if p == .active { Wiring.onActive() }
                     if p == .background { Wiring.onLeave() }
+                    if p != .inactive { relay.front(p == .active) }
                 }
         }
         // iOS opens Wingman for a moment now and then while it is closed, so nothing waits until you open it.
@@ -102,6 +103,7 @@ enum Wiring {
             case ("corner", "tact"): stage.show(.tact)
             case ("corner", "files"): stage.show(.files)
             case ("corner", "notes"): stage.show(.notes)
+            case ("corner", "today"): stage.show(.today)
             default: break
             }
         }
@@ -122,8 +124,8 @@ enum Wiring {
         voice.onPartial = { t in
             // The brain prepares for these words, so they must match what is sent at the end.
             let fixed = Vocabulary.shared.fix(t, others: []).text, before = Stage.shared.before
-            let toWingman = !before.isEmpty || (!SharedConfig.flowMode && !SharedConfig.useChatGPT)
-            if toWingman && Stage.shared.hearing == nil { brain.partial(before + fixed) }
+            let toWingman = before.isEmpty && !SharedConfig.flowMode && !SharedConfig.useChatGPT
+            if toWingman && Stage.shared.hearing == nil { brain.partial(fixed) }
             bubble.update(state: "listening", text: fixed, ackMs: nil)
         }
         voice.onCommand = { t, others in
@@ -131,12 +133,10 @@ enum Wiring {
             if Notes.shared.takes(phrase) { return } // about the notes it is taking, and nothing else
             if phrase == "stop everything" { brain.kill(); return }
             let fixed = Vocabulary.shared.fix(t, others: others)
-            if Stage.shared.heard(fixed.text) { return } // it was said to a helper
+            if Stage.shared.heard(fixed.text) { return } // it was said to an agent
             let before = Stage.shared.takeBefore()
-            if !before.isEmpty { // said on the New helper page: it asks for one, whatever mode is on
-                let heard: String? = fixed.changed ? before + t : nil
-                brain.say(before + fixed.text, spoken: true, heard: heard, others: others.map { before + $0 })
-            } else if SharedConfig.flowMode { brain.dictate(fixed.text) }
+            if before == NewAgent.mark { NewAgent.shared.make(fixed.text) } // said on the page for a new agent
+            else if SharedConfig.flowMode { brain.dictate(fixed.text) }
             else if !SharedConfig.useChatGPT, Hand.shared.give(fixed.text, on: .wingman, spoken: true) { return } // with what you dropped
             else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil, others: others) }
         }

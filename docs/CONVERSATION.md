@@ -58,16 +58,21 @@ nothing but the Claude plan. What counts is what the iPad shows afterwards. The 
 
 ## The "Automation Running" label
 
-Apple shows it while an XCTest helper has control, and Wingman does not hide it. So the helper runs only while something needs
-it. A minute and a half after the last thing it did, the brain ends it (`Wingman.rest`, `config {stop_server}`) and the label
-goes. The pairing stays. The next request that needs the screen starts it again: the brain asks the app over the relay
-(`{type: "start"}`), the app opens the helper, and the request goes on by itself.
+Apple shows it while an XCTest helper has control, and Wingman does not hide it. So most things are done without the helper: the
+app opens apps and pages by their own address (`hands/links.ts`, `Opener.swift`), texts and calls start from their number, and
+calendar, mail, the web and the linked accounts never touched the screen anyway. While the helper is off, a sentence that is not
+about the page in front of you (`onThisScreen` in `core/router.ts`) goes to the model that knows these ways; it asks for the screen
+itself (`screen_task`) when nothing else gets there. A way that was found once is kept, so the same sentence is instant next time.
 
-iOS lets Wingman open the helper only from its own window. When you ask from another app the request waits, one notification
-starts the helper, and once you are back in your app it is done there. "Keep control on" (or Settings, Using my screen, Stay
-ready all the time) skips that tap, and the label stays. "Turn off control", "let go of my iPad" or "hide the watermark" end it
-at once, with every job that works on the screen or waits to. Looks that nobody asked for never start the helper and never keep
-it running (`quietly` in `hands/relay.ts`).
+When the helper is needed, the brain asks the app over the relay (`{type: "start"}`), the app opens it, and the request goes on by
+itself. A minute after the last thing it did, or a few seconds after you are back in Wingman, the brain ends it (`Wingman.rest`,
+`config {stop_server}`) and the label goes. The pairing stays. Opening Wingman never starts it.
+
+iOS lets Wingman open other apps, and the helper, only from its own window. When you ask from another app, one notification opens
+the thing itself, or starts the helper; the app you came from is opened again for what is about it. "Keep control on" (or Settings,
+Screen control, Stay ready all the time) skips that tap, and the label stays. "Turn off control", "let go of my iPad" or "hide the
+watermark" end it at once, with every job that works on the screen or waits to. Looks that nobody asked for never start the helper
+and never keep it running (`quietly` in `hands/relay.ts`).
 
 A job that waited takes its turn like any other request: one at a time has the screen. "Stop" ends it too, also while the helper
 is still starting. One that is about the app you were in waits until you are back there. After two minutes it is dropped, a job an

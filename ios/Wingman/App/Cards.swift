@@ -14,7 +14,7 @@ struct ShownCard: Identifiable, Equatable {
     struct Said: Equatable { let name: String, model: String, text: String, why: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String)
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String)
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -55,6 +55,7 @@ struct ShownCard: Identifiable, Equatable {
             let list = items.map { Said(name: words($0["name"]), model: words($0["model"]), text: words($0["text"]), why: words($0["why"])) }
             return list.isEmpty ? nil : .voices(list)
         case "looks": return words(c["id"]).isEmpty ? nil : .looks(words(c["id"]))
+        case "agent": return words(c["slug"]).isEmpty ? nil : .agent(words(c["slug"]))
         case "mini": return words(c["slug"]).isEmpty ? nil : .mini(words(c["slug"]))
         case "mail": return words(c["thread"]).isEmpty ? nil : .mail(words(c["thread"]))
         case "file": return (c["id"] as? Int).map { .file($0) }
@@ -154,13 +155,39 @@ struct CardView: View {
             case .voices(let list): RoundCard(list: list)
             case .tries(let list): TryCard(list: list)
             case .looks(let id): LooksCard(id: id)
+            case .agent(let slug): AgentLine(slug: slug)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// Tap one, then say yes to it. Nothing is bought or booked by a tap: it tells Wingman, or the helper, which one you want.
+/// Who took it on, under the answer that says so: what that agent is doing right now, and a tap to its own page.
+struct AgentLine: View {
+    let slug: String
+    @EnvironmentObject private var brain: Brain
+    @ObservedObject private var feed = HomeFeed.shared
+    var body: some View {
+        if let a = feed.agents.first(where: { $0.slug == slug }) {
+            let kin = Faces.of(a).kin
+            Button { Stage.shared.go(.agent(slug)) } label: {
+                HStack(spacing: 14) {
+                    AgentFace(agent: a, size: 44, behind: kin.tint)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(a.name).font(.body.weight(.bold)).lineLimit(1)
+                        Text(Doing.of(a, brain)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12).background(kin.tint, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Tap one, then say yes to it. Nothing is bought or booked by a tap: it tells Wingman, or the agent, which one you want.
 private struct ChoicesCard: View {
     let card: ShownCard, list: [ShownCard.Choice], button: String, helper: String?
     @State private var aimed: Int?

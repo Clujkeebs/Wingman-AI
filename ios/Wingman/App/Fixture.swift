@@ -80,11 +80,11 @@ enum Fixture {
 
     /// Where the app opens for this picture.
     static let tries: [[String: Any]] = [
-        ["group": "Right now", "say": "Open my texts with Matt and say I'm running late", "what": "It taps and types on this screen while you watch", "short": true],
+        ["group": "Right now", "say": "Open eBay and show me what I bought", "what": "It goes straight to the page", "short": true],
         ["group": "Right now", "say": "Lock in for 25 minutes on my homework", "what": "Small news waits, and it notices apps that eat your time"],
         ["group": "Your day", "say": "Remind me to buy milk when I get to the supermarket", "what": "It rings when you arrive there", "short": true],
         ["group": "Mail", "say": "What should I answer Maria?", "what": "The reply is written the way you write", "short": true],
-        ["group": "Helpers", "say": "Every morning, tell me what's new in trading cards", "what": "A helper looks, also while your iPad is off", "short": true],
+        ["group": "Agents", "say": "Make an agent that tells me what's new in trading cards every morning", "what": "It works on its own computer, also while your iPad is off", "short": true],
         ["group": "Your AIs", "say": "Ask all my AIs which laptop I should get", "what": "Every AI you connected answers, side by side", "short": true],
     ]
     @MainActor static func place() {
@@ -94,6 +94,10 @@ enum Fixture {
         case "inbox": stage.at = .agent("inbox")
         case "code": stage.at = .agent("shop-page")
         case "new": stage.at = .new
+        case "making": stage.at = .new; NewAgent.shared.making = "Find flats in Boston under $2,000 and tell me when a new one shows up"
+        case "quiet": stage.at = .agent("inbox")
+        case "things": stage.corner = .things
+        case "today": stage.corner = .today
         case "lock", "locked": stage.at = .lock
         case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
@@ -160,7 +164,10 @@ enum Fixture {
         let ready = PendingConfirm(["id": "a5", "text": "Shop page: Put the new product page live", "agent": "shop-page", "from": "Shop page"])
         let buy = PendingConfirm(["id": "a6", "text": "Scout: Buy the iPad Air for $479 at Northgate", "agent": "scout", "from": "Scout"])
         switch scene {
-        case "home", "code", "hud": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
+        case "home", "hud":
+            brain.requests = [done("w", "Make an agent that watches the price of the iPad Air", "Scout is on it now, and then every day at 8 AM.", 240, task: 93), dentist]
+            Cards.shared.take(["id": 11, "task": 93, "card": ["kind": "agent", "slug": "scout"], "state": [:]])
+        case "code": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
         case "asks": brain.requests = [dentist]; brain.confirms = [ready, buy].compactMap { $0 }; feed.notices += [NoticeItem(["id": 9, "kind": "idea", "title": "Take the earlier train on Friday?", "body": "Yours is 40 minutes late. There is one at 14:05 with seats.", "ts": ms - 12 * minute])].compactMap { $0 }
         case "agent": brain.confirms = [buy].compactMap { $0 }
         case "acting", "full":
@@ -184,32 +191,32 @@ enum Fixture {
             let gemini = "I would start with Python. It asks less of you in the first weeks, and there is more help for beginners. I am not sure how much time you have."
             let grok = "Swift, if you want to make iPad apps. You learn faster on the thing you care about. Python is easier, but you would learn two things instead of one."
             Cards.shared.take(cards(1, ["kind": "voices", "title": "", "items": [["name": "Claude", "model": "", "text": claude], ["name": "Gemini", "model": "gemini-flash", "text": gemini], ["name": "Grok", "model": "grok", "text": grok], ["name": "OpenRouter", "model": "", "text": "", "why": "It took too long."]]]))
-        case "try": brain.requests = [done("t", "What can you do?", "I use your iPad for you, keep your day and your lists, and give what takes days to helpers. Tap one to try it, or just say what you want.", 20, task: 92)]
+        case "try": brain.requests = [done("t", "What can you do?", "Just say what you want. What is quick I do right away, and for anything longer I make you an agent. Tap one to try it.", 20, task: 92)]
             Cards.shared.take(["id": 9, "task": 92, "card": ["kind": "try", "title": "", "items": tries.filter { $0["short"] != nil }], "state": [:]])
         case "undo": brain.requests = [done("u", "Put lunch with Sam on Saturday at noon and remind me to book a table", "Lunch with Sam is in for Saturday at noon, and I’ll remind you tomorrow at 10 to book a table.", 20, task: 91)]
             Cards.shared.undo(task: 91, 1)
         case "pick": brain.requests = [dentist]; feed.notices += [NoticeItem(["id": 12, "kind": "needs", "title": "Trips has a question", "body": "Which train on Friday?", "agent": "trips", "options": ["09:12, direct, $48", "10:40, one change, $31", "Neither, look at Saturday"], "ts": ms - minute])].compactMap { $0 }
         case "answer": brain.requests = [done("z", "Which plan should I ship first, and why?", "Ship the label preview first. It takes one day and fixes the step where most people stop. Bulk import can follow next week.", 90, steps: [at(-90, "Read your project notes"), at(-85, "Compared the three plans")]), dentist, paper]
         case "long": brain.requests = [done("z", "Compare the three quietest dishwashers under $900 for a small kitchen and tell me which one to buy", longAnswer, 300, steps: [at(-300, "Searched the web"), at(-290, "Read 6 reviews"), at(-270, "Checked prices in 3 stores")]), dentist]
-        case "listen": brain.requests = [dentist]; Voice.shared.mode = .command; Voice.shared.transcript = "Open my texts with Matt and say I’m ten minutes late"; Voice.shared.level = 0.7
+        case "listen": brain.requests = [dentist]; Voice.shared.mode = .command; Voice.shared.transcript = "Make an agent that finds card shops and writes to them"; Voice.shared.level = 0.7
         default: brain.requests = [dentist]
         }
         #endif
     }
 
-    /// Three helpers, something being built, news, and a day.
+    /// Three agents, something being built, news, and a day.
     @MainActor private static func seedTeam(_ feed: HomeFeed) {
         let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
         func last(_ text: String, _ ago: Double) -> [String: Any] { ["who": "agent", "text": text, "ts": now - ago * minute] }
         let asks = ["asks", "agent"].contains(scene)
         let rows: [[String: Any]] = [
-            ["slug": "scout", "name": "Scout", "status": asks ? "waiting" : "working", "kind": "agent", "run": 41, "step": "Comparing three stores", "unseen": 0, "at": now - 2 * minute, "next": now + 1340 * minute,
+            ["slug": "scout", "name": "Scout", "status": asks ? "waiting" : "working", "kind": "agent", "run": 41, "since": now - 4 * minute, "step": "Comparing three stores", "unseen": 0, "at": now - 2 * minute, "next": now + 1340 * minute,
              "browser": ["url": "https://northgate.example/ipad-air", "title": "iPad Air 11-inch, 128 GB"],
              "role": "Watch the price of the 11-inch iPad Air at the big stores every morning and tell me when it drops below $500.", "last": last("On it.", 2)],
             ["slug": "inbox", "name": "Inbox", "status": "idle", "kind": "agent", "unseen": 1, "at": now - 34 * minute, "next": now + 60 * minute,
              "role": "Sort new mail every hour and draft answers.", "last": last("Two answers are drafted: the invoice question from Lena and the pickup time for Saturday.", 34)],
             ["slug": "trips", "name": "Trips", "status": "paused", "kind": "agent", "unseen": 0, "at": now - 4000 * minute, "role": "Plan my travel.", "last": last("Asleep until you need it.", 4000)],
-            ["slug": "shop-page", "name": "Shop page", "status": "waiting", "kind": "code", "unseen": 0, "at": now - 6 * minute, "repo": "example/shop", "branch": "wingman/shop-page",
+            ["slug": "shop-page", "name": "Shop page", "status": ["home", "hud", "quiet", "strip", "answer"].contains(scene) ? "idle" : "waiting", "kind": "code", "unseen": 0, "at": now - 6 * minute, "repo": "example/shop", "branch": "wingman/shop-page",
              "browser": ["url": "https://preview.example/shop", "title": "A preview only you can see"],
              "role": "Make the product page load faster and add a size guide.", "last": last("The page now loads in 0.9 seconds instead of 3.4. The size guide is in, and all 48 tests pass.", 6)],
         ]
@@ -223,7 +230,7 @@ enum Fixture {
                                   TodayItem(id: "s", title: "Pick up the parcel", at: t.addingTimeInterval(8 * 3600), event: false)]
         Brain.shared.jobSteps[41] = ["Read the last prices", "Opened the first store", "Comparing three stores"].compactMap { Brain.JobStep(["qid": 41, "text": $0]) }
         seedCorners(feed)
-        if scene == "home" { feed.work = [WorkItem(id: 7, title: "Research the best-selling card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")] }
+        if scene == "strip" { feed.reminders = [ReminderItem(["id": 3, "at": now + 6 * minute, "kind": "timer", "text": "Pasta"])].compactMap { $0 }; feed.work = [WorkItem(id: 7, title: "Research the best-selling card sets of 2026", status: "running", step: "Reading sales rankings from 4 sources")] }
     }
 
     /// An ordinary web page, as a helper's browser would show it.

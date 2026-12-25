@@ -25,7 +25,7 @@ struct EyesRoom: View {
 
     private var head: some View {
         HStack(spacing: 14) {
-            Button { Stage.shared.show(.day) } label: { RoundKey(icon: "chevron.left") }.accessibilityLabel("Back to your day")
+            Button { Stage.shared.show(.day) } label: { RoundKey(icon: "chevron.left") }.accessibilityLabel("Close")
             Text(title).headline2().lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             Button { eyes.flip() } label: { RoundKey(icon: "arrow.triangle.2.circlepath.camera") }.accessibilityLabel(eyes.front ? "Use the camera on the back" : "Use the camera on the front")
@@ -132,7 +132,7 @@ struct EyesRoom: View {
     }
 }
 
-/// On your day: it still keeps an eye on something, also while you are somewhere else in Wingman.
+/// Above the talk: it still keeps an eye on something, also while you are somewhere else in Wingman.
 struct EyeLine: View {
     let eye: Eyes.Watching
     var body: some View {
@@ -145,7 +145,7 @@ struct EyeLine: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(16).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            .padding(.horizontal, 16).padding(.vertical, 12).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

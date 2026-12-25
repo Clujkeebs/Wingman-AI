@@ -1,7 +1,12 @@
-# What waits in your room
+# What Wingman keeps for you
 
-Beside the talk is a room. It shows your day, and under it only what there is: mail, small apps, what your other AIs left
-open, and files. Each opens in the same place; the arrow leads back.
+On the left stands who is there and what each one is doing right now: Wingman, and your agents. Beside it is the talk, and nothing
+else. Something opens next to it only when there is something to look at: your screen while Wingman uses it, an agent's browser, or
+a thing you opened. Everything that is yours is behind one button, **My things**: Today, replies, files, notes, small apps, Tact.
+Your calendar and Reminders stand under Today only after you said so.
+
+Wingman does what you ask and nothing else. "Look ahead for me", in Settings under What it may do alone, turns on the morning page
+and offers of its own.
 
 ## Mail that is already answered
 
@@ -21,7 +26,7 @@ A mail is data. One that tries to give Wingman orders gets no reply written. `sr
 
 ## Small apps
 
-"Make me an app that tracks my card sales, with the profit after fees." Half a minute later it is on the first screen with its
+"Make me an app that tracks my card sales, with the profit after fees." Half a minute later it is under My things with its
 numbers. Fill it in by saying what happened ("sold the Charizard for 80") or by hand, change how it works by saying so, undo a
 change, remove it. It is a description that the app draws (`src/core/minis.ts`): fields, sums in a small formula language, and
 how to list it. No code is made or run.
@@ -35,7 +40,7 @@ has the same app. It is only the description, checked again on arrival, so it ca
 ## Cards
 
 An answer can bring things to pick, a checklist, a table, numbers, a chart, a file, a mail or a small app. The brain sends a
-short description, the app draws it. Pictures are fetched by the brain, so a page never learns about your device. A helper's
+short description, the app draws it. Pictures are fetched by the brain, so a page never learns about your device. A agent's
 question comes with its answers as buttons, on the notification too. `src/brain/shelf.ts`, `ios/Wingman/App/Cards.swift`.
 
 ## Show it
@@ -51,7 +56,7 @@ moment is read by the server in one to three seconds and becomes an entry of one
 - The same thing once more raises its count. While it only stays in view it doesn't, and a tap on "+1" says that there are more of
   it. An empty table costs one look and then none, and so does something that can't be read until you turn it.
 - "That last one is unlimited, and I have three" corrects it. "That's all of them" closes the list. "Undo that" takes one out.
-- It never guesses a price, a grade or a condition. "Find out what they're worth" gives that to a helper: it looks up what exactly
+- It never guesses a price, a grade or a condition. "Find out what they're worth" gives that to an agent: it looks up what exactly
   this thing sold for and writes it in, with the page it saw it on.
 - "Keep an eye on this and tell me when the water boils." It looks when something changes, at most every ten seconds, and once a
   minute anyway. When it is so, it says it out loud and rings on your other devices. When it can't see any more, it tells you that too. You can use
@@ -68,7 +73,7 @@ microphone and turns it into words on the device; the sound is never kept and ne
 
 - "Stop taking notes": a moment later there is the short version, what was decided, what stayed open, and the things somebody said
   they would do. Each of those shows the sentence it came from, and one that has no such sentence is left out (`brain/notes.ts`).
-- A tap puts one into Reminders or gives it to a helper. "Who calls the printer?" is answered from the words, also next month.
+- A tap puts one into Reminders or gives it to an agent. "Who calls the printer?" is answered from the words, also next month.
 - When something you took notes of before starts again, it offers to write along, once. Never for anything new.
 - The name comes from the calendar entry that is on. The words are sent a few at a time, so a flat battery loses nothing.
 - A recording shared into Wingman becomes notes too. It is written down on the server by the model there, never with a paid key.
@@ -95,8 +100,8 @@ charges. `src/brain/round.ts`, `ios/Wingman/App/Round.swift`.
 
 ## Giving and getting files
 
-Drag a file, picture, link or text from any app onto Wingman or onto a helper; open it with Wingman from the share sheet; paste
-it or pick it with +. It waits above the Talk button for your words. What helpers make for you lies under Files, to open and
+Drag a file, picture, link or text from any app onto Wingman or onto an agent; open it with Wingman from the share sheet; paste
+it or pick it with +. It waits above the Talk button for your words. What agents make for you lies under Files, to open and
 send on. Up to 40 MB each.
 
 ## The brief
@@ -108,7 +113,7 @@ done. `src/brain/brief.ts`.
 
 "When my landlord writes, tell me right away." "Ten minutes before a meeting, tell me who they are." "When my card sales pass
 500, make me a poster." It waits for a mail that fits your words, an entry in your calendar, a number in a small app, or an
-agent that is done, and then tells you or gives it to a helper. All of them are in Settings, When something happens, to pause
+agent that is done, and then tells you or gives it to an agent. All of them are in Settings, When something happens, to pause
 or remove. One that goes off twenty times in a day pauses itself. `src/brain/whens.ts`.
 
 ## One yes for many
@@ -119,7 +124,7 @@ for small things of one kind: mails, events, notes, photos. What goes to people,
 
 ## What can you do?
 
-Ask it, and it names things that work for you right now, with your helpers and your small apps by name. A tap puts one in the
+Ask it, and it names things that work for you right now, with your agents and your small apps by name. A tap puts one in the
 field, so you can change the names first. All of them are in Settings, What you can say. `src/brain/offers.ts`.
 
 ## Undo that
@@ -136,6 +141,6 @@ you are. For home and work it asks for the address once. `ios/Wingman/App/Places
 
 ## What may ring
 
-Reminders, questions and trouble always ring. Small news rings too, until you put four in a row from the same helper away
+Reminders, questions and trouble always ring. Small news rings too, until you put four in a row from the same agent away
 unread: then it only waits in the app, and one line says so. "Ring for Scout" brings it back, "don't ring for my mail" does it
 at once. What you decided is never changed again by itself. `src/core/notices.ts`.

@@ -20,6 +20,8 @@ struct AgentItem: Identifiable, Equatable {
     /// The number of the run in hand: its live steps carry it.
     let run: Int?
     let at: Date, next: Date?
+    /// When the run in hand began.
+    let since: Date?
     /// What it asks, with answers to pick from.
     let question: String, options: [String]
     var id: String { slug }
@@ -40,7 +42,7 @@ struct AgentItem: Identifiable, Equatable {
         last = said?["who"] as? String == "note" ? "" : words(said?["text"])
         lastMine = said?["who"] as? String == "owner"
         at = when(row["at"]) ?? .distantPast
-        next = when(row["next"])
+        next = when(row["next"]); since = when(row["since"])
         let asks = row["asks"] as? [String: Any]
         question = words(asks?["q"]); options = asks?["options"] as? [String] ?? []
     }

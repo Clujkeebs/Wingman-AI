@@ -1,30 +1,21 @@
-// The rooms: your day, the screen Wingman is working on, a helper with its browser, and where new helpers come from.
+// The rooms: the screen Wingman is working on, what you opened, an agent with its browser, and the page where a new agent begins.
 import SwiftUI
 
-// MARK: - Your day
+// MARK: - Beside the talk with Wingman
 
-/// Calm while nothing happens. When Wingman works on this device the room turns blue and shows where it acts.
+/// Your screen while Wingman uses it, else what you opened.
 struct DayRoom: View {
     let page: Page, shape: RoomColumn.Side
     @EnvironmentObject var brain: Brain
-    /// Where the pointer was last, so the map stays put between two actions.
-    @State private var spot: Aim?
     @ObservedObject private var stage = Stage.shared
-    private var acting: Brain.Request? { spot == nil ? nil : brain.requests.first(where: \.running) }
+    private var acting: Brain.Request? { stage.spot == nil ? nil : brain.requests.first(where: \.running) }
 
     var body: some View {
         ZStack {
-            Group {
-                if stage.corner == .day { DayPage(page: page, upright: shape == .top) } else { CornerRoom(corner: stage.corner, page: page).transition(.opacity) }
-            }
-            .modifier(RoomBack(shape: shape, look: nil))
-            if let acting, let spot { ActingRoom(request: acting, aim: spot, resting: brain.aim == nil, page: page).modifier(RoomBack(shape: shape, look: (.wings, .wing))).transition(.spread) }
+            if stage.corner != .day { CornerRoom(corner: stage.corner, page: page).transition(.opacity).modifier(RoomBack(shape: shape, look: nil)) }
+            if let acting, let spot = stage.spot { ActingRoom(request: acting, aim: spot, resting: brain.aim == nil, page: page).modifier(RoomBack(shape: shape, look: (.wings, .wing))).transition(.opacity) }
         }
         .animation(Spring.room, value: acting?.id)
-        .onChange(of: acting?.id, initial: true) { _, now in if stage.acting != (now != nil) { withAnimation(Spring.room) { stage.acting = now != nil } } }
-        .onChange(of: brain.aim, initial: true) { _, now in if let now { spot = now } }
-        .onChange(of: brain.requests.contains(where: \.running)) { _, on in if !on { withAnimation(Spring.room) { spot = nil } } }
-        .onChange(of: brain.requests.first?.id) { _, _ in if !Fixture.on { spot = nil } }
     }
 }
 
@@ -55,113 +46,88 @@ struct ActingRoom: View {
     }
 }
 
-struct DayPage: View {
-    let page: Page
-    /// Above the talk, not beside it: there the faces on the left already say who is at work.
-    var upright = false
-    @ObservedObject private var today = TodayFeed.shared
+/// What is happening this minute and would be missed: notes being written, a camera on watch, a session, a timer, work that has no agent of
+/// its own. Above the talk, one line each, and only while it lasts.
+struct LiveStrip: View {
+    @ObservedObject private var notes = Notes.shared
+    @ObservedObject private var eyes = Eyes.shared
     @ObservedObject private var feed = HomeFeed.shared
     private var now: Date { Fixture.now ?? Date() }
-    private var low: Bool { page.height < 460 }
-    /// Whose browser is worth watching: only while it is used. Looking at it keeps it open on the server, so one that is done
-    /// with it is left alone and closes by itself.
-    private var live: [AgentItem] { feed.agents.filter { $0.browserURL != nil && !$0.browserClosed && ($0.working || $0.waiting) } }
-
+    private var soon: [ReminderItem] { feed.reminders.filter { $0.kind == "timer" && $0.at.timeIntervalSince(now) < 2 * 3600 } }
+    private var any: Bool { notes.live != nil || eyes.watching != nil || feed.lock.on || !soon.isEmpty || !feed.work.isEmpty }
     var body: some View {
-        let watch = !live.isEmpty && (!upright || today.items.isEmpty)
-        let across = low && page.width > 560 && (watch || !feed.work.isEmpty)
-        let layout = across ? AnyLayout(HStackLayout(alignment: .top, spacing: 24)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 26))
-        ScrollView {
-            VStack(alignment: .leading, spacing: low ? 12 : 22) {
-                Text(now.formatted(.dateTime.weekday(.wide))).headline1().accessibilityAddTraits(.isHeader)
-                layout {
-                    VStack(alignment: .leading, spacing: low ? 14 : 24) { DayList(kin: .wing); NewsCard(); DayCorners() }.frame(maxWidth: .infinity, alignment: .leading)
-                    if watch || !feed.work.isEmpty { VStack(alignment: .leading, spacing: 16) { if watch { windows }; background }.frame(maxWidth: across ? 260 : .infinity, alignment: .leading) }
-                }
+        if any {
+            VStack(alignment: .leading, spacing: 8) {
+                if let l = notes.live { LiveLine(live: l) }
+                if let e = eyes.watching { EyeLine(eye: e) }
+                if feed.lock.on { LockLine(lock: feed.lock) }
+                ForEach(soon) { RemindRow(item: $0) }
+                ForEach(feed.work.prefix(3)) { WorkRow(item: $0) }
             }
-            .padding(.horizontal, 28).padding(.top, low ? 18 : 34).padding(.bottom, 28)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { Stage.shared.day($0) }
-        }
-        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-    }
-    @ViewBuilder private var windows: some View {
-        if !live.isEmpty {
-            let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-            LazyVGrid(columns: low || live.count == 1 ? [GridItem(.flexible())] : columns, spacing: 16) { ForEach(live.prefix(4)) { a in LiveWindow(agent: a) } }
-        }
-    }
-    @ViewBuilder private var background: some View {
-        if !feed.work.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(feed.work) { item in WorkRow(item: item) }
-            }
+            .padding(.vertical, 8).frame(maxWidth: Page.column).frame(maxWidth: .infinity).background { Palette.page.ignoresSafeArea(edges: .top) }
         }
     }
 }
 
-/// What is next: your calendar, your to-dos, and what Wingman reminds you of. The next to-do is open.
-struct DayList: View {
-    let kin: Kin
-    @ObservedObject private var notes = Notes.shared
-    @ObservedObject private var eyes = Eyes.shared
+struct LockLine: View {
+    let lock: LockState
+    var body: some View {
+        Button { Stage.shared.go(.lock) } label: {
+            HStack(spacing: 14) {
+                LockPie(lock: lock, left: Palette.accent, gone: Palette.accent.opacity(0.2)).frame(width: 26, height: 26)
+                Text(lock.goal.isEmpty ? "Locked in" : lock.goal).font(.body.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) { LockClock(lock: lock); Text("left") }.font(.subheadline).foregroundStyle(Palette.ink2)
+            }
+            .padding(.horizontal, 16).frame(minHeight: 52).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Something Wingman rings for.
+struct RemindRow: View {
+    let item: ReminderItem
+    @ObservedObject private var feed = HomeFeed.shared
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: item.kind == "timer" ? "timer" : item.kind == "alarm" ? "alarm" : "bell").font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.text.isEmpty ? item.kind.capitalized : item.text).font(.body.weight(.semibold)).lineLimit(2)
+                Group { if item.kind == "timer", item.at > Date() { Text(item.at, style: .timer).monospacedDigit() } else { Text(item.at.formatted(date: Calendar.current.isDateInToday(item.at) ? .omitted : .abbreviated, time: .shortened)) } }.font(.subheadline).foregroundStyle(Palette.ink2)
+            }
+            Spacer(minLength: 0)
+            Button { Task { try? await SharedConfig.delete("/v1/reminders/\(item.id)"); await feed.load() } } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityLabel("Cancel \(item.text)")
+        }
+        .padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 56).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+    }
+}
+
+/// Today: what is next in your calendar and your Reminders, once you want it here, and what Wingman rings for.
+struct TodayRoom: View {
+    let page: Page
     @ObservedObject private var today = TodayFeed.shared
     @ObservedObject private var feed = HomeFeed.shared
     private var now: Date { Fixture.now ?? Date() }
-    private var soon: [ReminderItem] {
-        let night = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)) ?? now
-        return feed.reminders.filter { $0.kind != "lock" && $0.at < night }
-    }
+    private var rings: [ReminderItem] { feed.reminders.filter { $0.kind != "lock" }.sorted { $0.at < $1.at } }
     var body: some View {
-        let first = today.items.first { !$0.event }
-        VStack(alignment: .leading, spacing: 6) {
-            if let l = notes.live { LiveLine(live: l).padding(.horizontal, -12) }
-            if let e = eyes.watching { EyeLine(eye: e).padding(.horizontal, -12) }
-            if feed.lock.on { session }
-            ForEach(today.items) { i in DayRow(item: i, open: i.id == first?.id) }
-            ForEach(soon) { r in reminder(r) }
-            if today.canAsk { ask } else if today.items.isEmpty, soon.isEmpty, !feed.lock.on { empty }
-        }
-    }
-    private var session: some View {
-        Button { Stage.shared.go(.lock) } label: {
-            HStack(spacing: 16) {
-                LockPie(lock: feed.lock, left: Palette.accent, gone: Palette.accent.opacity(0.2)).frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(feed.lock.goal.isEmpty ? "Locked in" : feed.lock.goal).font(.title3.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                    HStack(spacing: 4) { LockClock(lock: feed.lock); Text("left") }.font(.subheadline).foregroundStyle(Palette.ink2)
-                }
-                Spacer(minLength: 0)
+        CornerPage(title: now.formatted(.dateTime.weekday(.wide)), page: page) { EmptyView() } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(today.items) { i in DayRow(item: i, open: false) }
+                ForEach(rings) { RemindRow(item: $0) }
+                if !today.on { ask } else if today.items.isEmpty, rings.isEmpty { Text("Nothing today. Say “remind me to…” and it stands here.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
+                if today.on { Button("Don’t show my calendar here") { withAnimation(Spring.answer) { today.leave() } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44).padding(.top, 10) }
             }
-            .padding(16).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).padding(.horizontal, -12)
-    }
-    private func reminder(_ r: ReminderItem) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Image(systemName: r.kind == "timer" ? "timer" : r.kind == "alarm" ? "alarm" : "bell").font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 26)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(r.text.isEmpty ? r.kind.capitalized : r.text).font(.title3.weight(.semibold)).lineLimit(2)
-                Group { if r.kind == "timer", r.at > Date() { Text(r.at, style: .timer).monospacedDigit() } else { Text(r.at.formatted(date: .omitted, time: .shortened)) } }.font(.subheadline).foregroundStyle(Palette.ink2)
-            }
-            Spacer(minLength: 0)
-            Button { Task { try? await SharedConfig.delete("/v1/reminders/\(r.id)"); await feed.load() } } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel("Cancel \(r.text)")
-        }
-        .frame(minHeight: 56)
+        .task { await today.load() }
     }
     private var ask: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Your day could be here: what’s next in your calendar and Reminders. It’s read on this device only.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Button { today.connect() } label: { QuietLabel(text: "Show my day", filled: true) }
-                Button { today.later() } label: { QuietLabel(text: "Not now") }
-            }
-            .buttonStyle(Pressed())
+            Text("What’s next in your calendar and Reminders can stand here. It’s read on this device only.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+            Button { today.connect() } label: { QuietLabel(text: "Show my day", filled: true) }.buttonStyle(Pressed())
         }
         .padding(.top, 4)
-    }
-    private var empty: some View {
-        Text("Nothing planned. Say “remind me to…” or give something to a helper.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
     }
 }
 
@@ -202,33 +168,6 @@ struct DayRow: View {
     }
 }
 
-/// A helper's browser, small and live.
-struct LiveWindow: View {
-    let agent: AgentItem
-    @StateObject private var feed: BrowserFeed
-    init(agent: AgentItem) { self.agent = agent; _feed = StateObject(wrappedValue: BrowserFeed(agent.slug)) }
-    var body: some View {
-        Button { Stage.shared.go(.agent(agent.slug)) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                Color.clear.aspectRatio(1.5, contentMode: .fit).overlay(alignment: .top) {
-                    // Its upper half at full width: large enough to read.
-                    if let picture = feed.picture { Image(uiImage: picture).resizable().scaledToFill() } else { Rectangle().fill(Palette.raised).overlay { Spinner(color: Palette.ink2) } }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                HStack(spacing: 12) {
-                    AgentFace(agent: agent, size: 36, behind: Palette.room)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(agent.name).font(.callout.weight(.semibold)).lineLimit(1)
-                        Text(agent.line).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
-                    }
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityLabel(agent.name + ", " + agent.line).task { await feed.follow(every: 4) }
-    }
-}
-
 struct WorkRow: View {
     let item: WorkItem
     @EnvironmentObject var brain: Brain
@@ -244,12 +183,13 @@ struct WorkRow: View {
             Spacer(minLength: 0)
             Button { feed.stop(item) } label: { QuietLabel(text: "Stop") }.buttonStyle(Pressed()).disabled(feed.busy.contains(item.id)).accessibilityLabel("Stop \(item.title)")
         }
+        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 }
 
-// MARK: - A helper
+// MARK: - An agent
 
-/// What it is doing, live. Without an open browser: what it is for, when it looks again and what it runs on.
+/// Its browser, live, or the page on which you change it. Without either there is no room, and the talk says it all.
 struct HelperRoom: View {
     let slug: String, page: Page
     @ObservedObject private var feed = HomeFeed.shared
@@ -262,7 +202,7 @@ struct HelperRoom: View {
             let kin = Faces.of(agent).kin
             Group {
                 switch chat.panel {
-                case .none: if agent.browserURL != nil { BrowserRoom(agent: agent, kin: kin, page: page) } else { about(agent, kin) }
+                case .none: if agent.browserURL != nil { BrowserRoom(agent: agent, kin: kin, page: page) } else { Color.clear }
                 case .edit: AgentEditor(chat: chat)
                 case .learned: NavigationStack { LessonsView(who: slug, name: agent.name).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { chat.panel = .none } } } }
                 case .teach(let m): TeachView(who: slug, name: agent.name, ask: chat.asked(before: m), answer: m.text, done: { chat.panel = .none })
@@ -272,35 +212,6 @@ struct HelperRoom: View {
             .foregroundStyle(chat.panel == .none ? kin.roomText : Palette.ink)
             .animation(Spring.snappy, value: chat.panel)
         } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-    }
-
-    private func about(_ a: AgentItem, _ kin: Kin) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top) {
-                    Text(a.name).headline1().lineLimit(2).padding(.top, Faces.of(a).art == .awning ? 38 : 0).accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 12)
-                    AgentMenu(slug: slug, kin: kin).padding(.top, Faces.of(a).art == .awning ? 38 : 0)
-                }
-                Text(a.job).font(.title3.weight(.medium)).lineLimit(page.height < 460 ? 3 : 9).fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 14) {
-                    if a.paused { fact("Paused", "It does nothing until you wake it", kin) }
-                    else if feed.paused { fact("On hold", "Everything in the background is paused", kin) }
-                    else if let next = a.next { fact("Looks again", next.formatted(.dateTime.weekday(.wide).hour().minute()), kin) }
-                    if !a.ai.isEmpty { fact("Thinks with", a.ai, kin) }
-                    if let page = a.page { Link(destination: page) { fact("Its code", a.repo, kin) }.buttonStyle(.plain) }
-                }
-            }
-            .padding(.horizontal, 28).padding(.top, page.height < 460 ? 18 : 34).padding(.bottom, 28).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-    }
-    private func fact(_ name: String, _ value: String, _ kin: Kin) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(name).font(.subheadline).foregroundStyle(kin.roomText2)
-            Text(value).font(.title3.weight(.semibold)).lineLimit(2)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -424,7 +335,7 @@ struct AgentMenu: View {
     }
 }
 
-// MARK: - The talk with a helper
+// MARK: - The talk with an agent
 
 struct AgentTalk: View {
     let slug: String, page: Page
@@ -470,7 +381,7 @@ struct AgentTalk: View {
                 if listening { SpokenWords(text: voice.transcript) } else {
                     if alone, let agent, agent.browserURL != nil, !typing {
                         BrowserRoom(agent: agent, kin: kin, page: Page(width: min(page.width, Page.column) - 2 * page.gutter, height: 420)).foregroundStyle(kin.roomText).background(kin.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous))
-                    } else if alone, chat.messages.count < 2, let agent { Text(agent.job).font(.title3.weight(.medium)).foregroundStyle(Palette.ink2) }
+                    }
                     ForEach(chat.messages) { m in bubble(m); CardStack(cards: beside(m), helper: slug) }
                     CardStack(cards: cards.of(helper: slug).filter { c in chat.messages.last.map { c.at > $0.at } ?? true }, helper: slug)
                     if let agent, agent.working { working(agent) }
@@ -484,6 +395,7 @@ struct AgentTalk: View {
         // Your own words and its questions come into sight. What it writes by itself never pulls you away from what you read.
         .onChange(of: chat.messages.last?.id) { _, _ in if chat.messages.last?.mine == true { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
         .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
+        .safeAreaInset(edge: .top, spacing: 0) { if let agent { AgentTop(agent: agent, kin: kin, page: page, alone: alone) } }
         .safeAreaInset(edge: .bottom, spacing: 0) { dock }
         .onChange(of: typed) { _, now in stage.drafts[.agent(slug)] = now }
         .onChange(of: chat.unsent, initial: true) { _, lost in
@@ -549,63 +461,79 @@ struct AgentTalk: View {
     }
 }
 
-// MARK: - Someone new
-
-/// Ready to go with one tap. Each asks what it needs to know first.
-struct Starter: Identifiable {
-    let id: String, name: String, line: String, job: String, art: Art, kin: Kin
-    var code = false
-    static let all = [
-        Starter(id: "watch", name: "Scout", line: "Watches prices and pages", job: "Watch prices, pages and stock for me and tell me when something changes that matters. First ask me what to watch and what counts as good news. Then look on a schedule and keep it to one line unless I ask for more.", art: .eye, kin: .marigold),
-        Starter(id: "mail", name: "Inbox", line: "Sorts mail, drafts answers", job: "Go through my new mail a few times a day. Tell me only about what needs me, and draft short answers the way I write. Never send without my yes. First check that my mail is connected, and if it isn’t, ask me to connect it.", art: .fold, kin: .rose),
-        Starter(id: "trips", name: "Trips", line: "Finds and plans travel", job: "Plan my travel: find good connections and places to stay, compare them, keep an eye on delays. First ask me where I want to go and what matters to me. Ask before anything is booked.", art: .horizon, kin: .sky),
-        Starter(id: "build", name: "Builder", line: "Makes pages and apps", job: "", art: .awning, kin: .mint, code: true),
-    ]
+/// Who this is, what it is doing now, what it is for and when it works again. The same above every agent's talk.
+struct AgentTop: View {
+    let agent: AgentItem, kin: Kin, page: Page
+    var alone = false
+    @EnvironmentObject private var brain: Brain
+    @State private var whole = false
+    @State private var stopping = false
+    private var again: String {
+        if agent.paused { return "Paused. It does nothing until you wake it." }
+        guard let next = agent.next else { return "" }
+        let time = next.formatted(date: .omitted, time: .shortened)
+        return "Works again " + (Calendar.current.isDateInToday(next) ? "today at " : Calendar.current.isDateInTomorrow(next) ? "tomorrow at " : next.formatted(.dateTime.weekday(.wide)) + " at ") + time
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                if alone { Button { Stage.shared.go(.wingman) } label: { Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 32, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Back to Wingman") }
+                AgentFace(agent: agent, size: 44, behind: Palette.page)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(agent.name).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
+                    Text(agent.working || agent.waiting ? Doing.of(agent, brain) : again.isEmpty ? "Ready for the next thing" : again).font(.subheadline).foregroundStyle(agent.waiting ? Palette.signal : Palette.ink2).lineLimit(1).contentTransition(.opacity)
+                }
+                Spacer(minLength: 8)
+                if agent.working { Button { stop() } label: { QuietLabel(text: "Stop", filled: true) }.buttonStyle(Pressed()).disabled(stopping).accessibilityLabel("Stop \(agent.name)") }
+                AgentMenu(slug: agent.slug)
+            }
+            if !page.short {
+                Text(agent.job).font(.callout).foregroundStyle(Palette.ink2).lineLimit(whole ? 12 : 2).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
+                    .onTapGesture { withAnimation(Spring.snappy) { whole.toggle() } }.accessibilityHint(whole ? "Shows less" : "Shows its whole job")
+            }
+        }
+        .padding(.horizontal, page.gutter).padding(.top, alone ? 6 : 18).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
+        .background { Palette.page.ignoresSafeArea(edges: .top) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+    }
+    /// Only what it does right now ends. It stays, and keeps its schedule.
+    private func stop() {
+        guard let run = agent.run, !Fixture.on else { return }
+        stopping = true; Haptics.tick()
+        Task { _ = try? await SharedConfig.post("/v1/queue/\(run)/cancel"); await HomeFeed.shared.load(); await AgentChat.open(agent.slug).load(); stopping = false }
+    }
 }
 
-struct PickRoom: View {
-    let page: Page
-    @State private var starting = ""
-    @State private var problem = ""
-    var body: some View {
-        let low = page.height < 460, size: CGFloat = low ? 76 : min(132, page.width * 0.27)
-        ScrollView {
-            VStack(alignment: .leading, spacing: low ? 14 : 28) {
-                Text("Some things take days. Give them to a helper.").headline1().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: low ? 4 : 2), spacing: 26) {
-                    ForEach(Starter.all) { s in pick(s, size) }
-                }
-                if !problem.isEmpty { Text(problem).font(.callout) }
-            }
-            .padding(.horizontal, 28).padding(.top, low ? 18 : 34).padding(.bottom, 28)
-        }
-        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-    }
-    private func pick(_ s: Starter, _ size: CGFloat) -> some View {
-        Button { start(s) } label: {
-            VStack(spacing: 10) {
-                Mark(art: s.art, kin: s.kin, square: s.code, size: size, state: starting == s.id ? .working : .still, behind: Kin.wing.room)
-                VStack(spacing: 1) {
-                    Text(s.name).font(.title3.weight(.semibold))
-                    Text(s.line).font(.subheadline).foregroundStyle(Kin.wing.roomText2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity).contentShape(Rectangle())
-        }
-        .buttonStyle(Pressed()).disabled(!starting.isEmpty)
-    }
-    private func start(_ s: Starter) {
-        Haptics.tick()
-        if s.code { Stage.shared.edit("Build me "); return }
+// MARK: - A new agent
+
+/// One sentence is all it takes. The server gives it a name, a job and a time from it, and it starts in the same moment.
+@MainActor
+final class NewAgent: ObservableObject {
+    static let shared = NewAgent()
+    /// Marks words that were said on this page, so they reach it and not the talk with Wingman.
+    static let mark = "Make an agent for this: "
+    @Published var making = ""
+    @Published var problem = ""
+    func make(_ said: String) {
+        let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, making.isEmpty else { return }
+        problem = ""
+        withAnimation(Spring.room) { making = text }
         guard !Fixture.on else { return }
-        starting = s.id; problem = ""
         Task {
-            defer { starting = "" }
             do {
-                let made = try await SharedConfig.post("/v1/agents", ["name": s.name, "role": s.job, "start": true])
+                let row = try await SharedConfig.post("/v1/agents/make", ["text": text], timeout: 40)
+                if let new = AgentItem(row), !HomeFeed.shared.has(new.slug) { HomeFeed.shared.agents.insert(new, at: 0) }
+                making = ""; Haptics.tick()
+                if let slug = row["slug"] as? String { if Stage.shared.at == .new { Stage.shared.go(.agent(slug)) } }
                 await HomeFeed.shared.load()
-                if let slug = made["slug"] as? String { Stage.shared.go(.agent(slug)) }
-            } catch { problem = "That didn’t start. " + error.localizedDescription }
+            } catch {
+                // It may exist all the same: the list knows.
+                await HomeFeed.shared.load()
+                withAnimation(Spring.room) { making = "" }
+                problem = "That didn’t start. " + error.localizedDescription
+                Stage.shared.drafts[.new] = text
+            }
         }
     }
 }
@@ -615,24 +543,70 @@ struct NewTalk: View {
     var alone = false
     @EnvironmentObject var voice: Voice
     @ObservedObject private var stage = Stage.shared
+    @ObservedObject private var new = NewAgent.shared
+    @State private var typed = Stage.shared.drafts[.new] ?? ""
+    @State private var typing = !(Stage.shared.drafts[.new] ?? "").isEmpty
+    private var listening: Bool { voice.mode == .command && stage.before == NewAgent.mark }
+    static let ideas = ["Find flats in my city under $2,000 and tell me when a new one shows up", "Every morning at 8, tell me what’s new in trading cards", "Go through my mail and write the answers", "Build me a page for my shop", "Plan my next trip, day by day"]
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if voice.mode == .command, !stage.before.isEmpty { SpokenWords(text: voice.transcript) } else {
-                    if alone { PickRoom(page: Page(width: page.width - 2 * page.gutter, height: 700)).frame(height: 660).foregroundStyle(Kin.wing.roomText).background(Kin.wing.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous)) }
-                    Text("What should it take care of?").headline1().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                    Text("Say it in your own words, with how often. It works on its own computer, keeps going when your iPad is off, and asks you before anything big.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 10) {
-                        example("“Every morning, tell me what’s new in trading cards”")
-                        example("“Find ten shops that could sell my pottery”")
-                        example("“Keep my homework list up to date”")
+            VStack(alignment: .leading, spacing: 20) {
+                if alone { Button { stage.go(.wingman) } label: { Label("Wingman", systemImage: "chevron.left").font(.body.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain) }
+                if listening { SpokenWords(text: voice.transcript) }
+                else if !new.making.isEmpty { making }
+                else { ask }
+            }
+            .padding(.horizontal, page.gutter).padding(.top, 34).padding(.bottom, 24).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(alone || page.short ? .top : .center).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+        .onChange(of: typed) { _, now in stage.drafts[.new] = now }
+        .onChange(of: new.problem) { _, now in if !now.isEmpty { typed = stage.drafts[.new] ?? typed; typing = !typed.isEmpty } }
+    }
+    private var ask: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What should your agent do?").headline1().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text("One sentence is enough. It gets its own computer and browser, starts right away, and keeps going when your \(UIDevice.current.model) is off.").font(.title3).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            if !new.problem.isEmpty { Text(new.problem).font(.callout.weight(.medium)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
+            if typed.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Self.ideas.prefix(page.short ? 2 : 5), id: \.self) { idea in
+                        Button { typed = idea; typing = true } label: {
+                            HStack(spacing: 12) {
+                                Text(idea).font(.body.weight(.medium)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                Image(systemName: "arrow.down.left").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
+                            }
+                            .padding(.vertical, 14).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityHint("Puts it in the field, to change or send")
+                        if idea != Self.ideas.prefix(page.short ? 2 : 5).last { Rectangle().fill(Palette.line).frame(height: 1) }
                     }
                 }
             }
-            .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 24).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
         }
-        .defaultScrollAnchor(alone ? .top : .bottom).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page, prompt: "Tell me about it", before: "Make an agent for this: ") }
     }
-    private func example(_ s: String) -> some View { Text(s).font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true) }
+    private var making: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Mark(art: .eye, kin: .wing, size: 84, state: .working, behind: Palette.page)
+            Text("Getting it ready").headline1().accessibilityAddTraits(.isHeader)
+            Text(new.making).font(.title3).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private var dock: some View {
+        Dock(to: "", kin: .wing, prompt: "Say what it should do", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
+             talk: { typing = false; stage.listen(for: nil, before: NewAgent.mark) }, cancel: { voice.cancelCommand() }, stop: {}, send: send) { EmptyView() }
+            .disabled(!new.making.isEmpty).opacity(new.making.isEmpty ? 1 : 0.4)
+            .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
+            .background { Palette.page.ignoresSafeArea(edges: .bottom) }
+    }
+    private func send() {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        typed = ""; typing = false; stage.drafts[.new] = ""
+        new.make(text)
+    }
 }

@@ -1,5 +1,5 @@
 // Small apps you asked for in a sentence: what an entry is made of, how it is listed and what is added up came from Wingman; the
-// app draws it and keeps nothing. One on the first screen shows its numbers, and opened it can be filled in by hand or by voice.
+// app draws it and keeps nothing. Under My things each shows its numbers, and opened it can be filled in by hand or by voice.
 import SwiftUI
 import UniformTypeIdentifiers
 import WidgetKit
@@ -184,7 +184,7 @@ final class MiniApps: ObservableObject {
     }
 }
 
-// MARK: - On the first screen
+// MARK: - Under My things
 
 /// Its colour, its name and the number that matters most.
 struct MiniTile: View {

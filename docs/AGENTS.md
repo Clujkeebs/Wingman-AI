@@ -98,3 +98,10 @@ app is closed iOS opens it for a moment now and then to look; the web page can g
 
 `npx tsx src/evals/team-live.ts --only=agent|code|self` runs each of these with the real model, sealed from every real
 account. `self` goes the whole way on a copy of the repository and cannot reach GitHub.
+
+## One sentence is enough
+
+"Make an agent that…", said or typed on the page for a new one, becomes an agent in about two seconds: a small model writes down its
+name, its job, what to do right now and, when it repeats, the time (`src/brain/hire.ts`). It starts in the same moment, also when it
+only repeats, so that there is something to see. When no model answers it starts with the sentence as it is. `POST /v1/agents/make`.
+Under the answer stands who took it on, live.

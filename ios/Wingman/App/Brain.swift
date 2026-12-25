@@ -424,6 +424,7 @@ final class Brain: ObservableObject {
         case "connect": // you asked for it out loud. Tact has its own page
             if let id = e["service"] as? String { if id == "tact" { HomeFeed.shared.soon() } else { HomeFeed.shared.linking = id } }
             Notify.shared.finished("Sign in to go on", "Tap to open Wingman. The sign-in comes up there.") // only shown behind another app
+        case "hire": HomeFeed.shared.hiring = true
         case "linked":
             if let id = e["service"] as? String { Services.shared.finish(id) }
             HomeFeed.shared.wants = ""; HomeFeed.shared.soon()

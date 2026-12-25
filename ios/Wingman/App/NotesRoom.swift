@@ -59,7 +59,7 @@ struct LiveLine: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(16).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            .padding(.horizontal, 16).padding(.vertical, 12).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -110,7 +110,7 @@ struct LivePage: View {
     }
     private var head: some View {
         HStack(spacing: 14) {
-            Button { Stage.shared.show(.day) } label: { RoundKey(icon: "chevron.left") }.buttonStyle(Pressed()).accessibilityLabel("Back to your day. I go on taking notes.")
+            Button { Stage.shared.show(.day) } label: { RoundKey(icon: "chevron.left") }.buttonStyle(Pressed()).accessibilityLabel("Back. I go on taking notes.")
             VStack(alignment: .leading, spacing: 0) {
                 Text(live.title.isEmpty ? "Taking notes" : live.title).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) { RoomWave(on: !live.paused && !live.deaf); RoomClock(live: live).font(.body.weight(.semibold)).foregroundStyle(Palette.ink2) }

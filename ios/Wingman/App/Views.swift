@@ -30,25 +30,23 @@ struct RootView: View {
     }
 }
 
-/// The pages of Settings, in the order you need them.
+/// The pages of Settings, in the order you need them. What is rarely needed is under More.
 struct SettingsEntry: Identifiable, Hashable {
     let id: String, title: String, icon: String
     static func all(guest: Bool) -> [SettingsEntry] {
-        [SettingsEntry(id: "tries", title: "What you can say", icon: "text.bubble"),
-         SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
-         SettingsEntry(id: "tact", title: "Tact", icon: "arrow.triangle.branch"),
+        [SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
          SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
-         SettingsEntry(id: "screen", title: "Using my screen", icon: "hand.tap"),
-         SettingsEntry(id: "whens", title: "When something happens", icon: "bolt.fill"),
          SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
-         SettingsEntry(id: "memory", title: "What it remembers", icon: "book"),
-         SettingsEntry(id: "lock", title: "Locking in", icon: "timer"),
-         SettingsEntry(id: "activity", title: "Everything it did", icon: "clock"),
+         SettingsEntry(id: "screen", title: "Screen control", icon: "hand.tap"),
          guest ? SettingsEntry(id: "me", title: "My account", icon: "person.crop.circle") : SettingsEntry(id: "people", title: "People", icon: "person.2"),
-         SettingsEntry(id: "typing", title: "Dictation and keyboard", icon: "keyboard"),
          SettingsEntry(id: "advanced", title: "More", icon: "ellipsis")]
     }
+    /// The pages under More, each with what it is for.
+    static let more: [(id: String, title: String, detail: String)] = [
+        ("tries", "What you can say", "Things that work right now"), ("whens", "When something happens", "“When this happens, do that”"), ("memory", "What it remembers", "Look, change, forget"),
+        ("activity", "Everything it did", "Every request and every run"), ("lock", "Locking in", "Which apps pull you away"), ("typing", "Dictation and keyboard", ""),
+    ]
 }
 
 /// The list in the middle column.
@@ -61,7 +59,7 @@ struct SettingsIndex: View {
                 Text("Settings").headline2().padding(.leading, 14).padding(.bottom, 14).accessibilityAddTraits(.isHeader)
                 ForEach(SettingsEntry.all(guest: feed.guest)) { e in
                     let on = (stage.page ?? "connections") == e.id
-                    Button { if e.id == "tact" { stage.show(.tact) } else { Haptics.tick(); stage.page = e.id } } label: {
+                    Button { Haptics.tick(); stage.page = e.id } label: {
                         HStack(spacing: 14) {
                             Image(systemName: e.icon).font(.body.weight(.semibold)).foregroundStyle(on ? Palette.signal : Palette.ink2).frame(width: 26)
                             Text(e.title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
@@ -98,7 +96,7 @@ struct SettingsStack: View {
             Listing {
                 ForEach(SettingsEntry.all(guest: feed.guest)) { e in
                     let label = Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) }
-                    if e.id == "tact" { Button { stage.show(.tact) } label: { HStack { label; Spacer(minLength: 8); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }.contentShape(Rectangle()) }.foregroundStyle(Palette.ink) } else { NavigationLink(value: e.id) { label } }
+                    NavigationLink(value: e.id) { label }
                 }
             }
             .navigationTitle("Settings").titled()
@@ -154,7 +152,7 @@ struct SettingsPage: View {
                 Picker("Quiet at night", selection: Binding(get: { prefs.quiet }, set: { prefs.set("quiet", $0) })) {
                     ForEach(Prefs.nights(prefs.quiet), id: \.self) { Text(Prefs.night($0)).tag($0) }
                 }
-            } footer: { Footnote("Looking ahead, Wingman checks a few times a day what is going on and offers to do what helps. Reminders ring at night too.") }
+            } footer: { Footnote("Off, Wingman does only what you ask. On, it checks a few times a day what is going on, starts your morning with what matters, and offers to help. Reminders ring at night too.") }
             Section { NavigationLink("Rules", value: "rules") } footer: { Footnote("Things it must never do, or always ask about.") }
             if !prefs.problem.isEmpty { Text(prefs.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
@@ -174,6 +172,7 @@ struct MorePage: View {
 
     var body: some View {
         Listing {
+            Section { ForEach(SettingsEntry.more, id: \.id) { row($0.id, $0.title, $0.detail) } }
             Section {
                 Toggle("Small window over other apps", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
             } footer: { Footnote(bubble.problem.isEmpty ? "Shows what Wingman is doing while you are in another app. Tap it to come back." : bubble.problem) }
@@ -190,7 +189,7 @@ struct MorePage: View {
                 Button("Start fresh", role: .destructive) { wiping = true }
                     .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
                         Button("Start fresh", role: .destructive) { wipe() }
-                    } message: { Text("Memory, history, helpers, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
+                    } message: { Text("Memory, history, agents, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
                 if !wiped.isEmpty { Text(wiped).font(.callout) }
             }
         }

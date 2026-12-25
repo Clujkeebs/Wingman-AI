@@ -68,7 +68,7 @@ struct FilesRoom: View {
     var body: some View {
         CornerPage(title: "Files", page: page) { EmptyView() } content: {
             if !shelf.problem.isEmpty { Text(shelf.problem).font(.callout).foregroundStyle(Palette.bad) }
-            if shelf.files.isEmpty { Text("What your helpers make for you lies here: lists, letters, pictures, pages.").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
+            if shelf.files.isEmpty { Text("What your agents make for you lies here: lists, letters, pictures, pages.").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
             VStack(spacing: 0) { ForEach(shelf.files) { FileRow(file: $0) } }
         }
         .task { await shelf.load() }

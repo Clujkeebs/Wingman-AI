@@ -156,7 +156,7 @@ struct LooksRoom: View {
     @ObservedObject private var desk = LooksDesk.shared
     @Environment(\.openURL) private var openURL
     var body: some View {
-        CornerPage(title: desk.sets[id]?.title ?? "Designs", page: page) { EmptyView() } content: {
+        CornerPage(title: desk.sets[id]?.title ?? "Designs", page: page, back: .day) { EmptyView() } content: {
             if let s = desk.sets[id], let one = desk.shown(s) {
                 if s.items.count > 1 {
                     HStack(alignment: .top, spacing: 12) {

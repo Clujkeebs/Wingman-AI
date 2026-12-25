@@ -1,14 +1,15 @@
-// Your helpers and what you build with them: their talk, kept while you look elsewhere, and changing one.
+// Your agents and what you build with them: their talk, kept while you look elsewhere, and changing one.
 import SwiftUI
 
 extension AgentItem {
-    /// One plain line: what it is doing, else what it said last.
+    /// One plain line: what it is doing now, else what came of it, else when it works again.
     var line: String {
-        if waiting { return "Needs your answer" }
+        if waiting { return "Waits for your answer" }
         if working { return OwnerStep.shown(step) ?? "Working" }
-        if paused { return "Asleep" }
-        if !last.isEmpty { return (lastMine ? "You: " : "") + Speech.plain(last).replacing("\n", with: " ") }
-        return job.replacing("\n", with: " ")
+        if paused { return "Paused" }
+        if !last.isEmpty, !lastMine { return "Done: " + Speech.plain(last).replacing("\n", with: " ") }
+        if let next { return "Next: " + (Calendar.current.isDateInToday(next) ? "" : next.formatted(.dateTime.weekday(.wide)) + ", ") + next.formatted(date: .omitted, time: .shortened) }
+        return "Nothing to do right now"
     }
     var time: String {
         guard at > .distantPast, !working, !waiting else { return "" }
@@ -16,7 +17,7 @@ extension AgentItem {
     }
 }
 
-// MARK: - One helper
+// MARK: - One agent
 
 @MainActor
 final class AgentChat: ObservableObject {
@@ -35,7 +36,7 @@ final class AgentChat: ObservableObject {
     /// Your words that did not reach it, on their way back into the field.
     @Published var unsent = ""
 
-    /// One talk per helper, kept while you look elsewhere.
+    /// One talk per agent, kept while you look elsewhere.
     private static var all: [String: AgentChat] = [:]
     static func open(_ slug: String) -> AgentChat {
         if let there = all[slug] { return there }
@@ -77,7 +78,7 @@ final class AgentChat: ObservableObject {
         do {
             _ = try await SharedConfig.post(path + "/say", ["text": text])
             await load()
-        } catch { back(text, "That didn’t reach \(name ?? "your helper"), so your words are back in the field. " + error.localizedDescription) }
+        } catch { back(text, "That didn’t reach \(name ?? "your agent"), so your words are back in the field. " + error.localizedDescription) }
     }
     private func back(_ text: String, _ why: String) {
         unsent = unsent.isEmpty ? text : unsent + " " + text
@@ -140,7 +141,7 @@ struct NoticesView: View {
     @ObservedObject private var feed = HomeFeed.shared
     var body: some View {
         Listing {
-            if feed.notices.isEmpty { ContentUnavailableView("Nothing yet", systemImage: "bell", description: Text("When a helper finishes, something breaks, or Wingman has an idea, it is kept here.")) }
+            if feed.notices.isEmpty { ContentUnavailableView("Nothing yet", systemImage: "bell", description: Text("When an agent finishes or something breaks, it is kept here.")) }
             ForEach(feed.notices) { n in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(n.title).font(.body.weight(.semibold))

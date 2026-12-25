@@ -1,4 +1,4 @@
-// Today: what is next in your calendar and your Reminders, three things at most. Each can be ticked off, handed to a helper, or
+// Today: what is next in your calendar and your Reminders, three things at most. Each can be ticked off, handed to an agent, or
 // made the one thing you lock in on. It is read on this device and sent nowhere.
 import EventKit
 import SwiftUI
@@ -35,21 +35,19 @@ struct TodayItem: Identifiable, Equatable {
 final class TodayFeed: ObservableObject {
     static let shared = TodayFeed()
     @Published var items: [TodayItem] = []
-    /// iOS has not asked you yet, and you have not said "not now".
-    @Published var canAsk = false
-    private static let laterKey = "todayLater"
-    /// On its way to a helper right now.
+    /// You want your calendar and Reminders on the Today page. Nobody sees them there before you said so, whatever iOS allows.
+    @Published private(set) var on = Fixture.on || UserDefaults.standard.bool(forKey: "todayHere")
+    /// On its way to an agent right now.
     @Published private var handing: Set<String> = []
 
     func load() async {
         guard !Fixture.on else { return }
-        let new = [EKEventStore.authorizationStatus(for: .event), EKEventStore.authorizationStatus(for: .reminder)]
-        canAsk = new.allSatisfy { $0 == .notDetermined } && !UserDefaults.standard.bool(forKey: Self.laterKey)
-        let now = TodayItem.pick(await DeviceTools.day(), now: Date())
+        let now = on ? TodayItem.pick(await DeviceTools.day(), now: Date(), most: 8) : []
         if now != items { items = now }
     }
-    func connect() { canAsk = false; Task { await DeviceTools.askForDay(); await load() } }
-    func later() { canAsk = false; UserDefaults.standard.set(true, forKey: Self.laterKey) }
+    func connect() { set(true); Task { await DeviceTools.askForDay(); await load() } }
+    func leave() { set(false); items = [] }
+    private func set(_ now: Bool) { on = now; UserDefaults.standard.set(now, forKey: "todayHere") }
 
     func finish(_ i: TodayItem) {
         items.removeAll { $0.id == i.id }
@@ -60,7 +58,7 @@ final class TodayFeed: ObservableObject {
         }
     }
     private static func job(_ i: TodayItem) -> String { ("Get this done for the owner, as far as it can be done without them, and tell them the result: " + i.title).trimmingCharacters(in: .whitespacesAndNewlines) }
-    /// A helper has it. The list of helpers says so, also after a restart and when its answer was lost on the way.
+    /// An agent has it. The list of agents says so, also after a restart and when its answer was lost on the way.
     func handed(_ i: TodayItem) -> Bool {
         guard !i.event else { return false }
         let job = Self.job(i)

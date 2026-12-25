@@ -1,4 +1,4 @@
-// What was said. Your words on the right, Wingman's plain on the left, news from your helpers in their colour, and what needs
+// What was said. Your words on the right, Wingman's plain on the left, news from your agents in their colour, and what needs
 // you always last, right above the Talk button, with buttons that say what they do.
 import SwiftUI
 import PhotosUI
@@ -51,7 +51,7 @@ struct Question: Identifiable {
         }
         return pressing + rules + waiting + picks + ideas
     }
-    /// A helper asks which one. Your pick is sent to it as your words.
+    /// An agent asks which one. Your pick is sent to it as your words.
     @MainActor static func pick(_ id: String, _ a: AgentItem, _ text: String, _ options: [String], done: @escaping () -> Void = {}) -> Question {
         Question(id: id, from: a.name, agent: a, text: text, detail: "", yes: "", no: "", accept: {}, refuse: done, options: options,
                  choose: { said in done(); guard !Fixture.on else { return }; Task { await AgentChat.open(a.slug).say(said) } })
@@ -203,7 +203,9 @@ struct Turn: View {
             Formatted(source: request.answer).padding(.trailing, 12)
                 .contextMenu {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = request.reply }
-                    Button("Ask again", systemImage: "pencil") { stage.edit(request.text) }
+                    Button("Read aloud", systemImage: "speaker.wave.2") { Voice.shared.stopSpeaking(); Voice.shared.say(Speech.plain(request.reply), kept: request.kept) }
+                    ShareLink(item: request.reply)
+                    Button("Change and ask again", systemImage: "pencil") { stage.edit(request.text, heard: request.spoken ? request.heard ?? request.text : nil) }
                 }
         }
     }
@@ -254,42 +256,29 @@ struct Spinner: View {
     }
 }
 
-/// Under the newest answer only.
+/// Under the newest answer, and only when there is something to do about it. Copy, read aloud, share and ask again are a long press away.
 struct TurnActions: View {
     let request: Brain.Request, steps: Int
     @Binding var whole: Bool
-    @State private var copied = false
     @ObservedObject private var cards = Cards.shared
+    private var back: Bool { request.task.map { cards.undo[$0] != nil } ?? false }
+    private var wrong: Bool { request.failed || request.uncertain }
     var body: some View {
-        HStack(spacing: 0) {
-            if let task = request.task, cards.undo[task] != nil {
-                Button { Haptics.tick(); cards.takeBack(task: task) } label: { Label("Undo", systemImage: "arrow.uturn.backward").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).padding(.horizontal, 14).frame(minHeight: 36).background(Palette.line, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle()) }
-                    .padding(.leading, 13).padding(.trailing, 4)
-            }
-            if request.failed || request.uncertain {
-                // Never repeats a job by itself: the first one may have run.
-                Button { Stage.shared.edit(request.text) } label: { Text("Ask again").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 44).contentShape(Rectangle()) }.padding(.trailing, 12)
-            }
-            if !request.reply.isEmpty {
-                glyph(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc") {
-                    UIPasteboard.general.string = request.reply; copied = true
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+        if back || wrong || steps > 0 {
+            HStack(spacing: 16) {
+                if back, let task = request.task {
+                    Button { Haptics.tick(); cards.takeBack(task: task) } label: { Label("Undo", systemImage: "arrow.uturn.backward").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).padding(.horizontal, 14).frame(minHeight: 36).background(Palette.line, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle()) }
                 }
-                glyph("Read aloud", "speaker.wave.2") { Voice.shared.stopSpeaking(); Voice.shared.say(Speech.plain(request.reply), kept: request.kept) }
-                ShareLink(item: request.reply) { icon("square.and.arrow.up") }.accessibilityLabel("Share")
+                // Never repeats a job by itself: the first one may have run.
+                if wrong { Button { Stage.shared.edit(request.text) } label: { Text("Ask again").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 44).contentShape(Rectangle()) } }
+                if steps > 0 { Button { withAnimation(Spring.snappy) { whole.toggle() } } label: { Text(whole ? "Hide steps" : steps == 1 ? "What I did" : "What I did, \(steps) steps").font(.subheadline).frame(minHeight: 44).contentShape(Rectangle()) } }
             }
-            glyph("Change and ask again", "pencil") { Stage.shared.edit(request.text, heard: request.spoken ? request.heard ?? request.text : nil) }
-            if steps > 0 {
-                Button { withAnimation(Spring.snappy) { whole.toggle() } } label: { Text(whole ? "Hide steps" : steps == 1 ? "1 step" : "\(steps) steps").font(.subheadline).frame(minHeight: 44).padding(.horizontal, 8).contentShape(Rectangle()) }
-            }
+            .buttonStyle(.plain).foregroundStyle(Palette.ink2).padding(.vertical, -6)
         }
-        .buttonStyle(.plain).foregroundStyle(Palette.ink2).padding(.leading, -13).padding(.vertical, -6)
     }
-    private func icon(_ name: String) -> some View { Image(systemName: name).font(.subheadline).frame(width: 44, height: 44).contentShape(Rectangle()) }
-    private func glyph(_ label: String, _ name: String, _ act: @escaping () -> Void) -> some View { Button(action: act) { icon(name) }.accessibilityLabel(label) }
 }
 
-/// Something a helper or Wingman wants you to know, in the pale colour of who says it.
+/// Something an agent or Wingman wants you to know, in the pale colour of who says it.
 struct NewsBlock: View {
     let notice: NoticeItem
     @ObservedObject private var feed = HomeFeed.shared
@@ -328,7 +317,6 @@ struct WingmanTalk: View {
     @EnvironmentObject var relay: Relay
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
-    @ObservedObject private var today = TodayFeed.shared
     @Environment(\.scenePhase) private var phase
     @State private var older = false
     @State private var place = ScrollPosition(edge: .bottom)
@@ -391,6 +379,7 @@ struct WingmanTalk: View {
         .onChange(of: newest) { _, _ in withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } }
         .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
         .refreshable { await brain.recover(); await feed.load() }
+        .safeAreaInset(edge: .top, spacing: 0) { LiveStrip().padding(.horizontal, page.gutter) }
         .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page) }
         .animation(Spring.answer, value: questions.map(\.id))
         .task(id: fresh) { await seen(fresh) }
@@ -434,9 +423,9 @@ struct SpokenWords: View {
 struct Hello: View {
     @ObservedObject private var stage = Stage.shared
     /// Until the server has said what works for you.
-    @State private var ideas = [("Open my texts with Matt and say I’m running late", "I do it on this screen while you watch"),
-                         ("Tell me when an iPad Air gets cheaper", "A helper keeps looking, for days"),
-                         ("Make me an app for my card sales, with the profit", "It’s on your first screen a moment later")]
+    @State private var ideas = [("Open eBay and show me what I bought", "I go straight to the page"),
+                         ("Make an agent that tells me when an iPad Air gets cheaper", "It keeps looking for days, on its own computer"),
+                         ("Make me an app for my card sales, with the profit", "It’s there a moment later")]
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
@@ -464,7 +453,7 @@ struct Hello: View {
     private func fit() async {
         guard !Fixture.on, let rows = try? await SharedConfig.get("/v1/offers") as? [[String: Any]] else { return }
         let parts = TriesPage.sorted(rows).compactMap(\.list.first)
-        if parts.count >= 3 { withAnimation(Spring.answer) { ideas = parts.prefix(4).map { ($0.say, $0.what) } } }
+        if parts.count >= 3 { withAnimation(Spring.answer) { ideas = parts.prefix(3).map { ($0.say, $0.what) } } }
     }
 }
 
@@ -499,46 +488,34 @@ struct TroubleLine: View {
     }
 }
 
-/// What only you can set up, one thing at a time and never in the way of a question. First what nothing works without, last
-/// what can wait.
+/// Only what stands in the way of something you asked for. Everything else that could be set up is in Settings, and nobody asks for it here.
 struct SetupBlock: View {
     @EnvironmentObject var relay: Relay
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var services = Services.shared
     @ObservedObject private var control = DeviceControl.shared
-    @ObservedObject private var pairing = Pairing.shared
     @ObservedObject private var updates = Updates.shared
-    @AppStorage("connectLater") private var connectLater = false
-    @AppStorage("controlLater") private var controlLater = false
-    @Environment(\.openURL) private var openURL
-    private var missing: [Service] { connectLater ? [] : ServiceNeeds.missing(services.list) }
-    /// A helper stands still until you sign in to this.
+    /// An agent stands still until you sign in to this.
     private var wanted: Service? { services.list.first { $0.id == feed.wants && $0.state != "connected" } }
 
     var body: some View {
         if feed.needsAi, !LocalAnswer.ready { NoteLine(text: "Wingman needs an AI to think with. Bring one you have, or get one that runs right here for free.", button: "Choose") { Stage.shared.settings("ais") } }
         else if !control.busy.isEmpty { NoteLine(text: control.busy, button: "Details") { Stage.shared.settings("screen") } }
-        else if !relay.runnerUp, !control.problem.isEmpty { NoteLine(text: control.problem, button: "Fix") { Stage.shared.settings("screen") } }
-        else if feed.paused { NoteLine(text: "Everything in the background is paused, your helpers too.", button: "Resume") { feed.resume() } }
+        else if feed.paused { NoteLine(text: "Everything is paused, your agents too.", button: "Resume") { feed.resume() } }
         else if let s = wanted { signIn(s) }
-        else if let s = missing.first { signIn(s) }
-        else if !relay.runnerUp, !pairing.paired, !control.paired, !controlLater, !Fixture.on {
-            NoteLine(text: "I can’t tap in your apps yet. It takes a few minutes to set up.", button: "Set up", later: { controlLater = true }) { Stage.shared.settings("screen") }
-        } else if feed.muted {
-            NoteLine(text: "Notifications are off, so I can’t reach you from other apps.", button: "Turn on") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }
-        } else if updates.available != nil, updates.countdown == nil { UpdateBanner() }
+        else if updates.available != nil, updates.countdown == nil { UpdateBanner() }
     }
     private func signIn(_ s: Service) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Connect \(s.name)").headline3()
-                Text(s.id == feed.wants ? "A helper waits for it and goes on by itself." : ServiceNeeds.why(s.id)).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                Text("An agent waits for it and goes on by itself.").font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }
             if !services.problem.isEmpty { Text(services.problem).font(.footnote).foregroundStyle(Palette.bad) }
             HStack(spacing: 10) {
                 Button { services.connect(s) } label: { QuietLabel(text: services.busy == s.id ? "Opening" : "Connect", filled: true) }.disabled(!services.busy.isEmpty)
                 if s.id == "gmail" { Button { Stage.shared.connect("mailbox") } label: { QuietLabel(text: "Not Gmail") } }
-                Button { withAnimation(Spring.snappy) { if s.id == feed.wants { feed.wants = "" } else { connectLater = true } } } label: { QuietLabel(text: "Later") }
+                Button { withAnimation(Spring.snappy) { feed.wants = "" } } label: { QuietLabel(text: "Later") }
             }
             .buttonStyle(Pressed())
         }
@@ -553,21 +530,6 @@ struct QuietLabel: View {
     var body: some View {
         Text(text).font(.callout.weight(.semibold)).lineLimit(1).foregroundStyle(filled ? Palette.page : Palette.ink).padding(.horizontal, 18).frame(minHeight: 44)
             .background(filled ? Palette.ink : Palette.line, in: Capsule()).contentShape(Capsule())
-    }
-}
-
-enum ServiceNeeds {
-    /// In the order they matter. One that cannot be linked is not asked for.
-    static func missing(_ list: [Service]) -> [Service] {
-        let mail = list.contains { $0.id == "mailbox" && $0.state == "connected" }
-        return ["gmail", "calendar", "github"].filter { !(mail && $0 == "gmail") }.compactMap { id in list.first { $0.id == id && ($0.state == "available" || $0.state == "broken") } }
-    }
-    static func why(_ id: String) -> String {
-        switch id {
-        case "gmail": return "I read what comes in and write the answers the way you do. You tap Send."
-        case "calendar": return "So I know your day, and can move things when you say so."
-        default: return "For building things, and for Wingman improving itself."
-        }
     }
 }
 
@@ -693,7 +655,7 @@ struct WingmanDock: View {
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var listening: Bool { voice.mode == .command && stage.hearing == nil && (before.isEmpty ? stage.at == .wingman : stage.before == before) }
     private var place: Place { before.isEmpty ? .wingman : .new }
-    /// Dictation and ChatGPT are for the talk with Wingman. On the New helper page your words always ask for a helper.
+    /// Dictation and ChatGPT are for the talk with Wingman. 
     private var dictates: Bool { flowMode && before.isEmpty }
     private var asksGPT: Bool { codex && before.isEmpty }
 
@@ -722,20 +684,7 @@ struct WingmanDock: View {
         Toggle(isOn: $flowMode) { Label("Dictation", systemImage: "text.cursor") }
         if brain.requests.contains(where: { !$0.running }) { Button("Clear this talk", systemImage: "eraser") { withAnimation(Spring.snappy) { brain.startOver() } } }
     }
-    /// The things people ask most, while the field is still empty. A tap sends it.
-    private static let quick = ["What needs me?", "Plan my day", "Catch me up", "Make me an app that "]
     @ViewBuilder private var modes: some View {
-        if typing, clean.isEmpty, before.isEmpty, !dictates, !asksGPT, Hand.shared.of(.wingman).isEmpty {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(Self.quick, id: \.self) { q in
-                        Button { if q.hasSuffix(" ") { typed = q } else { Haptics.tick(); typing = false; brain.say(q) } } label: { Text(q.trimmingCharacters(in: .whitespaces) + (q.hasSuffix(" ") ? "…" : "")).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 40).background(Palette.you, in: Capsule()).contentShape(Capsule()) }
-                    }
-                }
-                .buttonStyle(Pressed())
-            }
-            .scrollIndicators(.hidden)
-        }
         if asksGPT || dictates || here {
             HStack(spacing: 8) {
                 if asksGPT {

@@ -61,14 +61,6 @@ final class TeamTests: XCTestCase {
         XCTAssertFalse(PendingConfirm(id: "c1", text: "", because: []).lasting)
     }
 
-    func testOnlySignInsThatWorkAreAskedFor() {
-        let list = [Service(id: "github", name: "GitHub", what: "", state: "blocked"), Service(id: "notion", name: "Notion", what: "", state: "available"),
-                    Service(id: "calendar", name: "Calendar", what: "", state: "connected"), Service(id: "gmail", name: "Gmail", what: "", state: "available")]
-        XCTAssertEqual(ServiceNeeds.missing(list).map(\.id), ["gmail"])
-        XCTAssertEqual(ServiceNeeds.missing(list + [Service(id: "mailbox", name: "Any other mail", what: "", state: "connected")]), [], "one mailbox is enough")
-        XCTAssertEqual(ServiceNeeds.missing([]), [], "nothing before the server has answered")
-    }
-
     func testQuietHoursReadLikeAClock() {
         XCTAssertEqual(Prefs.night("22-8"), "10 PM to 8 AM"); XCTAssertEqual(Prefs.night("0-9"), "Midnight to 9 AM"); XCTAssertEqual(Prefs.night("off"), "Off")
         XCTAssertEqual(Prefs.nights("23-6").last, "23-6")
@@ -182,7 +174,7 @@ final class TeamTests: XCTestCase {
         defer { feed.agents = there }
         feed.agents = []; XCTAssertFalse(TodayFeed.shared.handed(item))
         feed.agents = [agent(["role": "Get this done for the owner, as far as it can be done without them, and tell them the result: Send the invoice to Lena"])]
-        XCTAssertTrue(TodayFeed.shared.handed(item), "a helper has it already")
+        XCTAssertTrue(TodayFeed.shared.handed(item), "an agent has it already")
     }
 
     func testTheDiscShowsWhatIsLeft() {

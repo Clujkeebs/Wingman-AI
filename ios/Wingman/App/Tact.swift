@@ -166,7 +166,7 @@ struct TactRoom: View {
                 }
                 .contextMenu {
                     Button("It is done", systemImage: "checkmark") { desk.settle(a, "done") }
-                    if a.yours { Button("Give it to a helper", systemImage: "arrow.right.circle") { desk.take(ask: a) } }
+                    if a.yours { Button("Give it to an agent", systemImage: "arrow.right.circle") { desk.take(ask: a) } }
                     Button("Not any more", systemImage: "xmark") { desk.settle(a, "dropped") }
                 }
             }
