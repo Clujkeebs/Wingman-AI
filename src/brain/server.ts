@@ -31,6 +31,7 @@ import { kvGet, kvSet } from "../core/db.js";
 import { randomBytes } from "node:crypto";
 import { COOKIE, named, type Door } from "./doors.js";
 import { lines, script } from "./helper.js";
+import { whichOnes } from "./tips.js";
 import { CODE, MANIFEST, ROBOTS, SITE, webFile } from "./web.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
@@ -552,6 +553,22 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         return json(res, 200, w.web.where(scope));
       } }
+      // What it is locked in on, and the tables it keeps.
+      { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(goal)|data\/([^/]{1,200}?)(\.csv)?)$/); if (m) {
+        const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
+        try {
+          if (m[2]) { if (req.method === "DELETE") { w.stopAgent(a); return json(res, 200, { goal: null }); } if (req.method !== "POST") return json(res, 200, { goal: w.goals.view(a) }); const b = z.object({ what: z.string().max(600), until: z.string().max(40).nullable().optional(), rounds: z.number().int().min(1).max(40).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say what it should get done." }); const until = b.data.until ? Date.parse(b.data.until) : NaN; w.goals.start(a, b.data.what, { until: Number.isFinite(until) ? until : null, most: b.data.rounds }); return json(res, 200, { goal: w.goals.view(w.agents.byId(a.id)!) }); }
+          const name = decodeURIComponent(m[3]!); if (req.method === "DELETE") { if (!w.tables.drop(a.id, name)) return json(res, 404, { error: "That table is gone." }); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
+          if (m[4]) { const csv = w.tables.csv(a.id, name); res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${name}.csv`)}`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" }); return void res.end(csv); }
+          const t = w.tables.read(a.id, name, Math.min(1000, Number(url.searchParams.get("n") ?? 200) || 200)); return json(res, 200, { name: t.name, columns: t.columns, total: t.total, rows: t.rows.map(r => ({ at: r.at, cells: t.columns.map(c => r.v[c] ?? null) })) });
+        } catch (e: any) { return json(res, 400, { error: e.message }); }
+      } }
+      // A post they saw about how an agent should work: what could be taken from it, and which of it holds from now on.
+      if (p === "/v1/learn" && req.method === "POST") {
+        const b = z.object({ text: z.string().max(20_000).optional(), link: z.string().max(2000).optional(), about: z.string().max(500).optional(), agent: z.string().max(60).optional(), pictures: z.array(z.string().max(6_000_000)).max(4).optional() }).strict().safeParse(JSON.parse(await body(req, 16_000_000))); if (!b.success) return json(res, 400, { error: "Send the post: its link, a picture, or the words." });
+        const a = b.data.agent ? w.agents.get(b.data.agent) : null; if (b.data.agent && !a) return json(res, 404, { error: "That agent is gone." }); try { const { agent: _a, pictures, ...o } = b.data; return json(res, 200, await w.tips.from({ ...o, pictures: pictures?.map(x => Buffer.from(x, "base64")) }, a, null)); } catch (e: any) { return json(res, 400, { error: e.message }); }
+      }
+      { const m = p.match(/^\/v1\/learn\/(\d+)$/); if (m) { if (req.method === "GET") { const o = w.tips.get(Number(m[1])); return o ? json(res, 200, o) : json(res, 404, { error: "That is no longer there." }); } const b = z.object({ keep: z.union([z.literal("all"), z.array(z.number().int()).max(5)]) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say which ones." }); try { return json(res, 200, { say: w.tips.keep(Number(m[1]), b.data.keep) }); } catch (e: any) { return json(res, 400, { error: e.message }); } } }
       // What it does by itself, what it remembers, and one more like it.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(routines)(?:\/([mtow]\d+)(\/run)?)?|(notes)(?:\/(-?\d+))?|(copy))$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." }); const b = req.method === "POST" && !m[4] && !m[7] || req.method === "PATCH" ? JSON.parse((await body(req)) || "{}") : {};
@@ -568,9 +585,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       } }
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen))?$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
-        if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); if (!await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
+        if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null; if (o && which) { w.agents.read(w.agents.say(a.id, "owner", t)); w.agents.say(a.id, "agent", w.tips.keep(o.id, which)); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); } if (!await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a) });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
         if (!m[2] && (req.method === "POST" || req.method === "PATCH")) {
           const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["buy", "send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));

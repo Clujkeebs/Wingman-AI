@@ -15,6 +15,7 @@ export class Runs {
     db.exec(`create table if not exists agent_runs (id integer primary key, agent integer not null, why text not null default '', asked text not null default '', start integer not null, end integer, outcome text, result text not null default '', error text not null default '', steps integer not null default 0, fails integer not null default 0, tokens integer not null default 0, odd integer not null default 0);
       create index if not exists agent_runs_by on agent_runs(agent, id);
       create table if not exists agent_items (id integer primary key, agent integer not null, what text not null, done_when text not null default '', serves text not null default '', at integer not null, closed integer, proof text not null default '', state text not null default 'open');`);
+    try { db.exec("alter table agent_runs add column fixed integer not null default 0"); } catch { /* it is there */ }
     // Whatever still ran when the program ended was cut off.
     db.prepare("update agent_runs set end=start, outcome='stopped', error='cut off when the app restarted' where end is null").run();
   }
@@ -25,6 +26,14 @@ export class Runs {
   }
   list(agent: number, n = 20): Run[] { return this.db.prepare("select * from agent_runs where agent=? and end is not null order by id desc limit ?").all(agent, n) as unknown as Run[]; }
   get(id: number, agent: number): Run | null { return (this.db.prepare("select * from agent_runs where id=? and agent=?").get(id, agent) as unknown as Run | undefined) ?? null; }
+  /** The owner had to put its last run right. */
+  corrected(agent: number) { this.db.prepare("update agent_runs set fixed=1 where id=(select id from agent_runs where agent=? and end is not null and why<>'group' and end>? order by id desc limit 1)").run(agent, Date.now() - 86_400_000); }
+  /** How it is doing: runs since then, how many got it done, and how often the owner had to put one right. */
+  how(agent: number, since: number): { runs: number; done: number; failed: number; fixed: number; steps: number } {
+    const r = this.db.prepare("select count(*) n, sum(outcome in ('done','nothing','asked')) done, sum(outcome in ('failed','limit')) failed, sum(fixed) fixed, sum(steps) steps from agent_runs where agent=? and end is not null and outcome<>'stopped' and start>=?").get(agent, since) as any; return { runs: Number(r.n ?? 0), done: Number(r.done ?? 0), failed: Number(r.failed ?? 0), fixed: Number(r.fixed ?? 0), steps: Number(r.steps ?? 0) };
+  }
+  /** What went wrong lately, whoever it was, for the one who looks for the cause. Never the words of a run that read something suspicious. */
+  wrong(since: number, n = 30): { agent: number; asked: string; error: string; fixed: boolean }[] { return (this.db.prepare("select agent, asked, error, result, fixed from agent_runs where start>=? and odd=0 and (fixed=1 or outcome in ('failed','limit','partial')) order by id desc limit ?").all(since, n) as any[]).map(r => ({ agent: Number(r.agent), asked: String(r.asked), error: String(r.error || r.result).slice(0, 200), fixed: !!r.fixed })); }
   /** How many ended badly, one after the other, until now. */
   inARow(agent: number): number { let n = 0; for (const r of this.list(agent)) { if (r.outcome === "failed" || r.outcome === "limit") n++; else if (r.outcome !== "stopped") break; } return n; }
   /** Runs and what was said, by the words in them, newest first. Only its own. */
@@ -50,6 +59,9 @@ export class Runs {
   }
   close(id: number, agent: number, state: "done" | "dropped", proof: string): boolean { if (proof.trim().length < 3) throw new Error(state === "done" ? "Say what shows that it is done." : "Say why."); return !!this.db.prepare("update agent_items set state=?, proof=?, closed=? where id=? and agent=? and state='open'").run(state, redactPrivate(proof, false).slice(0, 300), Date.now(), id, agent).changes; }
 }
+
+/** They put right what it did. Only plain words for that: a new wish is no correction. */
+export const corrects = (said: string) => /^(?:(?:no|nope|wrong|ugh|bro|dude|hey|ok|okay|hm+|but|and|wait)\b[,.! ]*)*(?:that(?:'s| is| was)(?: just| so| completely| totally)? (?:not (?:what|how|right|it|true|correct)|wrong|bad|terrible|false|incorrect|made up)|(?:this|it)(?:'s| is| was)(?: just| so)? (?:wrong|not right|not what|incorrect|made up)|not what i (?:asked|meant|wanted|said)|i (?:didn't|did not|never) (?:ask|say|want|mean)|you (?:got|did) (?:it|that|this) wrong|you (?:didn't|did not|forgot|missed|ignored|should(?:n't)? have|made (?:that|this|it) up|messed)|i (?:said|told you|asked (?:you )?(?:for|to))\b.{3,}|wrong\b|do it (?:again|over)|redo (?:it|this|that)|fix (?:it|this|that)$|why did(?:n't)? you)/i.test(said.trim().replace(/[\u2019]/g, "'"));
 
 const FAILS = 3;
 /** Watches one run: what failed the same way again and again, and how many steps are left. What it says goes to the agent, between two steps. */

@@ -94,7 +94,10 @@ import { Routines } from "./routines.js";
 import { Self } from "./self.js";
 import { Early } from "../core/early.js";
 import { Native } from "./native.js";
-import { Guard, Runs, type Outcome } from "../core/runs.js";
+import { Goals } from "./goals.js";
+import { Tips, whichOnes } from "./tips.js";
+import { Tables } from "../core/tables.js";
+import { corrects, Guard, Runs, type Outcome } from "../core/runs.js";
 import { Known, fromOf } from "../core/known.js";
 import { birdFor, isBird, type Bird } from "../core/birds.js";
 import { Shelf, type Card as ShownCard } from "./shelf.js";
@@ -186,7 +189,7 @@ export interface HandleOptions { ref?: string; source?: Source; onText?: (t: str
 /** What stays with the owner and can be taken back. Handing on, taking away and learning for good are not in it. */
 const AT_HOME = /^mcp__wingman__(?:camera|app_data|make_app|my_day|remind_me|reminders|recall|show|looks|notes|photos|your_voice|paper|around|music|my_screen)$/, atHome = (name: string, input: any) => AT_HOME.test(name) && !/^(?:give|remove|cancel|delete|go|call)/.test(String(input?.do ?? "")) && !input?.cancel;
 const OWNER_SOURCES: Source[] = ["voice", "chat", "telegram", "slack", "mcp", "shortcut"];
-const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|my_screen|music|project_list|rule_list|say|my_history|my_list|agent_routine|agent_memory|my_notes|my_routines|group|group_say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
+const READONLY_TOOLS = /^(Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|NotebookRead|mcp__wingman__(recall|my_screen|music|learn_from|my_goal|my_data|colleague|project_list|rule_list|say|my_history|my_list|agent_routine|agent_memory|my_notes|my_routines|group|group_say|recent_tasks|agent_list|agent_read|reminders|site_list|note_to_self|tell_owner|suggest|needs_you|remember)$|mcp__hands__(screen_read|screenshot)|mcp__tact__|mcp__[a-z0-9_-]+__(get|list|search|read|find|fetch)(_|$))/;
 
 export class Wingman {
   db: DB;
@@ -211,6 +214,8 @@ export class Wingman {
   readonly native: Native;
   /** Who left an address on the public page. */
   readonly early: Early;
+  /** What an agent keeps in tables, what it is locked in on, and what they learn from posts the owner sends. */
+  readonly tables: Tables; readonly goals = new Goals(this); readonly tips = new Tips(this);
   /** What each run came to, and what an agent is told about itself. */
   readonly runs: Runs;
   readonly self = new Self(this);
@@ -411,7 +416,7 @@ export class Wingman {
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
     this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
-    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.early = new Early(this.db); this.native = new Native(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.tables = new Tables(this.db); this.early = new Early(this.db); this.native = new Native(this); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -893,6 +898,9 @@ export class Wingman {
     const about = /\b(?:this|that|these|those|it|here|him|her|them|picture|photo|see|look|read|hold(?:ing)?)\b/i.test(text);
     if (pictures && lane.lane === "eyes" && (lane.ask || lane.op === "open" || lane.op === "paper")) lane = { lane: "quick", goal: text.trim(), say: "" }; // the camera is open, and this is the picture
     if (pictures && (/^(?:screen|replay|round|autopilot|hire)$/.test(lane.lane) || about && /^(?:team|remind|flow|memory)$/.test(lane.lane)) && !/\b(?:tap|swipe|scroll|(?:my|the) screen|open (?:my |the )?\w+ and|in the app)\b/i.test(text)) lane = { lane: "quick", goal: text.trim(), say: "" };
+    // What could be taken from a post waits for a word, and nothing else does.
+    { const o = !this.ownQuestion() && !this.noticeQuestion() ? this.tips.open() : null, which = o && o.at > this.touchedAt() ? whichOnes(text, o.tips.length) : null; if (o && which) { const say = this.tips.keep(o.id, which), task = Number(this.db.prepare("insert into tasks(ts,lane,text,route,client_ref,origin,ack_ms,done_ms,ok,reply,model) values(?,?,?,?,?,?,?,?,1,?,'none')").run(Date.now(), "memory", redactPrivate(text, false).slice(0, 500), JSON.stringify({ lane: "memory", op: "tips" }), opts.ref ?? null, this.testing ? "test" : "owner", performance.now() - t0, performance.now() - t0, say).lastInsertRowid);
+      this.emit({ type: "ack", task, say, ms: performance.now() - t0, lane: "memory" }); this.emit({ type: "done", task, say, ok: true, ms: performance.now() - t0, ackMs: performance.now() - t0, lane: "memory", tokens: 0 } as any); return { task, lane: "memory", say, ok: true, ackMs: performance.now() - t0, doneMs: performance.now() - t0, tokens: 0 }; } }
     if (lane.lane === "control" && (lane.op === "yes" || lane.op === "no")) {
       const q = this.ownQuestion(), n = q ? null : this.noticeQuestion(), always = lane.op === "yes" && /\b(?:always|every time|from now on|ask)\b/i.test(text);
       // It only rang, so he may mean something else: it is read to him first, and the next yes counts.
@@ -2003,7 +2011,7 @@ export class Wingman {
     const removed: Record<string, number> = {};
     this.db.exec("begin immediate");
     try {
-      for (const t of ["groups", "group_members", "group_msgs", "group_turns", "back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "agent_notes", "agent_runs", "agent_items", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "mini_pics", "whens", "notes", "looks"])
+      for (const t of ["groups", "group_members", "group_msgs", "group_turns", "back", "memory", "projects", "metrics", "experiments", "jobs", "steps", "queue", "tasks", "reports", "drafts", "flow_history", "tact_runs", "recipes", "cleared", "agents", "agent_msgs", "asks", "notices", "lessons", "agent_notes", "agent_runs", "agent_items", "agent_rows", "agent_tables", "lockins", "mails", "promises", "cards", "minis", "mini_rows", "mini_pics", "whens", "notes", "looks"])
         removed[t] = Number(this.db.prepare(`delete from ${t}`).run().changes);
       // Settings, sign-ins, pairing and what was set up once stay; what was learned or collected goes.
       removed.kv = Number(this.db.prepare(`delete from kv where not (${KEEP_KV.map(() => "k like ?").join(" or ")})`).run(...KEEP_KV).changes);
@@ -2443,7 +2451,7 @@ export class Wingman {
     if (who === "owner" && a.status !== "waiting" && /^(?:(?:ok|okay|great|cool)[, ]+)?(?:thanks|thank you|thx|good job|great job|nice(?: work| job| one)?|good work|well done|perfect|awesome|amazing|love it|great)(?: (?:so much|a lot|man|buddy))?[.!]*$/i.test(text.trim())) { this.agents.read(msg); this.emit({ type: "agents" }); return; }
     // Asking for work is his go-ahead: a pause from earlier must not swallow it.
     if (asleep && a.status === "paused") { this.emit({ type: "agents" }); return; }
-    if (who === "owner") { this.goAhead(); if (a.status === "paused") this.pauseAgent(a, false); }
+    if (who === "owner") { if (corrects(text)) this.runs.corrected(a.id); this.goAhead(); if (a.status === "paused") this.pauseAgent(a, false); }
     if (!nudge(a.id)) this.startAgent(a, why);
     this.emit({ type: "agents" });
   }
@@ -2472,6 +2480,10 @@ export class Wingman {
     kvSet(this.db, `agent:bird:${a.id}`, JSON.stringify(now)); return now;
   }
   setBird(a: Agent, b: Partial<Bird>) { const now = { ...this.birdOf(a), ...b }; if (!isBird(now)) throw new Error("There is no such bird."); kvSet(this.db, `agent:bird:${a.id}`, JSON.stringify(now)); this.emit({ type: "agents" }); }
+  /** When they last asked for something else than the last thing that waits for a word. */
+  private touchedAt(): number { return Number((this.db.prepare("select ts from tasks where coalesce(origin,'')<>'wingman' order by id desc limit 1 offset 1").get() as any)?.ts ?? 0) - 60_000; }
+  /** The pictures of what they just said, else what they held up a moment ago. */
+  shownLately(): Buffer[] { return this.showing.getStore() ?? this.eyes.last; }
   /** Somebody new on the list: one quiet line a day that counts up, no bell for each. */
   wantsIn() { const n = this.early.count(Date.now() - 86_400_000), all = this.early.count(); this.notices.add({ kind: "done", title: n === 1 ? "Somebody wants Wingman too" : `${n} people want Wingman too`, body: `${all === 1 ? "One address is" : `${all} addresses are`} on your early access list. Ask me who, whenever you want to know.`, key: `early:${new Date().toISOString().slice(0, 10)}` }); }
   /** Linked, and not answering in the session that was started last. */
@@ -2514,7 +2526,7 @@ export class Wingman {
     if (!on && this.agents.byId(a.id)?.status !== "paused") return; // it is awake: what it does or waits for stays as it is
     this.agents.set(a.id, { status: on ? "paused" : this.asksOwner(a.id) ? "waiting" : "idle" }); if (on && until) kvSet(this.db, `agent:until:${a.id}`, String(until)); else this.db.prepare("delete from kv where k=?").run(`agent:until:${a.id}`);
     if (on) for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id);
-    else { if (this.agents.hasNew(a.id)) this.startAgent(a, "resumed"); this.groups.next(a); }
+    else { if (this.agents.hasNew(a.id)) this.startAgent(a, "resumed"); else this.goals.wake(this.agents.byId(a.id)!); this.groups.next(a); }
     this.audit.log("owner", on ? "agent.pause" : "agent.resume", a.slug); this.emit({ type: "agents" });
   }
   /** For good, at once. */
@@ -2524,10 +2536,10 @@ export class Wingman {
   /** Its folder moves out of the way of a new agent of that name, and back when it comes back. */
   shelve(slug: string, id: number, back = false) { const at = join(this.dataDir, "work", `agent-${slug}`), away = join(this.dataDir, "work", `gone-agent-${id}`); try { if (!back && existsSync(at)) { rmSync(away, { recursive: true, force: true }); renameSync(at, away); } else if (back && existsSync(away)) { rmSync(at, { recursive: true, force: true }); renameSync(away, at); } } catch (e: any) { this.log(`folder of ${slug}: ${e.message}`); } }
   /** Where it is signed in, what it learned and what it was warned about. */
-  forgetAgent(id: number, slug: string) { this.groups.store.forget(id); this.known.forget(id); this.runs.forget(id); this.routines.forget(id); void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options", "agent:bird", "agent:apps", "agent:size", "agent:more"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); this.db.prepare("delete from kv where k=?").run(`notify:ring:${slug}`); }
+  forgetAgent(id: number, slug: string) { this.groups.store.forget(id); this.known.forget(id); this.runs.forget(id); this.tables.forget(id); this.routines.forget(id); void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options", "agent:bird", "agent:apps", "agent:size", "agent:more", "agent:goal"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); this.db.prepare("delete from kv where k=?").run(`notify:ring:${slug}`); }
   agentBusy(id: number): boolean { return !!this.db.prepare("select 1 from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").get(id); }
   /** Ends what it does or asks right now. It stays, with its hours. */
-  stopAgent(a: Agent) { this.closeAsks(a, ""); kvSet(this.db, `agent:options:${a.id}`, "null"); for (const k of ["pad:waits", "github:waits"]) this.db.prepare("delete from kv where k=?").run(`${k}:${a.id}`); this.agents.readAll(a.id); for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id); this.agents.set(a.id, { status: "idle" }); this.audit.log("owner", "agent.stop", a.slug); this.emit({ type: "agents" }); }
+  stopAgent(a: Agent) { this.goals.drop(a.id); this.closeAsks(a, ""); kvSet(this.db, `agent:options:${a.id}`, "null"); for (const k of ["pad:waits", "github:waits"]) this.db.prepare("delete from kv where k=?").run(`${k}:${a.id}`); this.agents.readAll(a.id); for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id); this.agents.set(a.id, { status: "idle" }); this.audit.log("owner", "agent.stop", a.slug); this.emit({ type: "agents" }); }
   /** One run at that moment, besides its hours. */
   runAgentAt(a: Agent, at: number, task?: string) { this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: task?.trim() || (a.task ?? a.role), once: true }), "off", at); this.audit.log("owner", "agent.later", a.slug, new Date(at).toISOString()); this.emit({ type: "agents" }); }
   /** Something the owner shared in from another app. What they wrote with it is the job; what they shared is what it is about. */
@@ -2869,7 +2881,7 @@ export class Wingman {
         if (quiet) { const o = this.offered(true); this.notices.add({ kind: q ? "needs" : "done", title: (o?.title ?? "Done").slice(0, 90), body: q ?? plain.slice(0, 280), agent: a!.slug, key: `offer:${o?.id ?? it.id}:${q ? "q" : "a"}`, urgent: true }); }
         // Its own change is reported once it is live. A question about it cannot wait for that.
         if (me && q) this.notices.add({ kind: "needs", title: "A question about your complaint", body: q, agent: a!.slug, key: `agent:${a!.slug}:${it.id}:q` });
-        if (!me && !quiet) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
+        if (!me && !quiet && (q || !this.goals.on(a!.id) && !this.goals.fresh(a!.id))) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
         if (!me && !quiet && !q) this.whens.agent(a!.slug, plain);
         this.emit({ type: "agents" });
       } }).catch((e: any): AgentResult => ({ text: "", error: String(e.message ?? e).slice(0, 300), sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider }));
@@ -2889,7 +2901,7 @@ export class Wingman {
     if (!ok && !r.acted && a.session_id && /session|conversation|resume/i.test(r.error ?? "")) { this.agents.set(a.id, { session_id: null, status: "idle" }); over("failed", "a new conversation was needed"); this.db.prepare("delete from kv where k=?").run(`taint:${a.id}`); if (grp) { this.groups.back(grp, a, read); this.startAgent(a, "new session", grp.id); } else { this.agents.say(a.id, "note", said ?? "Carry on with your job."); this.startAgent(a, "new session"); } return void end("failed", r.error); }
     // Out of steps in the middle: once more, to finish and to say what came of it.
     const out = !ok && /max_turns|maximum number of turns/i.test(r.error ?? ""), k = `agent:more:${a.id}`; if (out && !quiet && !grp && kvGet(this.db, k) !== "1") { kvSet(this.db, k, "1"); over("limit", "out of steps"); this.agents.set(a.id, { status: "idle" }); this.agents.say(a.id, "note", "You ran out of steps in the middle. Go on from there: finish the most important part, check it, and say what is done and what is missing. Put what stays open on your list."); end("failed", "Out of steps, it goes on"); this.startAgent(a, "more steps"); this.emit({ type: "agents" }); return; }
-    this.db.prepare("delete from kv where k=?").run(k); over(!ok ? out ? "limit" : "failed" : waits || asked ? "asked" : none && !answer ? "nothing" : fellShort(answer) ? "partial" : "done", ok ? "" : out ? "out of steps, twice" : r.error ?? "no result");
+    this.db.prepare("delete from kv where k=?").run(k); const came: Outcome = !ok ? out ? "limit" : "failed" : waits || asked ? "asked" : none && !answer ? "nothing" : fellShort(answer) ? "partial" : "done"; over(came, ok ? "" : out ? "out of steps, twice" : r.error ?? "no result");
     this.agents.set(a.id, { status: waits || asked ? "waiting" : "idle", last_at: Date.now() });
     if (!quiet) void this.core.close(a, { ok, text: answer, fell: fellShort(answer), error: r.error, needs: asked || undefined });
     end(ok ? "done" : "failed", answer || r.text || r.error || "");
@@ -2898,7 +2910,7 @@ export class Wingman {
     if (grp) this.groups.ended(grp, a, ok ? "" : r.error ?? "no result");
     else if (!ok) { this.agents.say(a.id, "agent", `I stopped: ${r.error ?? "no result"}.`); const o = quiet ? this.offered(true) : null; if (!quiet || o) this.notices.add({ kind: "problem", title: o ? `Not done: ${o.title}` : `${a.name} stopped`, body: (r.error ?? "It could not finish.").slice(0, 200), agent: a.slug, key: `agent:${a.slug}:stopped` }); }
     this.emit({ type: "agents" });
-    if (this.agents.hasNew(a.id)) this.startAgent(a, "message"); this.groups.next(a);
+    if (this.agents.hasNew(a.id)) this.startAgent(a, "message"); if (!grp) this.goals.after(this.agents.byId(a.id)!, came, guard.steps, answer); this.groups.next(a);
     try { for (const g of tidy(this)) this.log(`disk: removed ${g}`); } catch (e: any) { this.log("disk: " + e.message); }
     if (room(this) < 300 << 20) this.notices.add({ kind: "problem", title: "The server's disk is almost full", body: "Agents may stop. Ask me to remove one you no longer need.", key: "disk", urgent: true });
     // With a question open, about going on or about the change, nothing goes live behind his back.

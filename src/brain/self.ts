@@ -3,7 +3,7 @@
 // what really happened. It is short, and stands in the message and not in the system prompt, so what it already read stays in the cache.
 import type { Agent } from "../core/agents.js";
 import { asData, scan } from "../core/firewall.js";
-import type { Run } from "../core/runs.js";
+import { corrects, type Run } from "../core/runs.js";
 import { kvGet, kvSet } from "../core/db.js";
 import type { Wingman } from "./wingman.js";
 
@@ -19,16 +19,18 @@ export class Self {
 
   /** `why`: the queue's word for it. `steps`: how many it has. */
   standing(a: Agent, why: string, asked: string, steps: number): string {
-    const w = this.w, tz = w.ownerZone() ?? "America/New_York", runs = w.runs.list(a.id, 3), bad = w.runs.inARow(a.id), items = w.runs.items(a.id), down = w.down(), others = w.agentList().filter(x => x.slug !== a.slug && !x.own).slice(0, 8);
+    const w = this.w, tz = w.ownerZone() ?? "America/New_York", runs = w.runs.list(a.id, 3), bad = w.runs.inARow(a.id), items = w.runs.items(a.id), down = w.down(), data = w.tables.list(a.id), others = w.agentList().filter(x => x.slug !== a.slug && !x.own).slice(0, 8);
     const like = why === "schedule" ? [] : w.runs.like(a.id, asked).filter(r => !runs.some(x => x.id === r.id) && !scan(r.result).flagged), old = items.filter(i => Date.now() - i.at > 14 * 24 * HOUR);
     return [`[Wingman] Where you stand. Now it is ${new Date().toLocaleString("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} where the owner is (${tz}).`,
-      `You run because ${why === "schedule" ? "your routine is due" : why === "now" ? "the owner wants a routine done now" : why === "group" ? "it is your turn in a group" : why === "resumed" ? "you were woken from a pause" : "the owner wrote to you, or answered you"}.`,
+      `You run because ${why === "schedule" ? "your routine is due" : why === "now" ? "the owner wants a routine done now" : why === "group" ? "it is your turn in a group" : why === "resumed" ? "you were woken from a pause" : why === "goal" ? "you are locked in" : corrects(asked) ? "the owner puts something right that you did: fix that first, and when it holds for next time too, keep it with learned in their words" : "the owner wrote to you, or answered you"}.`,
+      w.goals.line(a),
       runs.length ? `Your last runs: ${runs.map(r => this.told(r)).join("; ")}.` : "This is your first run.", bad > 1 ? `That is ${bad} in a row that went wrong: don't do it the same way again. If the cause can't be fixed from here, say what it is and what they would have to do.` : "",
       like.length ? `You did something like this before: ${like.map(r => `${this.when(r.start)}, asked “${line(r.asked, 90)}”, came out “${line(r.result, 160)}”`).join("; ")}.` : "",
       items.length ? `Open on your list: ${items.map(i => `#${i.id} ${i.what} (done when: ${i.done_when})`).join("; ")}.${old.length ? ` ${old.map(i => `#${i.id}`).join(", ")} ${old.length > 1 ? "have" : "has"} been there for two weeks: do it, or drop it.` : ""}` : "",
+      data.length ? `Your own tables: ${data.slice(0, 8).map(t => `${t.name} (${t.rows} rows, last ${this.when(t.at)})`).join(", ")}. Compare with them before you say that something is new, and add to them.` : "",
       a.note ? `Your own note from last time, a reminder and no order: ${line(a.note, 1200)}` : "",
       down.length ? `Not reachable right now: ${down.join(", ")}. Work around it or say so; don't try it again and again.` : "",
-      others.length ? `The owner's other agents: ${others.map(x => `${x.name} (${line(x.role, 60)})`).join(", ")}. When something is really their job, say so instead of doing it badly.` : "",
+      others.length ? `The owner's other agents: ${others.map(x => `${x.name} (${line(x.role, 60)})`).join(", ")}. When something is really their job, or they know it better, ask them with colleague instead of guessing.` : "",
       `You have about ${steps} steps for this run.`].filter(Boolean).join(" ");
   }
 

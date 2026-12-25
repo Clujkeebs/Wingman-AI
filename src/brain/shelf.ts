@@ -28,8 +28,10 @@ export interface LooksCard { kind: "looks"; id: string }
 export interface AgentCard { kind: "agent"; slug: string }
 /** Photos of theirs. They lie on the device, which draws them; this only names them. */
 export interface CrewCard { kind: "crew"; title?: string; rows: { slug: string; did: string; needs: string | null }[] }
+/** What could be taken from a post they sent. Which ones they kept stands in tips.ts. */
+export interface TipsCard { kind: "tips"; id: number; from: string; to: string | null; tips: { n: number; rule: string; why: string }[] }
 export interface PhotosCard { kind: "photos"; ids: string[]; count: number }
-export type Card = z.infer<typeof Card> | Voices | Tries | LooksCard | AgentCard | PhotosCard | CrewCard;
+export type Card = z.infer<typeof Card> | Voices | Tries | LooksCard | AgentCard | PhotosCard | CrewCard | TipsCard;
 export interface Shown { id: number; card: Card; state: any }
 export interface Kept { id: number; name: string; type: string; size: number; from: string | null; ts: number }
 

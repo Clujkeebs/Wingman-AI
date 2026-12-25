@@ -5,6 +5,13 @@ repository is public.
 
 ## What the owner wants (in their words, newest first)
 
+- They talk to one lead (Wingman); agents do the work behind it and are not disturbed by what they write. A quiet step sharpens their words
+  before an agent gets them and never changes a fact. One board shows who does what, how far, and what blocks. See `docs/LEAD.md` once it is there.
+- Agents see the usage. A free AI is built in for everybody (Kilo's free models need no key), ChatGPT, Claude, any model and local ones can be
+  connected, and "Auto" picks the model per task, also in the middle of one. Tact's skills (shopping and the rest) work inside Wingman.
+- They send agents posts from social media about how agents should act; agents learn from them, lock in and improve themselves flawlessly.
+- Agents know much, reach much, keep data, talk to each other.
+
 - Works on all devices, packed with features, not cluttered.
 - The best of the top AI apps in one. Agents are proactive and know that they work for this one person.
 - Agents that are aware of themselves: they manage their context and tasks, improve themselves, lock in. The best AI harness there is.
@@ -49,6 +56,10 @@ repository is public.
 - "What did everybody get done?" from the run log (`Crew.roundup`), as a table under the answer (card `crew`).
 - Looking ahead is on again for the owner (`aheadAgain` in `main.ts`): an offer has to copy words that were read in that run, else `suggest`
   refuses it, and there are two a day at most. "Stop suggesting things" ends it.
+- Locked in: an agent goes on round after round until a thing is done and can show it (`src/brain/goals.ts`, tools `my_goal`, `agent_goal`,
+  `POST /v1/agents/:slug/goal`). Agents ask each other (`colleague`, a thread of two in `groups.ts`), keep tables (`src/core/tables.ts`,
+  `my_data`, `/v1/agents/:slug/data`), and learn from a post only what the owner says yes to (`src/brain/tips.ts`, `posts.ts`, `learn_from`,
+  `/v1/learn`). `GET /v1/agents/:slug` has `goal`, `items`, `data`, `how`. The apps don't show these four yet.
 - What the iPad app does without the helper, seen from the brain: `src/brain/native.ts`, `src/core/tunes.ts`.
 
 ## Being built
