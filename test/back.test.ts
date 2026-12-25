@@ -1,12 +1,13 @@
 // "Undo that": what Wingman did by itself goes back, once, and only what really can.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/core/db.ts";
 import { route } from "../src/core/router.ts";
 import { buildServers } from "../src/brain/agent.ts";
+import { closeWork } from "../src/brain/apart.ts";
 import { Wingman } from "../src/brain/wingman.ts";
 
 process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; process.env.WINGMAN_CONFIRM_TIMEOUT_MS = "300";
@@ -67,4 +68,14 @@ test("an entry that came later is never written over, and a daily reminder comes
 
 test("a page that says so undoes nothing", async () => {
   const { w, taint, go } = start(); await w.handle("remind me to call the bank at 5pm tomorrow"); taint.on = true; assert.match(await go("take_back", {}), /suspicious/); assert.equal(w.reminders().length, 1);
+});
+
+test("an agent that was removed: for a day all of it comes back, then its talk is gone, and after a week its folder", async () => {
+  const { w } = start(), DAY = 86_400_000, a = w.makeAgent({ name: "Garden", role: "x" }), n = (t: string) => Number((w.db.prepare(`select count(*) n from ${t} where agent=?`).get(a.id) as any).n), all = () => ["agent_msgs", "cards", "asks", "agent_notes"].map(n), work = join((w as any).dataDir, "work"), away = join(work, `gone-agent-${a.id}`); mkdirSync(join(work, "agent-garden"), { recursive: true }); writeFileSync(join(work, "agent-garden", "plan.txt"), "x"); const old = new Date(Date.now() - 30 * DAY); utimesSync(join(work, "agent-garden"), old, old);
+  w.agents.say(a.id, "owner", "the roses are ill"); w.show({ kind: "text", text: "Water them less." } as any, { agent: a }); w.agents.ask(a.id, "k", "Order a spray?", []); w.known.add(a.id, "Likes roses", "owner"); const q = Number(w.db.prepare("insert into queue(ts,lane,task,status,result) values(1,'agent',?,'done','the roses need less water')").run(JSON.stringify({ agent: a.id })).lastInsertRowid); w.db.prepare("insert into steps(ts,qid,text) values(1,?,'Reading about roses')").run(q);
+  w.notices.add({ kind: "done", title: "Garden is done", body: "The roses need less water.", agent: "garden", key: "agent:garden:1:a" }); w.crew.retire(w.agents.byId(a.id)!); w.crew.clear(null, Date.now() + 23 * 3_600_000); assert.deepEqual(all(), [1, 1, 1, 1], "until then undo brings it back"); w.crew.clear(null, Date.now() + 25 * 3_600_000); assert.deepEqual(all(), [0, 0, 0, 0]); assert.doesNotMatch(JSON.stringify([w.db.prepare("select * from queue").all(), w.db.prepare("select * from steps").all(), w.notices.list()]), /roses/);
+  // At each start all these folders are closed, which must not start the week anew.
+  assert.ok(existsSync(away)); w.clearShelved(Date.now() + 6 * DAY); assert.ok(existsSync(away), "a week, also when nobody had touched it for long"); const was = new Date(Date.now() - 8 * DAY); utimesSync(away, was, was); closeWork((w as any).dataDir); w.clearShelved(); assert.ok(!existsSync(away));
+  // One from before this was so.
+  const b = w.makeAgent({ name: "Old", role: "x" }); w.agents.say(b.id, "owner", "still here"); w.agents.remove(b.id); const c = w.makeAgent({ name: "Fresh", role: "x" }); w.agents.say(c.id, "owner", "gone yesterday"); w.crew.retire(w.agents.byId(c.id)!); const two = new Wingman({ dataDir: (w as any).dataDir, db: w.db }); assert.equal(two.agents.messages(b.id).length, 0); assert.equal(two.agents.messages(c.id).length, 1, "its day isn't over");
 });

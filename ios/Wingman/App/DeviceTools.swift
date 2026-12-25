@@ -9,12 +9,13 @@ enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
     /// What the server may ask this device for.
-    static let can: [String] = {
-        var can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts", "go", "music", "shortcut", "card"]
+    static var can: [String] {
+        var can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts", "go", "music", "shortcut"]
+        if Wallet.shared.pays { can.append("card") } // a card kept on the iPhone is not on the iPad
         if Alarms.here { can.append("alarm") }
         if ScreenShare.can { can.append("screen") }
         return can
-    }()
+    }
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 

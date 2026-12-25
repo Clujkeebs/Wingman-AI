@@ -89,42 +89,59 @@ final class OwnAis: ObservableObject {
     }
 }
 
-/// Your AIs: what does what, your own services, and the ones on this device.
+/// Your AIs: the one that comes with Wingman, what does what, and your own services. Without a server only what runs right here.
 struct AisView: View {
     @ObservedObject private var ais = OwnAis.shared
     @ObservedObject private var usage = Usage.shared
-    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var kept = false
     var body: some View {
         Listing {
-            if let auto = ais.auto { picks(auto) }
-            if let gift = ais.gift { free(gift) }
-            if let now = usage.now, !now.empty { Section { UsageBars(info: now).padding(.vertical, 6) } header: { Text(now.plan.isEmpty ? "Used" : "Used of \(now.plan)") } }
-            Section {
-                role("Answers questions", "answers", ais.list.filter { $0.preset != "elevenlabs" })
-                role("Works in my apps", "screen", ais.list.filter { $0.preset != "elevenlabs" })
-                role("Runs my agents", "agents", ais.list.filter(\.agents))
-            } header: { Text("Who does what") } footer: { Footnote("Or say it: “use Gemini for questions”, “run Scout on DeepSeek”. If one of yours fails, Wingman’s own model answers and tells you.") }
-            Section {
-                ForEach(ais.list) { ai in
-                    NavigationLink { AiPage(ai: ai) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(ai.name)
-                            Text(ai.ok ? ai.model : ai.why).font(.footnote).foregroundStyle(ai.ok ? Palette.ink2 : Palette.bad).lineLimit(2)
-                        }
-                    }
-                    .swipeActions { Button("Remove", role: .destructive) { ais.remove(ai) } }
-                }
-                NavigationLink("Add an AI") { AddAi() }
-            } header: { Text("Connected") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does. With two or more, say “ask all my AIs” and a question.") }
-            Section {
-                NavigationLink("On this \(device) and my computer") { LocalModelsView() }
-                Toggle("Keep everything private", isOn: $here).onChange(of: here) { _, on in if on { SharedConfig.useChatGPT = false } }
-            } header: { Text("At home") } footer: { Footnote("Models that run right here answer without the internet, also by themselves when your server can’t be reached. Private means that nothing you ask leaves the device; Wingman can then talk, but not work in your apps.") }
-            if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
+            here(Alone.on)
+            if !Alone.on { there }
         }
         .navigationTitle("Your AIs").titled()
-        .task { await ais.load(); await usage.load() }
-        .refreshable { await ais.load(); await usage.load() }
+        .task { await load() }
+        .refreshable { await load() }
+    }
+    private func load() async {
+        guard !Alone.on else { return }
+        await ais.load(); await usage.load()
+    }
+
+    /// On this device: Winglet first, the others behind it.
+    private func here(_ alone: Bool) -> some View {
+        Section {
+            ModelRow(model: LocalModels.mini)
+            NavigationLink("Other models and my computer") { LocalModelsView() }
+        } header: { Text("On this \(UIDevice.word)") } footer: {
+            Footnote(alone ? "Claude, ChatGPT and other large AIs come with a server." : "Once it’s here, it steps in by itself when your server can’t be reached.")
+        }
+    }
+    @ViewBuilder private var there: some View {
+        if let auto = ais.auto { picks(auto) }
+        if let gift = ais.gift { free(gift) }
+        if let now = usage.now, !now.empty { Section { UsageBars(info: now).padding(.vertical, 6) } header: { Text(now.plan.isEmpty ? "Used" : "Used of \(now.plan)") } }
+        Section {
+            role("Answers questions", "answers", ais.list.filter { $0.preset != "elevenlabs" })
+            role("Works in my apps", "screen", ais.list.filter { $0.preset != "elevenlabs" })
+            role("Runs my agents", "agents", ais.list.filter(\.agents))
+        } header: { Text("Who does what") } footer: { Footnote("Or say it: “use Gemini for questions”, “run Scout on DeepSeek”. If one of yours fails, Wingman’s own model answers and tells you.") }
+        Section {
+            ForEach(ais.list) { ai in
+                NavigationLink { AiPage(ai: ai) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(ai.name)
+                        Text(ai.ok ? ai.model : ai.why).font(.footnote).foregroundStyle(ai.ok ? Palette.ink2 : Palette.bad).lineLimit(2)
+                    }
+                }
+                .swipeActions { Button("Remove", role: .destructive) { ais.remove(ai) } }
+            }
+            NavigationLink("Add an AI") { AddAi() }
+        } header: { Text("Connected") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does. With two or more, say “ask all my AIs” and a question.") }
+        Section {
+            Toggle("Keep everything private", isOn: $kept).onChange(of: kept) { _, on in if on { SharedConfig.useChatGPT = false } }
+        } header: { Text("At home") } footer: { Footnote("Then nothing you ask goes to your server or to an AI outside; only songs and places are looked up, by Apple. Wingman does small things and answers, but it can’t work in your apps.") }
+        if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
     }
     private func picks(_ auto: AutoPick) -> some View {
         Section {
@@ -147,7 +164,6 @@ struct AisView: View {
             Button(ais.busy ? "Adding" : "Add it") { Task { _ = await ais.add(p.id, key: "", url: "", name: "") } }.disabled(ais.busy)
         }
     }
-    private var device: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
     private func role(_ title: String, _ id: String, _ list: [OwnAi]) -> some View {
         Picker(title, selection: Binding(get: { ais.roles[id] ?? 0 }, set: { ais.use(id, $0 == 0 ? nil : $0) })) {
             Text("Wingman’s own").tag(0)

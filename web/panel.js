@@ -96,7 +96,7 @@ export function agentPanel({ slug, tab, live: on }, act) {
   }
 
   function more() {
-    const a = agentOf(slug); if (!a) return () => {}; const which = h("div", {}), alone = h("div", {}), taught = h("div", {}), rest = h("div", {}), set = b => tryIt(async () => { await api(path, { body: b }); homeNow(); await loadAgent(slug); });
+    const a = agentOf(slug); if (!a) return () => {}; const which = h("div", {}), alone = h("div", {}), taught = h("div", {}), rest = h("div", { class: "box" }), set = b => tryIt(async () => { await api(path, { body: b }); homeNow(); await loadAgent(slug); });
     const ais = v => { const l = v.list.filter(x => x.agents), own = agentOf(slug)?.ai, now = l.find(x => x.name === own); if (!l.length) return which.replaceChildren(h("div", { class: "line" }, icon("brain"), h("b", {}, "Which AI"), h("span", { class: "side" }, "The usual one")));
       which.replaceChildren(h("label", { class: "line" }, icon("brain"), h("b", {}, "Which AI"), h("select", { onchange: e => set({ ai: e.target.value === "" ? null : Number(e.target.value) }) }, h("option", { value: "" }, "The usual one"), l.map(x => h("option", { value: x.id, ...(x === now ? { selected: true } : {}) }, x.name))))); };
     const SAYS = { send: "Send", post: "Post", buy: "Buy", delete: "Delete", grant: "Give access" }, says = m => { const [k, ...where] = m.split(" "); return `${SAYS[k] ?? k}${where.length ? ` on ${where.join(" ")}` : " anywhere"}`; };
@@ -107,14 +107,15 @@ export function agentPanel({ slug, tab, live: on }, act) {
     const line = (ic, t, f, about) => h("button", { class: "line", type: "button", onclick: f }, icon(ic), h("span", { class: "w" }, h("b", {}, t), about ? h("small", {}, about) : null));
     const draw = () => {
       const v = agentOf(slug); if (!v) return; const m = JSON.stringify(v.may ?? []); if (alone.dataset.sig !== m) { alone.dataset.sig = m; alone.replaceChildren(part("What it may do without asking", h("div", { class: "box" }, v.may?.length ? [h("ul", { class: "rows" }, v.may.map(x => h("li", {}, h("div", { class: "line" }, icon("check", 18), h("span", {}, says(x)))))), h("button", { class: "line", type: "button", onclick: () => set({ may: [] }) }, icon("hand"), h("b", {}, "Ask me first again"))] : h("p", { class: "none" }, "Nothing. It asks before it sends, posts, buys or deletes.")))); }
-      const sig = JSON.stringify([v.name, v.role, v.status, v.repo, v.branch, !!v.bird, at.edit, !!S.agents.get(slug)?.routines]); if (rest.dataset.sig === sig) return; rest.dataset.sig = sig; const old = !S.agents.get(slug)?.routines;
-      rest.replaceChildren(part("", h("div", { class: "box" }, line(v.status === "paused" ? "play" : "pause", v.status === "paused" ? "Carry on" : "Pause", () => does.pause(v)),
-        at.edit ? edit() : v.own && !old ? null : line("pen", v.own ? "Change when it works" : "Change its name and job", () => { at.edit = "job"; draw(); rest.querySelector("form input")?.focus(); }),
-        v.repo ? h("a", { class: "line", href: `https://github.com/${v.repo}${v.branch ? `/tree/${v.branch}` : ""}`, target: "_blank", rel: "noopener noreferrer" }, icon("code"), h("b", {}, "Its code on GitHub")) : null,
-        v.own || !v.bird ? null : line("copy", "Make a copy", () => does.copy(v, act), "The same job, look and notes"),
-        v.own ? null : sure("bin", "Remove", leaves(v), "Remove", () => does.remove(v, act)))));
+      // Line by line, so that what is being written in stays as it is while the agent starts or finishes something.
+      const old = !S.agents.get(slug)?.routines, off = v.status === "paused", item = (key, now, make) => ({ key, sig: JSON.stringify(now), make });
+      sync(rest, [item("pause", off, () => line(off ? "play" : "pause", off ? "Carry on" : "Pause", () => does.pause(agentOf(slug) ?? v))),
+        at.edit ? item("job", "edit", edit) : v.own && !old ? null : item("job", 1, () => line("pen", v.own ? "Change when it works" : "Change its name and job", () => { at.edit = "job"; draw(); rest.querySelector("form input")?.focus(); })),
+        v.repo ? item("code", [v.repo, v.branch], () => h("a", { class: "line", href: `https://github.com/${v.repo}${v.branch ? `/tree/${v.branch}` : ""}`, target: "_blank", rel: "noopener noreferrer" }, icon("code"), h("b", {}, "Its code on GitHub"))) : null,
+        v.own || !v.bird ? null : item("copy", v.name, () => line("copy", "Make a copy", () => does.copy(v, act), "The same job, look and notes")),
+        v.own ? null : item("bin", leaves(v), () => sure("bin", "Remove", leaves(v), "Remove", () => does.remove(v, act)))].filter(Boolean));
     };
-    body.append(rest, a.own ? "" : part("", h("div", { class: "box" }, which)), alone, taught); if (act.asked === "edit") { act.asked = null; at.edit = "job"; }
+    body.append(part("", rest), a.own ? "" : part("", h("div", { class: "box" }, which)), alone, taught); if (act.asked === "edit") { act.asked = null; at.edit = "job"; }
     return draw;
   }
 }

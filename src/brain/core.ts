@@ -3,6 +3,7 @@
 // learned is here a moment later. A long job is opened and closed in Tact, runs by the owner's rules and past lessons, and
 // leaves a checkpoint that Claude Code, Cursor or ChatGPT can pick up. And the other way round: work any of them left open
 // shows in Wingman, one tap from going on. A copy on the brain keeps all of it instant, and there when Tact is not.
+import { PICTURES } from "./catalog.js";
 import { asData, scan } from "../core/firewall.js";
 import type { Agent } from "../core/agents.js";
 import { kvGet, kvSet } from "../core/db.js";
@@ -190,12 +191,13 @@ const CRAFT: [RegExp, string][] = [
   [/\b(?:write|rewrite|reply|email|letter|article|blog|newsletter|speech)\b/i, "Writing for them: match_writing_style with a few things they wrote, so that it sounds like them."],
   [/\bgames?\b/i, "A game: plan_game first, then the smallest version that is fun."],
 ];
+const MAKES = /\b(?:make|create|generate|draw|design|paint|render|turn|animate|produce|need|want|do)\b.{0,60}\b(?:pictures?|images?|illustrations?|artwork|posters?|thumbnails?|videos?|clips?|animations?|trailers?|movies?|reels?|ads?)\b/i;
 export const craft = (request: string): string[] => CRAFT.filter(([re]) => re.test(request)).slice(0, 2).map(([, how]) => how);
 /** Tact's plan for a job as the agent reads it. Short: it is in front of every message that starts one. */
 export function briefText(b: TactBrief, request = ""): string | null {
   const part = (h: string, l: string[]) => l.length ? `${h}\n${l.map(x => `- ${x}`).join("\n")}` : "";
   const parts = [b.handoff ? `Another AI of the owner (${b.handoff.from}) worked on this: ${b.handoff.goal}.${b.handoff.where ? ` It stopped here: ${b.handoff.where}` : ""}${b.handoff.remaining.length ? ` Left: ${b.handoff.remaining.join("; ")}.` : ""} Check what is there before you repeat it.` : "",
     b.asks && b.asks.length > 1 ? part(b.ids?.length === b.asks.length ? "They asked for all of these. Do each one, check it, and close it with Tact's open_asks: its id, state done, and the proof. One you leave open stays on their list." : "They asked for all of these. Do each one:", b.asks.map((x, i) => b.ids?.length === b.asks!.length ? `${x} (${b.ids![i]})` : x)) : "", part("Their rules for this kind of work:", b.rules), part("What went wrong before, so it does not again:", b.lessons), part("Good to know:", b.facts),
-    ...b.skills.map(s => part(`A way that works, ${s.title}:`, [...s.steps, ...(s.check ? [`Check: ${s.check}`] : [])])), part("Tact has tools for this (mcp__tact__…):", craft(request)), part("Careful:", b.guard), part("Done means:", b.done)].filter(Boolean);
+    ...b.skills.map(s => part(`A way that works, ${s.title}:`, [...s.steps, ...(s.check ? [`Check: ${s.check}`] : [])])), part("Tact has tools for this (mcp__tact__…):", craft(request)), MAKES.test(request) ? PICTURES : "", part("Careful:", b.guard), part("Done means:", b.done)].filter(Boolean);
   return parts.length ? `[Wingman] From Tact, the owner's memory. Work by it. The job is already open there: do not call Tact's start or finish, Wingman does both. Its other tools are yours.\n${parts.join("\n")}`.slice(0, 7000) : null;
 }

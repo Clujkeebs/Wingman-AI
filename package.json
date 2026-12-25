@@ -13,7 +13,7 @@
     "wingman-hands": "dist/hands/stdio.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && cp -R src/brain/appkit dist/brain/",
     "start": "node --no-warnings=ExperimentalWarning dist/brain/main.js",
     "dev": "tsx src/brain/main.ts",
     "hands": "tsx src/hands/stdio.ts",

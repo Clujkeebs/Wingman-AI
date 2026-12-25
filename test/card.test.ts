@@ -67,5 +67,5 @@ test("one yes is for one press of exactly that payment: not for another button f
 
 test("a no, no device, a trick, and a page that isn't a checkout", { skip }, async () => {
   const { w, go, taint, asked, app } = rig(() => { throw new Error("You said no."); }); await open(go, "/own"); const n = seen.length; assert.match(await go({ do: "card", amount: "$38.90" }), /You said no/); assert.match(await go({ do: "read" }), /Card number\n/); taint.on = true; assert.match(await go({ do: "card", amount: "$38.90" }), /tried to give orders/); taint.on = false; await open(go, "/cart"); assert.match(await go({ do: "card", amount: "$38.90" }), /no card form/); assert.equal(asked.length, 1);
-  await open(go, "/own"); w.cantDo(app); assert.match(await go({ do: "card", amount: "$38.90" }), /open Wingman on their iPad/); assert.equal(seen.length, n);
+  await open(go, "/own"); w.cantDo(app); assert.match(await go({ do: "card", amount: "$38.90" }), /open Wingman on the iPad or iPhone where their card is/); assert.equal(seen.length, n);
 });

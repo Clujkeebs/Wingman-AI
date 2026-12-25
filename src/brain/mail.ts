@@ -169,7 +169,7 @@ export class Mailroom {
     this.w.emit({ type: "mail" });
   }
 }
-const why = (e: any) => { const m = String(e?.message ?? e); return e instanceof MailTrouble ? e.plain : /no AI|not signed in/i.test(m) ? "No AI is connected to read it." : /40[13]|expired|unauthor/i.test(m) ? "Sign in to your mail again." : "Your mail didn't answer. I'll try again."; };
+const why = (e: any) => { const m = String(e?.message ?? e); return e instanceof MailTrouble ? e.plain : /free AI/.test(m) ? "Only the free AI is there right now, and it never gets your mail. Connect Claude, ChatGPT or another AI in Settings." : /no AI|not signed in/i.test(m) ? "No AI is connected to read it." : /40[13]|expired|unauthor/i.test(m) ? "Sign in to your mail again." : "Your mail didn't answer. I'll try again."; };
 
 // ---------- the ways a mailbox can be linked ----------
 /** The first list of messages anywhere in an answer: the wrapping changes, the messages do not. */

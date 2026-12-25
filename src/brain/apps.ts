@@ -16,7 +16,7 @@ import { git, scopeOf } from "./team.js";
 import type { Taint } from "./agent.js";
 import type { Wingman } from "./wingman.js";
 
-const sh = promisify(execFile), KIT = join(import.meta.dirname, "appkit"), REPO = "wingman-apps", WAIT = 2 * 3_600_000, MB = 1 << 20;
+const sh = promisify(execFile), /** Beside the program, also when that is the compiled one: see "build" in package.json. */ KIT = join(import.meta.dirname, "appkit"), REPO = "wingman-apps", WAIT = 2 * 3_600_000, MB = 1 << 20;
 /** One file out of a zip, read and never written: whoever changed the build could have put a link to a file of this server under that name. */
 export const entry = async (zip: string, name: string, most: number): Promise<Buffer | null> => { const b = await sh("unzip", ["-p", zip, name], { timeout: 60_000, maxBuffer: most, encoding: "buffer" }).then(r => r.stdout, () => null); return b?.length ? b : null; };
 interface Build { agent: number; slug: string; name: string; sha: string; at: number; folder: string; look: boolean }

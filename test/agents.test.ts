@@ -216,6 +216,34 @@ test("a restart of the brain carries on where an agent was", async () => {
   await two.tick(); await until(() => given.length); assert.match(given[0]!, /^s-long: \[Wingman\] The app restarted/);
 });
 
+test("a restart while an agent is getting started loses nothing of what it was told", async () => {
+  const words = "compare every airline and find me the cheapest flight to Lisbon on May 4 and then write down the price, the airline and how long the stop is";
+  for (const old of [false, true]) {
+    const { w, dir, idle } = rig(), a = w.makeAgent({ name: "Scout", role: "x" }, old ? "watch the trains" : undefined); await idle(); if (old) { const n = w.agents.say(a.id, "owner", "and look at the buses too"); w.agents.say(a.id, "agent", "The train takes two hours."); assert.ok(n); }
+    let on = false; w.sharpener = (async () => { on = true; await new Promise(() => {}); }) as any; w.tellAgent(w.agents.byId(a.id)!, words); await until(() => on); assert.equal(w.agents.hasNew(a.id), false, "it was given");
+    const two = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), given: string[] = []; two.notices.setQuiet("off"); two.runAgent = (async (_w: any, x: any, run: any) => { given.push(`${x.session_id}: ${run.first}`); run.onAnswer("45 dollars."); return { text: "", sessionId: "s", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 1, ok: true, rateLimited: false, model: "x" }; }) as any; process.env.WINGMAN_SHARPEN = "off";
+    try { await two.tick(); await until(() => given.length); await until(() => two.agents.byId(a.id)!.status === "idle"); } finally { delete process.env.WINGMAN_SHARPEN; }
+    assert.match(given[0]!, /cheapest flight to Lisbon on May 4/); if (old) { assert.match(given[0]!, /^s-scout: /); assert.match(given[0]!, /buses too/, "also what is older than its last answer"); } assert.equal(given.length, 1); assert.deepEqual(two.notices.list().filter(n => n.key?.endsWith(":a")).map(n => n.title).slice(0, 1), ["Scout is done"]); assert.equal(two.db.prepare("select checkpoint from queue order by id desc limit 1").get()!.checkpoint, null, "read is read: a later restart doesn't hand it over again");
+  }
+});
+
+test("stopped or paused while it is getting started, an agent doesn't do the job; what is said after that counts", async () => {
+  const words = "go through the whole list and write to everybody on it that the shop opens on Monday at nine and that the first ten get a free sticker set";
+  const start = async () => { let on = false, free!: () => void; const r = rig((_w, _f, on) => on.answer("I sent the mail to all 40 people.")); r.w.sharpener = (async () => { on = true; await new Promise<void>(x => free = x); return "SAME"; }) as any; const a = r.w.makeAgent({ name: "Scout", role: "x" }, words); await until(() => on); return { ...r, a: () => r.w.agents.byId(a.id)!, free: () => free() }; };
+  { const { w, a, free, given, idle, notices } = await start(); w.stopAgent(a()); w.tellAgent(a(), "find me a flat in Berlin"); await wait(20); assert.deepEqual(given, [], "one after the other"); free(); await idle(); await until(() => given.length); await idle(); assert.deepEqual(given, ["find me a flat in Berlin"]); assert.equal(notices().length, 1); assert.equal(a().status, "idle"); }
+  { const { w, a, free, given, idle, notices } = await start(); w.stopAgent(a()); free(); await idle(); await wait(30); assert.deepEqual(given, []); assert.equal(notices().length, 0); assert.equal(w.agents.hasNew(a().id), false, "stop means stop"); }
+  { const { w, a, free, given, idle } = await start(); w.pauseAgent(a(), true); free(); await idle(); await wait(30); assert.deepEqual(given, []); assert.equal(a().status, "paused", "it stays paused"); w.sharpener = (async () => "SAME") as any; w.pauseAgent(a(), false); await idle(); await until(() => given.length); assert.match(given[0]!, /first ten get a free sticker set/); }
+  { const { w, a, free, given } = await start(); await w.handle("stop everything"); free(); await wait(30); assert.deepEqual(given, []); w.sharpener = (async () => "SAME") as any; await w.handle("resume"); await until(() => given.length); assert.match(given[0]!, /first ten get a free sticker set/); assert.ok(a()); }
+  // The run itself, when the stop came before it: no program is started at all.
+  const { w } = rig(), a = w.makeAgent({ name: "Late", role: "x" }), r = await (await import("../src/brain/team.ts")).runAgent(w, a, { first: "go", signal: AbortSignal.abort(), provider: "claude-plan", taint: { on: false } }); assert.equal(r.ok, false); assert.equal(r.sessionId, "");
+});
+
+test("an expired sign-in is said once and tried once; a conversation that is gone is started anew", async () => {
+  const run = async (error: string, times = 99) => { let n = 0; const { w, idle } = rig(), given: string[] = [], a = w.makeAgent({ name: "Scout", role: "x" }); w.agents.set(a.id, { session_id: "old", session_by: 0 }); w.runAgent = (async (_w: any, x: any, r: any) => { given.push(`${x.session_id}: ${after(r.first)}`); r.onSession?.(`s${++n}`); const ok = n > times; if (ok) r.onAnswer("Found it."); return { text: "", sessionId: `s${n}`, tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 1, ok, error: ok ? undefined : error, rateLimited: false, model: "x", acted: false }; }) as any; w.tellAgent(w.agents.byId(a.id)!, "find me a flat"); await wait(150); await idle(); return { given, said: w.notices.list().map(x => x.title) }; };
+  const bad = await run("Failed to authenticate: OAuth session expired and could not be refreshed"); assert.ok(bad.given.length <= 2, `${bad.given.length} runs`); assert.deepEqual(bad.said, ["Scout stopped"]);
+  const lost = await run("No conversation found with session ID: old", 1); assert.equal(lost.given[0], "old: find me a flat"); assert.equal(lost.given[1], "null: find me a flat", "in their own words"); assert.deepEqual(lost.said, ["Scout is done"]);
+});
+
 test("spoken: his agents by name, complaints about Wingman, and nothing taken from the app in front", () => {
   const ctx = { agents: [{ slug: "scout", name: "Scout" }], app: "com.ebay.iphone", active: true };
   const l = (s: string, c: any = ctx) => { const r = route(s, c) as any; return [r.lane, r.agent ?? r.op ?? r.kind ?? null]; };
@@ -344,6 +372,11 @@ test("the copy that is checked can be read by the other users its own tests star
   } finally { process.umask(was); process.env.PATH = path; }
 });
 
+test("a second complaint is started on while the change for the first is still being checked", async () => {
+  process.env.WINGMAN_SELF_REPO = "o/r"; process.env.WINGMAN_SELF_BRANCH = "live"; let r!: ReturnType<typeof repo>, n = 0, free!: () => void, checking = false; const hold = new Promise<void>(x => free = x), { w, given, idle } = rig((_w, _f, on) => { r.change("src/core/router.ts", `try ${++n}\n`); on.answer("Fixed it."); }); r = repo(w);
+  try { w.shipCheck = async () => { checking = true; await hold; return { ok: true, log: "" }; }; await w.handle("Wingman is really slow at opening things"); await until(() => checking); w.tellAgent(w.agents.get("wingman")!, "and the voice is too quiet"); await until(() => given.length === 2); assert.match(given[1]!, /too quiet/); free(); await idle(); await until(() => w.changelog().length); } finally { delete process.env.WINGMAN_SELF_REPO; delete process.env.WINGMAN_SELF_BRANCH; }
+});
+
 test("a complaint starts a session with what really happened; failed checks go back to it, three times at most", async () => {
   process.env.WINGMAN_SELF_REPO = "o/r"; process.env.WINGMAN_SELF_BRANCH = "live"; let n = 0, r!: ReturnType<typeof repo>;
   const { w, given, idle } = rig((_w, _f, on) => { r.change("src/core/router.ts", `try ${++n}\n`); on.answer("Fixed the slow part."); }); r = repo(w);
@@ -448,7 +481,7 @@ test("a question that is held back for the night or arrives with other news can 
   const { w, events } = rig(); const a = w.makeAgent({ name: "Scout", role: "x" }); w.notices.add({ kind: "done", title: "One", urgent: true }); const from = events.length;
   await w.gateTool("mcp__gmail__send_message", { to: "dana" }, `agent-${a.slug}`, { on: false }); w.notices.add({ kind: "done", title: "Two" }); (w.notices as any).lastBuzz = 0; w.notices.flush();
   const got = events.slice(from).filter(e => ["confirm", "notice"].includes(e.type)); assert.deepEqual(got.map(e => e.type), ["confirm", "notice"]); assert.equal(got[1].more, 1); assert.equal(got[1].upto, w.notices.list()[0]!.id);
-  w.removeAgent(a); assert.ok(events.some(e => e.type === "confirm-closed")); assert.equal(w.pendingApprovals().length, 0); assert.equal(w.notices.list().find(n => n.approval)!.seen, 1);
+  w.removeAgent(a); assert.ok(events.some(e => e.type === "confirm-closed")); assert.equal(w.pendingApprovals().length, 0); assert.ok(!w.notices.list().some(n => n.approval && !n.seen));
 });
 
 test("when the disk gets short, downloaded packages of idle agents go and nothing else", () => {

@@ -46,3 +46,11 @@ test("at night news waits for someone who sleeps, and reaches someone who just a
   w.makeAgent({ name: "Scout", role: "prices" }, "Look now."); news("Scout is done"); assert.deepEqual(rang, ["2 updates"], "they asked for it a moment ago, and hear what waited too");
   await w.handle("good night", { source: "voice" }).catch(() => {}); news("later"); assert.equal(rang.length, 1, "they went to bed");
 });
+
+test("news that comes after the last was read rings again, whatever it is about; what is said once stays said once", () => {
+  const d = mkdtempSync(join(tmpdir(), "wr3-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), rang: string[] = []; w.notices.setQuiet("off"); w.notices.out = (n: any) => rang.push(n.title); let at = Date.UTC(2026, 11, 1, 14); w.notices.now = () => at; const later = (h: number) => { at += h * 3_600_000; }, read = () => w.notices.see();
+  w.online.list = () => [{ slug: "sale", name: "Bake sale", by: null }]; const order = () => { w.online.fresh.clear(); w.online.tell("sale", "orders"); }; order(); order(); assert.equal(rang.length, 1, "not twice while nobody has looked"); read(); later(3); order(); assert.equal(rang.length, 2, "an order after they looked is news"); assert.equal(w.notices.unseen(), 1); later(3); order(); assert.equal(rang.length, 2); read();
+  for (const n of [{ kind: "done", title: "Your reply to Dana is ready", key: "mail" }, { kind: "problem", title: "Scout stopped", key: "agent:scout:stopped", agent: "scout" }]) { later(1); w.notices.add(n); read(); later(2); w.notices.add(n); assert.equal(w.notices.unseen(), 1, n.title); read(); }
+  // An AI of theirs that is down is said once in half a day, an offer too, and a new name on the list doesn't ring each time.
+  const n = rang.length; for (const x of [{ kind: "problem", title: "Groq isn't working", key: "ai:3", once: true }, { kind: "idea", title: "Take the earlier train?", key: "idea:train" }]) { later(1); w.notices.add(x); read(); later(2); w.notices.add(x); assert.equal(w.notices.unseen(), 0, x.title); } assert.equal(rang.length, n + 2); later(1); w.early.count = () => 1; w.wantsIn(); read(); later(1); w.wantsIn(); assert.equal(w.notices.unseen(), 0);
+});

@@ -7,16 +7,17 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { z } from "zod";
 import type { DB } from "../core/db.js";
+import { gauge } from "../core/gauge.js";
 import { Browsers } from "../hands/browser.js";
 import { publishSite, siteName } from "./sites.js";
 import type { Kept } from "./shelf.js";
-import { jsonOf, think } from "./think.js";
+import { discreet, jsonOf, think } from "./think.js";
 import type { Wingman } from "./wingman.js";
 
 /** How it is looked at: a page that scrolls, a sheet of paper, a square post, a slide. */
 export const SHAPES = { page: { width: 1180, height: 1475 }, sheet: { width: 1000, height: 1414 }, square: { width: 1080, height: 1080 }, slide: { width: 1280, height: 720 } } as const;
 export type Shape = keyof typeof SHAPES;
-export interface Look { name: string; note: string; state: "making" | "ready" | "failed"; /** Goes up with every change, so an old picture is not shown for a new design. */ v: number }
+export interface Look { name: string; note: string; state: "making" | "ready" | "failed"; /** Goes up with every change, so an old picture is not shown for a new design. */ v: number; /** Made by an AI that keeps what it reads, so there is nothing about them in it. */ open?: boolean }
 export interface Looks { id: string; at: number; title: string; site: string; shape: Shape; what: string; items: Look[]; picked: number | null; online: string | null }
 export const Make = z.object({ what: z.string().trim().min(6).max(6000), count: z.number().int().min(1).max(4).default(3), shape: z.enum(["page", "sheet", "square", "slide"]).default("page") });
 
@@ -80,23 +81,23 @@ export class LooksRoom {
   /** Starts them and gives back at once where they will appear. */
   async make(o: z.infer<typeof Make>, signal?: AbortSignal): Promise<{ looks: Looks; done: Promise<Looks> }> {
     const stop = signal ? AbortSignal.any([signal, this.halt.signal]) : this.halt.signal, drawing = this.halt.signal;
-    const about = this.w.aboutMe().slice(0, 5000), brief = `The client wants: ${o.what}\n\nWhat is known about the client. Use what belongs to this, and nothing private:\n${about || "nothing"}`;
-    const j = jsonOf(await this.think(this.w, WAYS, `${brief}\n\nMake ${o.count} way${o.count === 1 ? "" : "s"}. ${FIT[o.shape]}`, 60_000, stop)), ways = (Array.isArray(j?.ways) ? j.ways : []).filter((x: any) => typeof x?.plan === "string" && x.plan.length > 20).slice(0, o.count);
+    const open = !discreet(this.w) && !gauge(o.what).personal, about = open ? "" : this.w.aboutMe().slice(0, 5000), brief = `The client wants: ${o.what}\n\nWhat is known about the client. Use what belongs to this, and nothing private:\n${about || "nothing"}`; // open: only the free AI is there, and it hears nothing about them
+    const j = jsonOf(await this.think(this.w, WAYS, `${brief}\n\nMake ${o.count} way${o.count === 1 ? "" : "s"}. ${FIT[o.shape]}`, 60_000, stop, undefined, [], open)), ways = (Array.isArray(j?.ways) ? j.ways : []).filter((x: any) => typeof x?.plan === "string" && x.plan.length > 20).slice(0, o.count);
     stop.throwIfAborted(); if (!ways.length) throw new Error("the designs could not be planned; try again");
     const id = randomBytes(16).toString("base64url"), title = String(j.title ?? "").trim().slice(0, 60) || "Designs", s = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
-    const l: Looks = { id, at: Date.now(), title, site: siteName(title) || "page", shape: o.shape, what: o.what, picked: null, online: null, items: ways.map((x: any, i: number) => ({ name: s(x.name, 30) || `Version ${i + 1}`, note: s(x.note, 90), state: "making", v: 1 })) };
+    const l: Looks = { id, at: Date.now(), title, site: siteName(title) || "page", shape: o.shape, what: o.what, picked: null, online: null, items: ways.map((x: any, i: number) => ({ name: s(x.name, 30) || `Version ${i + 1}`, note: s(x.note, 90), state: "making", v: 1, ...(open ? { open } : {}) })) };
     mkdirSync(join(this.w.dataDir, "looks", id), { recursive: true, mode: 0o700 }); this.save(l); this.trim();
-    const done = Promise.all(ways.map((x: any, i: number) => this.draw(id, i, DRAW, `${brief}\n\nThe direction for this one: ${x.plan}\n\n${FIT[o.shape]}`, drawing))).then(() => { drawing.throwIfAborted(); return this.get(id) ?? l; });
+    const done = Promise.all(ways.map((x: any, i: number) => this.draw(id, i, DRAW, `${brief}\n\nThe direction for this one: ${x.plan}\n\n${FIT[o.shape]}`, drawing, open))).then(() => { drawing.throwIfAborted(); return this.get(id) ?? l; });
     return { looks: l, done };
   }
   /** Writes one, looks at it, and shows it. A second try when the first was no whole page. */
-  private async draw(id: string, i: number, how: string, ask: string, stop: AbortSignal): Promise<boolean> {
+  private async draw(id: string, i: number, how: string, ask: string, stop: AbortSignal, open = false): Promise<boolean> {
     for (let n = 0; n < 2 && !stop.aborted; n++) try {
-      let html = pageOf(await this.think(this.w, how, ask, 240_000, stop, 16_000)); const l = this.get(id); if (!l) return false; if (!html) throw new Error("the answer was no whole page");
+      let html = pageOf(await this.think(this.w, how, ask, 240_000, stop, 16_000, [], open)); const l = this.get(id); if (!l) return false; if (!html) throw new Error("the answer was no whole page");
       // Looked over before the owner sees it. What is cut off goes back once, and the better of the two is shown.
       const cut = await this.check(html, l.shape).catch(() => []);
       if (cut.length) try {
-        const fixed = pageOf(await this.think(this.w, EDIT, `These words are cut off by an edge: ${cut.map(x => `“${x}”`).join(", ")}. Make them fit: smaller type, another line or more room. Nothing else changes.\n\nThe design now:\n${html}`, 240_000, stop, 16_000));
+        const fixed = pageOf(await this.think(this.w, EDIT, `These words are cut off by an edge: ${cut.map(x => `“${x}”`).join(", ")}. Make them fit: smaller type, another line or more room. Nothing else changes.\n\nThe design now:\n${html}`, 240_000, stop, 16_000, [], open));
         if (fixed && (await this.check(fixed, l.shape).catch(() => cut)).length < cut.length) html = fixed;
       } catch (e: any) { this.w.log(`looks fix: ${e.message}`); }
       const jpg = await this.render(html, l.shape); stop.throwIfAborted(); writeFileSync(this.file(id, i, "html"), html, { mode: 0o600 }); writeFileSync(this.file(id, i, "jpg"), jpg, { mode: 0o600 });
@@ -110,8 +111,8 @@ export class LooksRoom {
   async change(id: string, i: number, say: string): Promise<Looks> {
     const stop = this.halt.signal; this.one(id, i);
     return this.after(`${id}/${i}`, async () => {
-      stop.throwIfAborted(); const { html } = this.one(id, i); this.put(id, i, { state: "making" });
-      if (!await this.draw(id, i, EDIT, `What the owner wants changed: ${say.trim().slice(0, 2000)}\n\nThe design now:\n${html}`, stop)) throw new Error(stop.aborted ? "Stopped. The design is as it was." : "That change didn't work, so it is as it was. Say it another way.");
+      stop.throwIfAborted(); const { l: was, html } = this.one(id, i); this.put(id, i, { state: "making" });
+      if (!await this.draw(id, i, EDIT, `What the owner wants changed: ${say.trim().slice(0, 2000)}\n\nThe design now:\n${html}`, stop, !!was.items[i]!.open && !gauge(say).personal)) throw new Error(stop.aborted ? "Stopped. The design is as it was." : "That change didn't work, so it is as it was. Say it another way.");
       const l = this.get(id)!; if (l.online && l.picked === i) await publishSite(this.w.dataDir, l.online, { html: this.html(id, i)! }); return l;
     });
   }

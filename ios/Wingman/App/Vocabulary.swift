@@ -137,8 +137,8 @@ final class Vocabulary: ObservableObject {
 
     // MARK: Where names come from
 
-    /// iOS has not asked you about contacts yet. Never before Wingman is connected.
-    var unasked: Bool { !Fixture.on && SharedConfig.configured && CNContactStore.authorizationStatus(for: .contacts) == .notDetermined }
+    /// iOS has not asked you about contacts yet. Never before the first page is behind you.
+    var unasked: Bool { !Fixture.on && SharedConfig.begun && CNContactStore.authorizationStatus(for: .contacts) == .notDetermined }
 
     /// iOS shows its question once, ever.
     func askForContacts() async {

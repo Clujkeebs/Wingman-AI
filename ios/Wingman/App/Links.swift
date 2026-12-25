@@ -59,6 +59,7 @@ final class LinkRouter: ObservableObject {
             Relay.shared.stop()
             SharedConfig.brainURL = base
             SharedConfig.token = link.token
+            Alone.shared.end()
             note = ""
             return true
         } catch {
@@ -95,6 +96,9 @@ extension View {
 
 struct WelcomeView: View {
     var onDone: () -> Void
+    var onAlone: () -> Void = {}
+    /// The page about this device alone.
+    @State var alone = false
     @ObservedObject private var links = LinkRouter.shared
     @State private var url = "https://wingman-brain-production.up.railway.app"
     @State private var token = ""
@@ -105,14 +109,26 @@ struct WelcomeView: View {
     @State private var byHand = false
 
     var body: some View {
+        Group { if alone { AloneSetup(start: onAlone) { turn(false) } } else { connecting } }.connectPrompt(links, connected: onDone)
+    }
+    private func turn(_ to: Bool) { withAnimation(Spring.room) { alone = to } }
+    private var connecting: some View {
         FirstPage(title: "Connect Wingman", text: "Open the Wingman page you were sent and tap Connect Wingman. Or copy its link and paste it here.", busy: checking) {
             if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout.weight(.medium)).foregroundStyle(Palette.holdText).fixedSize(horizontal: false, vertical: true) }
             key("Paste my Wingman link", action: paste)
             if byHand { fields } else {
                 Button { withAnimation(Spring.room) { byHand = true } } label: { Text("Enter it by hand").font(.body.weight(.medium)).foregroundStyle(Palette.ink2).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
             }
+            without
         }
-        .connectPrompt(links, connected: onDone)
+    }
+    /// The quieter way in: no server at all.
+    private var without: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Palette.line.frame(height: 1)
+            Text("No server? Small things work without one.").font(.subheadline).foregroundStyle(Palette.ink2).padding(.top, 8)
+            Button { Haptics.tick(); turn(true) } label: { Text("Use it on this \(UIDevice.word) alone").font(.body.weight(.semibold)).padding(.horizontal, 24).frame(minHeight: 50).background(Palette.you, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
+        }
     }
     private var fields: some View {
         VStack(alignment: .leading, spacing: 12) {

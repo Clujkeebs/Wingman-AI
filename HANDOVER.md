@@ -5,6 +5,14 @@ repository is public.
 
 ## What the owner wants (in their words, newest first)
 
+- Agents work while they sleep, on all devices: the iPad, the Mac or PC, or the server.
+- Official connectors for everything, through Composio. For pictures and video Wingman recommends Maxfusion. If a partner link pays, say so.
+- Wingman's own model, free and in the app, 1 to 2 GB: few errors, says at once when it can't, good at handing work on. It is called
+  **Winglet** (Winglet Beta 1). Aim high, but never claim "AGI" or "as good as" anywhere: only what was measured.
+- Extensions easy to add, keys named exactly; Gmail makes a draft unless told to send; what is meant to be copied comes out clean; learning from
+  feedback, open about data and only with a yes; a real automation layer; FAQ, changelog, SEO, AEO, GEO, previews, referral and partner
+  programs, an admin page for the owner's account.
+- Logins and cards kept safely, solid policies, hosting and database in one place, own iOS apps installed from Wingman.
 - They talk to one lead (Wingman); agents do the work behind it and are not disturbed by what they write. A quiet step sharpens their words
   before an agent gets them and never changes a fact. One board shows who does what, how far, and what blocks. See `docs/LEAD.md` once it is there.
 - Agents see the usage. A free AI is built in for everybody (Kilo's free models need no key), ChatGPT, Claude, any model and local ones can be
@@ -85,8 +93,10 @@ repository is public.
 
 | What | Where | What is left |
 |---|---|---|
-| iPad app, first round: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing | run 51833373304 of `ios.yml` (commit `63d65dd`) | One picture job was slow and has to run again; then put the id into `release/ipad-run` |
-| iPad app, second round: board, goal, tables, tips, waiting messages, Auto, usage, logins, cards with a pay sheet, online pages, Install | merged into `ios/`, type check on Linux is clean, **not yet built with Xcode** | Push without `[skip actions]`, read the build, look at the pictures, release. Card and Face ID can only be tried on a real iPad |
+| **Winglet**, the small model on the device | `src/core/mini.ts` (what code answers alone, and every check on what the model writes), `src/core/abroad.ts` (times in German, Spanish, French), `src/core/mini.json`, bundled for the iPad by `node tools/mini/bundle.mjs`; screens in `ios/Wingman/Local`, `ios/Wingman/App/MiniAnswer.swift`, `Alone.swift`; contract `handover/contract-mini.md` | The model itself: train (`tools/mini/train/README.md`), let `.github/workflows/winglet.yml` publish it (raise `release/winglet`), put file, size and sum into `src/core/mini.json` and `LocalModels.mini`. Until then the model entry is a stand-in |
+| Connectors for 2,200 services | `tools/directory.mjs` makes `src/brain/directory.ts` from Composio's public list; `GET /v1/services/find`, `/v1/partner-links`, `joining` in `wingman.ts` | The owner applies for the Maxfusion partner link and pastes it |
+| iPad app: the above, and the second round (board, goal, tables, logins, card with a pay sheet, online pages, Install) | merged into `ios/`; type check on Linux is clean; the simulator build and the app's tests passed in run 51841518473 before the newest part | Push without `[skip actions]`, look at the pictures, put the run id into `release/ipad-run`. Card, Face ID and Winglet can only be tried on a real iPad |
+| Automations, feedback and admin page, website additions, night shift | four separate pieces of work, merged one after the other when each is checked | See the commits; what is not merged yet lies as a patch in `handover/` |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 
 ## Known gaps

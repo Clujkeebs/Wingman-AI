@@ -31,6 +31,7 @@ struct WingmanApp: App {
                     if MiniApps.shared.offer(url) { return } // a small app from somebody
                     if url.isFileURL { // "Open in Wingman" from the share sheet of any app: it waits for your words
                         let stage = Stage.shared
+                        if Alone.on { stage.go(.wingman); brain.notice = "Working with files needs a Wingman server. You can connect one in Settings."; return }
                         if case .agent = stage.at {} else { stage.go(.wingman) }
                         Hand.shared.take(url, for: stage.at)
                         return
@@ -66,7 +67,7 @@ struct WingmanApp: App {
                 Button("Talk") { Voice.shared.talk() }.keyboardShortcut(.space, modifiers: [.command, .shift])
                 Button("Flow mode on/off") { SharedConfig.flowMode.toggle() }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Stop everything") { Brain.shared.kill() }.keyboardShortcut(".", modifiers: [.command, .shift])
-                Button("Show bubble") { Bubble.shared.start() }.keyboardShortcut("b", modifiers: [.command, .shift])
+                Button("Show bubble") { if Alone.on { Brain.shared.notice = "The small window shows what runs on a Wingman server. You can connect one in Settings." } else { Bubble.shared.start() } }.keyboardShortcut("b", modifiers: [.command, .shift])
             }
         }
         // A second window for another screen: drag it to an external monitor (Stage Manager) or keep it beside your work.
@@ -87,6 +88,7 @@ enum Wiring {
     static func hooks() {
         InApp.talk = { waitToTalk() }
         InApp.quiet = { quiet() }
+        InApp.halt = { Brain.shared.stop() }
         InApp.revive = { Relay.shared.revive(); Brain.shared.revive() }
         InApp.stopFailed = { Brain.shared.notice = $0 }
         InApp.answered = { id in Brain.shared.confirms.removeAll { $0.id == id }; Notify.shared.closed(id); HomeFeed.shared.soon() }
@@ -184,9 +186,20 @@ enum Wiring {
         // Who is at work shows on the Lock Screen too.
         HomeFeed.shared.$agents.map { _ in () }.receive(on: DispatchQueue.main).sink { Task { @MainActor in refresh() } }.store(in: &watches)
         Notify.shared.watch(false) // a notice left from before Wingman was closed
-        guard SharedConfig.configured else { waitToTalk(); return }
+        guard SharedConfig.configured else {
+            if Alone.on { startAlone() }
+            waitToTalk()
+            return
+        }
         start()
         onActive()
+    }
+
+    /// Without a server: what was said before, and the names it listens for. The microphone is asked for when you first tap Talk, and
+    /// notifications not at all, because nothing goes on here while Wingman is closed.
+    static func startAlone() {
+        Brain.shared.bringBack()
+        Task { await Vocabulary.shared.refresh() }
     }
 
     static func start() {
@@ -250,7 +263,7 @@ enum Wiring {
     static func onActive() {
         if Fixture.on { return }
         waitToTalk()
-        guard booted else { return } // boot() calls this again
+        guard booted, !Alone.on else { return } // boot() calls this again
         Relay.shared.revive(); Brain.shared.revive()
         DeviceControl.shared.holdLink()
         Bubble.shared.anchor()
@@ -272,6 +285,8 @@ enum Wiring {
     }
 
     static func onLeave() {
+        // Nobody could answer behind another app, so it doesn’t listen there either.
+        if Alone.on { Voice.shared.stopListening(); return }
         refresh()
         lookAgain()
         DeviceControl.shared.holdLink()
@@ -295,7 +310,7 @@ enum Wiring {
                 if booted && UIApplication.shared.applicationState == .active {
                     SharedConfig.defaults.set(0, forKey: "talkRequestedAt")
                     // Asked for from outside, so it is for Wingman, whichever page was open here.
-                    if SharedConfig.configured, Voice.shared.mode != .command { Stage.shared.listen(for: nil) }
+                    if SharedConfig.begun, Voice.shared.mode != .command { Stage.shared.listen(for: nil) }
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(200))

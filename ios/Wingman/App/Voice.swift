@@ -529,7 +529,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     private func resumeListening() {
-        guard alwaysOn, authorized, SharedConfig.configured, mode == .off, !engine.isRunning else { return }
+        guard alwaysOn, authorized, SharedConfig.begun, mode == .off, !engine.isRunning else { return }
+        guard !Alone.on || UIApplication.shared.applicationState == .active else { return } // it listens only where it can answer
         startListening(mixWithOthers: !useAirPods)
     }
 
@@ -547,7 +548,14 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             center.nextTrackCommand.removeTarget(nil)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         }
-        if alwaysOn && SharedConfig.configured { startListening(mixWithOthers: !useAirPods) }
+        if alwaysOn && SharedConfig.begun {
+            if undecided { // nobody asked for the microphone yet: on this device alone that happens the first time you want it
+                Task {
+                    await requestAuth()
+                    if authorized, alwaysOn, mode == .off { startListening(mixWithOthers: !useAirPods) }
+                }
+            } else { startListening(mixWithOthers: !useAirPods) }
+        }
         stayAwake()
     }
 
@@ -561,8 +569,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     func talk() {
         if mode == .command { finishCommand(); return }
         readPermission()
-        // Your contacts are asked for once, the first time you talk, so names are right from the start.
-        let names = Vocabulary.shared.unasked && UIApplication.shared.applicationState == .active
+        // Your contacts are asked for once, the first time you talk, so names are right from the start. On this device alone you find that in Settings.
+        let names = !Alone.on && Vocabulary.shared.unasked && UIApplication.shared.applicationState == .active
         if undecided || (authorized && names) {
             Task {
                 if undecided { await requestAuth() }
@@ -577,7 +585,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     /// You woke it by voice: ask about contacts once, but only when Wingman is in front with nothing to do.
     private func askForNames() {
-        guard Vocabulary.shared.unasked else { return }
+        guard !Alone.on, Vocabulary.shared.unasked else { return }
         Task {
             for _ in 0..<60 {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -598,6 +606,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             return
         }
         talkAsked = .distantPast
+        guard hearsHere else { problem = "This \(UIDevice.word) can’t turn speech into words by itself yet, and nothing you say leaves it. You can type."; return }
         if !engine.isRunning { startListening(mixWithOthers: !useAirPods, manual: true) }
         guard engine.isRunning else { return }
         mode = .command; raw = ""; transcript = ""; guesses = []; problem = ""
@@ -608,6 +617,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         scheduleEndpoint(delay: 7000)
         stayAwake()
     }
+
+    /// What must not leave this device is not sent to Apple either to be turned into words.
+    private var hearsHere: Bool { !LocalAnswer.on || recognizer?.supportsOnDeviceRecognition == true }
 
     /// `after` is what you had already said when the microphone had to be replaced.
     private func beginTask(after: String = "") {
@@ -624,7 +636,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        req.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        req.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition || LocalAnswer.on
         req.taskHint = .dictation
         req.contextualStrings = Vocabulary.shared.hints()
         req.addsPunctuation = SharedConfig.flowMode || noting

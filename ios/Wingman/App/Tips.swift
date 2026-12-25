@@ -30,7 +30,9 @@ final class Learning: ObservableObject {
     /// What you decided, by offer. Missing: not known yet, or not decided.
     @Published private(set) var kept: [Int: [Int]] = [:]
     private var asked: Set<Int> = []
-    /// You may have answered it out loud, or on another device.
+    /// You have not said yet which of them you want.
+    static func open(_ o: Offer?, _ kept: [Int: [Int]]) -> Bool { o.map { kept[$0.id] == nil && $0.kept == nil } ?? false }
+    /// You may have answered it out loud, or on another device. What the server holds is what stands on the card.
     func look(_ id: Int) async {
         guard !Fixture.on, kept[id] == nil, asked.insert(id).inserted else { return }
         defer { asked.remove(id) }
@@ -39,8 +41,11 @@ final class Learning: ObservableObject {
     func keep(_ o: Offer, _ which: Set<Int>) async -> String? {
         if Fixture.on { kept[o.id] = which.sorted(); return nil }
         do {
-            _ = try await SharedConfig.post("/v1/learn/\(o.id)", ["keep": which.count == o.tips.count ? "all" as Any : which.sorted() as Any], timeout: 60)
-            withAnimation(Spring.answer) { kept[o.id] = which.sorted() }
+            let path = "/v1/learn/\(o.id)", mine = which.sorted()
+            let r = try await SharedConfig.post(path, ["keep": which.count == o.tips.count ? "all" as Any : mine as Any], timeout: 60)
+            var now = r["kept"] as? [Int]
+            if now == nil { now = Offer(try? await SharedConfig.get(path) as? [String: Any])?.kept } // a server that only says yes
+            withAnimation(Spring.answer) { kept[o.id] = now ?? mine }
             return nil
         } catch { return error.localizedDescription }
     }
@@ -125,6 +130,7 @@ struct LearnSheet: View {
     let agent: String?
     let done: () -> Void
     @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var learning = Learning.shared
     @State private var post = ""
     @State private var picked: [PhotosPickerItem] = []
     @State private var pictures: [Data] = []
@@ -132,6 +138,8 @@ struct LearnSheet: View {
     @State private var offer: Offer?
     @State private var said = ""
     @State private var why = ""
+    /// The rules lie there and nothing is kept yet: a swipe must not lose them, and "Done" would not be true.
+    private var open: Bool { Learning.open(offer, learning.kept) }
     private var clean: String { post.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Only an address, and nothing else.
     nonisolated static func link(_ s: String) -> Bool { !s.contains(where: \.isWhitespace) && ["http", "https"].contains(URL(string: s)?.scheme?.lowercased() ?? "") }
@@ -149,10 +157,10 @@ struct LearnSheet: View {
                 if offer == nil {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                     ToolbarItem(placement: .confirmationAction) { Button(busy ? "Reading" : "Read it", action: read).disabled(busy || clean.isEmpty && pictures.isEmpty) }
-                } else { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
+                } else { ToolbarItem(placement: .confirmationAction) { Button(open ? "Not now" : "Done", action: done) } }
             }
         }
-        .tint(Palette.signal).presentationDetents([.medium, .large])
+        .tint(Palette.signal).presentationDetents([.medium, .large]).interactiveDismissDisabled(busy || open)
         .onChange(of: picked) { _, now in Task { await take(now) } }
     }
     @ViewBuilder private var form: some View {

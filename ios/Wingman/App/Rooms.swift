@@ -115,7 +115,7 @@ struct TodayRoom: View {
     /// Timers, alarms and what comes every day: they ring, and there is nothing to tick off.
     private var rings: [ReminderItem] { feed.reminders.filter { $0.kind != "lock" && TodayItem(own: $0) == nil }.sorted { $0.at < $1.at } }
     var body: some View {
-        CornerPage(title: now.formatted(.dateTime.weekday(.wide)), page: page) { EmptyView() } content: {
+        CornerPage(title: now.formatted(.dateTime.weekday(.wide)), page: page, back: Alone.on ? .day : .things) { EmptyView() } content: {
             VStack(alignment: .leading, spacing: 10) {
                 if !feed.sky.isEmpty { Text(feed.sky).font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8) }
                 ForEach(things) { i in DayRow(item: i, open: false) }
@@ -173,8 +173,10 @@ struct DayRow: View {
         .padding(.vertical, open ? 16 : 10).padding(.horizontal, open ? 16 : 0)
         .background(open ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).padding(.horizontal, open ? -16 : 0)
         .contextMenu {
-            Button("Lock in on this", systemImage: "timer") { LockWork.send("start", minutes: 50, goal: item.title); Stage.shared.go(.lock) }
-            if !item.event, !handed { Button("Hand it over", systemImage: "arrow.right.circle") { today.hand(item) } }
+            if !Alone.on {
+                Button("Lock in on this", systemImage: "timer") { LockWork.send("start", minutes: 50, goal: item.title); Stage.shared.go(.lock) }
+                if !item.event, !handed { Button("Hand it over", systemImage: "arrow.right.circle") { today.hand(item) } }
+            }
         }
     }
 }

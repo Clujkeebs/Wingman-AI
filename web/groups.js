@@ -8,6 +8,8 @@ import { block, details, note, questions, times, topLine } from "./talk.js";
 const all = () => S.home?.agents ?? [], agentOf = slug => all().find(a => a.slug === slug), tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
 export const groupOf = slug => S.groups?.find(g => g.slug === slug) ?? S.talks.get(slug);
 export const members = g => (g?.members ?? []).map(agentOf).filter(Boolean);
+/** The longest name a group can have. */
+const LONG = 40;
 const listed = l => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`;
 /** "Scout: Comparing three stores", without what is only plumbing. */
 const doing = g => { const m = String(g.step ?? "").match(/^([^:]{1,40}): (.*)$/s), t = shown(m ? m[2] : g.step ?? ""); return [m ? all().find(a => a.name === m[1]) : members(g).find(a => a.status === "working"), m ? `${m[1]}: ${t ?? "Working on it"}` : t ?? "Working on it"]; };
@@ -57,7 +59,7 @@ const HOW = [["lead", "One leads", "That one hands out the work and tells you ho
 
 /** Its name, what it is about, who is in it and who answers. */
 export function groupPanel({ slug }, act) {
-  const g0 = groupOf(slug), hero = h("div", { class: "hero" }), name = h("input", { value: g0?.name ?? "", maxlength: 60, "aria-label": "Name" }), about = h("textarea", { rows: 3, value: g0?.about ?? "", maxlength: 2000, "aria-label": "What it is about", placeholder: "What is it about? They all read this." }), who = h("ul", { class: "rows" }), how = h("div", { class: "box" });
+  const g0 = groupOf(slug), hero = h("div", { class: "hero" }), name = h("input", { value: g0?.name ?? "", maxlength: LONG, "aria-label": "Name" }), about = h("textarea", { rows: 3, value: g0?.about ?? "", maxlength: 2000, "aria-label": "What it is about", placeholder: "What is it about? They all read this." }), who = h("ul", { class: "rows" }), how = h("div", { class: "box" });
   const path = `/v1/groups/${slug}`, set = body => tryIt(async () => { try { const v = await api(path, { method: "PATCH", body }); S.groups = S.groups?.map(x => x.slug === slug ? { ...x, ...v } : x) ?? null; } finally { box.redraw(true); homeNow(); void loadGroup(slug).catch(() => {}); } });
   name.onchange = () => { const t = name.value.trim(); if (t) void set({ name: t }); else name.value = groupOf(slug)?.name ?? ""; }; about.onchange = () => set({ about: about.value.trim() }); name.onkeydown = e => { if (e.key === "Enter") name.blur(); };
   const box = h("section", { class: "page person", "aria-label": "Details" }, h("button", { class: "round shut", type: "button", "aria-label": "Close the details", onclick: () => act.shutSide() }, icon("close", 18)), hero,
@@ -76,7 +78,7 @@ export function groupPanel({ slug }, act) {
 
 /** Who works together? Tick them, and that is it. */
 export function groupMaker(act) {
-  const on = new Set(), name = h("input", { maxlength: 60, "aria-label": "Name", autocomplete: "off" }), about = h("textarea", { rows: 2, maxlength: 2000, "aria-label": "What it is about" }), make = h("button", { class: "pill main", type: "submit" }, "Make the group"), usual = () => listed([...on].map(s => agentOf(s)?.name).filter(Boolean)).slice(0, 60) || "Name", birds = h("div", { class: "together" });
+  const on = new Set(), name = h("input", { maxlength: LONG, "aria-label": "Name", autocomplete: "off" }), about = h("textarea", { rows: 2, maxlength: 2000, "aria-label": "What it is about" }), make = h("button", { class: "pill main", type: "submit" }, "Make the group"), usual = () => { const l = [...on].map(s => agentOf(s)?.name).filter(Boolean), all = listed(l); return all.length > LONG ? `${l[0].slice(0, LONG - 11).trim()} and ${l.length - 1} more` : all || "Name"; }, birds = h("div", { class: "together" });
   const draw = () => { make.disabled = on.size < 2 || on.size > 8; name.placeholder = on.size ? usual() : "Like “Saturday sale”"; birds.replaceChildren(on.size ? pair({ members: [...on] }, all(), { size: 64, max: 8 }) : perch([["owl", "violet"], ["pelican", "tangerine"]], 64)); };
   const l = h("ul", { class: "rows" }, all().filter(a => !a.own).map(a => pickRow(a, false, e => { e.target.checked ? on.add(a.slug) : on.delete(a.slug); draw(); }))); draw();
   return h("form", { class: "hello maker", onsubmit: e => { e.preventDefault(); if (make.disabled) return; make.disabled = true; void tryIt(async () => { const g = await api("/v1/groups", { body: { name: name.value.trim() || usual(), members: [...on], ...(about.value.trim() ? { about: about.value.trim() } : {}) } }); await act.found(); act.go({ group: g.slug }); }).then(draw); } },

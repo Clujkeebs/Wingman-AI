@@ -133,8 +133,9 @@ final class HomeFeed: ObservableObject {
 
     /// The server was cleared: this device forgets the same things, once.
     func startOver(_ id: String) {
-        guard !id.isEmpty, SharedConfig.defaults.string(forKey: "freshStart") != id else { return }
-        SharedConfig.defaults.set(id, forKey: "freshStart")
+        guard let now = Fresh.look(id, noted: SharedConfig.defaults.string(forKey: Fresh.key)) else { return }
+        SharedConfig.defaults.set(now.note, forKey: Fresh.key)
+        guard now.forget else { return }
         Brain.shared.forgetAll()
         Vocabulary.shared.forgetAll()
         TodayFeed.shared.leave()

@@ -36,7 +36,7 @@
 <h2 id="logins">Logins for your agents</h2>
 <ul>
   <li>You can go without them: sign in yourself in the agent’s browser, and it stays signed in.</li>
-  <li>If you keep one, it is encrypted (AES-256-GCM) before it is stored. The key is a file of its own, and in no backup.</li>
+  <li>If you keep one, its name, password and code are encrypted (AES-256-GCM) before they are stored. The key is a file of its own, and in no backup.</li>
   <li>Plain code types it into the page: only on exactly that site, only over an encrypted connection, only into a sign-in, and never where the form would send it to another site.</li>
   <li>No AI sees it. What it reads instead is “(filled)”, and there are no pictures of a page with a password on it.</li>
   <li>It asks you each time, until you say that it may do that by itself. You see which agent used it last.</li>
@@ -51,8 +51,9 @@
 <ul>
   <li>Each one works as a user of its own on the server, in its own folder, with its own browser. It can’t read what belongs to another one.</li>
   <li>None of them gets to see the keys of your services. The program passes calls on and adds the key outside.</li>
-  <li>Their browsers and programs can’t reach into the server’s own network.</li>
+  <li>Their browsers can’t reach into the server’s own network. Programs they run can use the network, but Wingman shows them nothing of yours without your key.</li>
 </ul>
+<p>The limit: this holds on a server of your own. With an account on somebody else’s, all your agents share one user. They are kept away from other people’s things, but not from each other, and a clever trick could make one of them read the keys and logins you keep there.</p>
 
 <h2 id="connect">Connecting apps</h2>
 <p>You sign in at the service itself, in its own window, and it hands Wingman a key that you can take back there. For each agent you decide which app it may use: all of it, only reading, or not at all. You can also add any MCP server from the internet. Before an AI gets its tools, plain code reads what they say about themselves, and does so again every day. One that hides something, or asks for your keys, stays off, and you hear why. Such a server still gets your words when you use it, so add only those you trust.</p>

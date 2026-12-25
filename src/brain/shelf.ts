@@ -1,7 +1,7 @@
 // What an answer can bring besides words. Cards: things to pick, tick, compare or read off, drawn by the iPad itself from
 // a small description, never from code or a page. Files: what an agent made or fetched, there to open and send on, and
 // what the owner shares into Wingman from any app. Pictures on a card are loaded through here, so none can follow them.
-import { chownSync, createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { chownSync, createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { DB } from "../core/db.js";
@@ -89,6 +89,8 @@ export class Shelf {
   open(id: number) { const r = this.db.prepare("select path, name, type, size from files where id=?").get(id) as any; return r && existsSync(r.path) ? { ...r, stream: () => createReadStream(r.path) } as { path: string; name: string; type: string; size: number; stream: () => ReturnType<typeof createReadStream> } : null; }
   /** Puts a shared file where an agent can work with it. */
   into(id: number, home: string): string { const f = this.open(id); if (!f) throw new Error("That file is gone."); const dir = join(home, "from-owner"); mkdirSync(dir, { recursive: true }); const to = join(dir, f.name); copyFileSync(f.path, to); const o = statSync(home); for (const x of [dir, to]) try { chownSync(x, o.uid, o.gid); } catch { /* not root here: it is theirs already */ } return `from-owner/${f.name}`; }
+  /** A fresh start: nothing of it is found any more, and the files themselves lie in that folder. */
+  empty(to: string) { this.db.prepare("delete from files").run(); renameSync(this.dir, to); mkdirSync(this.dir, { recursive: true, mode: 0o700 }); }
   drop(id: number) { const f = this.open(id); if (f) rmSync(f.path, { force: true }); this.db.prepare("delete from files where id=?").run(id); }
   /** 300 files or a gigabyte, the oldest go first. */
   private trim() { const all = this.db.prepare("select id, size from files order by id desc").all() as any[]; let sum = 0; all.forEach((f, i) => { sum += f.size; if (i >= 300 || sum > 1024 ** 3) this.drop(f.id); }); }

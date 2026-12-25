@@ -1,14 +1,16 @@
 // What every page beside the talk is made of: a title with a way back, soft cards with lines, and something to look at while it loads.
 import { api, have } from "./api.js";
-import { h, icon } from "./dom.js";
+import { anew, h, icon } from "./dom.js";
 import { note } from "./talk.js";
 
 /** `back`: the page before this one, or a function that leads there. */
 export const page = (title, act, back, ...kids) => h("section", { class: "page", "aria-label": title }, h("header", {}, back ? h("button", { class: "round", type: "button", "aria-label": "Back", onclick: () => typeof back === "function" ? back() : act.room(back) }, icon("back", 20)) : null, h("h1", {}, title), h("button", { class: "round shut", type: "button", "aria-label": "Close", onclick: () => act.shutSide() }, icon("close", 18))), h("div", { class: "inside" }, kids));
 export const dim = t => h("p", { class: "dim" }, t), rows = (...l) => h("ul", { class: "rows" }, l.flat().filter(Boolean)), row = (ic, title, side, go) => h("li", {}, h(go ? "button" : "div", { class: "line", ...(go ? { type: "button", onclick: go } : {}) }, ic ? icon(ic) : null, h("b", {}, title), side ? h("span", { class: "side" }, side) : null, go ? icon("next", 16) : null));
 export const THINGS = { kind: "things" }, SETTINGS = { kind: "settings" };
-/** Asks, and says in the page itself when that failed, with a way to try again. */
-export function load(path, draw, box = h("div", { class: "loads" }, h("i", { class: "spin" }))) { const go = () => api(path).then(d => box.replaceChildren(...[draw(d, go)].flat(9).filter(Boolean)), e => box.replaceChildren(dim(e.message), h("button", { class: "pill", type: "button", onclick: go }, "Try again"))); void go(); return box; }
+/** Asks, and says in the page itself when that failed, with a way to try again. `again()` on it asks once more, and only the newest answer counts. */
+export function load(path, draw, box = h("div", { class: "loads" }, h("i", { class: "spin" }))) {
+  let n = 0; const go = box.again = () => { const mine = ++n; return api(path).then(d => { if (mine === n) anew(box, ...[draw(d, go)].flat(9).filter(Boolean)); }, e => { if (mine === n) anew(box, dim(e.message), h("button", { class: "pill", type: "button", onclick: go }, "Try again")); }); }; void go(); return box;
+}
 export const tryIt = async f => { try { return await f(); } catch (e) { note(e.message); } };
 export const toggle = (label, on, set, about) => h("label", { class: "line toggle" }, h("span", { class: "w" }, h("b", {}, label), about ? h("small", {}, about) : null), h("input", { type: "checkbox", role: "switch", checked: on, onchange: e => set(e.target.checked) }));
 /** A part of a panel: its title, and a soft card with what is in it. */

@@ -155,7 +155,7 @@ export class Notes {
     } catch (e: any) {
       const r = this.db.prepare("select tries from notes where id=?").get(id) as any; if (!r) return;
       this.db.prepare("update notes set heard=? where id=?").run(Date.now(), id); this.w.log(`notes: ${e.message}`);
-      this.set(id, { state: "held", tries: r.tries + 1, why: /no AI|not signed in/i.test(e.message) ? "No AI is connected to write the short version. The words are all here." : e.message === this.w.core.first ? e.message : "The short version didn't work yet. The words are all here, and I'll try again." });
+      this.set(id, { state: "held", tries: r.tries + 1, why: /free AI/.test(e.message) ? "Only the free AI is there right now, and it never gets your notes. The words are all here." : /no AI|not signed in/i.test(e.message) ? "No AI is connected to write the short version. The words are all here." : e.message === this.w.core.first ? e.message : "The short version didn't work yet. The words are all here, and I'll try again." });
     } finally { this.busy.delete(id); }
   }
   private async sum(n: Note): Promise<{ title: string; sum: Summary }> {

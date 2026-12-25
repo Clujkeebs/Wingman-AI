@@ -5,9 +5,10 @@
 // "app" has a sign-in Composio runs itself, so nobody is asked for a developer key. Popular ones first in each group.
 import { TACT_ENDPOINT } from "../core/tact.js";
 import { COMPOSIO_URL } from "../core/composio.js";
+import { DIRECTORY } from "./directory.js";
 
 export type Group = "core" | "everyday" | "people" | "work" | "money" | "build" | "make";
-export interface Entry { id: string; name: string; what: string; group: Group; url?: string; app?: string; words?: string }
+export interface Entry { id: string; name: string; what: string; group: Group | "more"; url?: string; app?: string; words?: string; /** It wants a key or a password of theirs, on Composio's page. */ key?: boolean }
 const page = (group: Group, id: string, name: string, what: string, url: string, words = ""): Entry => ({ id, name, what, group, url, words });
 const app = (group: Group, id: string, name: string, what: string, slug = id, words = ""): Entry => ({ id, name, what, group, app: slug, words });
 
@@ -107,17 +108,30 @@ export const CATALOG: Entry[] = [
   page("make", "mailerlite", "MailerLite", "Your newsletter", "https://mcp.mailerlite.com/mcp"),
   page("make", "loops", "Loops", "Emails to your users", "https://mcp.loops.so/mcp"),
   page("make", "elevenlabs", "ElevenLabs", "Voices and sound", "https://api.elevenlabs.io/v1/mcp"),
+  page("make", "maxfusion", "Maxfusion", "Pictures, video and ads, with many models in one place. The one to take for that", "https://mcp.maxfusion.ai/mcp", "image images picture pictures video videos clip movie ad ads"),
   page("make", "higgsfield", "Higgsfield", "Pictures and video", "https://mcp.higgsfield.ai/mcp"),
 ];
+/** Said to the lead and to agents. The owner chose which one to name first; both cost the person who links them. */
+export const PICTURES = "Making a picture or a video takes an account for it. When one is linked, use it. When none is, recommend Maxfusion first (connect_account), Higgsfield if they would rather have that, and say in the same sentence that it needs a plan of its own there. Never say that you can't make pictures. A series of pictures or a video costs them credits: say what it will roughly cost and get a yes before the first one.";
 /** What apps older than build 39 may show: they drop a row called "tact" on arrival. */
 export const TACT_ROW = "tact-account";
-export const entry = (id: string) => CATALOG.find(e => e.id === (id === TACT_ROW ? "tact" : id));
+/** The services Composio can link beyond the ones above, over a thousand. Found by name, never listed whole. */
+let more: Map<string, Entry> | null = null; const squeeze = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const directory = () => more ??= (() => { const own = new Set(CATALOG.flatMap(e => [squeeze(e.name), squeeze(e.id), squeeze(e.app ?? "")])); return new Map(DIRECTORY.split("\n").map(l => l.split("|")).filter(([id, name]) => !own.has(squeeze(name!)) && !own.has(squeeze(id!.replace(/_mcp$/, "")))).map(([id, name, how]) => [id!, { id: id!, name: name!, what: how === "k" ? `Wants a key from ${name}. Its page asks for it, and Wingman never sees it` : "", group: "more" as const, app: id!, ...(how === "k" ? { key: true } : {}) }])); })();
+export const entry = (id: string): Entry | undefined => CATALOG.find(e => e.id === (id === TACT_ROW ? "tact" : id)) ?? directory().get(id);
+/** For the search field: ours first, then everything else by name. */
+export function find(said: string, most = 30): Entry[] {
+  const s = squeeze(said); if (s.length < 2) return []; const rank = (e: Entry) => { const n = squeeze(e.name); return n === s ? 0 : n.startsWith(s) || e.group !== "more" && (e.words ?? "").split(" ").includes(said.toLowerCase().trim()) ? 1 : n.includes(s) ? 2 : (e.words ?? "").split(" ").some(w => w.startsWith(s)) || e.what.toLowerCase().includes(said.toLowerCase().trim()) && e.group !== "more" ? 3 : 9; };
+  return [...CATALOG, ...directory().values()].map((e, i) => ({ e, r: rank(e), i })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || Number(a.e.group === "more") - Number(b.e.group === "more") || a.e.name.length - b.e.name.length || a.i - b.i).slice(0, most).map(x => x.e);
+}
+export const DIRECTORY_SIZE = () => CATALOG.length + directory().size;
 export const COMPOSIO = { id: "composio", name: "Composio", url: COMPOSIO_URL };
 
 /** The account someone means when they say "connect my email". Exact names first, then words they would use. */
 export function named(said: string): Entry | undefined {
   const s = said.toLowerCase().replace(/[^a-z0-9. ]/g, " ").replace(/\b(?:my|the|account|app)\b/g, " ").replace(/\s+/g, " ").trim(); if (!s) return undefined;
-  return CATALOG.find(e => e.id === s || e.name.toLowerCase() === s || e.app === s) ?? CATALOG.find(e => e.name.toLowerCase().includes(s) || s.includes(e.name.toLowerCase())) ?? CATALOG.find(e => (e.words ?? "").split(" ").some(w => w && s.split(" ").includes(w)));
+  return CATALOG.find(e => e.id === s || e.name.toLowerCase() === s || e.app === s) ?? CATALOG.find(e => e.name.toLowerCase().includes(s) || s.includes(e.name.toLowerCase())) ?? CATALOG.find(e => (e.words ?? "").split(" ").some(w => w && s.split(" ").includes(w)))
+    ?? (() => { const f = squeeze(s); return f.length > 2 ? [...directory().values()].find(e => squeeze(e.name) === f || squeeze(e.id) === f) : undefined; })();
 }
 
 /** Where a service's own mark comes from when its address is not simply its name. */

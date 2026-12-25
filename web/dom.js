@@ -118,13 +118,23 @@ export function sure(ic, words, ask, does, f) {
   const box = h("div", { class: "sure" }), first = () => box.replaceChildren(h("button", { class: "line bad", type: "button", onclick: () => { box.replaceChildren(h("p", {}, ask), h("div", { class: "row" }, h("button", { class: "pill bad", type: "button", onclick: f }, does), h("button", { class: "pill", type: "button", onclick: () => { first(); box.firstChild.focus(); } }, "Keep it"))); box.querySelector("button").focus(); } }, icon(ic), h("b", {}, words))); first(); return box;
 }
 
+/** Puts something new into `box`. A field that is in it before and after keeps the cursor, and so does a button that is there again. */
+export function anew(box, ...kids) {
+  if (kids.length === box.childNodes.length && kids.every((k, i) => k === box.childNodes[i])) return;
+  const e = box.contains(document.activeElement) ? document.activeElement : null, name = x => x.getAttribute("aria-label") ?? x.textContent, alike = () => [...box.querySelectorAll(e.tagName)].filter(x => name(x) === name(e)), was = e ? alike() : [];
+  // With one less of them, the next would have it, and Enter would take that one away too.
+  box.replaceChildren(...kids); if (e?.isConnected) e.focus({ preventScroll: true }); else if (e) { const l = alike(); if (l.length === was.length) l[was.indexOf(e)]?.focus({ preventScroll: true }); }
+}
+
 /** Brings a list of elements in line with what there is now and leaves alone what did not change, so nothing jumps, blinks or loses the cursor. */
 export function sync(box, items) {
-  const had = new Map([...box.children].filter(c => c.dataset.key).map(c => [c.dataset.key, c])); let at = null;
+  const had = new Map([...box.children].filter(c => c.dataset.key).map(c => [c.dataset.key, c])), keys = new Set(items.map(i => i.key)), held = document.activeElement; let at = null;
+  // What is gone leaves first, or everything below it would have to move, and a field that is moved loses the cursor.
+  for (const [k, c] of had) if (!keys.has(k)) c.remove();
   for (const it of items) {
     let el = had.get(it.key); had.delete(it.key);
     if (!el || el.dataset.sig !== it.sig) { const now = it.make(); now.dataset.key = it.key; now.dataset.sig = it.sig; if (el) el.replaceWith(now); el = now; }
     const want = at ? at.nextSibling : box.firstChild; if (el !== want) box.insertBefore(el, want); at = el;
   }
-  for (const c of had.values()) c.remove();
+  if (held !== document.activeElement && box.contains(held)) held.focus({ preventScroll: true });
 }

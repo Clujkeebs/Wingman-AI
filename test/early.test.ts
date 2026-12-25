@@ -1,7 +1,7 @@
 // The public page's one form: a stranger leaves an address, nothing else gets in, and only the owner sees the list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/core/db.ts";
@@ -40,4 +40,15 @@ test("privacy, terms and safety are there for everybody, say where to write to, 
   const pages: Record<string, string> = { "/": home }; for (const p of ["/privacy", "/terms", "/safety"]) pages[p] = (await get(p)).html; for (const [from, html] of Object.entries(pages)) for (const m of html.matchAll(/href="(\/(?:privacy|terms|safety)?)?#([\w-]+)"/g)) assert.ok(pages[m[1] ?? from]!.includes(`id="${m[2]}"`), `${from} leads to ${m[1] ?? ""}#${m[2]}`);
   process.env.WINGMAN_CONTACT = `x"><script>@evil.com`; assert.doesNotMatch((await get("/privacy")).html, /evil/); process.env.WINGMAN_CONTACT = "hello@example.com"; assert.match((await get("/privacy")).html, /mailto:hello@example\.com/);
   const off = (email: string) => fetch(`${at}/v1/early/off`, { method: "POST", headers: { "x-real-ip": "203.0.113.50" }, body: JSON.stringify({ email }) }).then(async r => [r.status, await r.json()]); w.early.add("kim@example.com"); assert.deepEqual(await off("nobody@example.com"), [200, { ok: true }]); assert.equal(w.early.count(), 1); assert.deepEqual(await off(" Kim@Example.com"), [200, { ok: true }], "it says the same"); assert.equal(w.early.count(), 0);
+});
+
+test("what the papers say about logins, asking and deleting is what the program does", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-early-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), paper = (n: string) => readFileSync(new URL(`../web/${n}.html`, import.meta.url), "utf8").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  // What lies there in plain letters, and what doesn't.
+  w.vault.add({ site: "clinic.example", label: "Clinic portal", user: "kimberly@example.com", password: "horse-battery-9", code: "JBSWY3DPEHPK3PXP" }); const row = Object.values(w.db.prepare("select * from vault").get()).map(v => v instanceof Uint8Array ? Buffer.from(v).toString("latin1") : String(v)).join("\n");
+  for (const x of ["clinic.example", "Clinic portal", "k…y@example.com"]) assert.ok(row.includes(x), x); for (const x of ["kimberly", "horse-battery-9", "JBSWY3DPEHPK3PXP"]) assert.ok(!row.includes(x), x); assert.match(paper("privacy"), /Name, password and code, encrypted\. The site, your label and a shortened form of the name are not/); assert.match(paper("safety"), /its name, password and code are encrypted/);
+  for (const k of ["send", "post", "delete"]) assert.deepEqual([true, false].map(asked => w.rules.decide({ action: "x", mutates: true, source: "owner", effects: [k], asked }).effect), ["allow", "confirm"], k); assert.match(paper("terms"), /it asks, unless you just told it to do exactly that, or allowed that kind of thing for good/);
+  // An agent can come back for a day. After that nothing it said or knew is left.
+  const a = w.agents.create({ name: "Garden", role: "What to plant" }), left = () => ["agent_msgs", "agent_notes"].map(t => w.db.prepare(`select count(*) n from ${t} where agent=?`).get(a.id).n), H = 3_600_000; w.agents.say(a.id, "agent", "Beans in May."); w.known.add(a.id, "The bed is in the shade.", "you");
+  w.crew.retire(a); w.crew.clear(null, Date.now() + 23 * H); assert.deepEqual(left(), [1, 1]); w.crew.clear(null, Date.now() + 25 * H); assert.deepEqual(left(), [0, 0]); assert.match(paper("privacy"), /its chats, notes and sign-ins go a day later/);
 });

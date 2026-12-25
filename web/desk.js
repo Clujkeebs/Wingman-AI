@@ -3,7 +3,7 @@
 import { api, changed, connect, hangUp, homeNow, loadAgent, loadBoard, loadGroup, loadHome, loadTurns, looksAtBoard, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
 import { tally } from "./board.js";
 import { cardsDo } from "./cards.js";
-import { clock, h, icon, isPopped, menu, moment, plain, span, sync } from "./dom.js";
+import { anew, clock, h, icon, isPopped, menu, moment, plain, span, sync } from "./dom.js";
 import { face, faceOf, mark, pair, perch, stateOf, WING } from "./faces.js";
 import { finder, KEY } from "./finder.js";
 import { drawGroup, groupHead, groupAsks, groupLine, groupMaker, groupMenu, groupOf, members, pairLine } from "./groups.js";
@@ -73,7 +73,7 @@ const act = { go, room, /** One page back, to what lies under it. */ back: () =>
   /** What was just made is in the list before it is opened. */
   found: () => loadHome(),
   /** One sentence, and there is an agent for it, at work. */
-  async make(text) { at.making = text; draw(); try { const a = await api("/v1/agents/make", { body: { text, ref: crypto.randomUUID() } }); await loadHome(); at.making = ""; go({ agent: a.slug }); } catch (e) { at.making = ""; draw(); ui.field.fill(text); note(e.message); } } };
+  async make(text) { at.making = text; draw(); try { const a = await api("/v1/agents/make", { body: { text, ref: crypto.randomUUID() } }); await loadHome(); at.making = ""; go({ agent: a.slug }); return a; } catch (e) { at.making = ""; draw(); ui.field.fill(text); note(e.message); } } };
 cardsDo({ say: (t, fill) => fill ? (go({}), ui.field.fill(t)) : void say(t), open: x => x.agent ? go({ agent: x.agent }) : room(x), note });
 const find = () => { if (ui?.app.isConnected) finder(act); };
 /** Only what the server confirms is over: without its answer this computer is still in, and says so. */
@@ -91,7 +91,7 @@ function build() {
   new ResizeObserver(() => { if (low) scroll.scrollTop = scroll.scrollHeight; }).observe(list); new ResizeObserver(() => { if (low) scroll.scrollTop = scroll.scrollHeight; }).observe(scroll);
   // A file dropped anywhere is handed to whoever is being talked to.
   let over = 0; app.addEventListener("dragenter", e => { e.preventDefault(); over++; app.classList.add("over"); }); app.addEventListener("dragover", e => e.preventDefault()); app.addEventListener("dragleave", () => { if (--over <= 0) { over = 0; app.classList.remove("over"); } }); app.addEventListener("drop", e => { e.preventDefault(); over = 0; app.classList.remove("over"); const l = [...e.dataTransfer.files]; if (l.length) void field.take(l); });
-  return { app, side, who, strip, list, ask, scroll, foot, beside, field, shown: null, open: "", panel: null, bottom: hard => { if (list.classList.contains("empty")) { if (hard) { low = false; scroll.scrollTop = 0; } return; } if (hard) low = true; if (low) requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; }); } };
+  return { app, side, who, strip, list, ask, scroll, foot, beside, field, shown: null, open: "", /** What stands on the right has to be built again. */ stale: false, panel: null, bottom: hard => { if (list.classList.contains("empty")) { if (hard) { low = false; scroll.scrollTop = 0; } return; } if (hard) low = true; if (low) requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; }); } };
 }
 /** One line for each: what it asks, what it does, or what it said last. */
 function line(a) { const q = questions(a.slug)[0]; if (q) return ["asks", `Asks: ${q.text}`]; if (a.status === "waiting") return ["asks", "Waits for your answer"]; if (a.status === "working") return ["on", shown(a.step) || "Getting started"]; if (a.status === "paused") return ["", a.until ? `Paused until ${moment(a.until)}` : "Paused"]; const t = plain(a.last?.who === "note" ? "" : a.last?.text); return a.unseen ? ["on", `${a.failed ? "" : "Done: "}${t}`] : ["", t || (a.next ? `Works again ${moment(a.next)}` : "Ready")]; }
@@ -126,12 +126,13 @@ function drawRoom() {
   const e = document.activeElement, now = ui.open ? JSON.parse(ui.open) : null; if (now?.kind === "agent" && now.slug === at.agent && !at.tabs.has(at.agent) && ui.beside.contains(e) && e.matches("input,textarea,select")) at.tabs.set(at.agent, now.tab);
   const r = at.room ?? (detailed() ? at.agent ? agentOf(at.agent) || S.agents.has(at.agent) ? { kind: "agent", slug: at.agent, tab: tabOf(at.agent), live: tabOf(at.agent) === "computer" && agentOf(at.agent)?.browser ? agentOf(at.agent).browser.pad ? "pad" : "here" : "" } : null : at.group ? groupOf(at.group) ? { kind: "group", slug: at.group } : null : { kind: "board" } : null), key = r ? JSON.stringify(r) : "";
   ui.app.classList.toggle("three", !!r); ui.app.classList.toggle("broad", !!r?.live); ui.app.classList.toggle("paged", !!at.room); looksAt();
-  if (ui.open === key) return ui.panel?.redraw?.(); const same = now && r?.kind === "agent" && now.slug === r.slug; ui.open = key; ui.panel = r ? ROOMS[r.kind]?.(r, act) ?? null : null; if (!same) ui.beside.classList.remove("in"); ui.beside.replaceChildren(...(ui.panel ? [ui.panel] : [])); ui.beside.scrollTop = 0; if (r && !same) requestAnimationFrame(() => ui.beside.classList.add("in"));
+  const again = ui.open === key; if (again && !ui.stale) return ui.panel?.redraw?.(); const same = again || now && r?.kind === "agent" && now.slug === r.slug, top = again ? ui.panel?.scrollTop : 0; ui.open = key; ui.stale = false; ui.panel = r ? ROOMS[r.kind]?.(r, act) ?? null : null; if (!same) ui.beside.classList.remove("in"); const l = ui.panel ? [ui.panel] : []; if (again) anew(ui.beside, ...l); else ui.beside.replaceChildren(...l); ui.beside.scrollTop = 0; if (top) ui.panel.scrollTop = top; if (r && !same) requestAnimationFrame(() => ui.beside.classList.add("in"));
 }
-function redraw() { ui.open = ""; }
-/** The board is kept up to date only while it is in sight. */
+/** There is news for the page on the right. One that asks the server asks again and changes only what is new; the others are built again, where they stand. */
+function redraw() { const l = ui.beside.querySelector(".inside > .loads"); if (l?.again) void l.again(); else ui.stale = true; }
+/** The board is kept up to date only while it is in sight, or while nobody is on it yet: then it is what says that there is somebody now. */
 let looked = false; const looksAt = () => { const now = looksAtBoard.now(); if (now && !looked) void loadBoard(); looked = now; };
-looksAtBoard.now = () => !!ui?.app.isConnected && (at.room?.kind === "board" || !at.room && board() && detailed());
+looksAtBoard.now = () => !!ui?.app.isConnected && (at.room?.kind === "board" || !at.room && !at.fresh && !at.agent && !at.group && (!board() || detailed()));
 
 function drawHead(here) {
   const narrowOnly = () => { const [busy, state] = wingState(); return at.fresh ? topLine(act, null, at.fresh === "group" ? "New group" : "New agent", "") : topLine(act, mark(WING, { size: 34, state: busy ? "working" : "still" }), "Wingman", said(state), "", ...(board() ? [details(act, "", "Who does what")] : [])); };

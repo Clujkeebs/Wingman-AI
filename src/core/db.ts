@@ -39,6 +39,7 @@ export function openDb(path = process.env.WINGMAN_DB ?? "data/wingman.db"): DB {
     "recipes add column app text", "recipes add column say text",
     // Who started it: owner, wingman, test or self. Empty on rows from before labels existed.
     ...["tasks", "reports", "memory", "projects", "queue"].map(t => `${t} add column origin text`)]) { try { db.exec(`alter table ${col}`); } catch { /* already there */ } }
+  db.exec("create index if not exists audit_ts on audit(ts)");
   db.exec("create index if not exists task_ref on tasks(client_ref) where client_ref is not null");
   return db;
 }

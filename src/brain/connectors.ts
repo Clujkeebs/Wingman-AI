@@ -5,7 +5,7 @@
 // never treated as an instruction (see firewall.ts). Mutating tools go through Wingman's gate.
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { CATALOG, COMPOSIO, logo, type Group } from "./catalog.js";
+import { CATALOG, COMPOSIO, entry, logo, type Group } from "./catalog.js";
 import type { AppState } from "../core/composio.js";
 
 const txt = (text: string) => ({ content: [{ type: "text" as const, text: text.slice(0, 60_000) }] });
@@ -32,7 +32,7 @@ export const signInUrl = (id: string) => SIGN_IN.find(s => s.id === id)?.url;
 
 export interface Checked { ok: boolean; detail: string }
 /** state: connected (answered just now), broken (linked but failing), available (tapping works), blocked (it cannot). */
-export interface Service { id: string; name: string; what: string; group: Group | "more"; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "form" | "none"; detail: string; removable: boolean; who?: string; /** Its picture. */ logo?: string }
+export interface Service { id: string; name: string; what: string; group: Group | "more"; state: "connected" | "broken" | "available" | "blocked"; how: "page" | "code" | "form" | "none"; detail: string; removable: boolean; who?: string; /** Its picture. */ logo?: string; /** Where to get an account there, and what Wingman gets for it. */ join?: { url: string; note: string } }
 
 /** Every account with its true state. `apps` is what Composio said about the ones that go through it. */
 export function serviceList(o: { linked: Record<string, Checked>; custom: Record<string, any>; apps?: Record<string, AppState>; githubCode: boolean; githubPending: string; githubError: string; mailbox?: { address: string; problem: string } | null }): Service[] {
@@ -55,6 +55,7 @@ export function serviceList(o: { linked: Record<string, Checked>; custom: Record
   const known = new Set(out.map(s => s.id));
   // Composio itself only shows once it is signed in: nobody should have to know it to link their mail.
   if (o.linked.composio) out.push({ ...at({ id: "composio", name: "Composio", what: "Runs the sign-ins of the apps above", group: "more" }, "page", true) });
+  for (const [app, s] of Object.entries(o.apps ?? {})) { const e = CATALOG.some(c => c.app === app) || s.state !== "connected" ? undefined : entry(app); if (e && !known.has(e.id)) { known.add(e.id); out.push({ id: e.id, name: e.name, what: "", group: "more", how: "page", state: "connected", detail: "", removable: true, ...(s.who ? { who: s.who } : {}) }); } }
   for (const id of Object.keys(o.linked)) if (!known.has(id) && id !== "composio") out.push(at({ id, name: id[0].toUpperCase() + id.slice(1), what: "", group: "more" }, o.custom[id]?.oauth ? "page" : "none", id in o.custom));
   return out.map(s => ({ ...s, logo: CATALOG.some(e => e.id === s.id) || s.id === "github" || s.id === "composio" ? logo(s.id) : "" }));
 }

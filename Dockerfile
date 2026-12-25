@@ -22,7 +22,8 @@ COPY tsconfig.json ./
 COPY src ./src
 COPY web ./web
 COPY evals ./evals
-RUN npx tsc && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx \
+# Compiles, and puts the files beside the program that are no TypeScript (test/build.test.ts checks that none is missing).
+RUN npm run build && npm prune --omit=dev --no-audit --no-fund && npm i --no-save --no-audit --no-fund tsx \
  && rm -rf node_modules/onnxruntime-node/bin/napi-v*/darwin node_modules/onnxruntime-node/bin/napi-v*/win32 \
  && test "$(find node_modules -type d -name onnxruntime-node | wc -l)" = 1
 # The build ends here if an agent's user can't start Claude Code, or can read it.

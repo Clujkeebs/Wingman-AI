@@ -26,6 +26,8 @@ export interface Notice { id: number; ts: number; kind: NoticeKind; title: strin
 export interface NewNotice { kind: NoticeKind; title: string; body?: string; agent?: string; group?: string; run?: string; approval?: string;
   /** Names what it is about: the same key does not buzz again while it is unseen. */
   key?: string;
+  /** Said once is enough: it stays silent for half a day also when it was read. An offer always does. */
+  once?: boolean;
   /** What the owner can answer it with, one tap each. */
   options?: string[];
   /** Goes out at once, at night too. */
@@ -64,7 +66,7 @@ export class Notices {
     const now = this.now(), title = redactPrivate(n.title, false).replace(/\s+/g, " ").trim().slice(0, 90), body = redactPrivate(n.body ?? "", false).trim().slice(0, 600);
     if (n.key) {
       const same = this.db.prepare("select id, seen, ts from notices where key=? order by id desc limit 1").get(n.key) as any;
-      if (same && now - same.ts < SAME && (!same.seen || !n.urgent)) { this.db.prepare("update notices set title=?, body=? where id=?").run(title, body, same.id); return Number(same.id); }
+      if (same && now - same.ts < SAME && (!same.seen || !n.urgent && (n.once || n.kind === "idea"))) { this.db.prepare("update notices set title=?, body=? where id=?").run(title, body, same.id); return Number(same.id); }
     }
     const id = Number(this.db.prepare("insert into notices(ts,kind,title,body,agent,grp,run,approval,key,options) values(?,?,?,?,?,?,?,?,?,?)").run(now, n.kind, title, body, n.agent ?? null, n.group ?? null, n.run?.slice(0, 2000) ?? null, n.approval ?? null, n.key ?? null, n.options?.length ? JSON.stringify(n.options.slice(0, 4).map(o => redactPrivate(o, false).slice(0, 60))) : null).lastInsertRowid);
     this.db.prepare("delete from notices where id not in (select id from notices order by id desc limit 400)").run();

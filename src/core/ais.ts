@@ -70,7 +70,7 @@ export class Ais {
     return all.find(a => flat(a.name) === k || a.preset === k) ?? (k.length > 2 ? all.find(a => flat(a.name + a.model).includes(k)) : undefined) ?? null;
   }
   role(r: Role): Ai | null { const a = this.get(Number(kvGet(this.db, `ai:${r}`)) || null); return a && a.model && a.preset !== "elevenlabs" && (r !== "agents" || this.canRunAgents(a)) ? a : null; }
-  setRole(r: Role, id: number | null) { const a = this.get(id); if (id && !a) throw new Error("That AI is gone."); if (a?.preset === "elevenlabs") throw new Error("ElevenLabs only has voices. Pick one under Voice."); if (a && r === "agents" && !this.canRunAgents(a)) throw new Error(`${a.name} can answer, but it can't run agents. OpenRouter can, with the same models.`); kvSet(this.db, `ai:${r}`, id ? String(id) : ""); }
+  setRole(r: Role, id: number | null) { const a = this.get(id); if (id && !a) throw new Error("That AI is gone."); if (a?.preset === "elevenlabs") throw new Error("ElevenLabs only has voices. Pick one under Voice."); if (a && r === "agents" && !this.canRunAgents(a)) throw new Error(`${a.name} can answer, but it can't run agents. OpenRouter can, with the same models.`); if (a && r === "screen" && this.leaky(a)) throw new Error(`${a.name} may keep what it reads, and your screen shows private things. Choose another one for that.`); kvSet(this.db, `ai:${r}`, id ? String(id) : ""); }
   /** Whoever runs it may keep what it reads. Nothing private goes there. */
   leaky(a: Ai): boolean { return !!PRESETS.find(p => p.id === a.preset)?.free && (!a.key || /free/i.test(a.model)) || /[:/-]free$/i.test(a.model); }
   canRunAgents(a: Ai): boolean { return !!PRESETS.find(p => p.id === a.preset)?.agents; }
@@ -99,7 +99,9 @@ export class Ais {
     return ids.sort();
   }
   set(id: number, v: { model?: string; name?: string }) { const a = this.get(id); if (!a) throw new Error("That AI is gone."); this.db.prepare("update ais set model=?, name=?, ok=1, why='' where id=?").run((v.model ?? a.model).slice(0, 200), (v.name?.trim() || a.name).slice(0, 40), id); }
-  remove(id: number) { this.db.prepare("delete from ais where id=?").run(id); for (const r of ROLES) if (Number(kvGet(this.db, `ai:${r}`)) === id) kvSet(this.db, `ai:${r}`, ""); this.db.prepare("update agents set ai=null, session_id=null where ai=?").run(id); }
+  remove(id: number) { this.db.prepare("delete from ais where id=?").run(id); for (const r of ROLES) if (Number(kvGet(this.db, `ai:${r}`)) === id) kvSet(this.db, `ai:${r}`, ""); this.db.prepare("update agents set ai=null, session_id=null where ai=?").run(id);
+    if ((this.db.prepare("pragma table_info(agents)").all() as any[]).some(c => c.name === "session_by")) this.db.prepare("update agents set session_by=-1 where session_by=?").run(id); } // the next one that is added may get this number, and it can't read what this one had
+
   mark(a: Ai, why: string) { this.db.prepare("update ais set ok=?, why=? where id=?").run(why ? 0 : 1, redact(why).slice(0, 200), a.id); }
   /** Models that turned a picture down. They go on with words alone. */
   private blind = new Set<string>();

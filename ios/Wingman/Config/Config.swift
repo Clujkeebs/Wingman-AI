@@ -90,6 +90,16 @@ enum SharedConfig {
     }
     static var lastStateAt: Date { Date(timeIntervalSince1970: defaults.double(forKey: "lastStateAt")) }
     static var configured: Bool { !brainURL.isEmpty && !token.isEmpty }
+    /// Wingman on this device alone: you chose that on the first page. A server ends it, so the two are never true together.
+    static var alone: Bool {
+        get { defaults.bool(forKey: "alone") && !configured }
+        set {
+            defaults.set(newValue, forKey: "alone")
+            if GroupStore.isApp { UserDefaults.standard.set(newValue, forKey: "alone") } // like the connection, in case a later signing takes the group away
+        }
+    }
+    /// The first page is behind you, with a server or without one.
+    static var begun: Bool { configured || alone }
     /// This device's name on the brain: "ipad" or "iphone". Commands say "on my phone" to pick one.
     static var deviceName: String { UIDevice.current.userInterfaceIdiom == .phone ? "iphone" : "ipad" }
     /// Flow mode: what you say is dictation (cleaned and typed where the cursor is), not a command.
@@ -100,9 +110,10 @@ enum SharedConfig {
     static var wsBase: String { brainURL.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://") }
 
     enum APIError: LocalizedError {
-        case rejected, invalid, server(Int), said(String)
+        case rejected, invalid, server(Int), said(String), serverless
         var errorDescription: String? {
             switch self {
+            case .serverless: return "That needs a Wingman server. You can connect one in Settings."
             case .rejected: return "The owner key was rejected. Check Setup."
             case .invalid: return "That server didn't return a Wingman response."
             case .said(let text): return text
@@ -134,8 +145,15 @@ enum SharedConfig {
         return base
     }
 
-    static func get(_ path: String, timeout: TimeInterval = 20) async throws -> Any {
+    /// Every request to the server starts here. Without a server nothing is sent anywhere.
+    private static func address(_ path: String) throws -> URL {
+        guard configured else { throw APIError.serverless }
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        return url
+    }
+
+    static func get(_ path: String, timeout: TimeInterval = 20) async throws -> Any {
+        let url = try address(path)
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: req)
@@ -144,7 +162,7 @@ enum SharedConfig {
 
     /// A picture or a file, as it is.
     static func bytes(_ path: String, timeout: TimeInterval = 60) async throws -> Data {
-        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        let url = try address(path)
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: req)
@@ -154,7 +172,7 @@ enum SharedConfig {
 
     /// A file of yours on its way in. Its name goes in a header, encoded, so any language works.
     static func upload(_ path: String, _ data: Data, name: String) async throws -> [String: Any] {
-        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        let url = try address(path)
         var req = URLRequest(url: url, timeoutInterval: 180)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -168,7 +186,7 @@ enum SharedConfig {
     static func delete(_ path: String) async throws { _ = try await drop(path) }
     /// The same, with what the server says about it.
     static func drop(_ path: String) async throws -> [String: Any] {
-        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        let url = try address(path)
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "DELETE"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -180,7 +198,7 @@ enum SharedConfig {
     /// Changes only what is in it.
     static func patch(_ path: String, _ body: [String: Any]) async throws -> [String: Any] { try await send("PATCH", path, body, 60) }
     private static func send(_ method: String, _ path: String, _ body: [String: Any], _ timeout: TimeInterval) async throws -> [String: Any] {
-        guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
+        let url = try address(path)
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

@@ -85,10 +85,23 @@ final class Wallet: ObservableObject {
     @Published private(set) var asking: Payment?
     private var answer: CheckedContinuation<[String: String], Error>?
     private var sheet: UIViewController?
+    /// The Keychain could be looked into. Right after a restart it can't, and then nobody knows whether there is a card.
+    private var looked = false
     static var device: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
 
-    private init() { load() }
-    func load() { if !Fixture.on { cards = Safe.list() } }
+    private init() {
+        guard !Fixture.on, let now = Safe.list() else { return }
+        cards = now; looked = true
+    }
+    /// What could not be read changes nothing: locked is not the same as empty.
+    func load() {
+        guard !Fixture.on, let now = Safe.list() else { return }
+        let was = cards.isEmpty
+        cards = now; looked = true
+        if was != now.isEmpty { Task { await Brain.shared.hello() } } // the server asks a device that has one
+    }
+    /// The server may ask this device to pay: a card is kept here, and the server is yours.
+    var pays: Bool { !cards.isEmpty && !HomeFeed.shared.guest }
 
     /// Nil when it is kept, else why not.
     func add(number: String, expiry: String, name: String, zip: String) -> String? {
@@ -122,29 +135,56 @@ final class Wallet: ObservableObject {
         case "pay":
             guard !guest else { throw Problem("Cards only work with a server of your own.") }
             load()
+            guard looked else { throw Problem("The cards on this \(Self.device) can’t be read right now. Unlock it once and try again. Nothing was paid.") }
             guard !cards.isEmpty else { throw Problem("No card is kept on this \(Self.device).") }
             guard !text("host").isEmpty, !text("amount").isEmpty else { throw Problem("A payment needs the shop’s address and the amount.") }
             guard asking == nil else { throw Problem("Another payment is waiting for a yes on this \(Self.device).") }
             let wish = text("id")
-            return try await pay(Payment(shop: String(text("shop").prefix(80)), host: String(text("host").lowercased().prefix(120)), amount: String(text("amount").prefix(40)), what: String(text("what").prefix(300)),
+            return try await ask(Payment(shop: String(text("shop").prefix(80)), host: String(text("host").lowercased().prefix(120)), amount: String(text("amount").prefix(40)), what: String(text("what").prefix(300)),
                                          card: cards.contains { $0.id == wish } ? wish : nil, until: Date().addingTimeInterval(300)))
         default: throw Problem("This version of Wingman can’t do that with a card.")
         }
     }
-    private func pay(_ p: Payment) async throws -> [String: String] {
+    private static let lostWords = "The connection was gone for a moment, so nothing was paid."
+    private var inFront: Bool { UIApplication.shared.applicationState == .active }
+
+    /// Puts the question in front of you and waits for your answer.
+    func ask(_ p: Payment) async throws -> [String: String] {
         asking = p
-        if UIApplication.shared.applicationState != .active { Notify.shared.finished("Pay \(p.amount)?", "Tap to open Wingman and say yes or no.") }
-        while UIApplication.shared.applicationState != .active, Date() < p.until { try? await Task.sleep(for: .milliseconds(300)) }
-        guard UIApplication.shared.applicationState == .active, let top = Handing.front else { asking = nil; throw Problem("Nobody was there to say yes to the payment.") }
+        if !inFront { Notify.shared.finished("Pay \(p.amount)?", "Tap to open Wingman and say yes or no.") }
+        while !inFront, Date() < p.until, asking?.id == p.id { try? await Task.sleep(for: .milliseconds(300)) }
+        guard asking?.id == p.id else { throw Problem(Self.lostWords) } // it ended while nobody was looking
+        guard inFront else { asking = nil; throw Problem("Nobody was there to say yes to the payment.") }
         let late = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(1, p.until.timeIntervalSinceNow)))
             if !Task.isCancelled { self?.end(p, .failure(Problem("Nobody answered, so nothing was paid."))) }
         }
-        defer { late.cancel() }
-        return try await withCheckedThrowingContinuation { c in
-            answer = c
-            show(p, on: top)
+        let there = Task { [weak self] in await self?.stay(p) }
+        defer { late.cancel(); there.cancel() }
+        return try await withCheckedThrowingContinuation { c in answer = c }
+    }
+    /// Keeps the question on the screen until it is answered. It comes again when a page below it was closed and took it along, and when
+    /// iOS showed nothing because another page was just on its way.
+    private func stay(_ p: Payment) async {
+        while !Task.isCancelled, asking?.id == p.id {
+            if inFront, !shown, let top = Handing.front { show(p, on: top) }
+            try? await Task.sleep(for: .milliseconds(700))
         }
+    }
+    /// The question is on the screen, or something it opened lies over it, like the pen for signing.
+    var shown: Bool {
+        var page = sheet
+        while let now = page {
+            if now.viewIfLoaded?.window != nil { return true }
+            page = now.presentedViewController
+        }
+        return false
+    }
+    /// The server that asked is out of reach. It has given up on the answer, so a yes from now on would pay nothing.
+    func lost() {
+        guard let p = asking else { return }
+        end(p, .failure(Problem(Self.lostWords)))
+        Brain.shared.notice = Self.lostWords
     }
     /// From the topmost page, so nothing else ever lies over the question.
     func show(_ p: Payment, on top: UIViewController) {
@@ -168,8 +208,21 @@ final class Wallet: ObservableObject {
     private func end(_ p: Payment, _ result: Result<[String: String], Error>) {
         guard asking?.id == p.id else { return }
         asking = nil
-        sheet?.dismiss(animated: true); sheet = nil
+        if let sheet { close(sheet) }
+        sheet = nil
         answer?.resume(with: result); answer = nil
+    }
+
+    /// Asked of the page below, it closes this one with whatever lies over it. iOS ignores that while a page is still on its way in, so it is
+    /// asked again until the page is gone: it has no other way out.
+    private func close(_ page: UIViewController) {
+        Task {
+            for _ in 0..<15 {
+                guard let below = page.presentingViewController else { return }
+                if !page.isBeingPresented, !page.isBeingDismissed { below.dismiss(animated: true) }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
     }
 
     /// For the pictures the build takes. These are nobody's cards.
@@ -185,10 +238,13 @@ private enum Safe {
         if let id { q[kSecAttrAccount] = id }
         return q
     }
-    static func list() -> [KeptCard] {
+    /// Nil when iOS doesn't let anybody look right now.
+    static func list() -> [KeptCard]? {
         var found: CFTypeRef?
         let q = item(face).merging([kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll]) { $1 }
-        guard SecItemCopyMatching(q as CFDictionary, &found) == errSecSuccess, let rows = found as? [[String: Any]] else { return [] }
+        let status = SecItemCopyMatching(q as CFDictionary, &found)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let rows = found as? [[String: Any]] else { return nil }
         return rows.compactMap { ($0[kSecAttrGeneric as String] as? Data).flatMap { try? JSONDecoder().decode(KeptCard.self, from: $0) } }.sorted { $0.title < $1.title }
     }
     /// Nil when it is kept.
@@ -198,7 +254,8 @@ private enum Safe {
         guard let data = try? JSONEncoder().encode(card), let look = try? JSONEncoder().encode(shown) else { return "That card couldn’t be kept." }
         let kept = SecItemAdd(item(secret, shown.id).merging([kSecAttrAccessControl: lock, kSecValueData: data]) { $1 } as CFDictionary, nil)
         guard kept == errSecSuccess else { return "iOS didn’t keep that card (\(kept))." }
-        let seen = SecItemAdd(item(face, shown.id).merging([kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecAttrGeneric: look, kSecValueData: Data()]) { $1 } as CFDictionary, nil)
+        // Only what may be shown of it, so that a payment can be asked about while the device lies there locked.
+        let seen = SecItemAdd(item(face, shown.id).merging([kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecAttrGeneric: look, kSecValueData: Data()]) { $1 } as CFDictionary, nil)
         guard seen == errSecSuccess else { remove(shown.id); return "iOS didn’t keep that card (\(seen))." }
         return nil
     }

@@ -25,6 +25,7 @@ enum QuickAsk {
 
     /// The command goes out once. Without an answer we look for it on the server; we never send it again.
     static func send(_ command: String) async throws -> String {
+        if await Alone.on { return "Open Wingman and ask me there. On this device alone I only answer while I’m on the screen." }
         if await LocalAnswer.on { return "Private is on, so I didn’t send that. Ask me in the app, or turn private off in Settings." }
         let ref = UUID().uuidString
         await MainActor.run { InApp.revive?() }
@@ -113,6 +114,7 @@ struct LookIntent: AppIntent {
 struct WingmanStatusIntent: AppIntent {
     static var title: LocalizedStringResource = "Wingman Status"
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        if await Alone.on { return .result(dialog: "Ready. Open Wingman and ask.") }
         let r = try await SharedConfig.post("/v1/say?json=1", ["text": "status", "source": "shortcut", "originDevice": SharedConfig.deviceName], timeout: 8)
         return .result(dialog: "\((r["say"] as? String) ?? "Idle.")")
     }

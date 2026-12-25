@@ -38,7 +38,8 @@ export function boardPanel(_r, act) {
     return h("li", {}, h("div", { class: "line" }, bird(r, 28), h("div", { class: "w" }, h("div", { class: "row" }, name(r), r.last && r.state !== "idle" && r.state !== "paused" ? h("span", { class: "ago" }, span(Date.now() - r.last.at)) : null), h("small", { class: tone }, text), r.state === "done" && r.next ? h("small", {}, big(r.next)) : null, r.waiting ? h("small", {}, `${r.waiting === 1 ? "One message of yours waits" : `${r.waiting} messages of yours wait`}`) : null, files(r))));
   }
   const key = (r, make) => ({ key: r.slug, sig: JSON.stringify([r, r.state === "running" ? all().find(a => a.slug === r.slug)?.step : "", r.since ? span(Date.now() - r.since) : "", r.last ? span(Date.now() - r.last.at) : ""]), make: () => make(r) });
-  box.redraw = () => {
+  let asked = Date.now(); box.redraw = () => {
+    if (Date.now() - asked > 60_000) { asked = Date.now(); void used.firstChild?.again(); }
     const l = S.board?.rows ?? [], idle = l.filter(r => r.state === "idle"), some = l.filter(r => !list.includes(r.state) && r.state !== "idle"), n = idle.length; sync(first, l.filter(r => list.includes(r.state)).sort((a, b) => asks(b) - asks(a)).map(r => key(r, job))); sync(rest, some.map(r => key(r, line))); rest.hidden = !some.length;
     const sig = JSON.stringify([whole, idle]); if (quiet.dataset.sig === sig) return; quiet.dataset.sig = sig; const held = quiet.contains(document.activeElement);
     quiet.replaceChildren(...(n ? [h("button", { class: "folds", type: "button", "aria-expanded": String(whole), onclick: () => { whole = !whole; box.redraw(); } }, h("span", {}, l.length === n ? `${n === 1 ? "One agent" : `${n} agents`}, nothing to do` : `${n} more, nothing to do`), icon(whole ? "up" : "down", 16)), ...(whole ? [h("ul", { class: "rows jobrows" }, idle.map(line))] : [])] : [])); if (held) quiet.querySelector("button")?.focus();

@@ -10,6 +10,7 @@ import { agentEnv } from "../core/agent-env.js";
 import { scan } from "../core/firewall.js";
 import type { Agent } from "../core/agents.js";
 import type { Provider } from "../core/models.js";
+import { gauge } from "../core/gauge.js";
 import { Guard } from "../core/runs.js";
 import { StepWatch, beginning, codeWords } from "../core/steps.js";
 import { agentAt, apart, cacheOf, dropPackages, envOf, hasSession, isSelf, options, ownerOf } from "./apart.js";
@@ -88,14 +89,14 @@ export function persona(w: Wingman, a: Agent, now = "", /** The AI keeps what it
     "Before you say that something is done, look at the thing itself (open the page, read the file, run it) and say what shows it. When a step fails, find out why before you try again; the third time the same way is never right. When the work is longer than this run, keep my_list. Your past is in my_history.",
     "Think before you start: what do they really want, what don't I know, what is the smallest thing that shows whether I'm right? Do several lookups at once when they don't depend on each other. Never state what you haven't seen: say what you checked and what you didn't.",
     "Decide small things yourself and say what you assumed. For anything that spends money, sends, posts, deletes or gives access, just use the tool: the system asks the owner when it has to, and answers you. If it says it is waiting for the owner, go on with the rest; you will get their answer as a message.",
-    w.has("web", "ipad") || w.sites.length ? `Pages on the owner's iPad are yours too: browser with on: "ipad".${w.sites.length ? ` They are signed in there at ${w.sites.slice(0, 20).join(", ")}.` : ""} When one asks for a sign-in, use do: sign_in there.` : "",
+    !open && (w.has("web", "ipad") || w.sites.length) ? `Pages on the owner's iPad are yours too: browser with on: "ipad".${w.sites.length ? ` They are signed in there at ${w.sites.slice(0, 20).join(", ")}.` : ""} When one asks for a sign-in, use do: sign_in there.` : "",
     !open && w.vault.list().length ? `They keep logins for you: ${[...new Set(w.vault.list().map(l => l.site))].slice(0, 30).join(", ")}. In your own browser, open the site's sign-in page and use do: login. You never see or ask for a password; when a job needs a login that isn't there, say so with QUESTION.` : "",
     "When what you found is best seen, use show: choices, a table, numbers, a chart, a checklist. A file they should have (a PDF, a table, a picture) goes to them with give_file. Something they will keep adding to becomes a small app with make_app.",
     NO_FAKES, WRITTEN,
     "Learn as you go: my_notes for what helps this job next time (how they want it, who is who, what worked and what didn't), remember for facts about them that every AI of theirs should know. Start from what you already know (your notes, recall) instead of asking, and when they correct you, keep that with learned.",
-    w.tact.remote ? "Tact is the owner's memory across all their work and all their AIs. Wingman opens and closes every job there, so never call its start or finish. Everything else of it is yours: recall, remember, open_asks, find_skills and get_skill for how something is done well, and its own checks, like compare_products before they buy, audit_page for a site, grade_post for a post. Look there before you make up a way of your own." : "",
+    !open && w.tact.remote ? "Tact is the owner's memory across all their work and all their AIs. Wingman opens and closes every job there, so never call its start or finish. Everything else of it is yours: recall, remember, open_asks, find_skills and get_skill for how something is done well, and its own checks, like compare_products before they buy, audit_page for a site, grade_post for a post. Look there before you make up a way of your own." : "",
     `Your last message is what the owner reads or hears, so make it at most three short sentences in plain words: the result first, then the link or number that proves it. No tool names, no lists of next steps. If you cannot go on without them, end with one line that begins with QUESTION: and asks one single thing in at most fifteen words, the one that helps you most (the next can wait until they answered), and when there are clear answers, a last line OPTIONS: with two to four of them, a few words each, separated by |. If a scheduled run found nothing worth their time, answer exactly NOTHING NEW.`,
-    w.lessons.rules(a.id), ...(open ? ["The AI you run on may keep what it reads. Nothing about the owner is given to you, and the tools for their mail, calendar, notes and contacts are not here. When the job needs them, say so in one sentence."] : [w.known.lines(a.id), w.lessons.examples(a.id, now), w.aboutMe()])].filter(Boolean).join("\n");
+    open ? w.lessons.rules(a.id).split("\n").filter(l => !gauge(l).personal).join("\n") : w.lessons.rules(a.id), ...(open ? ["The AI you run on may keep what it reads. Nothing about the owner is given to you, and the tools for their mail, calendar, notes and contacts are not here. When the job needs them, say so in one sentence."] : [w.known.lines(a.id), w.lessons.examples(a.id, now), w.aboutMe()])].filter(Boolean).join("\n");
 }
 
 /** A path in an agent's own folder, and not git's own files, which can run programs. */
@@ -164,10 +165,13 @@ export interface AgentRun { first: string; signal: AbortSignal; onStep?: OnStep;
 /** How many steps one run has. */
 export const stepsOf = (a: Agent): number => a.kind === "code" ? 400 : 120;
 
+/** A page as the owner sees it: on their iPad, or with a login or a card of theirs. */
+export const signedIn = (tool: string, input: any): boolean => tool === "mcp__wingman__browser" && (input?.on === "ipad" || /^(?:login|card|sign_in)$/.test(String(input?.do)));
+
 export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<AgentResult> {
   const t0 = Date.now(), me = await apart(w, a), cwd = await workspace(w, a), ac = new AbortController();
-  a = w.agents.byId(a.id) ?? a; // the branch is known now
-  run.signal.addEventListener("abort", () => ac.abort(), { once: true });
+  a = { ...(w.agents.byId(a.id) ?? a), session_id: a.session_id }; // the branch is known now
+  if (run.signal.aborted) ac.abort(); else run.signal.addEventListener("abort", () => ac.abort(), { once: true }); // stopped meanwhile: a signal tells it only once
   let wake = () => {}, over = false;
   const say = (text: string) => ({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null }) as SDKUserMessage;
   async function* input(): AsyncGenerator<SDKUserMessage> {
@@ -180,7 +184,7 @@ export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<Age
   }
   ACTIVE.set(a.id, () => wake());
   // Its session is kept in its own folder. One from before it had a user of its own stays where it was; what was said goes along as text.
-  if (me && a.session_id && !hasSession(me.home, a.session_id)) { const said = w.saidSoFar(a, run.first); a = { ...a, session_id: null }; if (said) run = { ...run, first: `[Wingman] ${said}\n\n${run.first}` }; }
+  if (me && a.session_id && !hasSession(me.home, a.session_id)) { const said = run.ai?.leaky && w.privateJob(a) ? "" : w.saidSoFar(a, run.first); a = { ...a, session_id: null }; if (said) run = { ...run, first: `[Wingman] ${said}\n\n${run.first}` }; }
   let res: AgentResult = { text: "", sessionId: a.session_id ?? "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: run.provider }, acted = false;
   const watch = new StepWatch(s => run.onStep?.(s.text, "tool", s.phase), n => w.hands.last?.elements.find(e => e.n === n)?.text, a.kind === "code" ? codeWords : undefined);
   // What pays for it stays with Wingman: its shell can read the environment and the memory of the program that runs it.
@@ -194,7 +198,8 @@ export async function runAgent(w: Wingman, a: Agent, run: AgentRun): Promise<Age
     // talk was shortened once more what this is about.
     const g = run.guard, note = (event: string, text: string | null) => text ? { hookSpecificOutput: { hookEventName: event as any, additionalContext: `[Wingman] ${text}` } } : {}; let shortened = false;
     const again = () => { if (!shortened || !run.asked) return null; shortened = false; return `Your talk was shortened to save room. What this run is about, word for word: ${run.asked.slice(0, 3000)}`; };
-    if (run.ai?.leaky) { opts.mcpServers = { wingman: (opts.mcpServers as any).wingman }; opts.disallowedTools = [...opts.disallowedTools ?? [], ...["mail", "notes", "my_day", "recall", "remember", "ask_tact", "photos", "owner_computer", "connect_account", "app_data", "agent_list", "colleague", "my_history"].map(n => `mcp__wingman__${n}`)]; }
+    if (run.ai?.leaky) { opts.mcpServers = { wingman: (opts.mcpServers as any).wingman }; opts.disallowedTools = [...opts.disallowedTools ?? [], ...["mail", "notes", "my_day", "recall", "remember", "ask_tact", "photos", "owner_computer", "connect_account", "app_data", "agent_list", "colleague", "my_history", "recent_tasks", "rule_list", "site_data"].map(n => `mcp__wingman__${n}`)];
+      opts.hooks = { ...opts.hooks, PreToolUse: [{ hooks: [async i => i.hook_event_name === "PreToolUse" && signedIn(i.tool_name, i.tool_input) ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: "The AI you run on may keep what it reads, so pages where the owner is signed in are not for it. Go on without, or say in one sentence that this needs another AI." } } : {}] }] }; }
     if (g) opts.hooks = { ...opts.hooks,
       PostToolUse: [...opts.hooks?.PostToolUse ?? [], { hooks: [async i => note("PostToolUse", i.hook_event_name === "PostToolUse" ? [g.ok(i.tool_name, i.tool_input, i.tool_response), again()].filter(Boolean).join(" ") : null)] }],
       PostToolUseFailure: [...opts.hooks?.PostToolUseFailure ?? [], { hooks: [async i => note("PostToolUseFailure", i.hook_event_name === "PostToolUseFailure" ? g.failed(i.tool_name, i.tool_input, i.error) : null)] }],

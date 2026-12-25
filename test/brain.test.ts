@@ -238,7 +238,7 @@ test("teach mode: watch the owner add a note by hand, then replay it with no mod
 
 test("self-improvement plumbing: proven recipes become Claude Code skills; trajectories export redacted", async () => {
   const { distillSkills, exportTrajectories } = await import("../src/evals/improve.ts");
-  const { readFileSync, existsSync } = await import("node:fs");
+  const { readFileSync, existsSync, readdirSync, writeFileSync } = await import("node:fs");
   const f = fresh();
   const w = new Wingman(f);
   w.recipes.save("r-open-grades", "check my grades", [{ action: { op: "open", app: "Safari" }, fp: "x" }, { action: { op: "tap", n: [3] }, target: "Grades", fp: "y" }]);
@@ -251,4 +251,7 @@ test("self-improvement plumbing: proven recipes become Claude Code skills; traje
   await wait(50);
   assert.equal(tasks, 1); assert.ok(existsSync(out));
   assert.ok(!readFileSync(out, "utf8").includes("hunter2"));
+  // The last week in a file a night, and only the newest seven files: the disk is where everything lies.
+  w.db.prepare("update tasks set ts=?").run(Date.now() - 8 * 86_400_000); assert.equal(exportTrajectories(w).tasks, 0); const dir = join(f.dataDir, "export"); for (let i = 1; i <= 9; i++) writeFileSync(join(dir, `trajectories-2026-01-0${i}.jsonl`), ""); await wait(20); exportTrajectories(w); assert.equal(readdirSync(dir).length, 7); assert.ok(!existsSync(join(dir, "trajectories-2026-01-03.jsonl"))); assert.ok(existsSync(join(dir, "trajectories-2026-01-09.jsonl")));
+  assert.match(JSON.stringify(w.db.prepare("explain query plan select * from audit where ts>=? and ts<?").all(1, 2)), /audit_ts/, "looking up what happened in between doesn't read all of it");
 });

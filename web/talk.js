@@ -133,8 +133,13 @@ export function composer(where, act) {
     const sent = files; if (!text && !sent.length) return; box.value = ""; files = []; showFiles(); draw(); grow(); offer(); hush();
     try {
       const w = where(), pics = sent.filter(f => f.data), rest = sent.filter(f => !f.data);
-      if (rest.length || pics.length && w.slug) { const ids = []; for (const f of sent) ids.push((await api("/v1/share/file", { raw: f.file, headers: { "x-name": encodeURIComponent(f.file.name || "picture.jpg"), "content-type": "application/octet-stream" } })).id); const r = await api("/v1/share", { body: { ...(w.slug ? { to: w.slug } : {}), say: text, files: ids } }); if (w.slug) await loadAgent(w.slug); else if (r.notes) act.room({ kind: "note", id: r.notes }); else { homeNow(); act.go({ agent: r.agent }); } }
-      else if (w.make) await act.make(text); else if (w.group) await toGroup(w.group, text); else if (w.slug) await toAgent(w.slug, text); else await say(text, { pictures: pics, voice });
+      if (w.make && !text) { files = sent; showFiles(); draw(); return note("Say what it should do with that."); }
+      if (rest.length || pics.length && (w.slug || w.make)) {
+        const ids = []; for (const f of sent) ids.push((await api("/v1/share/file", { raw: f.file, headers: { "x-name": encodeURIComponent(f.file.name || "picture.jpg"), "content-type": "application/octet-stream" } })).id);
+        // A new agent is made of the words, and what belongs to them comes right after. "Also" is heard at once, also by one that is at work already.
+        if (w.make) { const a = await act.make(text); if (!a) { files = sent; showFiles(); return draw(); } w.slug = a.slug; text = "Also use what I showed you."; }
+        const r = await api("/v1/share", { body: { ...(w.slug ? { to: w.slug } : {}), say: text, files: ids } }); if (w.slug) await loadAgent(w.slug); else if (r.notes) act.room({ kind: "note", id: r.notes }); else { homeNow(); act.go({ agent: r.agent }); }
+      } else if (w.make) await act.make(text); else if (w.group) await toGroup(w.group, text); else if (w.slug) await toAgent(w.slug, text); else await say(text || "What is this?", { pictures: pics, voice });
     } catch (e) { note(e.message); if (!box.value) { box.value = text; files = sent; showFiles(); draw(); grow(); } }
   }
   async function talk(quiet = true) { try { const t = await listen({ quiet }); if (t) await go(t, true); else if (t === null && !V.on) draw(); } catch (e) { note(e.message); draw(); } }

@@ -1,4 +1,5 @@
 // The models on this device and on your own computer: the parts that need no model and no network.
+import JavaScriptCore
 import XCTest
 @testable import Wingman
 
@@ -81,7 +82,7 @@ final class LocalTests: XCTestCase {
 
     func testEveryListedModelIsPinned() {
         let list = LocalModels.catalogue
-        XCTAssertEqual(list.count, 4)
+        XCTAssertEqual(list.count, 5)
         XCTAssertEqual(Set(list.map(\.id)).count, list.count)
         for m in list {
             XCTAssertNotNil(m.sha256.wholeMatch(of: /[0-9a-f]{64}/), m.id)
@@ -94,13 +95,113 @@ final class LocalTests: XCTestCase {
         }
     }
 
+    func testWingletComesFirst() throws {
+        let mini = try XCTUnwrap(LocalModels.catalogue.first)
+        XCTAssertEqual(mini, LocalModels.mini)
+        XCTAssertEqual(mini.id, MiniRules.model, "the rules are only asked for this one")
+        XCTAssertTrue(mini.maker.hasPrefix("Built on "), "whose model it is, is said")
+        XCTAssertLessThanOrEqual(mini.bytes, 2_050_000_000)
+        XCTAssertTrue(LocalModels.fits(mini, memory: 6_000_000_000))
+    }
+
+    /// The prompt, the grammar and the limit in mini.js were measured with one exact file. The list has to bring that one.
+    func testWingletIsTheModelTheRulesWereMeasuredWith() throws {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "mini", withExtension: "js")), js = try XCTUnwrap(JSContext())
+        js.evaluateScript(try String(contentsOf: file, encoding: .utf8))
+        let said = js.evaluateScript("JSON.stringify(Mini.SETUP.model)")?.toString() ?? ""
+        let model = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(said.utf8)) as? [String: Any])
+        let sum = model["sha256"] as? String ?? "", mini = LocalModels.mini
+        try XCTSkipIf(sum.isEmpty, "not chosen yet: the list has a stand-in")
+        XCTAssertEqual(mini.sha256, sum.lowercased())
+        XCTAssertEqual(mini.bytes, (model["bytes"] as? NSNumber)?.int64Value)
+        XCTAssertEqual(mini.url.lastPathComponent, (model["file"] as? String)?.split(separator: "/").last.map(String.init))
+    }
+
+    func testTheChosenOneAnswersElseTheFirst() {
+        XCTAssertNil(LocalModels.pick("", ready: []))
+        XCTAssertNil(LocalModels.pick("gemma-4-e2b", ready: []))
+        XCTAssertEqual(LocalModels.pick("", ready: ["winglet", "gemma-4-e2b"]), "winglet")
+        XCTAssertEqual(LocalModels.pick("gemma-4-e2b", ready: ["winglet", "gemma-4-e2b"]), "gemma-4-e2b")
+        XCTAssertEqual(LocalModels.pick("gone", ready: ["qwen3.5-4b"]), "qwen3.5-4b")
+    }
+
+    /// It was called something else for a while. Its file, a stopped download and your choice go along.
+    func testWingletKeepsWhatWasThereUnderItsFirstName() throws {
+        XCTAssertEqual(LocalModels.named("wingman-mini"), "winglet")
+        XCTAssertEqual(LocalModels.named("gemma-4-e2b"), "gemma-4-e2b")
+        XCTAssertNil(LocalModels.named(nil))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func text(_ name: String) -> String? { try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+        for (name, what) in [("wingman-mini.gguf", "old"), ("wingman-mini.gguf.resume", "rest"), ("winglet.gguf.resume", "newer")] { try Data(what.utf8).write(to: folder.appendingPathComponent(name)) }
+        LocalModels.move("wingman-mini", to: "winglet", in: folder)
+        XCTAssertEqual(text("winglet.gguf"), "old")
+        XCTAssertNil(text("wingman-mini.gguf"))
+        XCTAssertEqual(text("winglet.gguf.resume"), "newer")
+        LocalModels.move("wingman-mini", to: "winglet", in: folder)
+        XCTAssertEqual(text("winglet.gguf"), "old", "a second time changes nothing")
+    }
+
+    func testWhatItIsCalled() {
+        XCTAssertEqual([LocalModels.mini.name, LocalModels.mini.short], ["Winglet Beta 1", "Winglet"])
+        XCTAssertEqual(LocalModels.catalogue.last?.short, LocalModels.catalogue.last?.name)
+    }
+
+    func testSizesFitOnAButton() {
+        func size(_ bytes: Int64) -> String { LocalModel(id: "x", name: "X", maker: "", about: "", license: "", bytes: bytes, sha256: "", url: URL(string: "https://example.com")!, memory: 4).size }
+        XCTAssertEqual(size(532_517_120), "533 MB")
+        XCTAssertEqual(size(5), "1 MB")
+        XCTAssertEqual(size(1_280_835_840).replacingOccurrences(of: ",", with: "."), "1.3 GB")
+    }
+
+    // MARK: Getting one
+
+    func testItWaitsForWiFiUnlessYouSaidYes() {
+        let on = LocalModels.State.loading(0.4)
+        XCTAssertNil(LocalModels.waits(on, cut: false, costly: false, mobile: false))
+        XCTAssertEqual(LocalModels.waits(on, cut: false, costly: true, mobile: false), .wifi)
+        XCTAssertNil(LocalModels.waits(on, cut: false, costly: true, mobile: true))
+        XCTAssertEqual(LocalModels.waits(on, cut: true, costly: false, mobile: true), .internet)
+        for other in [LocalModels.State.none, .checking, .ready, .failed("x")] { XCTAssertNil(LocalModels.waits(other, cut: true, costly: true, mobile: false)) }
+        XCTAssertNil(LocalModels.waits(nil, cut: true, costly: true, mobile: false))
+    }
+
+    func testHowFarItIs() {
+        XCTAssertEqual(ModelWords.coming("Winglet", .loading(0.424), nil), "Winglet is on its way, 42%")
+        XCTAssertEqual(ModelWords.coming("Winglet", .loading(0), .wifi), "Winglet waits for Wi-Fi")
+        XCTAssertEqual(ModelWords.coming("Winglet", .loading(0.5), .internet), "Winglet waits for the internet, 50%")
+        XCTAssertEqual(ModelWords.coming("Winglet", .checking, nil), "Winglet is here. One last check")
+        XCTAssertTrue(ModelWords.missing(coming: "Winglet", fits: true, device: "iPad").contains("on its way"))
+        XCTAssertTrue(ModelWords.missing(coming: nil, fits: false, device: "iPad").contains("too little memory"))
+    }
+
+    /// One notice at most, and none once something here can think.
+    func testTheTalkOffersItOnce() {
+        func note(bare: Bool = true, alone: Bool = false, ready: Bool = false, coming: Bool = false, fits: Bool = true, later: Bool = false) -> ThinkNote {
+            ThinkNote.of(bare: bare, alone: alone, ready: ready, coming: coming, fits: fits, later: later)
+        }
+        XCTAssertEqual(note(), .offer)
+        XCTAssertEqual(note(coming: true), .coming)
+        XCTAssertEqual(note(ready: true, coming: true), .none)
+        XCTAssertEqual(note(fits: false), .bring)
+        XCTAssertEqual(note(bare: false), .none, "the server thinks")
+        XCTAssertEqual(note(bare: false, coming: true), .none, "got from Settings, so it shows there")
+        XCTAssertEqual(note(bare: false, alone: true), .offer)
+        XCTAssertEqual(note(bare: false, alone: true, later: true), .none, "you said not now")
+        XCTAssertEqual(note(bare: false, alone: true, coming: true, later: true), .coming)
+        XCTAssertEqual(note(bare: false, alone: true, fits: false), .none, "nothing to offer, and the rest works")
+        XCTAssertEqual(note(later: true), .offer, "without any AI the server can’t do a thing")
+    }
+
     func testWhatFits() {
         // What iOS reports on devices sold with 3, 4, 6 and 8 GB.
         func able(_ gb: Double) -> [String] { LocalModels.catalogue.filter { LocalModels.fits($0, memory: UInt64(gb * 1_073_741_824)) }.map(\.id) }
         XCTAssertEqual(able(1.9), [])
         XCTAssertEqual(able(2.8), ["qwen3.5-0.8b"])
-        XCTAssertEqual(able(3.7), ["qwen3.5-0.8b", "qwen3.5-2b"])
-        XCTAssertEqual(able(5.6), ["qwen3.5-0.8b", "qwen3.5-2b"])
+        // Winglet is measured by its own size, whatever model that is.
+        XCTAssertEqual(able(3.7).filter { $0 != MiniRules.model }, ["qwen3.5-0.8b", "qwen3.5-2b"])
+        XCTAssertEqual(able(5.6), ["winglet", "qwen3.5-0.8b", "qwen3.5-2b"])
         XCTAssertEqual(able(7.5), LocalModels.catalogue.map(\.id))
         XCTAssertGreaterThan(LocalModels.needs(12_000_000_000), 16)
     }

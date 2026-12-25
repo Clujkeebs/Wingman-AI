@@ -8,7 +8,8 @@ enum LocalAnswer {
     static let onKey = "answerHere"
     /// Which of the two, once both are set up.
     static let computerKey = "answerFromComputer"
-    static var on: Bool { SharedConfig.defaults.bool(forKey: onKey) }
+    /// Also when there is no server at all.
+    static var on: Bool { Alone.on || SharedConfig.defaults.bool(forKey: onKey) }
     enum Source { case device, computer }
     private static var computer: Bool { HomeComputer.shared.ready && (SharedConfig.defaults.bool(forKey: computerKey) || !LocalModels.shared.ready) }
     static var ready: Bool { LocalModels.shared.ready || HomeComputer.shared.ready }

@@ -30,7 +30,7 @@ final class KeyboardModel: ObservableObject {
         guard hasFullAccess else { link = .broken; status = "Turn on Allow Full Access for Wingman in Settings"; return }
         guard SharedConfig.configured else {
             link = .broken
-            status = SharedConfig.sharesGroup ? "Open Wingman once to connect" : "This install can’t share the connection. Update Wingman in SideStore"
+            status = SharedConfig.alone ? "This keyboard needs a Wingman server. Connect one in Wingman" : SharedConfig.sharesGroup ? "Open Wingman once to connect" : "This install can’t share the connection. Update Wingman in SideStore"
             return
         }
         link = .waiting; status = "Connecting"

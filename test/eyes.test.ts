@@ -81,6 +81,8 @@ test("a question with a picture goes to the model that sees it, whatever the wor
   const say = (b: object) => fetch(`${at}/v1/say?json=1`, { method: "POST", headers: h, body: JSON.stringify(b) });
   const r = await (await say({ text: "read this to me", pictures: [jpeg(7).toString("base64")] })).json(); assert.equal(r.say, "A card."); assert.deepEqual(got[0]!.pictures, [jpeg(7)]); assert.deepEqual(w.eyes.last, [jpeg(7)]);
   await say({ text: "and what does it cost", ref: "b" }); assert.equal(got[1]?.pictures, undefined, "the next question has none"); assert.equal((await say({ text: "hm", pictures: ["aGk="] })).status, 400); assert.equal((await say({ text: "hm", pictures: [] })).status, 400);
+  // The page on computers is answered at once and hears the rest later. The picture goes along all the same.
+  const n = got.length; assert.equal((await fetch(`${at}/v1/say`, { method: "POST", headers: h, body: JSON.stringify({ text: "What is this worth?", ack: true, pictures: [jpeg(9).toString("base64")] }) })).status, 200); for (let i = 0; i < 200 && got.length === n; i++) await new Promise(r => setTimeout(r, 5)); assert.deepEqual(got[n]?.pictures, [jpeg(9)]); assert.deepEqual(w.eyes.last, [jpeg(9)]);
   assert.ok(!JSON.stringify(w.db.prepare("select * from tasks").all()).includes(jpeg(7).toString("base64").slice(0, 60)), "a picture is never written down");
   // The list over the wire.
   w.eyes.read = async () => JSON.stringify(one("Mew")); const s = await (await fetch(`${at}/v1/eyes`, { method: "POST", headers: h, body: JSON.stringify({ about: "scan my cards" }) })).json();

@@ -119,7 +119,7 @@ final class Notes: ObservableObject {
             return "resumed"
         }
         guard !starting else { return "already" }
-        guard SharedConfig.configured else { throw Problem("Connect Wingman to your server first.") }
+        guard SharedConfig.configured else { throw Problem("Taking notes needs a Wingman server. You can connect one in Settings.") }
         guard !LocalAnswer.on else { throw Problem("Private is on, so the words couldn’t go to your server. Turn it off in Settings to take notes.") }
         starting = true
         defer { starting = false }

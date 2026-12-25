@@ -4,7 +4,8 @@
 import type { Agent } from "../core/agents.js";
 import { asData, scan } from "../core/firewall.js";
 import { kvGet, kvSet } from "../core/db.js";
-import { jsonOf, think } from "./think.js";
+import { gauge } from "../core/gauge.js";
+import { discreet, jsonOf, think } from "./think.js";
 import { readPost } from "./posts.js";
 import type { Wingman } from "./wingman.js";
 
@@ -29,7 +30,8 @@ export class Tips {
   async from(o: { text?: string; link?: string; pictures?: Buffer[]; about?: string }, a: Agent | null, task: number | null, signal?: AbortSignal): Promise<{ offer: Offered | null; say: string }> {
     const w = this.w, link = o.link ?? (o.text ?? "").match(/https?:\/\/[^\s<>"')]+/)?.[0]; let text = (o.text ?? "").trim(), from = o.pictures?.length ? "a picture you sent" : "what you sent";
     if (link && text.replace(link, "").trim().length < 200 && !o.pictures?.length) { const p = await this.read(link); text = p.text; from = `${p.by ? `${p.by} on ` : ""}${p.at}`; } if (!text && !o.pictures?.length) throw new Error("Send me the post: its link, a screenshot, or the words.");
-    const has = [...w.lessons.list(0), ...(a ? w.lessons.list(a.id) : [])].filter(l => !l.ask).map(l => l.good), j = jsonOf(await this.think(w, HOW, [has.length ? `Rules they already have:\n${has.slice(0, 40).map(r => `- ${r}`).join("\n")}` : "", a ? `It is for their agent ${a.name}, whose job is: ${a.role.slice(0, 400)}` : "It is for all of their agents.", o.about ? `What they said with it: ${o.about.slice(0, 500)}` : "", text ? asData("the post", text.slice(0, 14_000)).text : "The post is in the picture."].filter(Boolean).join("\n\n"), 60_000, signal, 900, o.pictures?.slice(0, 4)));
+    const open = !discreet(w) && !o.pictures?.length && ![a?.role, o.about, link ? "" : text].some(t => gauge(t ?? "").personal); // only the free AI is there: it reads the post, and nothing of what they taught
+    const has = [...w.lessons.list(0), ...(a ? w.lessons.list(a.id) : [])].filter(l => !l.ask).map(l => l.good), j = jsonOf(await this.think(w, HOW, [has.length && !open ? `Rules they already have:\n${has.slice(0, 40).map(r => `- ${r}`).join("\n")}` : "", a ? `It is for their agent ${a.name}, whose job is: ${a.role.slice(0, 400)}` : "It is for all of their agents.", o.about ? `What they said with it: ${o.about.slice(0, 500)}` : "", text ? asData("the post", text.slice(0, 14_000)).text : "The post is in the picture."].filter(Boolean).join("\n\n"), 60_000, signal, 900, o.pictures?.slice(0, 4), open));
     if (!j) throw new Error("I couldn't read that one. Send me a clearer picture, or the words."); const seen = new Set(has.map(r => r.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim())), tips: Tip[] = [];
     for (const t of Array.isArray(j.tips) ? j.tips : []) { const rule = String(t?.rule ?? "").replace(/\s+/g, " ").trim().slice(0, 240), why = String(t?.why ?? "").replace(/\s+/g, " ").trim().slice(0, 120), k = rule.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); if (rule.length < 8 || seen.has(k) || LOOSENS.test(rule) || ADDRESS.test(rule) || scan(rule).flagged) continue; seen.add(k); tips.push({ n: tips.length + 1, rule, why: LOOSENS.test(why) || ADDRESS.test(why) || scan(why).flagged ? "" : why }); if (tips.length === 5) break; }
     w.audit.log("wingman", "tips.read", from.slice(0, 80), `${tips.length}`); const who = a ? a.name : "we"; if (!tips.length) return { offer: null, say: `I read it (${from}). There is nothing in it that ${a ? `${a.name} doesn't` : "we don't"} do already, or that I'd take over.` };

@@ -42,16 +42,21 @@ struct VoicePicker: View {
 
     var body: some View {
         Listing {
-            usual
-            ForEach(own) { shelf in service(shelf) }
-            Section("More voices") { ForEach(server.filter { $0.id != VoiceNames.usual }) { v in row(v.name, detail: v.about, on: speaks(v.id)) { use(v.id) } } }
+            if !Alone.on { made }
             onDevice
             if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(Palette.bad) }
         }
         .navigationTitle("Voice").titled()
         .task { await load() }
     }
+    /// Those that a server speaks with.
+    @ViewBuilder private var made: some View {
+        usual
+        ForEach(own) { shelf in service(shelf) }
+        Section("More voices") { ForEach(server.filter { $0.id != VoiceNames.usual }) { v in row(v.name, detail: v.about, on: speaks(v.id)) { use(v.id) } } }
+    }
     private func speaks(_ id: String) -> Bool { source != "device" && chosen == id }
+    private var local: Bool { Alone.on || source == "device" }
     private var mixed: Bool { source != "device" && chosen.hasPrefix("mix:") }
 
     private var usual: some View {
@@ -74,7 +79,7 @@ struct VoicePicker: View {
     }
     private var onDevice: some View {
         Section {
-            row("Best available", detail: Speech.voice()?.name ?? "", on: source == "device" && device.isEmpty) { useDevice("") }
+            row("Best available", detail: Speech.voice()?.name ?? "", on: local && device.isEmpty) { useDevice("") }
             ForEach(Speech.voices, id: \.identifier) { voice in deviceRow(voice) }
         } header: { Text("On this device") } footer: {
             Footnote("For a natural voice, download a Premium or Enhanced one in the Settings app: Accessibility, Read & Speak (or Spoken Content), Voices.")
@@ -83,7 +88,7 @@ struct VoicePicker: View {
     private func deviceRow(_ voice: AVSpeechSynthesisVoice) -> some View {
         let id = voice.identifier, grade: String
         switch voice.quality { case .premium: grade = "Premium"; case .enhanced: grade = "Enhanced"; default: grade = "Basic" }
-        return row(voice.name, detail: grade, on: source == "device" && device == id) { useDevice(id) }
+        return row(voice.name, detail: grade, on: local && device == id) { useDevice(id) }
     }
     private func load() async {
         guard !Fixture.on, SharedConfig.configured else { return }

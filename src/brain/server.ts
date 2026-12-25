@@ -16,7 +16,7 @@ import { transcribe, SttError } from "./transcribe.js";
 import { DEFAULT_VOICE, VOICES, speak } from "./speech.js";
 import { clientDocument, CLIENT_PATH, startedInApp } from "../core/oauth.js";
 import { requestFrom, type Kind } from "../core/review.js";
-import { TACT_ROW } from "./catalog.js";
+import { DIRECTORY_SIZE, find, TACT_ROW } from "./catalog.js";
 import { guide } from "./mailbox.js";
 import { offers } from "./offers.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
@@ -576,7 +576,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(goal)|data\/([^/]{1,200}?)(\.csv)?)$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         try {
-          if (m[2]) { if (req.method === "DELETE") { w.stopAgent(a); return json(res, 200, { goal: null }); } if (req.method !== "POST") return json(res, 200, { goal: w.goals.view(a) }); const b = z.object({ what: z.string().max(600), until: z.string().max(40).nullable().optional(), rounds: z.number().int().min(1).max(40).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say what it should get done." }); const until = b.data.until ? Date.parse(b.data.until) : NaN; w.goals.start(a, b.data.what, { until: Number.isFinite(until) ? until : null, most: b.data.rounds }); return json(res, 200, { goal: w.goals.view(w.agents.byId(a.id)!) }); }
+          if (m[2]) { if (req.method === "DELETE") { w.letGo(a); return json(res, 200, { goal: null }); } if (req.method !== "POST") return json(res, 200, { goal: w.goals.view(a) }); const b = z.object({ what: z.string().max(600), until: z.string().max(40).nullable().optional(), rounds: z.number().int().min(1).max(40).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say what it should get done." }); const until = b.data.until ? Date.parse(b.data.until) : NaN; w.goals.start(a, b.data.what, { until: Number.isFinite(until) ? until : null, most: b.data.rounds }); return json(res, 200, { goal: w.goals.view(w.agents.byId(a.id)!) }); }
           const name = decodeURIComponent(m[3]!); if (req.method === "DELETE") { if (!w.tables.drop(a.id, name)) return json(res, 404, { error: "That table is gone." }); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
           if (m[4]) { const csv = w.tables.csv(a.id, name); res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${name}.csv`)}`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" }); return void res.end(csv); }
           const t = w.tables.read(a.id, name, Math.min(1000, Number(url.searchParams.get("n") ?? 200) || 200)); return json(res, 200, { name: t.name, columns: t.columns, total: t.total, rows: t.rows.map(r => ({ at: r.at, cells: t.columns.map(c => r.v[c] ?? null) })) });
@@ -587,7 +587,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const b = z.object({ text: z.string().max(20_000).optional(), link: z.string().max(2000).optional(), about: z.string().max(500).optional(), agent: z.string().max(60).optional(), pictures: z.array(z.string().max(6_000_000)).max(4).optional() }).strict().safeParse(JSON.parse(await body(req, 16_000_000))); if (!b.success) return json(res, 400, { error: "Send the post: its link, a picture, or the words." });
         const a = b.data.agent ? w.agents.get(b.data.agent) : null; if (b.data.agent && !a) return json(res, 404, { error: "That agent is gone." }); try { const { agent: _a, pictures, ...o } = b.data; return json(res, 200, await w.tips.from({ ...o, pictures: pictures?.map(x => Buffer.from(x, "base64")) }, a, null)); } catch (e: any) { return json(res, 400, { error: e.message }); }
       }
-      { const m = p.match(/^\/v1\/learn\/(\d+)$/); if (m) { if (req.method === "GET") { const o = w.tips.get(Number(m[1])); return o ? json(res, 200, o) : json(res, 404, { error: "That is no longer there." }); } const b = z.object({ keep: z.union([z.literal("all"), z.array(z.number().int()).max(5)]) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say which ones." }); try { return json(res, 200, { say: w.tips.keep(Number(m[1]), b.data.keep) }); } catch (e: any) { return json(res, 400, { error: e.message }); } } }
+      { const m = p.match(/^\/v1\/learn\/(\d+)$/); if (m) { if (req.method === "GET") { const o = w.tips.get(Number(m[1])); return o ? json(res, 200, o) : json(res, 404, { error: "That is no longer there." }); } const b = z.object({ keep: z.union([z.literal("all"), z.array(z.number().int()).max(5)]) }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say which ones." }); try { const say = w.tips.keep(Number(m[1]), b.data.keep); return json(res, 200, { say, kept: w.tips.get(Number(m[1]))?.kept ?? [] }); } catch (e: any) { return json(res, 400, { error: e.message }); } } }
       // What it does by itself, what it remembers, and one more like it.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(routines)(?:\/([mtow]\d+)(\/run)?)?|(notes)(?:\/(-?\d+))?|(copy))$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." }); const b = req.method === "POST" && !m[4] && !m[7] || req.method === "PATCH" ? JSON.parse((await body(req)) || "{}") : {};
@@ -657,7 +657,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
               ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
               source: b.source === "shortcut" ? "shortcut" : "chat", desk: b.desk === true, door: doorOf(req),
               device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
-              test: b.test === true, tz, onAccept: accept,
+              test: b.test === true, tz, pictures, onAccept: accept,
             })).task);
           } catch (e: any) { if (!sent) throw e; w.log("say: " + e.message); }
           return;
@@ -675,7 +675,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         let task = -1;
         const off = w.on(e => { if (("task" in e && (e as any).task === task) || e.type === "confirm" || e.type === "speak") res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); });
         const origAck = w.on(e => { if (e.type === "ack" && task < 0) { task = e.task; res.write(`event: ack\ndata: ${JSON.stringify(e)}\n\n`); } });
-        const r = await w.handle(text, { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device), tz });
+        const r = await w.handle(text, { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device), tz, pictures });
         off(); origAck();
         res.write(`event: result\ndata: ${JSON.stringify(r)}\n\n`);
         return res.end();
@@ -734,6 +734,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id), back: w.back.ofTask(r.id) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.
       if (p === "/v1/services") { const all = await w.services(); return json(res, 200, url.searchParams.get("v") === "2" ? all : all.map(s => s.id === "tact" ? { ...s, id: TACT_ROW } : s)); }
+      if (p === "/v1/services/find") { const on = new Set(w.linkedApps()); return json(res, 200, { all: DIRECTORY_SIZE(), found: find(String(url.searchParams.get("q") ?? "").slice(0, 60)).map(e => ({ id: e.id, name: e.name, what: e.what, group: e.group, how: "page", state: on.has(e.id) ? "connected" : "available", key: !!e.key, ...w.joining(e.id) })) }); }
+      if (p === "/v1/partner-links") { if (req.method === "PUT") { const raw = await body(req, 2000), b = z.object({ id: z.string().regex(/^[a-z0-9_-]{1,60}$/), url: z.string().max(400) }).safeParse((() => { try { return JSON.parse(raw); } catch { return null; } })()); if (!b.success) return json(res, 400, { error: "Which service, and which link?" }); try { w.setJoining(b.data.id, b.data.url); } catch (e: any) { return json(res, 400, { error: e.message }); } } return json(res, 200, w.allJoining()); }
       const one = p.match(/^\/v1\/services\/([a-z0-9_-]+)$/); if (one) return json(res, 200, await w.accountState(one[1]!));
       if (p === "/v1/review" && req.method === "GET") return json(res, 200, w.review());
       if (p === "/v1/review/clear" && req.method === "POST") {

@@ -63,15 +63,42 @@ final class Logins: ObservableObject {
 
 // MARK: - Covered
 
-/// Nothing of the page is to be seen while Wingman is not in front: iOS takes its picture for the app switcher then.
+/// The window a page stands in. The last one is remembered: under a full screen a page has none for a while.
+final class PageWindow {
+    weak var scene: UIScene?
+    /// Each window tells everybody when it comes and goes. What another one does is no reason to cover this page, or to show it.
+    func concerns(_ from: Any?) -> Bool { Self.concerns(scene, from as? UIScene) }
+    static func concerns(_ mine: AnyObject?, _ from: AnyObject?) -> Bool { mine == nil || from === mine }
+}
+private struct WindowFinder: UIViewRepresentable {
+    let page: PageWindow
+    final class Probe: UIView {
+        var page: PageWindow?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let scene = window?.windowScene { page?.scene = scene }
+        }
+    }
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.page = page
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ view: Probe, context: Context) {}
+}
+
+/// Nothing of the page is to be seen while its window is not in front: iOS takes its picture for the app switcher then.
 private struct Covered: ViewModifier {
     @State private var away = false
+    @State private var page = PageWindow()
     func body(content: Content) -> some View {
         content
+            .background { WindowFinder(page: page) }
             .overlay { if away { ZStack { Palette.page; Mark(size: 72) }.ignoresSafeArea().accessibilityHidden(true) } }
-            .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in hide(true) }
-            .onReceive(NotificationCenter.default.publisher(for: UIScene.didEnterBackgroundNotification)) { _ in hide(true) }
-            .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in hide(false) }
+            .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { n in if page.concerns(n.object) { hide(true) } }
+            .onReceive(NotificationCenter.default.publisher(for: UIScene.didEnterBackgroundNotification)) { n in if page.concerns(n.object) { hide(true) } }
+            .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { n in if page.concerns(n.object) { hide(false) } }
     }
     private func hide(_ on: Bool) {
         var now = Transaction()

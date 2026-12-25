@@ -214,6 +214,7 @@ final class Brain: ObservableObject {
         requests = []; confirms = []; rules = []; jobSteps = [:]
         lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
         aimOver?.cancel(); aim = nil; showApproval = false
+        Wallet.shared.lost()
         setState("idle", "Connecting")
     }
 
@@ -264,6 +265,7 @@ final class Brain: ObservableObject {
         backoff = 0.5
         task.cancel(with: .goingAway, reason: nil)
         connect()
+        Wallet.shared.lost()
     }
 
     private func receive(_ task: URLSessionWebSocketTask) {
@@ -274,6 +276,7 @@ final class Brain: ObservableObject {
                 case .failure:
                     self.connected = false; self.ws = nil
                     self.holdAwake() // a request that may be lost must not keep Wingman awake for good
+                    Wallet.shared.lost()
                     let delay = self.backoff; self.backoff = min(self.backoff * 2, 15)
                     self.retry?.cancel()
                     self.retry = Task { [weak self] in
@@ -285,7 +288,7 @@ final class Brain: ObservableObject {
                         Task { await self.recover(); await self.restore(); await HomeFeed.shared.load(); LooksDesk.shared.reload() }
                         Task { await DeviceControl.shared.syncTaps() }
                         // Notifications are this app's job while it is connected, if iOS lets it.
-                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed(), "can": DeviceTools.can, "pages": Array(Pages.shared.open.keys)]); self.tellSites(); self.tellSharing() }
+                        Task { await self.hello(); self.tellSites(); self.tellSharing() }
                     }
                     self.connected = true; self.backoff = 0.5
                     if case .string(let s) = msg, let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(obj) }
@@ -462,6 +465,12 @@ final class Brain: ObservableObject {
         }
     }
 
+    /// Who is here and what this device can do. Said again when that changes.
+    func hello() async {
+        let notifies = await Notify.shared.allowed()
+        guard connected else { return } // it is said when the link is there
+        send(["type": "hello", "notifies": notifies, "can": DeviceTools.can, "pages": Array(Pages.shared.open.keys)])
+    }
     /// Where you signed in on this device, so that Wingman and your agents know what they can look at. Only the names of the sites.
     func tellSites() { send(["type": "sites", "hosts": Pages.shared.sites]) }
     /// Whether you share your screen. Only that, never what is on it.
@@ -521,7 +530,8 @@ final class Brain: ObservableObject {
         requests.insert(Request(id: id, text: t, codex: codex, spoken: spoken, heard: heard, showing: pictures.prefix(4).compactMap { UIImage(data: $0)?.preparingThumbnail(of: CGSize(width: 220, height: 220)) }), at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", codex ? "Asking ChatGPT" : "Working")
-        if !codex, staysHere, !Self.stops(t) { answerHere(id, t); return }
+        if Alone.on, Self.stops(t) { hereTask?.cancel(); complete(id, ["ok": true, "say": "Stopped."]); return }
+        if !codex, !Self.stops(t), staysHere || (offline && !connected && MiniAnswer.knows(t)) { answerHere(id, t); return }
         // One POST owns delivery. The socket supplies progress, never a second attempt.
         let window = codex ? nil : CommandWindow()
         Task {
@@ -559,6 +569,14 @@ final class Brain: ObservableObject {
         if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
         else { setState(ok ? "done" : "needs-you", lastSay) }
+        if Alone.on { SaidHere.keep(requests.compactMap(\.line)) }
+    }
+
+    /// What was said on this device alone, after a restart and after a server was connected.
+    func bringBack() {
+        let known = Set(requests.map(\.id)), mine = SaidHere.read().filter { !known.contains($0.id) }
+        guard !mine.isEmpty else { return }
+        requests = (requests + mine.map(Request.init)).sorted { $0.started > $1.started }
     }
 
     func recover() async {
@@ -595,6 +613,7 @@ final class Brain: ObservableObject {
                                  reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)))
         }
         requests += older
+        bringBack()
     }
 
     /// The server started over with nothing: what this device still shows from before goes too.
@@ -604,6 +623,7 @@ final class Brain: ObservableObject {
         Cards.shared.forget()
         confirms.removeAll(where: \.lasting)
         lastSay = ""; lastFlow = ""; lastFlowNote = ""; notice = ""
+        SaidHere.forget()
         Notify.shared.forget()
         clearedAt = Date().timeIntervalSince1970 * 1000
         if !requests.contains(where: \.running) { setState("idle", "Ready") }
@@ -614,7 +634,9 @@ final class Brain: ObservableObject {
         clearedAt = Date().timeIntervalSince1970 * 1000
         requests.removeAll(where: \.finished)
         lastSay = ""
+        SaidHere.forget()
         setState("idle", "New conversation")
+        guard !Alone.on else { return }
         Task {
             do { _ = try await SharedConfig.post("/v1/context/reset") }
             catch { if !LocalAnswer.on { notice = "Cleared here. Your server couldn’t be reached, so it still has the last few minutes in mind." } }
@@ -626,7 +648,7 @@ final class Brain: ObservableObject {
         guard !t.isEmpty else { return }
         if LocalAnswer.on { // cleaning up happens on the server
             lastFlow = t; UIPasteboard.general.string = t
-            lastFlowNote = "Copied as you said it. Private is on, so nothing was sent to be cleaned up."
+            lastFlowNote = Alone.on ? "Copied as you said it." : "Copied as you said it. Private is on, so nothing was sent to be cleaned up."
             setState("done", "Copied")
             return
         }
@@ -679,18 +701,28 @@ final class Brain: ObservableObject {
     }
     private var hereTask: Task<Void, Never>?
     private func answerHere(_ id: String, _ text: String) {
-        guard LocalAnswer.ready else {
-            complete(id, ["ok": false, "say": "No model is on this device yet. Get one in Settings, Your AIs, or turn off answering here."])
-            return
-        }
         let before = requests.filter { $0.finished && !$0.failed && $0.id != id }.map { (asked: $0.text, answer: $0.reply) }
         let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
-        if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name; requests[i].kept = LocalAnswer.on; requests[i].progress = "Thinking on this device" }
+        if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.ready ? LocalAnswer.name : UIDevice.current.model; requests[i].kept = LocalAnswer.on; requests[i].progress = "Thinking on this device" }
         hereTask?.cancel()
         hereTask = Task {
             do {
+                if let out = await MiniAnswer.known(text) { settle(id, out); return }
+                guard LocalAnswer.ready else {
+                    let models = LocalModels.shared
+                    complete(id, ["ok": false, "say": ModelWords.missing(coming: models.coming?.short, fits: models.fits(LocalModels.mini), device: UIDevice.word)])
+                    return
+                }
                 let source = await LocalAnswer.source()
                 if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name(source) }
+                if source == .device, MiniAnswer.here {
+                    let out = try await MiniAnswer.ask(text, before: before) { [weak self] words in
+                        guard let self, let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
+                        self.requests[i].reply = words
+                    }
+                    settle(id, out)
+                    return
+                }
                 let said = try await LocalAnswer.ask(turns, source) { [weak self] piece in
                     guard let self, let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
                     self.requests[i].reply += piece
@@ -700,6 +732,14 @@ final class Brain: ObservableObject {
                 let stopped = error is CancellationError || Task.isCancelled
                 complete(id, ["ok": false, "say": stopped ? "Stopped." : error.localizedDescription])
             }
+        }
+    }
+
+    private func settle(_ id: String, _ out: MiniAnswer.Outcome) {
+        switch out {
+        case .said(let say): complete(id, ["ok": true, "say": say])
+        case .failed(let say): complete(id, ["ok": false, "say": say])
+        case .beyond(let why): complete(id, ["ok": false, "say": MiniRules.shared.sorry(why, Alone.on ? "alone" : LocalAnswer.on ? "private" : HomeFeed.shared.needsAi ? "bare" : "offline")])
         }
     }
 
@@ -714,7 +754,7 @@ final class Brain: ObservableObject {
         if running.contains(where: { !$0.here.isEmpty }) { hereTask?.cancel(); if running.allSatisfy({ !$0.here.isEmpty }) { return } }
         // The brain cannot stop a ChatGPT mode answer by itself, so do not claim it did.
         if running.contains(where: \.codex) { notice = "ChatGPT mode finishes its answer, but it won’t be read out." }
-        if !running.isEmpty, running.allSatisfy(\.codex) { return }
+        if Alone.on || (!running.isEmpty && running.allSatisfy(\.codex)) { return }
         Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "cancel"]) } catch { notice = "Stop didn’t reach Wingman. " + error.localizedDescription } }
     }
 

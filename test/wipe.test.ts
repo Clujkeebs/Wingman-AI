@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeRunner } from "../src/ictrl/fake-runner.ts";
@@ -69,4 +69,13 @@ test("a relayed failure keeps its reason", async () => {
   const w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")), transport: t });
   w.hands.client.record = { tok: "00000000", key: "00".repeat(32) };
   await assert.rejects(w.hands.read(), /runner unreachable: refused/);
+});
+
+test("start fresh: no file is found any more, a copy is kept, and the alarms on the device go too", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), there = new Map<string, any>(); let n = 0; t.after(() => w.kill.abort());
+  const app = {}, join_ = () => w.canDo(app, "ipad", ["alarm"], (o: any) => { if (!o.do) return; const a = o.args; setTimeout(() => w.answered(o.id, true, a.do === "set" ? (there.set(`a${++n}`, a), { id: `a${n}` }) : a.do === "list" ? [...there].map(([id, x]) => ({ id, title: x.title, at: x.at })) : (there.delete(a.id), "ok")), 1); }), settled = async () => { for (let i = 0; i < 200; i++) { await new Promise(r => setTimeout(r, 3)); if (!w.native.busy) return; } };
+  join_(); w.addReminder("Wake up", Date.now() + 3_600_000, "alarm", "daily 07:00"); await settled(); assert.equal(there.size, 1); const a = w.agents.create({ name: "Scout", role: "x" }), own = w.shelf.take("passport scan.pdf", Buffer.from("scan"), false); for (let i = 0; i < 105; i++) w.shelf.made(`list ${i}.txt`, Buffer.from("x"), a.id); assert.equal(w.shelf.named("my passport scan")?.id, own.id);
+  const r = w.freshStart(); await settled(); assert.equal(w.shelf.named("my passport scan"), null); assert.equal(count(w, "files"), 0); assert.deepEqual(readdirSync(join(dir, "shelf")), []); assert.ok(readdirSync(join(dir, "backups", r.backup.replace(/\.db$/, "-shelf"))).length >= 100, "one copy, in case it was a mistake"); assert.equal(there.size, 0, "nothing goes on ringing"); assert.equal(w.shelf.take("new.txt", Buffer.from("y"), false).name, "new.txt");
+  // The device is away while they start fresh: it is told when it comes back.
+  w.addReminder("Wake up", Date.now() + 3_600_000, "alarm", "daily 07:00"); await settled(); assert.equal(there.size, 1); w.cantDo(app); w.freshStart(); await settled(); assert.equal(there.size, 1); join_(); await settled(); assert.equal(there.size, 0);
 });

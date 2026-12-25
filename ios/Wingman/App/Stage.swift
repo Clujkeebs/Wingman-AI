@@ -237,7 +237,8 @@ struct ShellView: View {
             let page = Page(width: geo.size.width, height: geo.size.height)
             let form = Page(width: geo.size.width, height: max(geo.size.height, window.height))
             Group {
-                if tact.needed { TactDoor() }
+                if Alone.on, !Alone.has(stage.at) { NeedsServer() }
+                else if tact.needed { TactDoor() }
                 else if stage.at == .lock { LockRoom(page: page) }
                 else if form.three { wide(page) }
                 else if form.two { tall(page) }
@@ -337,6 +338,7 @@ struct ShellView: View {
     }
     private func poll() async {
         guard phase == .active, !Fixture.on else { return }
+        if Alone.on { await keepUpAlone(); return }
         openLink()
         feed.muted = !(await Notify.shared.allowed())
         await Pairing.shared.check()
@@ -351,6 +353,17 @@ struct ShellView: View {
             await board.load()
             await TodayFeed.shared.load()
             do { try await Task.sleep(for: .seconds(busy ? 4 : 25)) } catch { return }
+        }
+    }
+    /// Without a server there is only your day, read right here, and a new version now and then, unless you turned that off.
+    private func keepUpAlone() async {
+        while !Task.isCancelled {
+            await TodayFeed.shared.load()
+            if Updates.automatic {
+                await updates.check()
+                updates.offer { atRest }
+            }
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
         }
     }
 }
@@ -440,7 +453,7 @@ struct SideList: View {
                     if !feed.groups.isEmpty { head("Groups") }
                     ForEach(feed.groups.filter { !$0.pair }) { g in row(g) }
                     ForEach(feed.groups.filter(\.pair)) { g in if style != .faces { PairLine(group: g, centred: style == .names) } }
-                    new.padding(.top, style == .full ? 6 : 0)
+                    if !Alone.on { new.padding(.top, style == .full ? 6 : 0) }
                 }
                 .padding(.top, 4).padding(.bottom, 12)
             }
@@ -457,7 +470,7 @@ struct SideList: View {
     }
     private var wingman: some View {
         let on = stage.at == .wingman, mood = WingmanLine.mood(brain, voice)
-        return SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), tone: mood == .waiting ? .asks : .plain, on: on, takes: .wingman) {
+        return SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), tone: mood == .waiting ? .asks : .plain, on: on, takes: Alone.on ? nil : .wingman) {
             Companion(mood: mood, level: voice.level, size: 44, behind: on ? Palette.you : Palette.side)
         } go: { if on { stage.show(.day) } else { stage.go(.wingman) } }
     }
@@ -481,16 +494,16 @@ struct SideList: View {
     }
 
     @ViewBuilder private var foot: some View {
-        let things = stage.at == .wingman && stage.corner != .day
-        let mine = Button { if things, stage.corner == .things { stage.show(.day) } else { stage.show(.things) } } label: {
+        let things = stage.at == .wingman && stage.corner != .day, first = Yours.first
+        let mine = Button { if things, stage.corner == first.corner { stage.show(.day) } else { stage.show(first.corner) } } label: {
             HStack(spacing: 10) {
-                Image(systemName: "square.grid.2x2.fill").font(.body.weight(.semibold))
+                Image(systemName: first.icon).font(.body.weight(.semibold))
                 // With large letters the picture says it.
-                if style == .full, !type.isAccessibilitySize { Text("My things").font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
+                if style == .full, !type.isAccessibilitySize { Text(first.name).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
             }
             .foregroundStyle(things ? Palette.buttonText : Palette.ink).padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 52, minHeight: 52).background(things ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(.plain).accessibilityLabel("My things")
+        .buttonStyle(.plain).accessibilityLabel(first.name)
         let gear = Button { stage.go(.settings) } label: {
             Image(systemName: "gearshape.fill").font(.body.weight(.semibold)).foregroundStyle(stage.at == .settings ? Palette.buttonText : Palette.ink).frame(width: 52, height: 52)
                 .background(stage.at == .settings ? Palette.button : Palette.line, in: Circle()).contentShape(Circle())
@@ -498,6 +511,12 @@ struct SideList: View {
         .buttonStyle(.plain).accessibilityLabel("Settings")
         if style == .full { HStack(spacing: 8) { mine; gear } } else { VStack(spacing: 8) { mine; gear } }
     }
+}
+
+/// The button beside Settings: everything that is yours, or your day when there is no server and that is all there is.
+@MainActor
+enum Yours {
+    static var first: (name: String, icon: String, corner: Corner) { Alone.on ? ("Today", "calendar", .today) : ("My things", "square.grid.2x2.fill", .things) }
 }
 
 /// Two agents sorting something out between themselves: one small line, for whoever wants to read along.
@@ -635,7 +654,7 @@ enum WingmanLine {
         if voice.mode == .command, Stage.shared.hearing == nil { return .listening }
         if !brain.pressing.isEmpty { return .waiting }
         if let now = brain.requests.first(where: \.running) { return now.steps.isEmpty && now.reply.isEmpty ? .thinking : .working }
-        if !brain.connected { return brain.offline ? .paused : .connecting }
+        if !brain.connected, !Alone.on { return brain.offline ? .paused : .connecting }
         return .idle
     }
     static func of(_ brain: Brain, _ voice: Voice, _ feed: HomeFeed) -> String {
@@ -695,11 +714,11 @@ struct PhoneTop: View {
             HStack(spacing: 4) {
                 title
                 Spacer(minLength: 8)
-                key("square.grid.2x2.fill", "My things") { stage.show(.things) }
+                key(Yours.first.icon, Yours.first.name) { stage.show(Yours.first.corner) }
                 key("gearshape.fill", "Settings") { stage.go(.settings) }
             }
             .padding(.leading, 20).padding(.trailing, 12)
-            faces
+            if !Alone.on { faces }
         }
         .padding(.top, 6).padding(.bottom, short ? 6 : 12)
         .background { UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }

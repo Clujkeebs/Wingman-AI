@@ -121,13 +121,7 @@ actor LocalEngine {
     func answer(_ turns: [LocalTurn], limit: Int, onText: @Sendable (String) -> Void) async throws -> String {
         guard let l = loaded else { throw LocalProblem.stopped }
         let size = Int(llama_n_ctx(l.ctx)), limit = min(max(limit, 1), size / 2)
-        let prompt = try fit(turns, room: size - limit, l)
-        let words = prompt + tokens(l.format.quiet, special: true, l)
-
-        // Read what is new. The last piece is always read again: the answer starts from it.
-        try read(words, from: back(to: min(shared(words), prompt.count - 1), l), upTo: prompt.count - 1, l)
-        if !l.exact, mark?.count != past.count { mark = copy(l) }
-        try read(words, from: past.count, upTo: words.count, l)
+        try take(turns, room: size - limit, l)
 
         guard let sampler = LocalEngine.sampler(l.vocab) else { throw LocalProblem.noMemory }
         defer { llama_sampler_free(sampler) }
@@ -148,7 +142,79 @@ actor LocalEngine {
         return text
     }
 
+    /// One piece of what it wrote, and how likely the model held it (the natural logarithm, before the grammar had a say).
+    struct Piece: Codable, Equatable, Sendable { let text: String; let sure: Double }
+    struct Written: Equatable, Sendable { var raw = ""; var pieces: [Piece] = [] }
+
+    /// Writes in the form the grammar allows and in no other, always the likeliest way. `onText` gets everything written so far.
+    func act(_ turns: [LocalTurn], grammar: String, limit: Int, onText: @Sendable (String) -> Void) async throws -> Written {
+        guard let l = loaded else { throw LocalProblem.stopped }
+        let size = Int(llama_n_ctx(l.ctx)), limit = min(max(limit, 1), size / 2)
+        guard let form = llama_sampler_init_grammar(l.vocab, grammar, "root") else { throw LocalProblem.notAModel }
+        defer { llama_sampler_free(form) }
+        try take(turns, room: size - limit, l)
+        var out = Written(), bytes: [UInt8] = []
+        for _ in 0..<limit {
+            try Task.checkCancellation()
+            guard let logits = llama_get_logits_ith(l.ctx, -1) else { throw LocalProblem.stopped }
+            let all = UnsafeBufferPointer(start: logits, count: Int(llama_vocab_n_tokens(l.vocab)))
+            guard let next = LocalEngine.likeliest(all, form) else { break }
+            if llama_vocab_is_eog(l.vocab, next) { break }
+            llama_sampler_accept(form, next)
+            let new = piece(next, l)
+            out.pieces.append(Piece(text: String(decoding: new, as: UTF8.self), sure: LocalEngine.log(all, next)))
+            bytes += new
+            out.raw = String(decoding: bytes.prefix(Reply.whole(bytes)), as: UTF8.self)
+            onText(out.raw)
+            if past.count >= size || (out.pieces.count % 32 == 0 && LocalEngine.circles(out.raw)) { break }
+            try read(past + [next], from: past.count, upTo: past.count + 1, l)
+        }
+        return out
+    }
+
+    /// The likeliest word the grammar takes. It is asked about the likeliest one alone first: asking about all of them takes far longer.
+    private static func likeliest(_ all: UnsafeBufferPointer<Float>, _ form: UnsafeMutablePointer<llama_sampler>) -> llama_token? {
+        func first(_ words: inout [llama_token_data]) -> llama_token? {
+            words.withUnsafeMutableBufferPointer { list in
+                var array = llama_token_data_array(data: list.baseAddress, size: list.count, selected: -1, sorted: false)
+                llama_sampler_apply(form, &array)
+                var best: llama_token_data?
+                for i in 0..<array.size { if let w = array.data?[i], w.logit > -.infinity, w.logit > (best?.logit ?? -.infinity) { best = w } }
+                return best?.id
+            }
+        }
+        var top = 0
+        for i in all.indices where all[i] > all[top] { top = i }
+        var one = [llama_token_data(id: llama_token(top), logit: all[top], p: 0)]
+        if let id = first(&one) { return id }
+        var every = all.indices.map { llama_token_data(id: llama_token($0), logit: all[$0], p: 0) }
+        return first(&every)
+    }
+    private static func log(_ all: UnsafeBufferPointer<Float>, _ word: llama_token) -> Double {
+        var top = -Float.infinity
+        for x in all where x > top { top = x }
+        var sum = 0.0
+        for x in all { sum += exp(Double(x - top)) }
+        return Double(all[Int(word)] - top) - Foundation.log(sum)
+    }
+    /// A small model can get stuck and say the same thing for ever.
+    static func circles(_ s: String) -> Bool {
+        let end = String(s.suffix(40))
+        guard end.count == 40 else { return false }
+        return s.suffix(800).components(separatedBy: end).count > 3
+    }
+
     // MARK: Reading
+
+    /// Reads what is new in a conversation, up to where the answer starts.
+    private func take(_ turns: [LocalTurn], room: Int, _ l: Loaded) throws {
+        let prompt = try fit(turns, room: room, l)
+        let words = prompt + tokens(l.format.quiet, special: true, l)
+        // The last piece is always read again: the answer starts from it.
+        try read(words, from: back(to: min(shared(words), prompt.count - 1), l), upTo: prompt.count - 1, l)
+        if !l.exact, mark?.count != past.count { mark = copy(l) }
+        try read(words, from: past.count, upTo: words.count, l)
+    }
 
     private func shared(_ words: [llama_token]) -> Int { zip(words, past).prefix { $0 == $1 }.count }
 

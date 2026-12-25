@@ -1,0 +1,68 @@
+name: winglet
+# Puts Winglet, the small model on the device, together out of its open base and what it learned (tools/mini/train/winglet.safetensors),
+# makes it small, asks it every held-back sentence with the engine that is in the app, and publishes the file.
+# To publish, raise the number in release/winglet and push.
+on:
+  push:
+    branches: [main, claude/determined-maxwell-bofife]
+    paths: ["release/winglet"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    permissions:
+      contents: write
+    concurrency: winglet
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: openbmb/MiniCPM5-2B
+      COMMIT: d51d4c66ed6602a87bb6db31e61f0517e04cac22
+      ENGINE: b10373   # the llama.cpp release inside the app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Get the base, the engine and the tools
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc   # room for the files
+          npm ci --ignore-scripts
+          git clone -q --depth 1 -b "$ENGINE" https://github.com/ggml-org/llama.cpp ../llama.cpp
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q safetensors transformers sentencepiece protobuf ../llama.cpp/gguf-py
+          pip install -q "huggingface_hub[cli]"
+          hf download "$BASE" --revision "$COMMIT" --local-dir ../base --exclude "*.gguf"
+          curl -fsSL -o ../engine.tgz "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz"
+          mkdir -p ../engine && tar xzf ../engine.tgz -C ../engine --strip-components 1
+      - name: Put it together and make it small
+        run: |
+          set -euo pipefail
+          python tools/mini/train/merge.py ../base tools/mini/train/winglet.safetensors ../merged
+          python ../llama.cpp/convert_hf_to_gguf.py ../merged --outtype bf16 --outfile ../winglet-full.gguf --model-name "Winglet Beta 1"
+          rm -rf ../merged ../base
+          mkdir -p out
+          ../engine/llama-quantize --imatrix tools/mini/train/winglet.imatrix.gguf ../winglet-full.gguf out/winglet.gguf Q4_K_M
+          SIZE=$(stat -c %s out/winglet.gguf); echo "$SIZE bytes"
+          [ "$SIZE" -lt 2000000000 ] || { echo "::error::bigger than 2 GB"; exit 1; }
+          sha256sum out/winglet.gguf | cut -d' ' -f1 > out/winglet.sha256
+          { echo "file=winglet.gguf"; echo "bytes=$SIZE"; echo "sha256=$(cat out/winglet.sha256)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Ask it every held-back sentence
+        run: |
+          set -euo pipefail
+          npx tsx tools/mini/bench.mjs --bin ../engine --model out/winglet.gguf --name winglet --split held --out out/held.json | tee out/held.txt
+          { echo '```'; cat out/held.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: winglet-measured, path: "out/held.*" }
+      - name: Publish it
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          N=$(tr -d '[:space:]' < release/winglet); [[ "$N" =~ ^[0-9]+$ ]] || { echo "::error::release/winglet must hold a number"; exit 1; }
+          TAG="winglet-$N"
+          gh release view "$TAG" >/dev/null 2>&1 && { echo "::error::$TAG is out already. A published file never changes: raise the number."; exit 1; }
+          cp tools/mini/train/README.md out/README.md
+          gh release create "$TAG" out/winglet.gguf out/winglet.sha256 out/README.md out/held.txt --prerelease --title "Winglet Beta $N" \
+            --notes-file tools/mini/train/RELEASE.md --target "$GITHUB_SHA"

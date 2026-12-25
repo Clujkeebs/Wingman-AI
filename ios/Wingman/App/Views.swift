@@ -3,7 +3,9 @@ import SwiftUI
 extension Notification.Name { static let leftWingman = Notification.Name("leftWingman") }
 
 struct RootView: View {
-    @State private var configured = SharedConfig.configured
+    /// The first page is behind you.
+    @State private var inside = SharedConfig.begun
+    @ObservedObject private var alone = Alone.shared
     var body: some View {
         if let size = Fixture.window {
             // A window larger than this screen is shown smaller, never cut off.
@@ -13,15 +15,15 @@ struct RootView: View {
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
             .background(Color.gray)
-        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in configured = false } }
+        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in inside = false } }
     }
     @ViewBuilder private var content: some View {
         if Fixture.scene == "bubble" { BubbleGallery() }
         else if Fixture.scene == "hud" { HUDView() }
-        else if Fixture.scene == "setup" || (!configured && !Fixture.on) {
-            WelcomeView(onDone: { configured = true; Wiring.start() })
+        else if Fixture.scene == "setup" || Fixture.scene == "alonesetup" || (!inside && !Fixture.on) {
+            WelcomeView(onDone: { inside = true; Wiring.start() }, onAlone: { Alone.shared.begin(); inside = true; Wiring.startAlone() }, alone: Fixture.scene == "alonesetup")
         } else {
-            ShellView()
+            ShellView().id(alone.on) // with a server everything starts anew
         }
     }
     /// Smaller than this and an approval would not fit with its buttons.
@@ -33,8 +35,9 @@ struct RootView: View {
 /// The pages of Settings, in the order you need them. What is rarely needed is under More.
 struct SettingsEntry: Identifiable, Hashable {
     let id: String, title: String, icon: String
-    static func all(guest: Bool) -> [SettingsEntry] {
-        [SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
+    static func all(guest: Bool, alone: Bool = false) -> [SettingsEntry] {
+        if alone { return here }
+        return [SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
          SettingsEntry(id: "vault", title: "Logins and cards", icon: "key"),
          SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
@@ -43,6 +46,16 @@ struct SettingsEntry: Identifiable, Hashable {
          guest ? SettingsEntry(id: "me", title: "My account", icon: "person.crop.circle") : SettingsEntry(id: "people", title: "People", icon: "person.2"),
          SettingsEntry(id: "advanced", title: "More", icon: "ellipsis")]
     }
+    /// Without a server: only what works then, and the way to one.
+    private static let here = [
+        SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
+        SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
+        SettingsEntry(id: "use", title: "What Wingman can use", icon: "checklist"),
+        SettingsEntry(id: "updates", title: "Updates", icon: "arrow.down.circle"),
+        SettingsEntry(id: "server", title: "Connect a server", icon: "point.3.connected.trianglepath.dotted"),
+    ]
+    /// The one that is open when you come in.
+    static func first(alone: Bool) -> String { alone ? "ais" : "connections" }
     /// The pages under More, each with what it is for.
     static let more: [(id: String, title: String, detail: String)] = [
         ("tries", "What you can say", "Things that work right now"), ("whens", "When something happens", "“When this happens, do that”"), ("memory", "What it remembers", "Look, change, forget"),
@@ -59,8 +72,8 @@ struct SettingsIndex: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Settings").headline2().padding(.leading, 14).padding(.bottom, 14).accessibilityAddTraits(.isHeader)
-                ForEach(SettingsEntry.all(guest: feed.guest)) { e in
-                    let on = (stage.page ?? "connections") == e.id
+                ForEach(SettingsEntry.all(guest: feed.guest, alone: Alone.on)) { e in
+                    let on = (stage.page ?? SettingsEntry.first(alone: Alone.on)) == e.id
                     Button { Haptics.tick(); stage.page = e.id } label: {
                         HStack(spacing: 14) {
                             Image(systemName: e.icon).font(.body.weight(.semibold)).foregroundStyle(on ? Palette.ink : Palette.ink2).frame(width: 26)
@@ -71,7 +84,7 @@ struct SettingsIndex: View {
                     }
                     .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }
-                PaperLinks().padding(.leading, 14).padding(.top, 18)
+                if !Alone.on { PaperLinks().padding(.leading, 14).padding(.top, 18) }
             }
             .padding(.horizontal, 10).padding(.top, 34).padding(.bottom, 24)
         }
@@ -83,7 +96,7 @@ struct SettingsIndex: View {
 struct SettingsRoom: View {
     @ObservedObject private var stage = Stage.shared
     var body: some View {
-        let id = stage.page ?? "connections"
+        let id = stage.page ?? SettingsEntry.first(alone: Alone.on)
         NavigationStack { SettingsPage(id: id).navigationDestination(for: String.self) { SettingsPage(id: $0) } }.id(id).tint(Palette.signal).padding(.top, 6)
     }
 }
@@ -102,11 +115,11 @@ struct SettingsStack: View {
                         Label { VStack(alignment: .leading, spacing: 2) { Text("Notifications are off").font(.body.weight(.medium)).foregroundStyle(Palette.ink); Text("Nothing can reach you while you’re in another app. Turn them on.").font(.subheadline).foregroundStyle(Palette.ink2) } } icon: { Image(systemName: "bell.slash.fill").foregroundStyle(Palette.signal) }
                     }
                 }
-                ForEach(SettingsEntry.all(guest: feed.guest)) { e in
+                ForEach(SettingsEntry.all(guest: feed.guest, alone: Alone.on)) { e in
                     let label = Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) }
                     NavigationLink(value: e.id) { label }
                 }
-                Section { PaperLinks().listRowBackground(Color.clear) }
+                if !Alone.on { Section { PaperLinks().listRowBackground(Color.clear) } }
             }
             .navigationTitle("Settings").titled()
             .navigationDestination(for: String.self) { SettingsPage(id: $0) }
@@ -121,7 +134,8 @@ struct SettingsStack: View {
 struct SettingsPage: View {
     let id: String
     @ObservedObject private var prefs = Prefs.shared
-    var body: some View {
+    var body: some View { if Alone.on, !Alone.has(page: id) { NeedsServer() } else { page } }
+    @ViewBuilder private var page: some View {
         switch id {
         case "connections": ServicesView()
         case "vault": VaultPage()
@@ -145,6 +159,7 @@ struct SettingsPage: View {
         case "brain": BrainPage()
         case "typing": TypingPage()
         case "server": ServerPage()
+        case "updates": UpdatesPage()
         default: MorePage()
         }
     }
@@ -174,7 +189,6 @@ struct SettingsPage: View {
 
 /// Updates, the other screen, and starting over.
 struct MorePage: View {
-    @AppStorage("autoUpdate") private var autoUpdate = true
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var bubble = Bubble.shared
     @State private var wiping = false
@@ -191,7 +205,7 @@ struct MorePage: View {
             Section {
                 if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
             } header: { Text("Second screen") } footer: { Footnote("On iPad, drag it to your monitor. On iPhone, plug into a display and it appears there.") }
-            Section { Toggle("Update automatically", isOn: $autoUpdate) } footer: { Footnote("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
+            Section { UpdateSwitch() } footer: { Footnote("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
             Section {
                 row("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
                 row("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
@@ -228,6 +242,21 @@ struct MorePage: View {
     }
 }
 
+struct UpdateSwitch: View {
+    @AppStorage("autoUpdate") private var on = true
+    var body: some View { Toggle("Update automatically", isOn: $on) }
+}
+
+/// The only thing Wingman asks for by itself on this device alone, so it says what it asks and lets you turn it off.
+struct UpdatesPage: View {
+    var body: some View {
+        Listing {
+            Section { UpdateSwitch() } footer: { Footnote("Now and then Wingman looks on GitHub if there is a new version. Nothing of yours goes along. When there is one, it opens SideStore for you: tap Install there. Off, it doesn’t look.") }
+        }
+        .navigationTitle("Updates").titled()
+    }
+}
+
 struct TypingPage: View {
     @AppStorage("flowPolish", store: SharedConfig.defaults) private var polish = false
     @AppStorage("flowMode", store: SharedConfig.defaults) private var flowMode = false
@@ -250,10 +279,12 @@ struct ServerPage: View {
     @State private var url = SharedConfig.brainURL.isEmpty ? "https://wingman-brain-production.up.railway.app" : SharedConfig.brainURL
     @State private var token = SharedConfig.token
     @State private var check = ""
+    @State private var said = ""
     @State private var copied = false
     var body: some View {
         Listing {
-            Section("Connection") {
+            if Alone.on { link }
+            Section(Alone.on ? "By hand" : "Connection") {
                 TextField("https://wingman-brain-production.up.railway.app", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 SecureField("Owner key", text: $token)
                 Button(saving ? "Checking" : "Save and connect", action: reconnect)
@@ -272,7 +303,24 @@ struct ServerPage: View {
                 } header: { Text("Use Wingman in Claude") } footer: { Footnote("Add it as a custom connector. The link works like a password, so don’t share it.") }
             }
         }
-        .navigationTitle("Server").titled()
+        .navigationTitle(Alone.on ? "Connect a server" : "Server").titled()
+    }
+
+    /// From this device alone to a server: the link does it in one tap.
+    private var link: some View {
+        Section {
+            Button("Paste my Wingman link", action: paste).disabled(saving)
+            if !said.isEmpty { Text(said).font(.callout).foregroundStyle(Palette.holdText) }
+        } footer: { Footnote("Open the Wingman page you were sent and copy its link. With a server there are agents, the web, your mail and larger AIs. Everything you have here stays.") }
+    }
+    private func paste() {
+        let text = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let link = URL(string: text).flatMap({ ConnectLink($0) }) else { said = "The clipboard doesn’t hold a Wingman link. Copy it from your Wingman page first."; return }
+        saving = true; said = ""
+        Task {
+            defer { saving = false }
+            if await LinkRouter.shared.connect(link) { Wiring.start() } else { said = LinkRouter.shared.note }
+        }
     }
 
     private func reconnect() {
@@ -287,6 +335,7 @@ struct ServerPage: View {
                 Relay.shared.stop()
                 SharedConfig.brainURL = base
                 SharedConfig.token = key
+                Alone.shared.end()
                 check = "Connected."
                 Wiring.start()
             } catch { check = error.localizedDescription }
@@ -311,7 +360,7 @@ struct VoicePage: View {
     var body: some View {
         Listing {
             Section {
-                NavigationLink(value: "voices") { LabeledContent("Voice", value: source == "device" ? Speech.voice()?.name ?? "" : VoiceNames.title(server)) }
+                NavigationLink(value: "voices") { LabeledContent("Voice", value: Alone.on || source == "device" ? Speech.voice()?.name ?? "" : VoiceNames.title(server)) }
                 Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
                 if pace != 100 { Button("Talk at the usual speed again") { pace = 100 } }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
@@ -330,7 +379,7 @@ struct VoicePage: View {
                         .swipeActions(allowsFullSwipe: false) { Button("Forget", role: .destructive) { words.forget(l) } }
                 }
             } header: { Text("Names") } footer: { Footnote("When a name is heard wrong, edit your request and ask again. Wingman remembers it. The names it listens for stay on this device.") }
-            Section { Toggle("Look people up", isOn: $lookUp) } footer: { Footnote("When you or an agent need someone’s number or email, Wingman finds that person in your contacts and sends their details to your server.") }
+            if !Alone.on { Section { Toggle("Look people up", isOn: $lookUp) } footer: { Footnote("When you or an agent need someone’s number or email, Wingman finds that person in your contacts and sends their details to your server.") } }
         }
         .navigationTitle("Voice").titled()
     }

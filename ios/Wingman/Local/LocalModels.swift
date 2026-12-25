@@ -1,6 +1,8 @@
 // The models kept on this device: a short list of good ones, the ones you add, getting them, and asking them.
-// iOS does the downloading, so it goes on while Wingman is closed, and a stopped one picks up where it was.
+// iOS does the downloading, so it goes on while Wingman is closed, and a stopped one picks up where it was. It waits for Wi-Fi, unless you
+// said yes to mobile data.
 import Foundation
+import Network
 import UIKit
 import Combine
 import CryptoKit
@@ -17,6 +19,13 @@ struct LocalModel: Identifiable, Equatable, Codable {
     let url: URL
     /// GB of memory the device needs to have.
     let memory: Double
+    /// "1.3 GB", short enough for a button.
+    var size: String {
+        guard bytes >= 1_000_000_000 else { return "\(max(1, Int((Double(bytes) / 1e6).rounded()))) MB" }
+        return (Double(bytes) / 1e9).formatted(.number.precision(.fractionLength(1))) + " GB"
+    }
+    /// In a sentence Winglet needs no version.
+    var short: String { id == MiniRules.model ? "Winglet" : name }
 }
 
 /// A file on Hugging Face, from a link someone copied there.
@@ -45,7 +54,8 @@ struct HubFile: Equatable {
 @MainActor
 final class LocalModels: NSObject, ObservableObject {
     static let shared = LocalModels()
-    nonisolated static let sessionName = "wingman.local-models"
+    /// iOS carries the downloads in two lines: one that waits for Wi-Fi, and one for those you let use mobile data.
+    nonisolated static let sessionName = "wingman.local-models", mobileName = "wingman.local-models.mobile"
 
     enum State: Equatable { case none, loading(Double), checking, ready, failed(String) }
 
@@ -53,20 +63,36 @@ final class LocalModels: NSObject, ObservableObject {
     @Published var chosen: String { didSet { if chosen != oldValue { SharedConfig.defaults.set(chosen, forKey: "localModel") } } }
     @Published private(set) var added: [LocalModel]
     @Published private(set) var thinking = false
-    /// Set by the app delegate when iOS wakes the app to say the downloads are done.
-    var finishEvents: (() -> Void)?
+    /// The way to the internet costs by the gigabyte right now: mobile data, or a phone’s hotspot.
+    @Published private(set) var costly = false
+    /// There is no internet at all.
+    @Published private(set) var cut = false
+    /// Set by the app delegate when iOS wakes the app to say the downloads of one of the two are done.
+    var finishEvents: [String: () -> Void] = [:]
 
     var all: [LocalModel] { LocalModels.catalogue + added }
-    var current: LocalModel? { all.first { $0.id == chosen && states[$0.id] == .ready } ?? all.first { states[$0.id] == .ready } }
+    var current: LocalModel? {
+        let id = LocalModels.pick(chosen, ready: all.map(\.id).filter { states[$0] == .ready })
+        return all.first { $0.id == id }
+    }
     var ready: Bool { current != nil }
+    /// Which one answers: yours if you chose one, else the first on the list that is here. Winglet stands first.
+    nonisolated static func pick(_ chosen: String, ready: [String]) -> String? { ready.contains(chosen) ? chosen : ready.first }
+    /// The one that is on its way, Winglet before any other.
+    var coming: LocalModel? { all.first { if case .loading = states[$0.id] { return true }; return states[$0.id] == .checking } }
 
     private let engine = LocalEngine()
     private var job: Task<String, Error>?
     /// Why the answer in hand was ended by the device, not by you.
     private var ended: Problem?
-    private var session: URLSession!
+    private var wifi: URLSession!, mobile: URLSession!
+    /// Which download it is: iOS counts them anew in each line.
+    private struct Ride: Equatable { let mobile: Bool, id: Int }
     /// The one download per model.
-    private var active: [String: Int] = [:]
+    private var active: [String: Ride] = [:]
+    /// You let these use mobile data.
+    private var allowed: Set<String> = []
+    private let path = NWPathMonitor()
     private var checks: [String: Task<Void, Never>] = [:]
     private var tries: [String: Int] = [:]
     private var refused: [String: String] = [:]
@@ -75,8 +101,20 @@ final class LocalModels: NSObject, ObservableObject {
 
     // MARK: The list
 
+    /// Wingman’s own: the model the rules in mini.js were measured with. Base, maker, licence, version, file, bytes and checksum are those of
+    /// `model` in src/core/mini.json (LocalTests compares them).
+    nonisolated static let mini = listed(MiniRules.model, "Winglet Beta 1", "Built on Qwen 3.5 by Alibaba",
+        "Wingman’s own small model. Does small things right on this {device}, for free and without the internet, and says so when something is too much for it.",
+        "unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
+        1_280_835_840, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223")
+
+    /// What Winglet was called before it had its name. Whoever has it keeps it.
+    nonisolated static let once = "wingman-mini"
+    nonisolated static func named(_ id: String?) -> String? { id == once ? mini.id : id }
+
     /// All free to use (Apache 2.0). Each address names one exact version of the file.
     nonisolated static let catalogue: [LocalModel] = [
+        mini,
         listed("qwen3.5-0.8b", "Qwen 3.5 Small", "Alibaba", "Quick replies and short rewrites. Runs on anything.",
                "unsloth/Qwen3.5-0.8B-GGUF", "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0", "Qwen3.5-0.8B-Q4_K_M.gguf",
                532_517_120, "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"),
@@ -99,29 +137,48 @@ final class LocalModels: NSObject, ObservableObject {
     nonisolated static func needs(_ bytes: Int64) -> Double { (2 * (Double(bytes) / 1e9 * 1.15 + 0.4)).rounded(.up) }
     /// iOS reports a little less than the device is sold with, so whole GB are compared.
     nonisolated static func fits(_ m: LocalModel, memory: UInt64) -> Bool { (Double(memory) / 1_073_741_824).rounded(.up) >= m.memory }
-    func fits(_ m: LocalModel) -> Bool { LocalModels.fits(m, memory: ProcessInfo.processInfo.physicalMemory) }
+    func fits(_ m: LocalModel) -> Bool { Fixture.on || LocalModels.fits(m, memory: ProcessInfo.processInfo.physicalMemory) }
+    #if DEBUG
+    /// For the pictures: nothing is downloaded.
+    func pretend(_ s: [String: State]) { states = s }
+    #endif
 
     override init() {
         let store = SharedConfig.defaults
-        chosen = store.string(forKey: "localModel") ?? ""
+        chosen = LocalModels.named(store.string(forKey: "localModel")) ?? ""
         added = store.data(forKey: "localAdded").flatMap { try? JSONDecoder().decode([LocalModel].self, from: $0) } ?? []
         super.init()
         guard !Fixture.on else { return }
-        let c = URLSessionConfiguration.background(withIdentifier: LocalModels.sessionName)
-        c.isDiscretionary = false
-        c.sessionSendsLaunchEvents = true
-        c.timeoutIntervalForResource = 7 * 24 * 3600
-        session = URLSession(configuration: c, delegate: self, delegateQueue: .main)
+        func open(_ name: String) -> URLSession {
+            let c = URLSessionConfiguration.background(withIdentifier: name)
+            c.isDiscretionary = false
+            c.sessionSendsLaunchEvents = true
+            c.timeoutIntervalForResource = 7 * 24 * 3600
+            c.allowsExpensiveNetworkAccess = name == LocalModels.mobileName
+            return URLSession(configuration: c, delegate: self, delegateQueue: .main)
+        }
+        LocalModels.move(LocalModels.once, to: LocalModels.mini.id, in: LocalModel.folder)
+        wifi = open(LocalModels.sessionName); mobile = open(LocalModels.mobileName)
         for m in all {
+            // A newer Wingman can bring another file for the same model. The old one is no use then.
+            if has(m.file), size(m.file) != m.bytes { try? FileManager.default.removeItem(at: m.file) }
             if has(m.file) { states[m.id] = .ready } else if has(m.part) { check(m) }
         }
+        // Builds before Winglet wrote down the first model as your choice. With only one here you never chose.
+        if !chosen.isEmpty, states.values.filter({ $0 == .ready }).count < 2 { chosen = ""; store.removeObject(forKey: "localModel") }
+        path.pathUpdateHandler = { [weak self] p in MainActor.assumeIsolated { self?.saw(cut: p.status != .satisfied, costly: p.isExpensive) } }
+        path.start(queue: .main)
         Task {
             // Downloads iOS carried on while the app was closed.
-            for t in await session.allTasks {
-                guard let m = model(t), t.state == .running || t.state == .suspended, states[m.id] != .ready else { t.cancel(); continue }
-                if let mine = active[m.id], mine != t.taskIdentifier { t.cancel(); continue }
-                active[m.id] = t.taskIdentifier
-                states[m.id] = .loading(Double(t.countOfBytesReceived) / Double(max(1, m.bytes)))
+            for over in [false, true] {
+                for t in await line(over).allTasks {
+                    guard let m = model(t), t.state == .running || t.state == .suspended, states[m.id] != .ready else { t.cancel(); continue }
+                    let ride = Ride(mobile: over, id: t.taskIdentifier)
+                    if let mine = active[m.id], mine != ride { t.cancel(); continue }
+                    active[m.id] = ride
+                    if over { allowed.insert(m.id) }
+                    states[m.id] = .loading(Double(t.countOfBytesReceived) / Double(max(1, m.bytes)))
+                }
             }
         }
         let center = NotificationCenter.default
@@ -157,6 +214,30 @@ final class LocalModels: NSObject, ObservableObject {
             for await piece in pieces { onText(piece) }
             do { return try await job.value } catch { throw ended ?? error }
         } onCancel: { job.cancel() }
+    }
+
+    /// The same for the model that comes with Wingman: it writes in one fixed form only. `onText` gets everything written so far.
+    func act(_ turns: [LocalTurn], grammar: String, onText: @escaping @MainActor (String) -> Void) async throws -> LocalEngine.Written {
+        guard let m = current else { throw Problem.nothing }
+        while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
+        guard !thinking else { throw Problem.busy }
+        guard UIApplication.shared.applicationState != .background else { throw Problem.away }
+        thinking = true; ended = nil
+        defer { thinking = false; job = nil }
+        let engine = engine, path = m.file.path
+        let (pieces, feed) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let made = Task.detached(priority: .userInitiated) {
+            defer { feed.finish() }
+            try await engine.load(path: path, context: 8192)
+            return try await engine.act(turns, grammar: grammar, limit: 700) { feed.yield($0) }
+        }
+        // Kept as one that gives words, so that stopping it works the same way.
+        let job = Task { try await withTaskCancellationHandler { try await made.value.raw } onCancel: { made.cancel() } }
+        self.job = job
+        return try await withTaskCancellationHandler {
+            for await piece in pieces { onText(piece) }
+            do { return try await made.value } catch { throw ended ?? error }
+        } onCancel: { made.cancel() }
     }
 
     /// Gives the memory back. iOS stops the graphics when Wingman leaves the screen, so an answer can't go on there.
@@ -226,8 +307,10 @@ final class LocalModels: NSObject, ObservableObject {
 
     // MARK: Getting them
 
-    func get(_ m: LocalModel) {
+    /// Waits for Wi-Fi when there is none, unless you said yes to mobile data for this one.
+    func get(_ m: LocalModel, mobile: Bool = false) {
         guard !Fixture.on, active[m.id] == nil, states[m.id] != .ready, states[m.id] != .checking else { return }
+        if mobile { allowed.insert(m.id) } else { allowed.remove(m.id) }
         if has(m.part) { check(m); return }
         let free = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max
         let need = m.bytes + 500_000_000
@@ -241,20 +324,51 @@ final class LocalModels: NSObject, ObservableObject {
 
     /// Stops and keeps what arrived, for the next time.
     func stop(_ m: LocalModel) {
-        let task = active.removeValue(forKey: m.id)
-        checks.removeValue(forKey: m.id)?.cancel()
+        halt(m)
         states[m.id] = State.none
-        guard let task else { return }
-        Task {
-            for case let t as URLSessionDownloadTask in await session.allTasks where t.taskIdentifier == task {
+    }
+    @discardableResult private func halt(_ m: LocalModel) -> Task<Void, Never>? {
+        let ride = active.removeValue(forKey: m.id)
+        checks.removeValue(forKey: m.id)?.cancel()
+        guard let ride else { return nil }
+        let line = line(ride.mobile)
+        return Task {
+            for case let t as URLSessionDownloadTask in await line.allTasks where t.taskIdentifier == ride.id {
                 if let data = await t.cancelByProducingResumeData(), active[m.id] == nil { try? data.write(to: m.rest, options: .atomic) }
             }
         }
     }
+    /// You don’t want to wait for Wi-Fi: it goes on over mobile data from where it is.
+    func goMobile(_ m: LocalModel) {
+        guard !Fixture.on, case .loading = states[m.id], active[m.id]?.mobile != true else { return }
+        allowed.insert(m.id)
+        let halted = halt(m)
+        Task {
+            await halted?.value
+            if case .loading = states[m.id] { begin(m) } // you may have stopped it in the meantime
+        }
+    }
+
+    /// Why nothing arrives right now.
+    enum Wait: Equatable { case wifi, internet }
+    nonisolated static func waits(_ state: State?, cut: Bool, costly: Bool, mobile: Bool) -> Wait? {
+        guard case .loading? = state else { return nil }
+        return cut ? .internet : costly && !mobile ? .wifi : nil
+    }
+    func waits(_ m: LocalModel) -> Wait? { LocalModels.waits(states[m.id], cut: cut, costly: costly, mobile: allowed.contains(m.id)) }
+    private func saw(cut now: Bool, costly dear: Bool) {
+        if cut != now { cut = now }
+        if costly != dear { costly = dear }
+        for m in all where active[m.id] == nil && waits(m) == nil { // held up until now
+            if case .loading = states[m.id] { tries[m.id] = 0; begin(m) }
+        }
+    }
+    private func line(_ mobile: Bool) -> URLSession { mobile ? self.mobile : wifi }
 
     func remove(_ m: LocalModel) {
-        if let task = active.removeValue(forKey: m.id) {
-            Task { for t in await session.allTasks where t.taskIdentifier == task { t.cancel() } }
+        if let ride = active.removeValue(forKey: m.id) {
+            let line = line(ride.mobile)
+            Task { for t in await line.allTasks where t.taskIdentifier == ride.id { t.cancel() } }
         }
         checks.removeValue(forKey: m.id)?.cancel()
         if current == m { job?.cancel(); Task { await engine.unload() } }
@@ -264,20 +378,28 @@ final class LocalModels: NSObject, ObservableObject {
         if added.contains(m) { added.removeAll { $0.id == m.id }; keep() }
     }
 
+    /// The file of a model that got another name, with what a stopped download left.
+    nonisolated static func move(_ old: String, to new: String, in folder: URL) {
+        for ending in [".gguf", ".gguf.part", ".gguf.resume"] { // where one lies under the new name already, that one stays
+            try? FileManager.default.moveItem(at: folder.appendingPathComponent(old + ending), to: folder.appendingPathComponent(new + ending))
+        }
+    }
     private func has(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
-    private func model(_ t: URLSessionTask) -> LocalModel? { all.first { $0.id == t.taskDescription } }
+    private func size(_ file: URL) -> Int64? { ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value }
+    private func model(_ t: URLSessionTask) -> LocalModel? { all.first { $0.id == LocalModels.named(t.taskDescription) } }
+    private func ride(_ s: URLSession, _ t: URLSessionTask) -> Ride { Ride(mobile: s.configuration.identifier == LocalModels.mobileName, id: t.taskIdentifier) }
 
     private func begin(_ m: LocalModel) {
         guard active[m.id] == nil else { return }
         LocalModel.makeFolder()
         refused[m.id] = nil
-        let saved = try? Data(contentsOf: m.rest)
+        let saved = try? Data(contentsOf: m.rest), over = allowed.contains(m.id), session = line(over)
         try? FileManager.default.removeItem(at: m.rest)
         let t = saved.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: m.url)
         if saved == nil { resumed.remove(m.id) } else { resumed.insert(m.id) }
         t.taskDescription = m.id
         t.countOfBytesClientExpectsToReceive = m.bytes
-        active[m.id] = t.taskIdentifier
+        active[m.id] = Ride(mobile: over, id: t.taskIdentifier)
         if case .loading = states[m.id] {} else { states[m.id] = .loading(0) }
         t.resume()
     }
@@ -293,7 +415,6 @@ final class LocalModels: NSObject, ObservableObject {
             checks[m.id] = nil
             if good == true, (try? FileManager.default.moveItem(at: part, to: m.file)) != nil {
                 states[m.id] = .ready
-                if chosen.isEmpty { chosen = m.id }
             } else {
                 try? FileManager.default.removeItem(at: part)
                 states[m.id] = .failed("The file arrived damaged. Get it again.")
@@ -338,7 +459,7 @@ extension LocalModels: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, downloadTask t: URLSessionDownloadTask, didWriteData: Int64,
                                 totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         MainActor.assumeIsolated {
-            guard let m = model(t), active[m.id] == t.taskIdentifier else { return }
+            guard let m = model(t), active[m.id] == ride(session, t) else { return }
             let now = min(1, Double(totalBytesWritten) / Double(max(1, m.bytes)))
             // Whole steps only: this is called many times a second.
             if case .loading(let was) = states[m.id], abs(now - was) < 0.005 { return }
@@ -349,7 +470,7 @@ extension LocalModels: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, task t: URLSessionTask, didCompleteWithError error: Error?) {
         MainActor.assumeIsolated {
             // A download you stopped is no longer the active one. One that ended while the app was closed never was.
-            guard let m = model(t), active[m.id] == nil || active[m.id] == t.taskIdentifier else { return }
+            guard let m = model(t), active[m.id] == nil || active[m.id] == ride(session, t) else { return }
             let mine = active.removeValue(forKey: m.id) != nil
             // Swiped away in the middle: iOS hands over what is needed to go on at the next start, and only once.
             if !mine, error != nil, !has(m.rest), !has(m.file), let data = (error as? NSError)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? data.write(to: m.rest, options: .atomic) }
@@ -366,6 +487,7 @@ extension LocalModels: URLSessionDownloadDelegate {
 
     /// A break in the connection is tried again by itself, a few times.
     private func again(_ m: LocalModel, _ why: String) {
+        guard waits(m) == nil else { return } // it goes on by itself once there is a way
         let n = tries[m.id, default: 0] + 1
         tries[m.id] = n
         guard n < 5 else { states[m.id] = .failed(why); return }
@@ -378,8 +500,7 @@ extension LocalModels: URLSessionDownloadDelegate {
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         MainActor.assumeIsolated {
             // iOS lets the app run until this is called, so the check gets done first.
-            let running = Array(checks.values), done = finishEvents
-            finishEvents = nil
+            let running = Array(checks.values), done = finishEvents.removeValue(forKey: session.configuration.identifier ?? "")
             Task { for c in running { await c.value }; done?() }
         }
     }

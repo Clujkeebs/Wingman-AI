@@ -45,7 +45,7 @@ export class Groups {
   }
   isPair(g: Group): boolean { return kvGet(this.w.db, `group:pair:${g.id}`) === "1"; }
   /** One asks another. The answer wakes the one who asked. */
-  ask(a: Agent, b: Agent, what: string): Group { if (b.id === a.id) throw new Error("That is you."); const g = this.pair(a, b); this.answered(g, a, `@${b.name} ${what.replace(/^@\S+\s*/, "").trim().slice(0, 4000)}`); return g; }
+  ask(a: Agent, b: Agent, what: string): Group { if (b.id === a.id) throw new Error("That is you."); const g = this.pair(a, b); if (g.hops + 2 > HOPS) throw new Error(`You and ${b.name} have written to each other too often in the last hour, so this was not sent. Go on without it, or tell the owner what is missing`); this.answered(g, a, `@${b.name} ${what.replace(/^@\S+\s*/, "").trim().slice(0, 4000)}`); return g; }
   change(g: Group, o: { name?: string; about?: string; members?: string[]; answers?: Answers; lead?: string | null }): Group {
     if (o.members) { const all = this.pick(o.members), out = this.here(g).filter(a => !all.some(x => x.id === a.id)); for (const a of out) this.drop(g, a); this.store.setMembers(g.id, all.map(a => a.id)); }
     const there = this.here(g), lead = o.lead ? there.find(a => a.slug === o.lead || a.name.toLowerCase() === o.lead!.toLowerCase()) : there.find(a => a.id === g.lead) ?? there[0]; if (o.lead && !lead) throw new Error("Only one who is in the group can lead it.");

@@ -25,7 +25,7 @@ function change(said: string): Agenda | null {
   if ((m = t.match(new RegExp(`^(?:take|remove|delete|drop) (?:the )?(.{2,80}?) (?:off|from|off of) (?:my |the )?${LIST}$`, "i")))) return vague(m[1]!) ? null : { what: "done", which: m[1]!, off: true };
   return null;
 }
-const OWN = "(?!(?:to-? ?do|task|reminders?|play|check|wait|mailing|contact|guest|friends?|block|price|black|white|e-?mail|email|customer|agent)\\b)([a-z][a-z'-]*(?: [a-z][a-z'-]*)?)", NAMED = `(?:my |the |our )${OWN} list`, SHOP = "(?:my |the |our )(groceries|shopping|grocery|shopping list)";
+const OWN = "(?!(?:to-? ?do|task|reminders?|play|check|wait|mailing|contact|guest|friends?|block|price|black|white|e-?mail|email|customer|agent|contacts?)\\b)([a-z][a-z'-]*(?: [a-z][a-z'-]*)?)", NAMED = `(?:my |the |our )${OWN} list`, SHOP = "(?:my |the |our )(groceries|shopping|grocery|shopping list)";
 /** Two words with an "and" between them that are one thing. */
 const PAIR = /^(?:mac(?:aroni)? and cheese|half and half|salt and (?:vinegar|pepper)\b.*|peanut butter and jelly\b.*|ham and cheese\b.*|fish and chips|bread and butter pickles|head and shoulders|arm and hammer\b.*|ben and jerry'?s\b.*|sweet and sour\b.*|oil and vinegar\b.*|chips and (?:salsa|dip)|cookies and cream\b.*|m and m'?s|q and a\b.*)$/i;
 /** "Milk, eggs and bread" is three things, "mac and cheese" is one. Null: it could be either, or it is no thing. */

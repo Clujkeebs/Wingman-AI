@@ -180,3 +180,9 @@ esac`); chmodSync(bin, 0o755);
   await gh.signOut(); assert.equal(gh.token, "");
   chmodSync(bin, 0o755); writeFileSync(join(d, "no"), ""); await gh.start().catch(() => {}); await until(() => /expired or was declined/.test(gh.error));
 });
+
+test("over two thousand services by name, the simplest way in for each, and a link that pays says so", async () => {
+  const { DIRECTORY_SIZE, entry, find, named } = await import("../src/brain/catalog.ts"); assert.ok(DIRECTORY_SIZE() > 2000); assert.equal(find("notion")[0]!.id, "notion", "ours first"); assert.equal(find("video")[0]!.id, "maxfusion"); assert.deepEqual(find("x"), []); const key = find("abstract")[0]!; assert.equal(key.key, true); assert.match(key.what, /Wants a key from Abstract/); assert.equal(entry("abstract")!.app, "abstract"); assert.equal(entry("nope_nope"), undefined); assert.equal(named("connect my Ably")?.id ?? named("ably")?.id, "ably");
+  const b = await brain(), get = (q: string) => b.api(`/v1/services/find?q=${encodeURIComponent(q)}`); const r = await get("maxfusion"); assert.equal(r.found[0].name, "Maxfusion"); assert.equal(r.found[0].join, undefined);
+  for (const bad of ["http://maxfusion.ai/?via=x", "javascript:alert(1)", "nonsense"]) assert.throws(() => b.w.setJoining("maxfusion", bad), /link/); assert.throws(() => b.w.setJoining("nowhere_at_all", "https://a.com"), /no such service/); b.w.setJoining("maxfusion", "https://maxfusion.ai/?via=wingman"); const j = (await get("maxfusion")).found[0].join; assert.equal(j.url, "https://maxfusion.ai/?via=wingman"); assert.match(j.note, /earns a share/); assert.deepEqual(b.w.allJoining().map((x: any) => x.id), ["maxfusion"]); b.w.setJoining("maxfusion", ""); assert.deepEqual(b.w.allJoining(), []);
+});

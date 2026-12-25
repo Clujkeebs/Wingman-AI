@@ -97,3 +97,9 @@ test("made and used by talking, and from the app", async t => {
   assert.equal((await api("/v1/groups/two/say", "POST", { text: "hi" }))[0], 200); await idle(); const full = (await api("/v1/groups/two?n=20"))[1]; assert.equal(full.messages[0].text, "hi"); assert.ok(full.unseen > 0); await api("/v1/groups/two/seen", "POST"); assert.equal((await api("/v1/groups/two"))[1].unseen, 0);
   assert.equal((await api("/v1/groups/two", "PATCH", { name: "Pair", about: "x" }))[1].name, "Pair"); assert.equal((await api("/v1/groups/two", "DELETE"))[0], 200); assert.equal((await api("/v1/groups/two"))[0], 404); assert.equal((await fetch(`${at}/v1/groups`)).status, 401);
 });
+
+test("a restart while one is getting started for a group: it is still its turn, and it reads what was said", async t => {
+  const { w, make } = rig(t, {}); let on = false; w.core.open = async () => { on = true; await new Promise(() => {}); }; make({}, "@Echo write the post about the size guide"); await until(() => on);
+  const two: any = new Wingman({ dataDir: w.dataDir, db: openDb(join(w.dataDir, "w.db")) }), heard: string[] = []; t.after(() => two.kill.abort()); two.runAgent = async (_w: any, a: any, run: any) => { heard.push(`${a.name}: ${run.first}`); run.onAnswer("The post is out."); return { text: "", sessionId: "s", tokensIn: 1, tokensOut: 1, costUsd: 0, ms: 1, ok: true, rateLimited: false, model: "m", acted: true }; };
+  await two.tick(); await until(() => heard.length); assert.match(heard[0]!, /^Echo: [\s\S]*write the post about the size guide/); await until(() => two.groups.full(two.groups.get("launch")).messages.length === 2);
+});

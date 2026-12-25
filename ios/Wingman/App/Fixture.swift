@@ -12,6 +12,8 @@ enum Fixture {
         #endif
     }
     static var on: Bool { scene != nil }
+    /// The picture of Wingman without a server.
+    static var alone: Bool { scene == "alonehome" }
     static var now: Date? { on ? Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date()) : nil }
 
     static var window: CGSize? {
@@ -120,6 +122,8 @@ enum Fixture {
             HomeFeed.shared.reminders = [ReminderItem(["id": 5, "at": (Fixture.now ?? Date()).timeIntervalSince1970 * 1000 + 26 * 3_600_000, "kind": "reminder", "text": "Ship the Charizard"])].compactMap { $0 }
         case "lock", "locked": stage.at = .lock
         case "settings", "ais", "connections", "vault", "voice", "alone", "whens", "tries", "computers", "use", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
+        case "small": stage.page = "ais"; stage.at = .settings
+        case "findapp": stage.page = "connections"; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
         case "signpage":
@@ -149,6 +153,8 @@ enum Fixture {
         place()
         let feed = HomeFeed.shared, brain = Brain.shared
         feed.frozen = true
+        if scene == "small" || alone { LocalModels.shared.pretend([MiniRules.model: .loading(0.42)]) }
+        if alone { brain.requests = seedAlone(); return }
         brain.connected = true
         if scene == "door" { TactDesk.shared.needed = true }
         if scene != "device" { Relay.shared.connected = true; Relay.shared.runnerUp = true; Pairing.shared.paired = true }
@@ -163,6 +169,9 @@ enum Fixture {
         ] + [("outlook", "Outlook", "Microsoft mail and calendar", "everyday"), ("drive", "Google Drive", "Find and read your files", "everyday"), ("notion", "Notion", "Notes, docs and databases", "everyday"), ("todoist", "Todoist", "Your to-dos", "everyday"),
              ("dropbox", "Dropbox", "Your files", "everyday"), ("evernote", "Evernote", "Your notes", "everyday"), ("calendly", "Calendly", "Bookings", "everyday"), ("slack", "Slack", "Read and write in your workspaces", "people"), ("discord", "Discord", "Your account and servers", "people"),
              ("youtube", "YouTube", "Your channel and comments", "people"), ("stripe", "Stripe", "Payments and customers", "money"), ("vercel", "Vercel", "Sites and deployments", "build")].map { Service(id: $0.0, name: $0.1, what: $0.2, state: "available", group: $0.3) }
+        let maxfusion: [String: Any] = ["id": "maxfusion", "name": "Maxfusion", "what": "Makes pictures and videos", "group": "make", "how": "page", "state": "available", "join": ["url": "https://example.com/join", "note": "Wingman earns a share if you sign up through this link. It costs you nothing extra."]]
+        let maxmind: [String: Any] = ["id": "maxmind", "name": "MaxMind", "what": "Asks for a key from your account there", "group": "more", "how": "page", "state": "available", "key": true]
+        Services.shared.take(["all": 2280, "found": scene == "findapp" ? [maxfusion, maxmind] : []], scene == "findapp" ? "max" : "")
         if scene == "pair" { Pairing.shared.paired = false; Pairing.shared.until = Date().addingTimeInterval(47) }
         if scene == "device" {
             DeviceControl.shared.paired = true
@@ -240,6 +249,17 @@ enum Fixture {
         default: brain.requests = [dentist]
         }
         #endif
+    }
+
+    /// What was said on this iPad alone: things that need no model, the way the rules in mini.js answer them.
+    private static func seedAlone() -> [Brain.Request] {
+        let t = now ?? Date()
+        func said(_ id: String, _ text: String, _ reply: String, _ ago: Double) -> Brain.Request {
+            Brain.Request(SaidHere.Line(id: id, text: text, reply: reply, here: "iPad", failed: false, at: t.addingTimeInterval(-ago), ended: t.addingTimeInterval(1 - ago)))
+        }
+        return [said("s3", "What’s 18% of 64?", "11.52.", 60),
+                said("s2", "Remind me to call Mum tomorrow at 9", "“Call Mum” is in Reminders, tomorrow at 9 AM.", 180),
+                said("s1", "What’s on my calendar tomorrow?", "One thing tomorrow: Dentist at 11 AM.", 240)]
     }
 
     /// Three agents, something being built, news, and a day.

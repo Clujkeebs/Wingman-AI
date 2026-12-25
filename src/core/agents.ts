@@ -72,9 +72,10 @@ export class Agents {
     this.db.prepare(`update agent_msgs set taken=1 where id in (${rows.map(() => "?").join(",")})`).run(...rows.map(r => r.id));
     return rows.map(r => r.who === "owner" ? r.text : `[Wingman] ${r.text}`).join("\n\n");
   }
-  /** It could not start on what it was told: the newest messages of the owner count as unread again. */
-  giveBack(id: number, since: number) { this.db.prepare("update agent_msgs set taken=0 where agent=? and who<>'agent' and id>?").run(id, since); }
-  lastId(id: number): number { return Number((this.db.prepare("select coalesce(max(id),0) n from agent_msgs where agent=? and taken=1").get(id) as any).n); }
+  /** What it has not read yet, by number. */
+  unread(id: number): number[] { return (this.db.prepare("select id from agent_msgs where agent=? and taken=0 order by id").all(id) as any[]).map(r => Number(r.id)); }
+  /** It could not start on these: exactly they count as unread again, also one that is older than what the agent said last. */
+  giveBack(ids: number[]) { for (const id of ids) this.db.prepare("update agent_msgs set taken=0 where id=? and who<>'agent'").run(id); }
   hasNew(id: number): boolean { return !!this.db.prepare("select 1 from agent_msgs where agent=? and taken=0 limit 1").get(id); }
   /** Exactly this is waiting to be read already. */
   waitsFor(id: number, text: string): boolean { return !!this.db.prepare("select 1 from agent_msgs where agent=? and taken=0 and text=? limit 1").get(id, redactPrivate(text, false).slice(0, 16_000)); }

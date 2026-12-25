@@ -41,7 +41,8 @@ struct CornerPage<Actions: View, Content: View>: View {
 
 struct CornerRoom: View {
     let corner: Corner, page: Page
-    var body: some View {
+    var body: some View { if Alone.on, !Alone.has(corner) { NeedsServer() } else { room } }
+    @ViewBuilder private var room: some View {
         switch corner {
         case .things: ThingsRoom(page: page)
         case .today: TodayRoom(page: page)

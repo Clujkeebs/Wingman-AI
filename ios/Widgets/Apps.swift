@@ -95,7 +95,7 @@ struct TickEntryIntent: AppIntent {
 struct MiniEntry: TimelineEntry { let date: Date, mini: WidgetMini?, note: String }
 struct MiniProvider: AppIntentTimelineProvider {
     private func now(_ pick: PickMiniIntent) async -> MiniEntry {
-        guard SharedConfig.configured else { return MiniEntry(date: .now, mini: nil, note: "Open Wingman to connect") }
+        guard SharedConfig.configured else { return MiniEntry(date: .now, mini: nil, note: SharedConfig.alone ? "This needs a Wingman server" : "Open Wingman to connect") }
         var slug = pick.app?.id
         if slug == nil { slug = await MiniChoice.all().first?.id }
         guard let slug else { return MiniEntry(date: .now, mini: nil, note: "Say “make me an app that…” and it shows up here") }
@@ -215,7 +215,7 @@ struct WaitingProvider: TimelineProvider {
         return out
     }
     private func now() async -> WaitingEntry {
-        guard SharedConfig.configured else { return WaitingEntry(date: .now, lines: [], note: "Open Wingman to connect") }
+        guard SharedConfig.configured else { return WaitingEntry(date: .now, lines: [], note: SharedConfig.alone ? "This needs a Wingman server" : "Open Wingman to connect") }
         guard let home = try? await SharedConfig.get("/v1/home", timeout: 12) as? [String: Any] else { return WaitingEntry(date: .now, lines: [], note: "Wingman didn’t answer") }
         return WaitingEntry(date: .now, lines: Self.lines(home), note: "Nothing needs you")
     }

@@ -26,6 +26,8 @@ enum InApp {
     static var talk: (() -> Void)?
     /// Ends listening and speech on this device.
     static var quiet: (() -> Void)?
+    /// Ends what this device itself is thinking about.
+    static var halt: (() -> Void)?
     /// Checks the links to the server and replaces dead ones.
     static var revive: (() -> Void)?
     static var stopFailed: ((String) -> Void)?
@@ -47,6 +49,7 @@ enum StopRequest {
             InApp.quiet?()
             InApp.revive?()
         }
+        if SharedConfig.alone { await MainActor.run { InApp.halt?() }; return } // everything there is runs right here
         do {
             let answer = everything ? try await SharedConfig.post("/v1/kill", timeout: 12)
                 : try await SharedConfig.post("/v1/say?json=1", ["text": "cancel", "originDevice": SharedConfig.deviceName], timeout: 12)

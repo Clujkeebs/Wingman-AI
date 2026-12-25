@@ -42,7 +42,7 @@ export class Auto {
   // ---------- picking ----------
   /** `null`: the usual one. */
   private choose(g: Gauge, o: { agents?: boolean; personal: boolean; /** The one that has the conversation, 0 for the usual one: changing costs it what was said. */ stay?: number }): { ai: Ai | null; why: string } | null {
-    const w = this.w, u = this.now(), hot = Math.max(u?.day?.used ?? 0, u?.week?.used ?? 0), need = NEED[g.size], usual = w.meter.choose("reason").length > 0;
+    const w = this.w, u = this.now(), hot = Math.max(u?.day?.used ?? 0, u?.week?.used ?? 0), need = NEED[g.size], usual = o.agents ? !!w.smallProvider() : w.meter.choose("reason").length > 0;
     const all = [...(usual ? [{ ai: null as Ai | null, power: 3, cost: hot >= 95 ? 4 : hot >= 85 && need < 3 ? 3 : 0 }] : []), ...w.ais.all().filter(a => a.model && a.preset !== "elevenlabs" && a.ok && (this.rest.get(a.id) ?? 0) < Date.now() && (!o.agents || w.ais.canRunAgents(a)) && !(o.personal && w.ais.leaky(a))).map(a => ({ ai: a as Ai | null, power: strength(a.model), cost: w.ais.leaky(a) ? 1 : 2 }))];
     if (!all.length) return null; const same = o.stay === undefined ? undefined : all.find(x => (x.ai?.id ?? 0) === o.stay && x.power >= need && x.cost < 3); if (same) return { ai: same.ai, why: g.why };
     const best = all.sort((a, b) => Math.max(0, need - a.power) - Math.max(0, need - b.power) || a.cost - b.cost || b.power - a.power)[0]!;

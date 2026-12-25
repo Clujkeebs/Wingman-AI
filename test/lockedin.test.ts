@@ -74,3 +74,25 @@ test("when the owner puts something right, it counts, and the next run hears tha
   for (const s of ["no, that's wrong", "that's not what I asked", "you forgot the blue one", "I said under 40 dollars", "wrong", "bro that is made up"]) assert.equal(corrects(s), true, s); for (const s of ["now look at the blue one", "no rush", "thanks", "what's wrong with my bike", "find me a flat", "is that right?"]) assert.equal(corrects(s), false, s);
   const { w, heard, idle } = rig(t, () => "The red one costs 39."), a = w.makeAgent({ name: "Scout", role: "watches prices" }, "the blue keyboard"); await idle(); w.tellAgent(w.agents.byId(a.id), "that's not what I asked"); await idle(); assert.match(heard[1]![1], /the owner puts something right that you did/); assert.deepEqual([w.runs.how(a.id, 0).runs, w.runs.how(a.id, 0).fixed], [2, 1]); assert.equal(w.runs.wrong(0).length, 1);
 });
+
+test("everything paused in the middle of a round: who is locked in goes on when it ends, and a paused one doesn't", async t => {
+  for (const back of ["resume", "find me a red pen on eBay"]) {
+    let go!: () => void; const hold = new Promise<void>(r => go = r), { w, heard, now } = rig(t, async (name, _r, n) => { if (name === "Scout" && n === 1) await hold; if (name === "Scout" && n === 2) w.goals.end(now(w.agents.get("scout")), "stuck", "There is nothing left to look at."); return "One more is done."; });
+    const a = w.makeAgent({ name: "Scout", role: "x y z" }), b = w.makeAgent({ name: "Echo", role: "x y z" }), c = w.makeAgent({ name: "Pen", role: "x y z" }); w.goals.start(a, "Look at every flat"); await until(() => heard.length === 1); w.goals.start(b, "Order the paper", { now: false }); w.pauseAgent(now(b), true); await w.control("pause"); go(); await until(() => !w.agentBusy(a.id)); await wait(30); assert.equal(heard.length, 1, "paused is paused");
+    if (back === "resume") await w.control("resume"); else w.tellAgent(now(c), back); await until(() => heard.filter(h => h[0] === "Scout").length === 2); await wait(30); assert.ok(!heard.some(h => h[0] === "Echo")); assert.equal(w.agents.messages(b.id).length, 0); if (back !== "resume") assert.match(heard.find(h => h[0] === "Pen")![1], /the owner wrote to you/);
+  }
+});
+
+test("asked too often, an agent hears that nobody was asked, and after an hour it can again", async t => {
+  const { w, heard, idle, tool } = rig(t, (name, run) => name === "Echo" ? "It is 41." : "NOTHING NEW"), ask = () => tool("agent-scout", "colleague", { do: "ask", name: "Echo", what: "How many are left?" }), now0 = Date.now; w.makeAgent({ name: "Echo", role: "runs the shop" }); w.makeAgent({ name: "Scout", role: "buys stock" }); let at = now0(); Date.now = () => at;
+  try {
+    const echo = () => heard.filter(h => h[0] === "Echo").length, again = async (min: number) => { at += min * 60_000; const s = await ask(); for (let i = 0; i < 400 && w.db.prepare("select 1 from queue where status in ('queued','running')").get(); i++) await wait(5); return s; };
+    for (let i = 1; i <= 7; i++) { assert.match(await again(40), /^asked Echo/); assert.equal(echo(), i); } const n = w.groups.full(w.groups.list()[0] && w.groups.get(w.groups.list()[0].slug)).messages.length; assert.match(await again(5), /written to each other too often in the last hour, so this was not sent/); assert.equal(echo(), 7); assert.equal(w.groups.full(w.groups.get(w.groups.list()[0].slug)).messages.length, n, "and nothing is written there"); assert.match(await again(60), /^asked Echo/); assert.equal(echo(), 8);
+  } finally { Date.now = now0; } await idle();
+});
+
+test("let it go ends the goal, and what they wrote meanwhile is still read", async t => {
+  const { w, heard, idle, now, tool } = rig(t, async (_n, run) => { if (/YOU ARE LOCKED IN/.test(run.first)) await new Promise<void>(r => run.signal.addEventListener("abort", () => r())); return "It was 41 dollars."; }), a = w.makeAgent({ name: "Scout", role: "finds a flat" }), srv: any = startServer(w, 0); await until(() => srv.address()); t.after(() => srv.close());
+  const wait_ = async () => { const n = heard.length; w.goals.start(now(a), "Look at every flat"); await until(() => heard.length === n + 1); w.agents.say(a.id, "owner", "What did the last one cost?"); assert.equal(w.waitingFor(now(a)).length, 1); }, over = async (n: number) => { await until(() => heard.length === n); await idle(); assert.match(heard.at(-1)![1], /What did the last one cost\?/); assert.doesNotMatch(heard.at(-1)![1], /LOCKED IN/); assert.equal(w.agents.messages(a.id).at(-1).text, "It was 41 dollars."); assert.equal(w.goals.view(a), null); };
+  await wait_(); assert.equal((await fetch(`http://127.0.0.1:${srv.address().port}/v1/agents/scout/goal`, { method: "DELETE", headers: { authorization: `Bearer ${KEY}` } })).status, 200); await over(2); await wait_(); assert.match(await tool("me", "agent_goal", { agent: "Scout", do: "end" }), /let it go/); await over(4);
+});

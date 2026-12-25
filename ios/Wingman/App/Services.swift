@@ -7,15 +7,25 @@ struct Service: Identifiable, Equatable {
     let id: String, name: String, what: String, state: String, how: String, detail: String, removable: Bool
     /// Where it stands in the list, whose account it is, and its picture.
     let group: String, who: String, logo: String
-    init(id: String, name: String, what: String, state: String, how: String = "page", detail: String = "", removable: Bool = true, group: String = "more", who: String = "", logo: String = "") {
+    /// Where to get an account, for whoever has none. It pays Wingman a share, so the note about that is part of it: without one there is no link.
+    struct Join: Equatable {
+        let url: URL, note: String
+        init?(_ row: [String: Any]?) {
+            guard let url = (row?["url"] as? String).flatMap({ URL(string: $0) }), url.scheme?.lowercased() == "https", url.host != nil,
+                  let note = (row?["note"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { return nil }
+            self.url = url; self.note = note
+        }
+    }
+    let join: Join?
+    init(id: String, name: String, what: String, state: String, how: String = "page", detail: String = "", removable: Bool = true, group: String = "more", who: String = "", logo: String = "", join: Join? = nil) {
         self.id = id; self.name = name; self.what = what; self.state = state; self.how = how; self.detail = detail; self.removable = removable
-        self.group = group; self.who = who; self.logo = logo
+        self.group = group; self.who = who; self.logo = logo; self.join = join
     }
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? String, let name = row["name"] as? String, let state = row["state"] as? String else { return nil }
         self.init(id: id, name: name, what: row["what"] as? String ?? "", state: state, how: row["how"] as? String ?? "none",
                   detail: row["detail"] as? String ?? "", removable: row["removable"] as? Bool ?? false,
-                  group: row["group"] as? String ?? "more", who: row["who"] as? String ?? "", logo: row["logo"] as? String ?? "")
+                  group: row["group"] as? String ?? "more", who: row["who"] as? String ?? "", logo: row["logo"] as? String ?? "", join: Join(row["join"] as? [String: Any]))
     }
 }
 
@@ -41,6 +51,10 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     @Published var code = ""
     /// The page for a mailbox with an app password is open.
     @Published var mailForm = false
+    /// What the server found among all the services it can link, and for which words.
+    @Published private(set) var found: (words: String, list: [Service]) = ("", [])
+    /// How many there are in all. 0: this server doesn't say.
+    @Published private(set) var all = 0
     private var page: ASWebAuthenticationSession?
     /// Ends the wait for the page that is open.
     private var answer: (@MainActor (Result<SignInReturn?, Error>) -> Void)?
@@ -56,6 +70,39 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
             list = (try await SharedConfig.get("/v1/services?v=2") as? [[String: Any]] ?? []).compactMap(Service.init)
             problem = ""
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    /// From two letters on. A moment after the last key, so that not every letter is a question.
+    func seek(_ typed: String) async {
+        let words = Self.words(typed)
+        guard !Fixture.on, SharedConfig.configured, words.count >= 2 || all == 0 else { return }
+        if !words.isEmpty { do { try await Task.sleep(for: .milliseconds(350)) } catch { return } }
+        guard let q = words.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return }
+        do {
+            guard let r = try await SharedConfig.get("/v1/services/find?q=" + q) as? [String: Any] else { throw SharedConfig.APIError.invalid }
+            guard !Task.isCancelled else { return }
+            take(r, words)
+            if !words.isEmpty { problem = "" }
+        } catch {
+            // An older server has no such list, and then the page is what it was. One that had it says why there is no answer.
+            guard all > 0, !Task.isCancelled else { return }
+            found = (words, []); problem = error.localizedDescription
+        }
+    }
+    func take(_ r: [String: Any], _ words: String) {
+        all = r["all"] as? Int ?? 0
+        found = (words, (r["found"] as? [[String: Any]] ?? []).compactMap(Service.init))
+    }
+    static func words(_ typed: String) -> String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// What stands there while you type: your own list at once, with its real state, then the rest in the order the server gave. Until the
+    /// answer to these words is here, what still fits of the one before.
+    static func shown(_ typed: String, mine: [Service], found: (words: String, list: [Service])) -> [Service] {
+        let q = words(typed)
+        guard !q.isEmpty else { return [] }
+        func fits(_ s: Service) -> Bool { s.name.localizedCaseInsensitiveContains(q) || s.what.localizedCaseInsensitiveContains(q) }
+        let there = found.words.isEmpty ? [] : found.words == q ? found.list : q.hasPrefix(found.words) ? found.list.filter(fits) : []
+        let ids = Set(there.map(\.id)), known = Dictionary(mine.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return mine.filter { fits($0) && !ids.contains($0.id) } + there.map { known[$0.id] ?? $0 }
     }
 
     func connect(_ s: Service) { Task { await link(s.id) } }
@@ -166,35 +213,40 @@ enum ServiceGroup {
 struct ServicesView: View {
     @ObservedObject private var services = Services.shared
     @State private var leaving: Service?
-    @State private var q = ""
+    @State private var q = Fixture.scene == "findapp" ? "max" : ""
     @State private var open: Set<String> = []
 
-    private var found: [Service] {
-        let w = q.trimmingCharacters(in: .whitespaces)
-        return w.isEmpty ? [] : services.list.filter { $0.name.localizedCaseInsensitiveContains(w) || $0.what.localizedCaseInsensitiveContains(w) }
-    }
+    private var found: [Service] { Services.shown(q, mine: services.list, found: services.found) }
+    /// The server is still being asked for these words.
+    private var asking: Bool { let w = Services.words(q); return services.all > 0 && w.count >= 2 && services.found.words != w }
+    private var prompt: String { services.all > 0 ? "Search \(services.all.formatted()) apps" : "Find an app" }
     private func rest(_ group: String) -> [Service] { services.list.filter { $0.group == group && ($0.state == "available" || $0.state == "blocked") } }
 
     var body: some View {
         Listing {
             if !services.problem.isEmpty { Text(services.problem).foregroundStyle(Palette.bad).font(.callout) }
             if services.list.isEmpty && services.loading { HStack(spacing: 12) { ProgressView(); Text("Asking each service").foregroundStyle(Palette.ink2) } }
-            if !q.isEmpty {
-                if found.isEmpty { Text("Nothing by that name yet. Ask Wingman for it: many more can be added by voice.").foregroundStyle(Palette.ink2) }
-                ForEach(found) { row($0) }
-            } else {
+            if !q.isEmpty { results } else {
                 if !services.linked.isEmpty { Section("In use") { ForEach(services.linked) { row($0) } } }
                 SitesSection()
                 ForEach(ServiceGroup.order, id: \.self) { g in part(g) }
-                if !services.list.isEmpty { Section {} footer: { Footnote("You sign in on each service’s own page. Wingman never sees your password; only for other mail you make an app password, which you can take back at any time. Spending, sharing access and posting in public always need your yes.") } }
+                if !services.list.isEmpty { Section {} footer: { Footnote(more + "You sign in on each service’s own page, and some ask for a key there. Wingman never sees your password; only for other mail you make an app password, which you can take back at any time. Spending, sharing access and posting in public always need your yes.") } }
             }
         }
-        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find an app")
+        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
         .navigationTitle("Apps and accounts").titled()
         .task { await services.load() }.refreshable { await services.load() }
+        .task(id: q) { await services.seek(q) }
         .confirmationDialog("Disconnect \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { if let s = leaving { services.disconnect(s) } }
         }
+    }
+    private var more: String { services.all > 0 ? "There are \(services.all.formatted()) in all: search for the one you need. " : "" }
+    @ViewBuilder private var results: some View {
+        let list = found
+        ForEach(list) { row($0) }
+        if asking { HStack(spacing: 12) { Spinner(); Text("Looking through all of them").foregroundStyle(Palette.ink2) } }
+        else if list.isEmpty { Text("Nothing by that name yet. Ask Wingman for it: many more can be added by voice.").foregroundStyle(Palette.ink2) }
     }
     /// The four best known of each part, and the rest a tap away.
     @ViewBuilder private func part(_ g: String) -> some View {
@@ -227,6 +279,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.name).font(.body.weight(.semibold))
                 Text(Self.line(s)).font(.footnote).foregroundStyle(s.state == "broken" ? Palette.bad : Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                JoinLine(service: s)
             }
             Spacer(minLength: 8)
             switch s.state {
@@ -243,6 +296,20 @@ struct ServicesView: View {
     private func key(_ s: Service, _ label: String) -> some View {
         Button { Haptics.tick(); services.connect(s) } label: { if services.busy == s.id { Spinner().frame(width: 70, height: 44) } else { QuietLabel(text: label) } }
             .buttonStyle(Pressed()).disabled(!services.busy.isEmpty)
+    }
+}
+
+/// For whoever has no account there yet. What Wingman gets for it stands right under the link, never somewhere else.
+struct JoinLine: View {
+    let service: Service
+    var body: some View {
+        if let join = service.join, service.state == "available" {
+            VStack(alignment: .leading, spacing: 1) {
+                Link(destination: join.url) { Text("No account yet? Get one").font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 32).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityHint(join.note)
+                Text(join.note).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

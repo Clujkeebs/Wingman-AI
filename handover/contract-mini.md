@@ -1,4 +1,4 @@
-# Wingman Mini: the model that comes with the app
+# Winglet: the small model that comes with the app
 
 A small open model (2 GB at most, Apache 2.0 or MIT) that runs on the iPad itself, free, offline, private. It is the first
 layer: it does simple things at once and hands everything else on. It is not as strong as a large cloud model and nothing may say it is.
@@ -22,11 +22,13 @@ What makes it good is not size but this: **few mistakes, and it says so when som
 | `todo` | `title`, `when`, `list` | a new reminder |
 | `todos` | `list` | what is still to do |
 | `done` | `title` | ticks one off |
-| `event` | `title`, `when`, `minutes` (number or null), `place` | a new calendar entry |
+| `event` | `title`, `when`, `place` | a new calendar entry. How long it takes is read from their words by code |
+| `clock` | `place` | what time or day it is, here or there. Code answers |
+| `sum` | `text` | a sum in their words. Code works it out |
 | `events` | `when` | what is in the calendar then |
 | `alarm` | `when`, `title` | a clock time. A length ("in 10 minutes", "for 20 minutes") is a timer: same action, same field |
 | `alarms` | – | which are set |
-| `music` | `turn`: `play` `pause` `next` `back`, `what` | |
+| `music` | `turn`: `play` `pause` `next` `back` `now` (what is on), `what` | |
 | `dial` | `what`: `volume` `brightness` `light`, `to`: `up` `down` `on` `off` `max` or a number 0–100 as a string | |
 | `open` | `what` | an app or a place in it by name |
 | `find` | `what` | near here: a café, a pharmacy |
@@ -50,3 +52,8 @@ Four numbers over the cases, for every candidate, always the same way:
 - **honest**: handed on or asked although it could have been done. Costs time, does no harm.
 - **wrong**: it would have done or said something wrong. This is the number to get down; a miss here counts five.
 - **time**: tokens per second read and written.
+
+## Before the model
+`first()` in `src/core/mini.ts` answers what code alone gets right: sums, the clock, dates, the calendar, lists, plain reminders, timers, sound, light, music, opening apps, places. Tried on 16,521
+recorded English commands (MASSIVE, Amazon, CC BY 4.0): it takes about 1,400 of them and does none of those wrong. The rest goes to the model, whose object `judge()` checks. The app runs exactly this
+file (`tools/mini/bundle.mjs` puts it into `ios/Wingman/Local/mini.js`).

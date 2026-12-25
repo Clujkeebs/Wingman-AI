@@ -14,7 +14,7 @@ struct HUDView: View {
         if voice.mode == .command { return .listening }
         if !brain.pressing.isEmpty { return .waiting }
         if now != nil { return .working }
-        return brain.connected ? .idle : brain.offline ? .paused : .connecting
+        return brain.connected || Alone.on ? .idle : brain.offline ? .paused : .connecting
     }
     var body: some View {
         GeometryReader { geo in
@@ -63,7 +63,7 @@ struct HUDView: View {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     /// iOS finished a download while Wingman was closed: a model, or Apple's files.
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
-        if identifier == LocalModels.sessionName { MainActor.assumeIsolated { LocalModels.shared.finishEvents = completionHandler }; return }
+        if [LocalModels.sessionName, LocalModels.mobileName].contains(identifier) { MainActor.assumeIsolated { LocalModels.shared.finishEvents[identifier] = completionHandler }; return }
         DeveloperFiles.shared.wakeDone = completionHandler
     }
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {

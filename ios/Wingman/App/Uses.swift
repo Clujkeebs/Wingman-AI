@@ -50,6 +50,16 @@ enum Use: String, CaseIterable, Identifiable {
         case .screen: return "rectangle.on.rectangle"
         }
     }
+    /// What Wingman uses when it is on this device alone.
+    static let alone: [Use] = [.calendar, .reminders, .contacts, .location, .microphone, .alarms, .music]
+    /// The same in words, where it does less than with a server.
+    var whatAlone: String {
+        switch self {
+        case .contacts: return "Get names right when you talk"
+        case .location: return "What is near you"
+        default: return what
+        }
+    }
     var what: String {
         switch self {
         case .calendar: return "See your days and plan them"
@@ -168,9 +178,9 @@ struct UsesPage: View {
     var body: some View {
         Listing {
             Section {
-                ForEach(Use.allCases.filter { $0 != .screen }) { row($0) }
+                ForEach(Alone.on ? Use.alone : Use.allCases.filter { $0 != .screen }) { row($0) }
             } footer: { Footnote("Wingman asks for each one the first time it needs it. Say no to any of them, and the rest goes on working.") }
-            Section { row(.screen) } footer: { Footnote("Wingman sees your screen while you share it. You stop it with the red sign at the top.") }
+            if !Alone.on { Section { row(.screen) } footer: { Footnote("Wingman sees your screen while you share it. You stop it with the red sign at the top.") } }
         }
         .navigationTitle("What Wingman can use").titled()
         .task(id: phase) { if phase == .active || Fixture.on { await uses.look() } } // you may come back from the Settings app
@@ -194,7 +204,7 @@ private struct UseRow: View {
                 Image(systemName: use.icon).font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 26).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(use.title).font(.body.weight(.medium)).foregroundStyle(Palette.ink)
-                    Text(use.what).font(.subheadline).foregroundStyle(Palette.ink2)
+                    Text(Alone.on ? use.whatAlone : use.what).font(.subheadline).foregroundStyle(Palette.ink2)
                     if let state { Text(state.word).font(.footnote.weight(.medium)).foregroundStyle(state == .on ? Palette.good : Palette.ink2) }
                 }
                 .fixedSize(horizontal: false, vertical: true)

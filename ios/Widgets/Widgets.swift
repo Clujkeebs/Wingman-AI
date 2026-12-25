@@ -150,7 +150,7 @@ struct WingmanLiveActivity: Widget {
 struct StatusEntry: TimelineEntry { let date: Date; let state: String; let status: String }
 struct StatusProvider: TimelineProvider {
     private var now: StatusEntry {
-        guard SharedConfig.configured else { return StatusEntry(date: .now, state: "idle", status: "Open Wingman to connect") }
+        guard SharedConfig.configured else { return StatusEntry(date: .now, state: "idle", status: SharedConfig.alone ? "Ready" : "Open Wingman to connect") }
         let state = SharedConfig.lastState
         return StatusEntry(date: .now, state: state, status: state == "idle" ? "Ready" : SharedConfig.lastStatus)
     }

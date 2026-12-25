@@ -123,3 +123,13 @@ Models on the device
    - web/funnel-display.woff2 and web/funnel-sans.woff2 (Latin letters only), and ios/Wingman/Fonts/FunnelDisplay-Medium.ttf and
      FunnelDisplay-SemiBold.ttf, two fixed weights made from the first. The licence is beside them (web/funnel-OFL.txt, ios/Wingman/Fonts/OFL.txt).
    - The birds (web/flock.js) and the land (web/land.js) are drawn by us.
+
+8. Winglet, the small model on the device (tools/mini, published as a release of this repository)
+   - Base: MiniCPM5-2B (https://huggingface.co/openbmb/MiniCPM5-2B), Copyright the OpenBMB authors, Apache License 2.0. Changed: a learned
+     addition (tools/mini/train/winglet.safetensors) is merged in and the weights are made smaller to 4 bits.
+   - Learned from: MASSIVE 1.1 (https://github.com/alexa/massive), Copyright Amazon.com, Inc. or its affiliates, Creative Commons
+     Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: its labels are turned into Wingman's own orders. It is not
+     redistributed here. How it is done: tools/mini/train/README.md.
+
+9. The list of services in src/brain/directory.ts (names, addresses and kinds of sign-in) is made by tools/directory.mjs from the public
+   catalogue of Composio (https://composio.dev). The names belong to their owners.

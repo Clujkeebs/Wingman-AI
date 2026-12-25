@@ -2,7 +2,7 @@
 //  nightly: proven recipes (3 runs or more, hardly any fail) become skills in the brain's own skills folder, never a work
 //  folder, so every session reuses them; and the week's paths are exported (redacted, no screenshots) for analysis.
 //  weekly: when requests kept failing, the way in brain/ship.ts is started with them.
-import { mkdirSync, writeFileSync, createWriteStream } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync, createWriteStream } from "node:fs";
 import { join } from "node:path";
 import { Wingman } from "../brain/wingman.js";
 import { describe } from "../core/screenloop.js";
@@ -25,11 +25,13 @@ export function distillSkills(w: Wingman): string[] {
   return made;
 }
 
+const KEEP = 7;
+/** The last week's paths, in one file a night. The newest seven files stay. */
 export function exportTrajectories(w: Wingman, out = join(w.dataDir, "export", `trajectories-${new Date().toISOString().slice(0, 10)}.jsonl`)) {
   mkdirSync(join(w.dataDir, "export"), { recursive: true });
   const optIn = process.env.WINGMAN_EXPORT_PRIVATE === "1";
-  const tasks = w.db.prepare("select * from tasks order by id").all() as any[];
-  const s = createWriteStream(out);
+  const tasks = w.db.prepare("select * from tasks where ts>=? order by id").all(Date.now() - 7 * 86_400_000) as any[];
+  const s = createWriteStream(out), old = readdirSync(join(w.dataDir, "export")).filter(f => /^trajectories-\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort().slice(0, -KEEP); for (const f of old) rmSync(join(w.dataDir, "export", f), { force: true });
   for (let i = 0; i < tasks.length; i++) {
     const t = tasks[i], end = tasks[i + 1]?.ts ?? Date.now();
     const actions = w.db.prepare("select ts, actor, action, why, result from audit where ts>=? and ts<? order by id").all(t.ts, end) as any[];

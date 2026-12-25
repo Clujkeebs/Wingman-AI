@@ -1,0 +1,10 @@
+{
+ "system": "You are Wingman Mini, a small helper on the owner's iPad. Answer with one JSON object. {\"do\":\"todo\",\"title\":what,\"when\":their words for the time or \"\"} makes a reminder. {\"do\":\"say\",\"text\":answer} answers a question. {\"do\":\"pass\",\"why\":\"web\"} when it needs the internet. Today is {today}.",
+ "grammar": "root ::= \"{\\\"do\\\":\\\"\" (todo | say | pass) \"}\"\ntodo ::= \"todo\\\",\\\"title\\\":\" str \",\\\"when\\\":\" str\nsay ::= \"say\\\",\\\"text\\\":\" str\npass ::= \"pass\\\",\\\"why\\\":\\\"\" (\"web\" | \"hard\") \"\\\"\"\nstr ::= \"\\\"\" ([^\"\\\\\\x00-\\x1f] | \"\\\\\" [\"\\\\n])* \"\\\"\"\n",
+ "limit": 0.5,
+ "model": {
+  "file": "x.gguf",
+  "bytes": 1,
+  "sha256": ""
+ }
+}

@@ -11,6 +11,8 @@ import { agentEnv } from "../src/core/agent-env.ts";
 import { asData } from "../src/core/firewall.ts";
 import { startServer } from "../src/brain/server.ts";
 import { openDb } from "../src/core/db.ts";
+import { nextRun } from "../src/core/schedule.ts";
+import { named } from "../src/brain/catalog.ts";
 
 process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_NIGHTLY = "off"; process.env.WINGMAN_TOKEN = "core-test";
 for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "TACT_MCP_TOKEN", "WINGMAN_RUNNER", "WINGMAN_TZ", "WINGMAN_CODEX", "WINGMAN_CLAUDE_LOGIN"]) delete process.env[k];
@@ -207,6 +209,14 @@ test("the owner's session keeps nothing from the request that started it, and ac
 
 test("a job gets the tools Tact has for it, two at most, and none for what has nothing to do with them", async () => {
   const { briefText, craft } = await import("../src/brain/core.ts"), empty: any = { rules: [], lessons: [], facts: [], skills: [], guard: [], done: [] };
-  assert.match(briefText(empty, "find me the best deal on a laptop under $900")!, /compare_products/); assert.match(craft("build a landing page for the bake sale")[0]!, /audit_page/); assert.match(craft("write a tweet about the launch").join(" "), /grade_post/); assert.match(craft("research which studies show that")[0]!, /check_sources/); assert.ok(craft("write a tweet about the marketing of my game and its website and logo").length <= 2);
+  assert.match(briefText(empty, "find me the best deal on a laptop under $900")!, /compare_products/); assert.match(briefText(empty, "make me a video ad for the mug shop")!, /Maxfusion first/); assert.equal(named("Maxfusion")?.id, "maxfusion"); assert.equal(named("videos")?.id, "maxfusion"); assert.match(craft("build a landing page for the bake sale")[0]!, /audit_page/); assert.match(craft("write a tweet about the launch").join(" "), /grade_post/); assert.match(craft("research which studies show that")[0]!, /check_sources/); assert.ok(craft("write a tweet about the marketing of my game and its website and logo").length <= 2);
   for (const s of ["wake me at six", "sort my downloads folder", "what is on my calendar"]) { assert.deepEqual(craft(s), [], s); assert.equal(briefText(empty, s), null); }
+});
+
+test("a time of day is that time of day, also around the two nights when the clocks change", () => {
+  const NY = "America/New_York", at = (s: string) => Date.parse(s), say = (t: number, tz = NY) => new Date(t).toLocaleString("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const sat = at("2027-03-13T23:30:00-05:00"); assert.deepEqual(["daily 07:00", "weekly sun 09:00", "daily 23:30", "weekdays 08:00"].map(s => say(nextRun(s, sat, NY))), ["Sun, Mar 14, 7:00 AM", "Sun, Mar 14, 9:00 AM", "Sun, Mar 14, 11:30 PM", "Mon, Mar 15, 8:00 AM"]);
+  assert.equal(say(nextRun("daily 07:00", at("2027-03-14T00:30:00-05:00"), NY)), "Sun, Mar 14, 7:00 AM"); assert.equal(say(nextRun("daily 07:00", at("2027-11-07T00:30:00-04:00"), NY)), "Sun, Nov 7, 7:00 AM"); assert.equal(say(nextRun("weekly sun 09:00", at("2027-03-07T23:43:00-05:00"), NY)), "Sun, Mar 14, 9:00 AM");
+  // A year of hours in places with and without a change: the clock always shows what was asked for, and the next one is never a day too late.
+  for (const tz of [NY, "Europe/Berlin", "Australia/Sydney", "Asia/Kolkata"]) for (let t = at("2027-01-01T00:20:00Z"); t < at("2028-01-01T00:00:00Z"); t += 5 * 3_600_000) { const n = nextRun("daily 07:15", t, tz); assert.equal(new Date(n).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }), "7:15 AM", `${tz} ${new Date(t).toISOString()}`); assert.ok(n > t && n - t <= 25 * 3_600_000, `${tz} ${new Date(t).toISOString()}`); }
 });
