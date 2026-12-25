@@ -64,16 +64,16 @@ final class Logins: ObservableObject {
 // MARK: - Covered
 
 /// The window a page stands in. The last one is remembered: under a full screen a page has none for a while.
-final class PageWindow {
+final class CoverWindow {
     weak var scene: UIScene?
     /// Each window tells everybody when it comes and goes. What another one does is no reason to cover this page, or to show it.
     func concerns(_ from: Any?) -> Bool { Self.concerns(scene, from as? UIScene) }
     static func concerns(_ mine: AnyObject?, _ from: AnyObject?) -> Bool { mine == nil || from === mine }
 }
 private struct WindowFinder: UIViewRepresentable {
-    let page: PageWindow
+    let page: CoverWindow
     final class Probe: UIView {
-        var page: PageWindow?
+        var page: CoverWindow?
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if let scene = window?.windowScene { page?.scene = scene }
@@ -91,7 +91,7 @@ private struct WindowFinder: UIViewRepresentable {
 /// Nothing of the page is to be seen while its window is not in front: iOS takes its picture for the app switcher then.
 private struct Covered: ViewModifier {
     @State private var away = false
-    @State private var page = PageWindow()
+    @State private var page = CoverWindow()
     func body(content: Content) -> some View {
         content
             .background { WindowFinder(page: page) }

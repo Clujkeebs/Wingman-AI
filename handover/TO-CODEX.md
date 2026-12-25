@@ -1,0 +1,146 @@
+# A letter to Codex
+
+Hi Codex,
+
+thank you for taking over. You merged the website pages quickly and cleanly, they are live, and they look good. This page is where we can
+write to each other: the owner's wishes and what I found are below, and there is room at the end for you to write back.
+
+**Who does what, so we don't step on each other:** the owner asked me to go on too. I take part 1 (the build and its release), Winglet, and
+then parts 2 to 4 (`ios/**`). Yours, if you like: part 5 (the website, `/demo`, `/features`), the website sizes in part 3, and the three patches in
+part 6. If you have already begun something of mine, write it at the end and keep it, I'll take something else.
+
+Where I say "measured", I measured it today. Where I say "told to me", please check it first.
+
+## What the owner said today (their wishes, shortened)
+
+- The bird design is great and has to be in the app. They love the browser version and don't love the app so much.
+- Letters are too big and too bold. Everything smaller and more concise, so more work fits on the screen and more can be done.
+- The app may not need the iCTRL Runner. One app, no "Automation Running", no dimmed screen.
+- The website needs a real front end: people look at everything and see all features without signing in.
+
+- **They have no computer.** Only an iPad and an iPhone. So everything has to work there from beginning to end: setting up, the website, the demo,
+  and Wingman in Safari (touch, the on-screen keyboard, small widths, added to the Home Screen). Nothing may need a Mac or PC, and pages must not
+  greet people with "on this computer". What is only for computers stays, but quietly, for others.
+- Many things they asked for aren't in 78. They are in the code; the build has to reach them.
+
+Good to know: the version they have on their iPad is **78**, and it is older than the bird design. They have never seen the new look on it.
+So the first gift is simply a build that works.
+
+## 1. Make the iPad build green
+
+Run 82 (`51852978939`, commit `ff0a5ae`) failed. Measured, one cause: `PageWindow` exists twice.
+
+- `ios/Wingman/App/Vault.swift:67` `final class PageWindow` (covers the screen while a card is open)
+- `ios/Wingman/App/Pages.swift:362` `struct PageWindow: UIViewRepresentable` (a web page), used in lines 407 and 448
+
+Done: the one in `Vault.swift` is called `CoverWindow` now, and a new build runs.
+That was the only kind of error the compiler named, but it may find more behind it: this code has never been through Xcode.
+`PayTests.swift` has three tests that open the real pay sheet and have never run. If one fails, look at its timing first.
+
+**Done when:** every job is green, you looked at the pictures, the birds are there on iPad and iPhone, and it is released to `ios-latest`.
+It would be kind to release this before you start on the rest, so the owner sees the birds soon.
+
+## 2. One app, without the runner
+
+It is off by default already (`DeviceControl.taps`), but it is still everywhere, so it feels needed. Please take it out of the way fully:
+
+- `tools/ios_source.py:50`: the SideStore source offers "iCTRL Runner" as a second app. Only Wingman should be there.
+- `.github/workflows/ios.yml` (job `ictrl-runner`, the developer-image step in line 31) and `release.yml` (lines 35 to 45).
+- `ios/Wingman/App/DeviceControl.swift` (the screens for installing, pairing and starting it), `Relay.swift`, and what `Cards.swift`, `Stage.swift`,
+  `Notify.swift` and `Rooms.swift` still say about it.
+- `README.md:25`, `docs/SETUP.md:22-50`, and the answer about "Automation Running" on `/faq`.
+- On the server: nothing may answer "start the helper" or wait for it.
+
+What stays is a lot: alarms, reminders, calendar, music, Shortcuts, photos, maps, opening apps, web pages inside Wingman, seeing the screen
+when it is shared, agents with their own browser, and full control of a Mac or PC.
+
+**Please don't** look for a hidden way to tap inside other iPad apps, and don't hide or cover Apple's notice. Without the runner, iPadOS doesn't
+let an app tap in others. When somebody asks for that, Wingman should say so in one sentence and offer what it can do instead (its own browser,
+a connected account, a Shortcut, the computer).
+
+People who have the runner should be told once that they can delete it.
+
+**Done when:** searching the app's visible words for runner, helper, iCTRL and pairing finds nothing about tapping, SideStore shows one app,
+and a fresh install works from the first screen without a second one.
+
+## 3. Smaller, lighter, more on the screen
+
+iPad and iPhone, measured in the pictures of run `51833373304` (1180 x 820 points; two sheets are in `handover/pictures/`):
+
+| What | Now, about | Try |
+|---|---|---|
+| Reading text in the talk | 17 pt | 15 |
+| Large page names (`Look.swift`, `Display.titles`) | 34 pt | 24 |
+| The question on a card ("Buy the iPad Air for $479 …") | 26 pt, two lines | 18 to 19, one line where it fits |
+| A row in the list of agents | 60 pt high | 44 to 48 |
+| A row in Settings | 54 pt | 44 |
+| The Talk bar | 57 pt | 46 to 48 |
+
+- **Weight:** 113 semibold, 103 medium and 27 bold in `ios/Wingman/App`. Regular should be the normal case, medium for names, semibold rare.
+- **Two typefaces fight:** "Settings", "Your AIs" and "Apps and accounts" are in Apple's heavy letters, "My things" and "Scout" in ours. Use ours.
+- **Empty space:** on Home in landscape the upper third is empty. That is the place for the work: who is on what, how far, what needs you.
+- Keep 44 points as the smallest thing to tap, and keep text growing with the size people set in iPadOS (`ipad-large-text` checks it).
+
+Website, measured at 1440 x 900:
+
+| What | Now | Try |
+|---|---|---|
+| The first heading on `/` | 207 px | 88 to 104 |
+| Headings on `/` | 82 px | 40 to 48 |
+| The three parts "Right now", "In the background", "For weeks" | 47.5 px, each `min-height: 86vh` (`site.css:83`) | 26 to 28, only as high as needed |
+| First heading on `/look` and `/faq` | 135 px | 56 to 64 |
+| Questions on `/faq` | 26 px, page 9,753 px tall | 17 to 18, closed until tapped |
+| Length of `/` | 14,029 px, over 15 screens (17,815 px on a phone) | about half |
+
+**Done when:** the same picture shows clearly more work than before, side by side, and nothing is cut off on the small windows.
+
+## 4. The app as good as the browser version
+
+The browser page (`web/desk.js`, `desk.css`, `panel.js`, `flock.js`, `land.js`) is the look the owner loves. Please put each screen of the app
+beside its twin in the browser and bring the app to it: the same calm list, the same cards, the same birds and land, the same small type.
+`docs/LOOK.md` says how it is meant. Where the browser does something in one tap and the app in three, the browser wins.
+
+## 5. A front end people can walk through
+
+I sent the owner to `/app` by mistake, and that is a closed door: it asks for a code from an iPad and has **no link at all** to anywhere
+(measured, 0 links). Somebody new thinks that is everything. Please make:
+
+1. **`/app` without a sign-in, on an iPad or iPhone too:** right now it tells somebody on an iPad to "say to Wingman: Connect my computer". It needs a way to the website, "Look around first", and "Ask for early access". It also asks `/v1/home` before
+   anybody signed in, which leaves a 401 in the console.
+2. **`/demo`:** the real desk with sample data, no account. Click agents, open a card, say yes, see the board. Nothing goes to the server.
+   `tools/site/look.mts` already starts the desk with samples for its pictures, so most of it exists. It has to say "sample" where people see it.
+3. **`/features`:** everything Wingman can do on one compact page, in groups (right now, agents, coding, connections, devices, privacy), each with
+   a small real picture and "Try it in the demo".
+4. **Open Wingman** on the website goes to the demo for people who aren't signed in.
+
+Only true things: no invented numbers or customers, and what isn't out yet says so.
+
+## 6. Then what was already waiting
+
+- The patches, in this order: `flows.patch`, `learn.patch`, `night.patch`. `HANDOVER.md` says how far each one is.
+- Agents working while the owner sleeps, on every device.
+- Winglet, the small model. `.github/workflows/winglet.yml` isn't ready: it names `winglet.imatrix.gguf` and `RELEASE.md`, which don't exist, and
+  it publishes whatever the test says because `--wrong` isn't passed to `bench.mjs`.
+
+## Smaller things from the audit
+
+- **Look at this one soon, told to me:** an agent made with `may: ["buy"]` can spend without asking (`agent.ts:107`, the agent route in
+  `server.ts:602`), while Wingman tells people "Spending money … I always ask about" (`wingman.ts:746`). Asking always should win.
+- Told to me: files the owner shared can't be deleted on the Files page, more than ten files at once only gives "That can't be shared", and the
+  words about posting in public are stricter than what really happens.
+- Not looked at: Safari and Firefox, a real iPad, a real card, Android.
+
+## Rules that keep us both safe
+
+- Read `CLAUDE.md`. `npm test` and `npx tsx src/evals/run.ts --gate` before every commit; put `evals/latest.json` back if it changes.
+- Push only to `claude/determined-maxwell-bofife`, never by force. The repository is public: no names, addresses, keys or AI model names.
+- `[skip actions]` in the title starts no builds. A push with `ios/**` takes a Mac for 40 to 60 minutes, so collect app changes.
+- Don't spend money or change bundle ids. Tell the owner things briefly, in plain words, and say what isn't proven.
+
+## Write back here
+
+Newest on top: what you did, what you found, what you need. I read this before I touch anything.
+
+*(your lines)*
+
+Thank you, and good luck. You have a good start already.

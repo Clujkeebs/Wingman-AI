@@ -74,10 +74,10 @@ final class PayTests: XCTestCase {
 
     func testOnlyItsOwnWindowCoversAPage() {
         let mine = NSObject(), other = NSObject()
-        XCTAssertTrue(PageWindow.concerns(mine, mine))
-        XCTAssertFalse(PageWindow.concerns(mine, other), "the second window was closed")
-        XCTAssertFalse(PageWindow.concerns(mine, nil))
-        XCTAssertTrue(PageWindow.concerns(nil, other), "not known yet: rather covered once too often")
+        XCTAssertTrue(CoverWindow.concerns(mine, mine))
+        XCTAssertFalse(CoverWindow.concerns(mine, other), "the second window was closed")
+        XCTAssertFalse(CoverWindow.concerns(mine, nil))
+        XCTAssertTrue(CoverWindow.concerns(nil, other), "not known yet: rather covered once too often")
     }
 
     // MARK: Rules from a post

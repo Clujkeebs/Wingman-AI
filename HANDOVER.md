@@ -91,6 +91,8 @@ repository is public.
 
 ## Being built
 
+**Read `handover/TO-CODEX.md` first.** It has the owner's newest wishes, what an audit found, and the order. Answer there.
+
 **Start here.** December 25, evening: four pieces of work originally stopped in the middle because the usage ran out. The remaining ones lie as patches in
 `handover/patches/`, made against commit `de9aaf5`, and what each was asked to do is in `handover/briefs/` (read `COMMON.md` first). Bring
 them in one after the other, in this order, each with its own check, commit and push:
