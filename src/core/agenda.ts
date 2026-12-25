@@ -58,6 +58,9 @@ export function agenda(u: string, said: string): Agenda | null {
   if (/^(?:what(?:'?s| is)|when(?:'?s| is)) (?:my )?next (?:meeting|appointment|event|class|call|thing)(?: (?:on|in) my (?:calendar|schedule))?$|^what(?:'?s| is) next (?:on|in) my (?:calendar|schedule)$/.test(s)) return { what: "next" };
   const add = said.replace(/[.!?]+$/, "").replace(/’/g, "'").trim().match(new RegExp(`^(?:(?:please|can you|could you|and|um+|uh+|okay|ok|hey)[, ]+)*(?:add|put|write|throw|stick) (.{2,120}?) (?:to|on|onto|in) (?:my |the )?${LIST}(?: (?:please|for me))?(?:[, ]+(?:and |then )*(?:(?:like|um|uh|just)[, ]+)*remind me(?: (?:about|of) (?:it|that|them))?[, ]*(.{2,60}))?$`, "i"));
   if (add) { const title = add[1]!.trim(); return /^(?:this|that|it|these|those|them|something|a|an|the|everything|all)\b(?: \w+)?$/i.test(title) || /\b(?:to|on) my \w+ list\b/i.test(title) ? null : { what: "add", title: title[0]!.toUpperCase() + title.slice(1), due: (add[2] ?? "").trim() }; }
+  // "Remember to buy milk", "don't let me forget the dentist": a thing to do, not a fact to keep.
+  const keep = said.replace(/[.!?]+$/, "").replace(/’/g, "'").trim().match(/^(?:(?:please|and|okay|ok|hey|oh)[, ]+)*(?:(?:don't(?: let me)? forget|remember|(?:i|i've) (?:need|have|got|gotta) (?:to )?remember|make sure (?:that )?i (?:remember|don't forget)) to (?!me\b)(.{2,120})|don't (?:let me )?forget(?: about)? (?:the|my) (.{2,80}))$/i);
+  if (keep) { const title = (keep[1] ?? keep[2])!.trim(); return /^(?:do |get )?(?:this|that|it|these|those|them)\b(?: \w+)?$/i.test(title) ? null : { what: "add", title: title[0]!.toUpperCase() + title.slice(1), due: "" }; }
   const own = lists(said); if (own !== undefined) return own;
   const more = change(said); if (more) return more;
   const t = s.match(new RegExp(`^(.+?) (?:(?:for|over|during) )?(${WHEN})$`)), at = t ? dayWord(t[2]!) : null, core = t && at ? t[1]! : s, day = at && at.day !== "now" ? at : { ...at, day: "today" as const };

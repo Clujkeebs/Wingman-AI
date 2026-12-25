@@ -285,7 +285,13 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   let m: RegExpMatchArray | null;
   // memory keeps the owner's own casing and punctuation
   const said = unwake(utterance).trim();
-  if ((m = said.match(/^(?:please\s+)?remember(?:\s+(?:for (?:later|the future|next time)(?: on)?|from now on))?(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1], say: "Got it." };
+  if ((m = said.match(/^(?:please\s+)?remember(?:\s+(?:for (?:later|the future|next time)(?: on)?|from now on))?(?:\s+that)?[,:]?\s+(.+?)\.?$/i))) {
+    const what = m[1]!.replace(/^(?:this|it)\s*[:,]\s*/i, "");
+    // "Remember to ship it at 9" is a reminder. "Remember this" and "remember what I just said" need somebody who knows the talk, and what was sold belongs with the numbers.
+    if (/^to /i.test(what)) return /\b(?:today|tomorrow|tonight|this (?:morning|afternoon|evening)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|at \d|at noon|in (?:an?|\d+) (?:minutes?|hours?|days?))\b/i.test(what) ? { lane: "remind", kind: "reminder", text: what, goal: utterance.trim(), say: "" } : { lane: "quick", goal: utterance.trim(), say: "" };
+    if (/^(?:this|that|it|these|those|them|what|when|where|who|why|how)\b/i.test(what) && !/\b(?:is|are|was)\b .*\d/.test(what) || /\bi (?:just )?(?:sold|bought|paid|spent|earned|made|lent|owe)\b.*\d/i.test(what)) return { lane: "quick", goal: utterance.trim(), say: "" };
+    return { lane: "memory", op: "remember", text: what, say: "Got it." };
+  }
   if ((m = said.match(/^(?:please\s+)?(?:(?:take|make)\s+(?:me\s+)?a\s+(?:quick\s+)?note(?:\s+to\s+(?:self|myself))?(?:\s+that\b|\s*[:,])|note(?:\s+to\s+(?:self|myself)\s*[:,]?|\s+that\b|\s*:)|jot\s+down(?:\s+that\b|\s*[:,])?)\s+(.{3,}?)\.?$/i))) return { lane: "memory", op: "remember", text: m[1]![0]!.toUpperCase() + m[1]!.slice(1), say: "Noted." };
   if ((m = said.match(/^(?:please\s+)?forget(?:\s+that)?(?:\s+about)?[,:]?\s+(.+?)\.?$/i)) && !/^(it|that|everything)$/i.test(m[1])) return { lane: "memory", op: "forget", text: m[1], say: "Forgotten." };
   // To one of his agents by name: "tell Scout to check Reddit too", "Scout, stop looking at that".
@@ -317,7 +323,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
     return { lane: "flow", op: "dictionary", key: m[1].toLowerCase(), value: m[2], say: `Got it. ${m[1]} means ${m[2]}.` };
   if ((m = raw.match(/^when i say ["“]?(.+?)["”]?,? (?:type|write|insert|expand(?: it)? to|paste) ["“]?([\s\S]+?)["”]?[.!]?$/i)))
     return { lane: "flow", op: "snippet", key: m[1].toLowerCase(), value: m[2], say: `Snippet saved: ${m[1]}.` };
-  if ((m = u.match(/^(watch me|teach( you)?|learn( this)?|i'll show you)( how( to)?)?[: ]*(.*)$/))) return { lane: "teach", op: "start", name: m[6] || "untitled", say: "Watching. Do it, then say done." };
+  // They show it, Wingman learns. "Teach me how to grade cards" and "learn Spanish with me" are the other way round.
+  if ((m = u.match(/^(?:(?:let me |i(?:'ll| will| want to|'m going to|'m gonna| can) )?(?:teach you(?: something)?(?: how(?: to)?)?|show you how(?: to)?)|watch (?:me(?: do)?|(?:how|while) i(?: do)?)|learn (?:how (?:to|i(?: do)?)|this|from me)|remember how i(?: do)?|record (?:what|how) i do)(?:[: ]+(.*))?$/))) return { lane: "teach", op: "start", name: (m[1] ?? "").replace(/^(?:this|it|that)$/, "") || "untitled", say: "Watching. Do it, then say done." };
   if (/^(done|that's it|stop watching|done teaching|got it\?)$/.test(u) && ctx.teaching) return { lane: "teach", op: "stop", name: "", say: "Learned it." };
   if (/^(go )?home( screen)?$/.test(u)) return { lane: "direct", steps: [{ tool: "home", args: {} }], say: "Home." };
   if ((m = u.match(/^(?:scroll|page) (down|up)(?: a (?:bit|little))?$/))) return { lane: "direct", steps: [{ tool: "swipe", args: { direction: m[1] === "down" ? "up" : "down" } }], say: "Scrolled." };
@@ -389,6 +396,8 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   // The button under a design, and what is said about the ones on the page.
   if (/^change [“"][^”"]+[”"]:/i.test(goal) || (ctx.looks && /\b(?:first|second|third|fourth|last|middle) (?:one|version|design|page|flyer|poster|sign|slide|post|card|invitation|menu)\b|\b(?:version|design|number) (?:one|two|three|four|[1-4])\b/.test(u))) return quick;
   if (REPEATS.test(u)) return quick;
+  // "Teach me how to grade cards", "quiz me on the presidents": a talk. "Teach me how to do this" is about what is open.
+  if (/^(?:(?:can|could) you )?(?:teach me|explain|quiz me|tutor me|help me (?:learn|understand|study)|i want to learn|learn \w+ with me)\b/.test(u) && !POINTS.test(bare)) return quick;
   if (BIG.test(u) && !(ctx.active && ACT.test(bare))) return DEVICE.test(u) ? screen() : quick;
   if (WRITES.test(bare) && !POINTS.test(bare)) return DEVICE.test(u) ? screen() : quick;
   if (DEVICE.test(u) && !ASKS.test(bare)) return screen();

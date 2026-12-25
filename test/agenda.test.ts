@@ -71,3 +71,18 @@ test("a list is found or made on the device, and one undo takes everything off a
   assert.equal((await w.handle("Add milk, eggs and bread to my grocery list")).say, "I made the list Groceries, with Milk, Eggs and Bread on it."); assert.equal((await w.handle("What's on my grocery list?")).say, "Grocery list: Milk, Eggs and Bread."); assert.equal((await w.handle("take eggs off my grocery list")).say, "Eggs is off your list.");
   assert.equal((await w.handle("add butter to my grocery list")).say, "On Groceries: Butter."); await w.handle("undo that"); assert.deepEqual(items.map(x => x.title), ["Call the bank", "Milk", "Bread"]); assert.equal((await w.handle("what's on my packing list")).say, "Nothing is on your packing list."); const before = items.length; assert.equal(await w.day.answer({ what: "onlist", on: "close friends", titles: ["Nate"] }, null), null); assert.equal(items.length, before); // some app's own list
 });
+
+test("remember to do something is a thing to do, a fact is a fact, and what needs the talk goes to who knows it", () => {
+  const at = Date.parse("2026-12-24T15:00:00-05:00"), ctx: any = { day: true, lock: { on: false, rest: false, mine: [], now: at, tz: "America/New_York" } }, go = (s: string, c = ctx) => { const r: any = route(s, c); return r.lane === "day" ? `+ ${r.ask.title}` : r.lane === "memory" ? `= ${r.text}` : r.lane === "remind" ? `! ${r.text}` : r.lane; };
+  const want: Record<string, string> = { "Remember to buy milk": "+ Buy milk", "don't forget to call mom.": "+ Call mom", "Don’t let me forget the dentist": "+ Dentist", "make sure I don't forget to feed the dog tonight": "+ Feed the dog tonight", "I need to remember to pack": "+ Pack", "remember to ship the card tomorrow at 9": "+ Ship the card tomorrow at 9",
+    "remember my locker is 214": "= my locker is 214", "remember this: my locker is 214": "= my locker is 214", "remember that I like short answers": "= I like short answers", "Remember my mom's birthday is June 4": "= my mom's birthday is June 4", "remember this": "quick", "remember what I just said": "quick", "remember to do it": "quick", "remember I sold the Mew for 20": "quick" };
+  for (const [s, r] of Object.entries(want)) assert.equal(go(s), r, s);
+  // Without the app: a time makes it a reminder of Wingman's own.
+  assert.equal(go("remember to ship the card tomorrow at 9", { ...ctx, day: false }), "! to ship the card tomorrow at 9"); assert.equal(go("remember to buy milk", { ...ctx, day: false }), "quick");
+});
+test("teach me is a lesson, teach you is watching", () => {
+  const go = (s: string) => route(s, { app: "com.ebay.iphone" } as any) as any;
+  for (const s of ["Teach me how to grade cards like PSA", "teach me Spanish", "quiz me on the presidents", "explain black holes", "learn Spanish with me", "I want to learn to code"]) assert.equal(go(s).lane, "quick", s);
+  for (const [s, name] of [["teach you how to post a listing", "post a listing"], ["let me teach you how to post a listing", "post a listing"], ["watch me post a listing", "post a listing"], ["I'll show you how to list a card", "list a card"], ["watch how I do this", "untitled"], ["learn this", "untitled"]]) assert.deepEqual([go(s!).lane, go(s!).name], ["teach", name], s);
+  for (const s of ["learn my writing style", "teach Scout to use my prices", "teach yourself to ship an order"]) assert.notEqual(go(s).lane, "teach", s);
+});
