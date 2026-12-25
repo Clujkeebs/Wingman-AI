@@ -176,24 +176,42 @@ enum Gaze {
         guard !words.isEmpty else { return [] }
         return Set(known.filter { name in let parts = Set(name.split(separator: "_").map(String.init)); return words.allSatisfy(parts.contains) && (name != "hot_dog" || words.contains("hot")) })
     }
+    /// Photos and Vision wait inside these calls for helpers of their own. All tasks of the app share a few threads, and when each of those
+    /// waits, no helper can start and nothing ever goes on. So it happens on threads of its own, and a picture that hangs is let go.
+    private static let room = DispatchQueue(label: "wingman.gaze", qos: .userInitiated, attributes: .concurrent)
+    #if targetEnvironment(simulator)
+    static let patience: TimeInterval = 90 // without a Neural Engine one picture takes that long the first time
+    #else
+    static let patience: TimeInterval = 10
+    #endif
+    static func apart<T>(_ seconds: TimeInterval = patience, else none: T, _ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { done in
+            let first = First()
+            room.async {
+                let out = work()
+                if first.take() { done.resume(returning: out) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { if first.take() { done.resume(returning: none) } }
+        }
+    }
     static func search(_ assets: [PHAsset], for about: String, seconds: TimeInterval) async -> (found: [PHAsset], looked: Int) {
-        let words = words(about), known = (try? VNClassifyImageRequest().supportedIdentifiers()) ?? [], names = names(for: words, among: known)
+        let words = words(about)
         guard !words.isEmpty else { return ([], 0) }
-        let end = Date().addingTimeInterval(seconds)
+        let known: [String] = await apart(else: []) { (try? VNClassifyImageRequest().supportedIdentifiers()) ?? [] }
+        let names = names(for: words, among: known), end = Date().addingTimeInterval(seconds)
         var hits: [Int] = [], looked = 0, next = 0
         await withTaskGroup(of: (Int, Bool).self) { group in
-            for _ in 0..<4 where next < assets.count {
+            func another() {
+                guard next < assets.count else { return }
                 let i = next, asset = assets[i]
                 next += 1
-                group.addTask(priority: .userInitiated) { (i, shows(asset, names: names, words: words)) }
+                group.addTask(priority: .userInitiated) { (i, await apart(else: false) { shows(asset, names: names, words: words) }) }
             }
+            for _ in 0..<4 { another() }
             while let (i, yes) = await group.next() {
                 looked += 1
                 if yes { hits.append(i) }
-                guard next < assets.count, Date() < end else { continue }
-                let i = next, asset = assets[i]
-                next += 1
-                group.addTask(priority: .userInitiated) { (i, shows(asset, names: names, words: words)) }
+                if Date() < end { another() }
             }
         }
         Seen.shared.keep()
@@ -234,6 +252,13 @@ enum Gaze {
         Seen.shared.put(asset.localIdentifier, text: String(text.prefix(1500)))
         return text
     }
+}
+
+/// Of two that want to answer, one may.
+final class First: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    func take() -> Bool { lock.withLock { defer { taken = true }; return !taken } }
 }
 
 /// What was seen in which photo. It lies in this app's caches, which iOS clears when it needs the room, and is never sent anywhere.

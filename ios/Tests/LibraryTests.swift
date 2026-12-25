@@ -44,4 +44,32 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(card?.what, .photos(["a", "b"], count: 26))
         XCTAssertNil(ShownCard(["id": 1, "card": ["kind": "photos", "ids": []]]))
     }
+
+    /// Photos and Vision wait for helpers of their own. Looked at on the threads all tasks share, a few at once stopped the whole app for good.
+    func testLookingAtManyPhotosNeverStandsStill() async {
+        let seen = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<24 {
+                group.addTask(priority: .userInitiated) {
+                    await Gaze.apart(20, else: false) {
+                        let helper = DispatchSemaphore(value: 0)
+                        Task.detached { helper.signal() }
+                        helper.wait()
+                        return true
+                    }
+                }
+            }
+            var n = 0
+            for await yes in group where yes { n += 1 }
+            return n
+        }
+        XCTAssertEqual(seen, 24)
+    }
+    func testAPictureThatNeverAnswersIsLetGo() async {
+        let start = Date(), never = DispatchSemaphore(value: 0)
+        let said = await Gaze.apart(0.3, else: "none") { () -> String in never.wait(); return "late" }
+        XCTAssertEqual(said, "none")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        never.signal() // its answer comes too late now, and must not end the app
+        try? await Task.sleep(for: .milliseconds(200))
+    }
 }
