@@ -27,6 +27,7 @@ struct WingmanApp: App {
                 .task { await Wiring.boot() }
                 .onOpenURL { url in
                     if LinkRouter.shared.open(url) { return }
+                    if ShortcutRuns.shared.take(url) { return } // one of your shortcuts comes back
                     if MiniApps.shared.offer(url) { return } // a small app from somebody
                     if url.isFileURL { // "Open in Wingman" from the share sheet of any app: it waits for your words
                         let stage = Stage.shared
@@ -133,7 +134,7 @@ enum Wiring {
         }
         return true
     }
-    private static let pages: Set<String> = ["connections", "ais", "voice", "alone", "screen", "memory", "activity"]
+    private static let pages: Set<String> = ["connections", "ais", "voice", "alone", "use", "screen", "memory", "activity"]
 
     static func boot() async {
         guard !booted else { return }

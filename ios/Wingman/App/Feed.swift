@@ -208,16 +208,20 @@ final class Prefs: ObservableObject {
     }
 
     func load() async { await run { try await SharedConfig.get("/v1/prefs") as? [String: Any] } }
-    func set(_ key: String, _ value: Any) { Task { await run { try await SharedConfig.post("/v1/prefs", [key: value]) } } }
+    func set(_ key: String, _ value: Any) { Task { await keep(key, value) } }
+    /// False when the server doesn't have it.
+    @discardableResult func keep(_ key: String, _ value: Any) async -> Bool { await run { try await SharedConfig.post("/v1/prefs", [key: value]) } }
 
-    private func run(_ ask: () async throws -> [String: Any]?) async {
-        guard !Fixture.on, SharedConfig.configured else { return }
+    @discardableResult private func run(_ ask: () async throws -> [String: Any]?) async -> Bool {
+        guard !Fixture.on, SharedConfig.configured else { return false }
         do {
             guard let r = try await ask() else { throw SharedConfig.APIError.invalid }
             proactive = r["proactive"] as? Bool ?? proactive
             self.ask = r["ask"] as? String ?? self.ask
             quiet = r["quiet"] as? String ?? quiet
+            DeviceControl.shared.heard(taps: r["taps"] as? Bool ?? false)
             loaded = true; problem = ""
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+            return true
+        } catch { if !Task.isCancelled { problem = error.localizedDescription }; return false }
     }
 }

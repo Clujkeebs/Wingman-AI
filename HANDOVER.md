@@ -50,10 +50,10 @@ finish it, then bring it over to the branch (`git diff --binary`, `git apply --3
 
 | What | Where | What is left |
 |---|---|---|
-| iPad app, new look: birds, land, neutral colours, an agent's panel (routines, notes, apps), groups | in `ios/`, merged | It type-checks against stand-ins, Xcode has not built it. Wait for the next piece, push both once, look at the pictures of `ios.yml` |
-| iPad without the helper: AlarmKit alarms, music, Shortcuts with results, seeing the screen by Apple's screen sharing, "What Wingman can use" | `handover/free.patch`, contract in `handover/contract-ipad-abilities.md` | Finish, merge over the new look (`DeviceTools`, `Fixture`, `Views`, `Info.plist`, `ios.yml` overlap), then the brain's tools `alarm`, `music`, `shortcut`, `screen` and the `sharing` message |
+| iPad app: new look, an agent's panel, groups, and everything it does without the helper (AlarmKit alarms, music, Shortcuts with results, seeing the screen by Apple's screen sharing, "What Wingman can use") | in `ios/`, merged, built by `ios.yml` | Read the build, look at the pictures, release. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs 16.4. The contract with the brain is `handover/contract-ipad-abilities.md` |
+| The brain's side of it: tools `music`, `my_screen`, `shortcut`, alarms mirrored to the device | `src/brain/native.ts`, `src/core/tunes.ts` | Being written |
 | Computer and phone page in the same look, installable, Cmd/Ctrl+K | `handover/desk.patch`, contract in `handover/contract-brain.md` | Finish, take new files into the list in `src/brain/web.ts`, theme colours in its manifest |
-| Website | `handover/site.patch` | Serve `web/site.html` at `/` (the app stays at `/app`), `POST /v1/early` (early access list, public, rate limited), `/og.png`, `/code` to the repository |
+| Website | `handover/site.patch` | The brain serves `web/site.html` at `/` as soon as it is there, and has the early access list (`src/core/early.ts`), `/og.png`, `/code`, `/robots.txt`. Finish the page and bring it over |
 
 After that: the morning card "who did what" (`crew`), lessons from an agent's failed runs (`weekly`/`evidence` in `ship.ts` can read `agent_runs`),
 looking ahead for the owner again, carefully (it was switched off after it offered made-up things).

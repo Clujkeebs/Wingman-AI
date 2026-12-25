@@ -20,6 +20,10 @@
 	<string>Wingman reads your calendar and adds events when you ask it to.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Wingman reads your reminders, adds new ones and ticks them off when you ask it to.</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>Wingman sets, lists and takes out alarms when you ask it to.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Wingman finds and plays your music when you ask for it. What is in your library stays on this device.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Wingman uses where you are for the weather, for places near you, and to remind you when you get somewhere. Your server hears the town, never the spot.</string>
 	<key>NSAppTransportSecurity</key>
@@ -113,5 +117,7 @@
 	</dict>
 	<key>WingmanAppGroup</key>
 	<string>$(WINGMAN_APP_GROUP)</string>
+	<key>UIDesignRequiresCompatibility</key>
+	<true/>
 </dict>
 </plist>

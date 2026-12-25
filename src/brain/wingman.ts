@@ -92,6 +92,7 @@ import { Whens } from "./whens.js";
 import { Groups } from "./groups.js";
 import { Routines } from "./routines.js";
 import { Self } from "./self.js";
+import { Early } from "../core/early.js";
 import { Guard, Runs, type Outcome } from "../core/runs.js";
 import { Known, fromOf } from "../core/known.js";
 import { birdFor, isBird, type Bird } from "../core/birds.js";
@@ -205,6 +206,8 @@ export class Wingman {
   readonly whens: Whens;
   /** What agents do by themselves, one line each. */
   readonly routines = new Routines(this);
+  /** Who left an address on the public page. */
+  readonly early: Early;
   /** What each run came to, and what an agent is told about itself. */
   readonly runs: Runs;
   readonly self = new Self(this);
@@ -401,7 +404,7 @@ export class Wingman {
     this.autopilot.origin = this.memory.origin = () => this.testing ? "test" : null;
     this.mail = new Mailroom(this); this.openMailbox();
     this.doors = new Doors(this.db); this.doorway = { open: async code => this.doors.open(code)?.name ?? (this.doors.resting() ? "" : null), close: async () => { this.computers.forget(); return this.doors.close(0); }, list: async () => this.doors.list().map(d => d.name) };
-    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
+    this.back = new Back(this); this.whens = new Whens(this); this.groups = new Groups(this); this.known = new Known(this.db); this.runs = new Runs(this.db); this.early = new Early(this.db); this.agents.inGroup = id => this.groups.at(id); this.notes = new Notes(this); this.looks = new LooksRoom(this); this.eyes = new Eyes(this); this.world = new Around(this); this.day = new Day(this); this.on(e => { if (e.type === "minis") this.whens.apps(); });
     this.github = new GitHubSignIn(undefined, () => { this.connectors = buildConnectors(this.github.token); this.oauthChanged(["github"]); if (this.github.token) this.linkedNow("github"); });
     this.connectors = buildConnectors();
     this.publicUrl = (process.env.WINGMAN_PUBLIC_URL ?? (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "http://localhost:8787")).replace(/\/$/, "");
@@ -1068,7 +1071,7 @@ export class Wingman {
     if (this.device.relay.runner === true) return `[You can see and use their ${name}'s screen right now.]`;
     if (!this.opens()) return "";
     if (!this.canTap) return `[You don't see or tap their ${name}'s screen, and don't offer to: they don't want Apple's notice there. You have everything else, so do it another way, and well: open_app and open_url at once, straight to the right page of an app or site by its link; their calendar, lists and contacts with my_day; their Shortcuts with run_shortcut, which reach into any app; their linked accounts; and browser on their ${name}, where sites know them. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open or done in a few words. Only when nothing of that can do it, say in one sentence the one thing they tap themselves.]`;
-    return `[You are not using their ${name}'s screen now. open_app and open_url work at once without it, so go straight to the right page of an app or site by its link. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open now in a few words, and nothing about tools or what you can't see. ${this.hands.paired ? "Only for what can't be done with a link, an account or your own tools, tap in the app with screen_task, without asking first." : "Tapping inside their apps isn't set up yet: only when nothing else can do it, say so and that it is in Settings under Screen control."}]`;
+    return `[You are not using their ${name}'s screen now. open_app and open_url work at once without it, so go straight to the right page of an app or site by its link. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open now in a few words, and nothing about tools or what you can't see. ${this.hands.paired ? "Only for what can't be done with a link, an account or your own tools, tap in the app with screen_task, without asking first." : "Tapping inside their apps isn't set up yet: only when nothing else can do it, say so and that it is in Settings, under More, Screen control."}]`;
   }
   /** How the app answered when it was just asked to start the helper. */
   private get woken() { const w = this.device.relay.woke; return w && Date.now() - w.at < 5_000 ? w.how : undefined; }
@@ -1081,7 +1084,7 @@ export class Wingman {
     if (e.code === "TAPS_OFF") queued = false;
     const down = e.code === "RUNNER_DOWN", behind = down && this.woken === "behind", off = down && this.woken === "off"; if (off) queued = false; // see queueDevice
     if (behind && queued && !this.paused) return "I need your screen for that. Tap the note at the top and I do it.";
-    const why = e.code === "TAPS_OFF" ? "I don't tap inside your other apps, so Apple's notice stays away. If you want me to, say “turn on screen control”." : off ? "Screen control is off. You can turn it on in Settings." : behind ? "I need your screen for that. Open Wingman once and say it again." : down ? `I couldn't get hold of your ${name}'s screen. In Wingman open Settings, then Screen control, and tap Start.` : `Your ${name} isn't connected to me right now. Open Wingman on it.`;
+    const why = e.code === "TAPS_OFF" ? "I don't tap inside your other apps, so Apple's notice stays away. If you want me to, say “turn on screen control”." : off ? "Screen control is off. You can turn it on in Settings." : behind ? "I need your screen for that. Open Wingman once and say it again." : down ? `I couldn't get hold of your ${name}'s screen. In Wingman open Settings, More, Screen control, and tap Start.` : `Your ${name} isn't connected to me right now. Open Wingman on it.`;
     return !queued ? why : this.paused ? `${why} It waits, because everything is paused.` : `${why} I'll do it then.`;
   }
 
@@ -1143,7 +1146,7 @@ export class Wingman {
         if (this.desk.getStore()) { const to = lane.steps.map(onTheWeb); if (to.length === 1 && to[0]) { this.pagesHere.set(task, to[0]); const what = lane.say.match(/^Opening (?!it\b)(.+)\.$/)?.[1] ?? (/^Opening/.test(lane.say) ? new URL(to[0]).hostname.replace(/^www\./, "") : ""), first = lane.say.match(/^(Here is .+?)\.(?: |$)/)?.[1]; return { ...none, ok: true, say: what ? `Here is [${what}](${to[0]}).` : `[${first ?? "Here is what I found"}](${to[0]}).` }; } }
         const name = this.device.name === "iphone" ? "iPhone" : "iPad";
         if (!this.canTap && !lane.steps.every(s => OPENS.test(s.tool))) return { ...none, ok: false, say: this.away(new DeviceOffline("TAPS_OFF"), false, false) };
-        if (!this.hands.paired && !(this.hands.byApp?.() && lane.steps.every(s => OPENS.test(s.tool)))) return { ...none, ok: false, say: `I can't tap on your ${name} yet. It takes a few minutes to set up, in Settings under Screen control.` };
+        if (!this.hands.paired && !(this.hands.byApp?.() && lane.steps.every(s => OPENS.test(s.tool)))) return { ...none, ok: false, say: `I can't tap on your ${name} yet. It takes a few minutes to set up, in Settings, under More, Screen control.` };
         this.hands.newJob();
         for (const [index, step] of lane.steps.entries()) {
           const before = this.hands.acts, words = wordsForStep(step);
@@ -1293,7 +1296,7 @@ export class Wingman {
   /** One request on the screen. What no screen can do goes on to the large model, so a wrong guess costs a moment and never the request. */
   private async onScreen(goal: string, task: number, onText?: (t: string) => void, already: string[] = []): Promise<{ say: string; ok: boolean; tokens: number; model: string }> {
     if (!this.canTap) return this.quick(goal, task, onText); // it has other ways
-    if (!this.hands.paired) return { ok: false, tokens: 0, model: "none", say: `I can't tap on your ${this.device.name === "iphone" ? "iPhone" : "iPad"} yet. It takes a few minutes to set up, in Settings under Screen control.` };
+    if (!this.hands.paired) return { ok: false, tokens: 0, model: "none", say: `I can't tap on your ${this.device.name === "iphone" ? "iPhone" : "iPad"} yet. It takes a few minutes to set up, in Settings, under More, Screen control.` };
     const driver = this.meter.subscription ? "codex" : this.driver(), signal = this.focus.getStore()?.signal ?? this.fg.signal;
     if (!driver) {
       const why = this.meter.why("claude-plan");
@@ -1306,7 +1309,7 @@ export class Wingman {
 
   /** Open one person's texts without a model. Returns the goal for the screen model when it could not be sure. */
   private async thread(name: string, goal: string, onStatus: (s: string, phase?: Phase) => void): Promise<{ say: string; ok: boolean } | { goal: string }> {
-    if (!this.hands.paired) return { ok: false, say: `I can't tap on your ${this.device.name === "iphone" ? "iPhone" : "iPad"} yet. It takes a few minutes to set up, in Settings under Screen control.` };
+    if (!this.hands.paired) return { ok: false, say: `I can't tap on your ${this.device.name === "iphone" ? "iPhone" : "iPad"} yet. It takes a few minutes to set up, in Settings, under More, Screen control.` };
     // "math" in his dictionary may stand for Matt.
     const meant = this.flowSettings().dictionary[name.toLowerCase()] ?? name;
     if (meant !== name) goal = goal.replace(name, () => meant);
@@ -1575,7 +1578,7 @@ export class Wingman {
     if (this.meter.subscription) {
       const start = performance.now(), device = this.device;
       const empty = { steps: [], modelCalls: 0, tokensIn: 0, tokensOut: 0, ms: 0, tainted: false };
-      if (!device.hands.paired) return { ...empty, ok: false, summary: "I can't tap on this device yet. It takes a few minutes to set up, in Settings under Screen control." };
+      if (!device.hands.paired) return { ...empty, ok: false, summary: "I can't tap on this device yet. It takes a few minutes to set up, in Settings, under More, Screen control." };
       if (!await device.hands.ready(goal)) {
         if (!queueWhenOffline) throw new DeviceOffline("RUNNER_DOWN");
         this.queueDevice({ goal, scope, device: device.name, tainted: taint.on || undefined });
@@ -2458,6 +2461,8 @@ export class Wingman {
     kvSet(this.db, `agent:bird:${a.id}`, JSON.stringify(now)); return now;
   }
   setBird(a: Agent, b: Partial<Bird>) { const now = { ...this.birdOf(a), ...b }; if (!isBird(now)) throw new Error("There is no such bird."); kvSet(this.db, `agent:bird:${a.id}`, JSON.stringify(now)); this.emit({ type: "agents" }); }
+  /** Somebody new on the list: one quiet line a day that counts up, no bell for each. */
+  wantsIn() { const n = this.early.count(Date.now() - 86_400_000), all = this.early.count(); this.notices.add({ kind: "done", title: n === 1 ? "Somebody wants Wingman too" : `${n} people want Wingman too`, body: `${all === 1 ? "One address is" : `${all} addresses are`} on your early access list. Ask me who, whenever you want to know.`, key: `early:${new Date().toISOString().slice(0, 10)}` }); }
   /** Linked, and not answering in the session that was started last. */
   down(): string[] { return (this.sessionMcp as { name: string; status: string }[]).filter(s => /^(?:failed|needs-auth)$/.test(s.status) && !/^(?:wingman|hands)$/.test(s.name) && s.name in this.mcpAll()).map(s => entry(s.name)?.name ?? s.name); }
   /** It is no invention: the owner's own site, a page that lies here, or one that an earlier run of this agent told. */

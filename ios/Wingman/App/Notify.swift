@@ -148,10 +148,10 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     }
     @MainActor func finished(_ title: String, _ text: String) { post(UUID().uuidString, title, text) }
     /// You asked for an app or a page while you are in another one. The newest takes the place of the one before.
-    @MainActor func opens(_ urls: [URL], name: String) {
+    @MainActor func opens(_ urls: [URL], name: String, title: String? = nil) {
         var info = ["open": urls.map(\.absoluteString).joined(separator: "\n")]
         info["name"] = name
-        post("open", name.isEmpty || name == "it" ? "Tap to open it" : "Tap to open \(name)", "", category: "open", info: info)
+        post("open", title ?? (name.isEmpty || name == "it" ? "Tap to open it" : "Tap to open \(name)"), "", category: "open", info: info)
     }
     /// You asked for something that needs your screen while you are in another app. One tap, and it goes on.
     @MainActor func wantsScreen(_ why: String) {

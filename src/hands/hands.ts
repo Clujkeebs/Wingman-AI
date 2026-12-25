@@ -14,7 +14,7 @@ export const TAPS_OFF = "Not done: tapping inside their other apps is off, becau
 /** The device did not answer. `sent`: an action left the brain and may have run, so it must never be repeated blindly. */
 export class DeviceOffline extends Error {
   constructor(readonly code: string, readonly sent = false) {
-    super(code === "RUNNER_DOWN" ? "I couldn't get hold of the screen. In Wingman open Settings, then Screen control, and tap Start." : code === "TAPS_OFF" ? TAPS_OFF : `iPad not reachable: ${code}`);
+    super(code === "RUNNER_DOWN" ? "I couldn't get hold of the screen. In Wingman open Settings, More, Screen control, and tap Start." : code === "TAPS_OFF" ? TAPS_OFF : `iPad not reachable: ${code}`);
   }
 }
 /** Failures that happen before anything reaches the device. */

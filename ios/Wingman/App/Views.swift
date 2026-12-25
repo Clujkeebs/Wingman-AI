@@ -38,7 +38,7 @@ struct SettingsEntry: Identifiable, Hashable {
          SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
          SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
-         SettingsEntry(id: "screen", title: "Screen control", icon: "hand.tap"),
+         SettingsEntry(id: "use", title: "What Wingman can use", icon: "checklist"),
          guest ? SettingsEntry(id: "me", title: "My account", icon: "person.crop.circle") : SettingsEntry(id: "people", title: "People", icon: "person.2"),
          SettingsEntry(id: "advanced", title: "More", icon: "ellipsis")]
     }
@@ -46,6 +46,7 @@ struct SettingsEntry: Identifiable, Hashable {
     static let more: [(id: String, title: String, detail: String)] = [
         ("tries", "What you can say", "Things that work right now"), ("whens", "When something happens", "“When this happens, do that”"), ("memory", "What it remembers", "Look, change, forget"),
         ("computers", "Computers", "Wingman on your Mac or PC"), ("activity", "Everything it did", "Every request and every run"), ("lock", "Locking in", "Which apps pull you away"), ("typing", "Dictation and keyboard", ""),
+        ("screen", "Screen control", "Tapping inside other apps, an extra"),
     ]
 }
 
@@ -120,6 +121,7 @@ struct SettingsPage: View {
     var body: some View {
         switch id {
         case "connections": ServicesView()
+        case "use": UsesPage()
         case "screen": DeviceControlView()
         case "voice": VoicePage()
         case "voices": VoicePicker()

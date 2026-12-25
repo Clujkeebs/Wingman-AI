@@ -115,7 +115,7 @@ enum Fixture {
             stage.corner = .today; HomeFeed.shared.sky = "41°, cloudy. Up to 45 today, with rain from about 3 PM"
             HomeFeed.shared.reminders = [ReminderItem(["id": 5, "at": (Fixture.now ?? Date()).timeIntervalSince1970 * 1000 + 26 * 3_600_000, "kind": "reminder", "text": "Ship the Charizard"])].compactMap { $0 }
         case "lock", "locked": stage.at = .lock
-        case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "computers", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
+        case "settings", "ais", "connections", "voice", "alone", "whens", "tries", "computers", "use", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
         case "signpage":

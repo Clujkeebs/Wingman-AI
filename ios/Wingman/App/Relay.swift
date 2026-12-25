@@ -191,7 +191,8 @@ final class Relay: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.checkRunner()
-                let wait = self.hurryUntil > Date() ? 2 : self.runnerUp ? 10 : 6
+                let usual = self.runnerUp ? 10 : DeviceControl.shared.taps ? 6 : 60 // nobody waits for it while tapping is off
+                let wait = self.hurryUntil > Date() ? 2 : usual
                 try? await Task.sleep(for: .seconds(wait))
             }
         }
@@ -271,6 +272,8 @@ final class Relay: ObservableObject {
         default: break
         }
         guard let id = m["id"] as? String, let path = m["path"] as? String, let method = m["method"] as? String, let url = URL(string: runner + path) else { return }
+        // Tapping is off: nothing gets through, whatever the server believes. The number is iOS's own for "nobody there".
+        guard DeviceControl.shared.lets else { send(["id": id, "error": "runner unreachable: switched off (-1004)", "code": -1004, "sent": false], on: task); return }
         var req = URLRequest(url: url)
         req.httpMethod = method
         if path == "/pair" { req.timeoutInterval = 95 }

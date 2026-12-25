@@ -1,4 +1,4 @@
-// App Group config shared by the app, the widgets and the Flow keyboard. Foundation + UIKit only, so
+// App Group config shared by the app, the widgets, the screen sharing part and the Flow keyboard. Foundation + UIKit only, so
 // every extension can compile it.
 import Foundation
 import UIKit

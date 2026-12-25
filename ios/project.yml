@@ -26,6 +26,7 @@ targets:
     dependencies:
       - target: WingmanWidgets
       - target: WingmanKeyboard
+      - target: WingmanScreen
       - package: Llama
     settings:
       base:
@@ -44,7 +45,7 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Wingman listens for \"Hey Wingman\" and your commands."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Wingman turns your voice into commands on this iPad."
         INFOPLIST_KEY_NSContactsUsageDescription: "Wingman uses the names of your contacts to spell them right when you talk, and looks someone up when you ask it to."
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Wingman forwards your brain's requests to the automation runner on this iPad and turns on device control through a tunnel that stays on this device. It also reaches an AI on your own computer when you set one up."
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Wingman reaches an AI on your own computer when you set one up. If you let it tap in other apps, it also talks to the helper for that on this device."
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_CFBundleDisplayName: Wingman
   WingmanWidgets:
@@ -75,6 +76,22 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Keyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
+        INFOPLIST_KEY_CFBundleDisplayName: Wingman
+        SKIP_INSTALL: YES
+  WingmanScreen:   # Apple's screen sharing: keeps the newest picture for as long as you share
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Screen
+        excludes: [Info.plist, Screen.entitlements]
+      - path: Wingman/App/ScreenLink.swift
+      - path: Wingman/Config
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(WINGMAN_BUNDLE_PREFIX).wingman.screen"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Screen/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Screen/Screen.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: Wingman
         SKIP_INSTALL: YES
   WingmanTests:

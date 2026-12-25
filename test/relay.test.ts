@@ -132,7 +132,7 @@ test("a runner that is down queues the step, shows in the device list, and runs 
   assert.equal(w.listDevices()[0].runner, false);
   const r = await w.handle("open notes");
   assert.equal(r.ok, false);
-  assert.equal(r.say, "I couldn't get hold of your iPad's screen. In Wingman open Settings, then Screen control, and tap Start. I'll do it then.");
+  assert.equal(r.say, "I couldn't get hold of your iPad's screen. In Wingman open Settings, More, Screen control, and tap Start. I'll do it then.");
   assert.equal(w.queueList()[0].status, "queued");
   up(true);
   await until(() => w.queueList()[0].status === "done");
@@ -193,7 +193,7 @@ test("scroll and back use the hands directly and never wait in a queue", async t
   assert.equal(tapped, 1);
   up(false);
   const away = await w.handle("scroll down");
-  assert.equal(away.say, "I couldn't get hold of your iPad's screen. In Wingman open Settings, then Screen control, and tap Start.");
+  assert.equal(away.say, "I couldn't get hold of your iPad's screen. In Wingman open Settings, More, Screen control, and tap Start.");
   assert.equal(w.queueList().length, 0);
 });
 

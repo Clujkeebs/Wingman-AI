@@ -37,7 +37,8 @@ enum Handing {
         let last = name.split(separator: "/").last.map(String.init) ?? "", plain = last.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         return plain.isEmpty ? "file" : String(plain.prefix(100))
     }
-    private static var front: UIViewController? {
+    /// What is in front of you, to show something over it.
+    static var front: UIViewController? {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         var top = window?.rootViewController
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }

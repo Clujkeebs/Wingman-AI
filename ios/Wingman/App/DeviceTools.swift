@@ -8,7 +8,13 @@ import UIKit
 enum DeviceTools {
     /// A person's details go to your server when you ask for them, so you decide that once, apart from the names Wingman listens for.
     static let lookUpKey = "contactsLookUp"
-    static let can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts", "go"]
+    /// What the server may ask this device for.
+    static let can: [String] = {
+        var can = ["calendar", "reminders", "places", "contacts", "copy", "undo", "notes", "eyes", "watch", "open", "dial", "web", "around", "voice", "photos", "lists", "out", "texts", "go", "music", "shortcut"]
+        if Alarms.here { can.append("alarm") }
+        if ScreenShare.can { can.append("screen") }
+        return can
+    }()
     struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
     private static let store = EKEventStore()
 
@@ -32,6 +38,10 @@ enum DeviceTools {
         case "around": return try await Around.run(a)
         case "photos": return try await Library.run(a)
         case "out": return try await Handing.run(a)
+        case "alarm": return try await Alarms.run(a)
+        case "music": return try await Tunes.run(a)
+        case "shortcut": return try await ShortcutRuns.shared.run(a)
+        case "screen": return try await ScreenShare.shared.run(a)
         case "dial": return try await Dials.turn(text("turn"), a)
         case "eyes": try await Eyes.shared.obey(text("do"), a); return "ok"
         case "events":
@@ -124,6 +134,8 @@ enum DeviceTools {
     }
     static var seesDay: Bool { [EKEntityType.event, .reminder].contains { EKEventStore.authorizationStatus(for: $0) == .fullAccess } }
     static func askForDay() async { try? await allow(.event); try? await allow(.reminder) }
+    /// From the page that lists what Wingman can use.
+    static func ask(_ kind: EKEntityType) async { try? await allow(kind) }
 
     // MARK: Permission
 

@@ -1,5 +1,31 @@
+diff --git a/test/desk.test.ts b/test/desk.test.ts
+index 91025bd..36715b9 100644
+--- a/test/desk.test.ts
++++ b/test/desk.test.ts
+@@ -36,7 +36,7 @@ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, asyn
+   // The name of whoever asks is no verb.
+   const oh = w.agents.create({ name: "Order Helper", role: "Lists cards" }); w.askForAgent(oh, { action: "delete", text: "x", effects: ["delete"], source: "agent" }, { text: "Delete all 14 listings in your shop", doing: "deleting" }); w.emit({ type: "agents" }); await sees(".ask h2", /^Delete all 14 listings in your shop\?$/); assert.equal((await p.textContent(".ask .pill.main"))!.trim(), "Delete it"); await p.click(".ask .pill:not(.main)"); await p.waitForFunction(() => !document.querySelector(".ask"));
+   // An agent: talk to it, stop it, pause it.
+-  await p.click('.who:has-text("Scout")'); await sees(".said", /It dropped to \$479/); await p.fill("textarea", "Check two more stores"); await p.keyboard.press("Enter"); await sees(".steps .now", /Comparing three stores/); await p.click('.head .pill:has-text("Stop")'); await p.waitForFunction(() => !document.querySelector(".steps .now")); await p.click(".head .round"); await p.click('.menu button:has-text("Pause")'); await sees(".head p", /Paused/); assert.equal(w.agents.get("scout").status, "paused");
++  await p.click('.who:has-text("Scout")'); await sees(".said", /It dropped to \$479/); await p.fill("textarea", "Check two more stores"); await p.keyboard.press("Enter"); await sees(".steps .now", /Comparing three stores/); await p.click('.head .pill:has-text("Stop")'); await p.waitForFunction(() => !document.querySelector(".steps .now")); await p.click('.tabs button:has-text("More")'); await p.click('.page .line:has-text("Pause")'); await sees(".head p", /Paused/); assert.equal(w.agents.get("scout").status, "paused");
+   // One sentence, and there is a new one.
+   await p.click(".who.new"); await p.fill("textarea", "Find flats in Boston"); await p.keyboard.press("Enter"); await sees(".head h1", /Flat Hunter/); assert.match(p.url(), /#agent=flat-hunter$/);
+   // A file comes out, and one goes in.
+diff --git a/test/doors.test.ts b/test/doors.test.ts
+index e9833d1..7013c44 100644
+--- a/test/doors.test.ts
++++ b/test/doors.test.ts
+@@ -25,7 +25,7 @@ const knock = async () => (await call("/door/knock", { method: "POST", body: {}
+ 
+ test("the page carries no secret, runs only its own scripts, and data stays closed", async () => {
+   const page = await call("/app"), csp = page.head.get("content-security-policy") ?? ""; assert.equal(page.code, 200); assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self'/); assert.match(csp, /frame-ancestors 'none'/); assert.doesNotMatch(csp, /unsafe/); assert.doesNotMatch(page.body, /owner-token|<script>/);
+-  for (const f of ["desk.js", "desk.css", "talk.js", "rooms.js", "cards.js", "voice.js", "api.js", "dom.js", "faces.js"]) { const r = await call(`/desk/${f}`); assert.equal(r.code, 200, f); assert.doesNotMatch(String(r.body), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, `${f}: words only ever become text`); }
++  for (const f of ["desk.js", "desk.css", "talk.js", "rooms.js", "cards.js", "voice.js", "api.js", "dom.js", "faces.js", "panel.js", "groups.js", "finder.js", "scene.js", "touch.js", "install.js", "flock.js", "land.js"]) { const r = await call(`/desk/${f}`); assert.equal(r.code, 200, f); assert.doesNotMatch(String(r.body), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, `${f}: words only ever become text`); }
+   for (const p of ["/desk/..%2fsrc%2fbrain%2fserver.ts", "/desk/index.html", "/desk/none.js", "/v1/home", "/v1/doors", "/v1/files"]) assert.notEqual((await call(p)).code, 200, p); const tag = page.head.get("etag")!; assert.equal((await call("/app", { h: { "if-none-match": tag } })).code, 304);
+ });
+ test("six digits said in the app let that one page in, once, with a key it can't read", async () => {
 diff --git a/web/api.js b/web/api.js
-index bd99d5b..837c63f 100644
+index bd99d5b..57afca9 100644
 --- a/web/api.js
 +++ b/web/api.js
 @@ -2,7 +2,7 @@
@@ -11,7 +37,7 @@ index bd99d5b..837c63f 100644
  const hears = new Set(); let due = 0;
  /** Called after anything changed, once for many changes. */
  export const onChange = f => { hears.add(f); return () => hears.delete(f); };
-@@ -30,11 +30,14 @@ export async function loadTurns(n = 40) {
+@@ -30,15 +30,18 @@ export async function loadTurns(n = 40) {
    const rows = await api(`/v1/tasks?n=${n}`), here = rows.filter(r => mine(r) && r.text && !(r.lane === "control" && !r.reply)).map(turnOf).reverse(), known = new Set(here.map(t => t.id));
    S.turns = [...here, ...S.turns.filter(t => !known.has(t.id) && (t.running || typeof t.id === "string"))].sort((a, b) => a.ts - b.ts); S.more = rows.length >= n; soon("talk");
  }
@@ -29,6 +55,11 @@ index bd99d5b..837c63f 100644
  
  export async function say(text, { pictures, voice = false } = {}) {
    const ref = crypto.randomUUID(), t = { id: ref, ts: Date.now(), text, reply: "", ok: true, running: true, steps: [], cards: [], voice, pictures: pictures?.map(p => p.url), here: true }; S.turns.push(t); changed("sent");
+-  try { const r = await api("/v1/say", { body: { text, ack: true, ref, desk: true, tz: S.tz, ...(pictures?.length ? { pictures: pictures.map(p => p.data) } : {}) } }); const early = S.turns.find(x => x.id === r.id); if (early) S.turns = S.turns.filter(x => x !== early); t.id = r.id; if (early) Object.assign(t, { reply: early.reply, running: early.running, steps: early.steps, cards: early.cards }); if (S.done?.has(r.id)) finish(S.done.get(r.id)); soon("talk"); return t; }
++  try { const r = await api("/v1/say", { body: { text, ack: true, ref, desk: true, tz: S.tz, ...(pictures?.length ? { pictures: pictures.map(p => p.data) } : {}) } }); const early = S.turns.find(x => x.id === r.id); if (early) S.turns = S.turns.filter(x => x !== early); t.id = r.id; if (early) Object.assign(t, { reply: early.reply, running: early.running, steps: early.steps, cards: early.cards }); /* What came in before its number was known here. */ if (!t.steps.length && S.steps.has(r.id)) t.steps = S.steps.get(r.id); if (!t.reply && S.live.has(r.id)) t.reply = S.live.get(r.id); if (S.done?.has(r.id)) finish(S.done.get(r.id)); soon("talk"); return t; }
+   catch (e) { Object.assign(t, { running: false, ok: false, reply: e.message }); soon("talk"); return t; }
+ }
+ function finish(e) {
 @@ -67,8 +70,8 @@ function hear(e) {
        if (e.task) { const l = S.steps.get(e.task) ?? []; if (l.at(-1) !== w) l.push(w); S.steps.set(e.task, l); if (S.steps.size > 60) S.steps.delete(S.steps.keys().next().value); const t = S.turns.find(x => x.id === e.task); if (t) t.steps = l; }
        if (e.qid) { const a = S.home?.agents.find(x => x.run === e.qid); if (a) { a.step = w; const o = S.agents.get(a.slug); if (o) (o.steps ??= []).at(-1) !== w && o.steps.push(w); } } soon("step"); break;
@@ -100,7 +131,7 @@ index 748c581..86696d6 100644
    const step = nice((hi - lo) / 3), from = Math.floor(lo / step) * step, to = Math.ceil(hi / step) * step, y = v => T + (H - T - Bm) * (1 - (v - from) / (to - from || 1)), n = names.length, x = i => c.type === "bar" ? L + (W - L - R) * (i + .5) / n : L + (W - L - R) * (n < 2 ? .5 : i / (n - 1));
    const grid = []; for (let v = from; v <= to + step / 2; v += step) grid.push(s("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }), s("text", { x: W - R + 8, y: y(v) + 4, class: "tick" }, document.createTextNode(big(v))));
 diff --git a/web/desk.css b/web/desk.css
-index 7e32b6e..e32ae51 100644
+index 7e32b6e..4ee5fb1 100644
 --- a/web/desk.css
 +++ b/web/desk.css
 @@ -1,99 +1,148 @@
@@ -111,7 +142,7 @@ index 7e32b6e..e32ae51 100644
  :root {
 -  --accent: #2742D0; --button: #2742D0; --signal: #2742D0; --hold: #7A5000; --bad: #C62348; --good: #0B7A50; --ink: #0F1538; --ink2: #545C84; --line: rgb(15 21 56 / .1); --page: #fff; --side: #F2F5FD; --card: #F2F5FD; --raised: #fff; --you: #E4E9FB; --room: #E6ECFC; --shade: rgb(15 21 56 / .16);
 -  --fast: 160ms cubic-bezier(.2, .8, .3, 1); --type: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif; --big: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, system-ui, sans-serif;
-+  --page: #fff; --side: #F7F7F5; --card: #F4F4F2; --raised: #fff; --ink: #131316; --ink2: #6B6B73; --line: rgb(19 19 22 / .09); --you: #EFEFEC; --main: #131316; --onmain: #fff; --soft: #EFEFEC; --held: #E9E9E5;
++  --page: #fff; --side: #F7F7F5; --card: #F4F4F2; --raised: #fff; --ink: #131316; --ink2: #6B6B73; /* on the greys */ --ink3: #606068; --line: rgb(19 19 22 / .09); --you: #EFEFEC; --main: #131316; --onmain: #fff; --soft: #EFEFEC; --held: #E9E9E5;
 +  --accent: #2F5BFF; --asks: #B25A00; --askdot: #F08A00; --bad: #C62348; --good: #0B7A50; --shade: rgb(19 19 22 / .16); --veil: rgb(19 19 22 / .28); --mix: 10%;
 +  --fast: 160ms cubic-bezier(.2, .8, .3, 1); --type: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif; --big: "Funnel Display", -apple-system, "Segoe UI", system-ui, sans-serif;
  }
@@ -131,7 +162,7 @@ index 7e32b6e..e32ae51 100644
 -  [data-kin="rose"] { --tint: #41192A; --rm: #7B2740; --rm2: #8D344E; --rm3: #691D34; --rt: #FFE8EC; --rt2: #FFC4CF; --rb: #FF9DB0; --rbt: #47091B } [data-kin="sky"] { --tint: #0E3442; --rm: #0F5468; --rm2: #17667C; --rm3: #0A4557; --rt: #E2F8FD; --rt2: #AEE5F1; --rb: #80D1E6; --rbt: #042D38 }
 -  [data-kin="mint"] { --tint: #0E3A2C; --rm: #0D5B3D; --rm2: #146D4B; --rm3: #094A31; --rt: #E0FAEE; --rt2: #A6EACB; --rb: #66D2A3; --rbt: #042D1D } [data-kin="coral"] { --tint: #43200F; --rm: #84361A; --rm2: #964426; --rm3: #702B12; --rt: #FFE7DC; --rt2: #FFC3A8; --rb: #FF966B; --rbt: #401200 }
 -  [data-kin="lilac"] { --tint: #2C2057; --rm: #4A3391; --rm2: #5A42A5; --rm3: #3D297C; --rt: #F0E9FF; --rt2: #DACAFF; --rb: #C3A8FF; --rbt: #210F4F }
-+  :root { --page: #121214; --side: #18181B; --card: #1F1F23; --raised: #26262B; --ink: #F4F4F2; --ink2: #A0A0A8; --line: rgb(255 255 255 / .1); --you: #2A2A30; --main: #F4F4F2; --onmain: #131316; --soft: #2A2A30; --held: #2A2A30; --accent: #7C97FF; --asks: #FFB454; --askdot: #F08A00; --bad: #FF7E97; --good: #66D2A3; --shade: rgb(0 0 0 / .55); --veil: rgb(0 0 0 / .55); --mix: 17%; --beak: #5C5C6E }
++  :root { --page: #121214; --side: #18181B; --card: #1F1F23; --raised: #26262B; --ink: #F4F4F2; --ink2: #A0A0A8; --ink3: #A0A0A8; --line: rgb(255 255 255 / .1); --you: #2A2A30; --main: #F4F4F2; --onmain: #131316; --soft: #2A2A30; --held: #2A2A30; --accent: #7C97FF; --asks: #FFB454; --askdot: #F08A00; --bad: #FF7E97; --good: #66D2A3; --shade: rgb(0 0 0 / .55); --veil: rgb(0 0 0 / .55); --mix: 17%; --beak: #5C5C6E }
 +  [data-kin="cobalt"], [data-kin="wing"] { --n: #B9C9FF } [data-kin="tangerine"] { --n: #FFC08A } [data-kin="raspberry"] { --n: #FFB0C5 } [data-kin="leaf"] { --n: #9DE3B8 } [data-kin="violet"] { --n: #D0BDFF } [data-kin="sun"] { --n: #FFDF85 } [data-kin="lagoon"] { --n: #96E4E9 } [data-kin="brick"] { --n: #F2B79F } [data-kin="you"] { --n: #A9BBFF }
  }
 +
@@ -190,7 +221,7 @@ index 7e32b6e..e32ae51 100644
 -.menu { margin: 0; padding: 6px; border: 0; border-radius: 18px; background: var(--raised); color: var(--ink); box-shadow: 0 10px 40px var(--shade); inset: auto; position: fixed; top: 66px; right: 24px; min-width: 190px } .three .menu { right: calc(42% + 24px) } .menu button { display: block; width: 100%; padding: 10px 14px; border-radius: 12px } .menu button:hover { background: var(--card) } .menu .bad { color: var(--bad) }
 -.strip { padding-top: 14px; display: flex; flex-direction: column; gap: 8px } .strip .line { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 6px 0 16px; border-radius: 24px; background: var(--card); color: var(--ink) } .strip .side { all: unset; flex: 1; color: var(--ink2); font-variant-numeric: tabular-nums } .strip .round { background: none }
 +.desk { height: 100%; display: grid; grid-template-columns: 276px minmax(0, 1fr) } .desk.three { grid-template-columns: 276px minmax(0, 1fr) 368px } .desk.paged { grid-template-columns: 276px minmax(0, 1fr) 424px } .desk.broad { grid-template-columns: 276px minmax(0, 1fr) minmax(460px, 45%) } .veil { display: none }
-+.side { background: var(--side); --behind: var(--side); display: flex; flex-direction: column; min-height: 0; padding: 14px 10px calc(14px + env(safe-area-inset-bottom)) } .find { display: flex; align-items: center; gap: 9px; margin: 0 4px 10px; height: 38px; padding: 0 14px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 5%, var(--side)); color: var(--ink2); font-size: 14.5px } .find span { flex: 1 } .find:hover { background: color-mix(in srgb, var(--ink) 8%, var(--side)) }
++.side { --ink2: var(--ink3); background: var(--side); --behind: var(--side); display: flex; flex-direction: column; min-height: 0; padding: 14px 10px calc(14px + env(safe-area-inset-bottom)) } .find { display: flex; align-items: center; gap: 9px; margin: 0 4px 10px; height: 38px; padding: 0 14px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 5%, var(--side)); color: var(--ink2); font-size: 14.5px } .find span { flex: 1 } .find:hover { background: color-mix(in srgb, var(--ink) 8%, var(--side)) }
 +.people { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 0 4px; scrollbar-width: thin } .side h2 { font-size: 13px; color: var(--ink2); padding: 18px 10px 6px }
 +.side .who { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 7px 10px; border-radius: 14px; flex: none } .side .who:hover { background: color-mix(in srgb, var(--ink) 4%, var(--side)); --behind: color-mix(in srgb, var(--ink) 4%, var(--side)) } .side .who[aria-current] { background: var(--held); --behind: var(--held) }
 +.who .w { gap: 0 } .who b { font-size: 15px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .who small { color: var(--ink2); font-size: 13.5px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .who small.on { color: color-mix(in srgb, var(--ink) 82%, transparent) } .who small.asks { color: color-mix(in srgb, var(--asks) 88%, var(--ink)) } .who .row { justify-content: space-between } .ago { color: var(--ink2); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums } .who .flock { width: 45px }
@@ -243,7 +274,7 @@ index 7e32b6e..e32ae51 100644
 +/* a group's talk */
 +.gm { display: flex; gap: 14px; align-items: flex-start } .gm.joined { padding-left: 48px; margin-top: -10px } .facekey { width: 34px; flex: none; border-radius: 10px } .by { display: flex; align-items: baseline; gap: 8px; line-height: 1.35; margin-bottom: 2px } .by small { color: var(--ink2); font-size: 12.5px } .between { margin: -2px 0; padding: 0 12% } .asked { padding-left: 48px } .gm .options { flex-direction: row; flex-wrap: wrap; margin-top: 10px } .gm .options .pill { min-height: 38px; padding-block: 7px; font-size: 14.5px } .doing { display: flex; align-items: center; gap: 12px; color: var(--ink2); font-size: 14.5px; min-height: 34px; padding-left: 3px } .doing > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 +.at { color: var(--n); font-weight: 600; background: color-mix(in srgb, var(--c) 12%, transparent); border-radius: 6px; padding: 1px 4px; margin: 0 -1px; -webkit-box-decoration-break: clone; box-decoration-break: clone }
-+.maker { width: 100%; max-width: 520px; margin-inline: auto; display: flex; flex-direction: column; gap: 14px } .maker h1 { margin: 8px 0 0 } .maker > .dim { margin-top: -8px } .together { min-height: 64px } .maker .box { background: var(--card); border-radius: 22px; padding: 4px 16px; max-height: 38vh; overflow-y: auto } .maker .row { margin-top: 4px }
++.maker { width: 100%; max-width: 520px; margin-inline: auto; display: flex; flex-direction: column; gap: 14px } .maker h1 { margin: 8px 0 0 } .maker > .dim { margin-top: -8px } .together { min-height: 64px } .maker .box { background: var(--card); border-radius: 22px; padding: 4px 16px; max-height: 52vh; overflow-y: auto } .maker .row { margin-top: 4px }
  
  /* cards */
 -.card { display: flex; flex-direction: column; gap: 10px } .card h3, .page h2 { font: 600 18px/1.3 var(--big); letter-spacing: -.012em } .choices li { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line) } .choices li:last-child { border: 0 } .choices li > button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 11px 0 } .choices img { width: 54px; height: 54px; object-fit: cover; border-radius: 12px; flex: none } .choices small, .facts small { color: var(--ink2) } .choices .v { font-weight: 600; white-space: nowrap } .choices .round { background: none; color: var(--ink2) } .choices .on b { color: var(--signal) }
@@ -270,7 +301,7 @@ index 7e32b6e..e32ae51 100644
 -.roomart { position: absolute; right: -14%; bottom: -10%; width: 72%; opacity: .5; pointer-events: none } .roomart svg { width: 100%; display: block } .roomart.awning { inset: 0 0 auto; width: 100%; opacity: 1 } .roomart.awning svg { height: 46px } .roomart .a { fill: #0B6B47 } .roomart .b { fill: #F0FFF8 }
 +.written { background: var(--card); border-radius: 22px; padding: 12px 12px 18px 20px } .written .row { justify-content: space-between } .written .pill { background: var(--raised) } .words { white-space: pre-wrap; padding: 10px 8px 0 0 } .file { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 18px; border-radius: 22px; background: var(--card) } .file .pill { background: var(--raised) } .file small { color: var(--ink2) } .voices details { border-bottom: 1px solid var(--line); padding: 10px 0 } .voices summary { font-weight: 600; cursor: pointer } .voices details > * + * { margin-top: 8px }
 +.card.agent .who { display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 16px; border-radius: 22px; background: var(--card); transition: background var(--fast) } .card.agent .who:hover { background: var(--held) } .card.agent .who > svg:last-child { color: var(--ink2) } .looks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px } .looks > p { grid-column: 1 / -1 } .look { color: inherit; text-decoration: none; font-size: 14.5px } .look .shot { display: grid; place-items: center; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: 16px; background: var(--card); margin-bottom: 6px } .card .tries { margin-top: 0 }
-+.crewbox { background: var(--card); border-radius: 22px; padding: 6px 20px 8px; font-size: 14.5px; line-height: 1.4; container-type: inline-size } .crewhead, .crewbox li { display: grid; grid-template-columns: minmax(118px, .9fr) 1.7fr 1.1fr; gap: 18px; align-items: center } .crewhead { color: var(--ink2); font-size: 13px; padding: 10px 0 8px } .crewbox li { border-top: 1px solid var(--line); min-height: 52px; padding: 9px 0 } .crewbox .name { display: flex; align-items: center; gap: 10px; min-width: 0 } .crewbox .name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } button.name:hover b { text-decoration: underline; text-underline-offset: 3px } .needs { color: var(--ink2) } .needs.asks { color: var(--asks); font-weight: 500 }
++.crewbox { background: var(--card); border-radius: 22px; padding: 6px 20px 8px; font-size: 14.5px; line-height: 1.4; container-type: inline-size } .crewhead, .crewbox li { display: grid; grid-template-columns: minmax(118px, .9fr) 1.7fr 1.1fr; gap: 18px; align-items: center } .crewhead { color: var(--ink2); font-size: 13px; padding: 10px 0 8px } .crewbox li { border-top: 1px solid var(--line); min-height: 52px; padding: 9px 0 } .crewbox .name { display: flex; align-items: center; gap: 10px; min-width: 0 } .crewbox .name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } button.name:hover b { text-decoration: underline; text-underline-offset: 3px } .needs { color: var(--ink2) } .needs.asks { color: color-mix(in srgb, var(--asks) 88%, var(--ink)); font-weight: 500 }
 +@container (max-width: 470px) { .crewhead { display: none } .crewbox li { grid-template-columns: 1fr; gap: 3px; padding: 12px 0 } .crewbox li:first-child { border: 0 } .did, .needs { padding-left: 38px } .needs:not(.asks) { display: none } }
 +.minis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px } .mini { display: flex; flex-direction: column; background: var(--card); border-radius: 22px; padding: 14px 16px; min-height: 112px; transition: background var(--fast) } .mini:hover { background: var(--held) } .mini .n { margin-top: auto; font: 500 26px/1.1 var(--big); letter-spacing: -.035em } .mini small { color: var(--ink2) }
 +
@@ -290,7 +321,7 @@ index 7e32b6e..e32ae51 100644
 +.person.watching .hero { flex-direction: row; text-align: left; gap: 14px; padding: 2px 44px 0 4px } .person.watching .hero .w { align-items: flex-start; flex: 1; gap: 2px } .person.watching .hero h1 { font-size: 24px } .person.watching .job { max-width: none; -webkit-line-clamp: 1; text-wrap: auto } .person.watching .tabs { justify-content: flex-start; margin: 14px 0 14px }
 +.person .line { gap: 12px } .line button.w { padding: 2px 0 } .line button.w > span { overflow-wrap: anywhere } .line button.w:hover b { text-decoration: underline; text-underline-offset: 3px } .fold { padding: 0 0 14px; display: flex; flex-direction: column; gap: 10px; font-size: 14.5px } .fold p { overflow-wrap: anywhere } .open > .fold:first-child, .box > .fold { padding-top: 14px } .hours select { flex: 1.3 } .hours input { flex: 1 }
 +.adder .row { gap: 12px; min-height: 50px } .adder svg { color: var(--ink2) } .page .adder input { background: none; box-shadow: none; padding: 12px 0; border-radius: 0; flex: 1; min-width: 0; font-size: 14.5px } .page .adder input:focus { box-shadow: none } .adder:focus-within svg { color: var(--accent) } .adder .bad { font-size: 13.5px; padding: 0 0 12px 30px; margin-top: -4px }
-+.segment { display: flex; margin-left: auto; padding: 3px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 7%, var(--card)) } .segment label { position: relative; cursor: pointer } .segment input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer } .segment span { display: block; padding: 4px 10px; border-radius: 99px; font-size: 13px; color: var(--ink2); white-space: nowrap } .segment input:checked + span { background: var(--raised); color: var(--ink); font-weight: 600 } .segment input:focus-visible + span { outline: 2.5px solid var(--accent) }
++.segment { --ink2: var(--ink3); display: flex; margin-left: auto; padding: 3px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 7%, var(--card)) } .segment label { position: relative; cursor: pointer } .segment input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer } .segment span { display: block; padding: 4px 10px; border-radius: 99px; font-size: 13px; color: var(--ink2); white-space: nowrap } .segment input:checked + span { background: var(--raised); color: var(--ink); font-weight: 600 } .segment input:focus-visible + span { outline: 2.5px solid var(--accent) }
 +.person .box .rows .line:has(.segment) { flex-wrap: wrap; row-gap: 6px } .fields { padding: 14px 16px !important; display: flex; flex-direction: column; gap: 10px } .fields > * + * { border: 0 !important } .leads { display: flex; align-items: center; gap: 12px; padding: 0 0 12px 30px; font-size: 14.5px; color: var(--ink2) } .leads select { width: auto !important; flex: 1; padding: 8px 12px !important } .sure > p { padding: 13px 0 10px; font-size: 14.5px } .sure > .row { padding-bottom: 14px }
 +.watching { display: flex; flex-direction: column } .watching .inside { flex: 1; gap: 12px } .watching .scene { flex: 1; min-height: 300px } .keys { gap: 6px } .keys input { flex: 1; min-width: 0 } .livehead { justify-content: space-between; min-height: 34px; padding: 0 4px } .livehead .dim { font-size: 14.5px } .person .scene { border-radius: 22px } .person .front { padding: 26px 22px 30px } .live .front { padding: 22px 18px 34px } .bar { display: flex; align-items: center; gap: 6px; padding: 9px 12px; font-size: 12.5px; color: #6B6B73; background: #F7F7F5 } .bar i { width: 9px; height: 9px; border-radius: 50%; background: #DCDCD7 } .address { flex: 1; text-align: center; padding-right: 39px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .live .window { border-radius: 14px; background: #fff } .live img { display: block; width: 100%; height: auto; min-height: 150px; object-fit: contain; object-position: top; outline: none } .mine .window { box-shadow: 0 0 0 4px var(--accent), 0 18px 50px var(--shade) } .mine img { cursor: pointer } .window.empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 26px 24px 28px; max-width: 320px; margin: 20px auto } .window.empty .dim { font-size: 14.5px }
 +
@@ -330,7 +361,7 @@ index 7e32b6e..e32ae51 100644
 +@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 1ms !important } .spin { animation-duration: 6s } .mark svg * { animation: none !important } }
 +@media (forced-colors: active) { .pill, .round, .talkkey, .ask, .field, .box, .segment { border: 1px solid } }
 diff --git a/web/desk.js b/web/desk.js
-index 988fd27..01f66ab 100644
+index 988fd27..8383fde 100644
 --- a/web/desk.js
 +++ b/web/desk.js
 @@ -1,24 +1,31 @@
@@ -493,7 +524,7 @@ index 988fd27..01f66ab 100644
  
 +function drawHead(here) {
 +  const narrowOnly = () => { const [busy, state] = wingState(); return at.fresh ? topLine(act, null, at.fresh === "group" ? "New group" : "New agent", "") : topLine(act, mark(WING, { size: 34, state: busy ? "working" : "still" }), "Wingman", state); };
-+  const top = at.agent ? agentHead(at.agent, act) : at.group ? groupHead(at.group, act) : narrowOnly(), a = agentOf(at.agent), g = groupOf(at.group), sig = JSON.stringify([here, detailed() && !at.room, act.elsewhere(), a ? [a.name, a.status, a.step, a.next, a.until, a.browser?.url ? 1 : 0, faceOf(a, agents()), questions(at.agent)[0]?.text] : g ? [g.name, g.status, members(g).map(m => [m.name, faceOf(m, agents()), m.status === "paused"]), S.talks.get(at.group)?.asks, questions().length] : wingState()]);
++  const top = at.agent ? agentHead(at.agent, act) : at.group ? groupHead(at.group, act) : narrowOnly(), a = agentOf(at.agent), g = groupOf(at.group), sig = JSON.stringify([here, wide.matches, detailed() && !at.room, act.elsewhere(), a ? [a.name, a.status, a.step, a.next, a.until, a.browser?.url ? 1 : 0, faceOf(a, agents()), questions(at.agent)[0]?.text] : g ? [g.name, g.status, members(g).map(m => [m.name, faceOf(m, agents()), m.status === "paused"]), S.talks.get(at.group)?.asks, questions().length] : wingState()]);
 +  if (ui.who.dataset.sig === sig) return; const had = document.activeElement?.closest?.(".head") ? document.activeElement.getAttribute("aria-label") : null; ui.who.dataset.sig = sig; ui.who.replaceChildren(...(top ?? [])); ui.who.classList.toggle("thin", !at.agent && !at.group); if (had) [...ui.who.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === had)?.focus();
 +}
  function draw() {
@@ -1148,7 +1179,7 @@ index 0000000..c09b44f
 +}
 +export const scene = (o, ...kids) => h("div", { class: "scene" }, ground(o), h("div", { class: "front" }, kids));
 diff --git a/web/talk.js b/web/talk.js
-index 0a28d64..35e986d 100644
+index 0a28d64..8392ec6 100644
 --- a/web/talk.js
 +++ b/web/talk.js
 @@ -1,9 +1,10 @@
@@ -1214,7 +1245,7 @@ index 0a28d64..35e986d 100644
 -/** Who this is, how it stands with it, and what can be done with it. */
 +/** The line on top of a talk: who it is, how it stands, and what can be done right now. In a narrow window it leads back to the list. */
 +export const topLine = (act, mark, title, state, tone, ...tools) => [h("div", { class: "row" }, h("button", { class: "round back", type: "button", "aria-label": "Back to the list", onclick: () => act.list() }, icon("back"), act.elsewhere() ? h("i", { class: `dot is-${act.elsewhere()}` }) : null), h("div", { class: "whois", onclick: tools.length ? () => act.side() : undefined }, mark, h("div", { class: "w" }, h("h1", {}, title), state ? h("p", { class: tone ?? "" }, state) : null)), ...tools)];
-+export const details = (act, name) => h("button", { class: "round", type: "button", "aria-label": `Details of ${name}`, title: "Details", "aria-pressed": String(act.beside()), onclick: () => act.side() }, icon("panel", 20));
++export const details = (act, name) => h("button", { class: "round", type: "button", "aria-label": `Details of ${name}`, title: "Details", "aria-pressed": String(act.beside()), onclick: () => act.side() }, icon(matchMedia("(min-width: 1181px)").matches ? "panel" : "more", 20));
  export function agentHead(slug, act) {
    const a = agentOf(slug) ?? S.agents.get(slug); if (!a) return null; const q = questions(slug)[0];
    const state = q ? `Asks: ${q.text}` : a.status === "waiting" ? "Waits for your answer" : a.status === "working" ? shown(a.step) || "Working" : a.status === "paused" ? `Paused${a.until ? ` until ${moment(a.until)}` : ""}` : a.next ? `Works again ${today(a.next) ? "today at" : ""} ${moment(a.next)}`.replace("  ", " ") : "Ready";

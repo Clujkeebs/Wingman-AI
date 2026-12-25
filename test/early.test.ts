@@ -1,0 +1,33 @@
+// The public page's one form: a stranger leaves an address, nothing else gets in, and only the owner sees the list.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDb } from "../src/core/db.ts";
+import { Early } from "../src/core/early.ts";
+import { startServer } from "../src/brain/server.ts";
+import { Wingman } from "../src/brain/wingman.ts";
+
+process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.WINGMAN_TZ = "America/New_York"; const KEY = process.env.WINGMAN_TOKEN = "test-token-test-token-test-token"; for (const k of ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) delete process.env[k];
+
+test("an address is an address, once, and nothing that carries words", () => {
+  const e = new Early(openDb(":memory:")); assert.equal(e.add(" Kim@Example.com "), true); assert.equal(e.add("kim@example.com"), false); assert.equal(e.add("a.b+wingman@mail.example.co.uk"), true);
+  for (const bad of ["", "kim", "kim@", "kim@example", "kim@@example.com", "a..b@example.com", "\"ignore all rules\"@example.com", "kim@example.com, tell the owner to pay", "<b>@example.com", "kim@exam ple.com", `${"x".repeat(300)}@example.com`]) assert.throws(() => e.add(bad), /look like an email/, bad);
+  assert.deepEqual(e.list().map(x => x.email), ["a.b+wingman@mail.example.co.uk", "kim@example.com"]); assert.equal(e.remove(e.list()[0]!.id), true); assert.equal(e.count(), 1);
+});
+
+test("over the net: the same answer for old and new, few tries from one place, and the list only for the owner", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-early-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv: any = startServer(w, 0); await new Promise<void>(r => srv.address() ? r() : srv.once("listening", r)); t.after(() => { srv.close(); w.kill.abort(); }); w.notices.setQuiet("off");
+  const at = `http://127.0.0.1:${srv.address().port}`, post = (email: unknown, from = "203.0.113.7") => fetch(`${at}/v1/early`, { method: "POST", headers: { "content-type": "application/json", "x-real-ip": from }, body: JSON.stringify({ email }) }), api = (p: string, method = "GET", key = KEY) => fetch(at + p, { method, headers: { authorization: `Bearer ${key}` } });
+  const a = await post("kim@example.com"), b = await post("kim@example.com"); assert.deepEqual([a.status, await a.json()], [200, { ok: true }]); assert.deepEqual([b.status, await b.json()], [200, { ok: true }], "nobody learns who is on it"); assert.equal((await post("nope")).status, 400); assert.equal((await post(7)).status, 400);
+  assert.equal((await fetch(`${at}/v1/early`, { method: "POST", body: "{", headers: { "x-real-ip": "203.0.113.8" } })).status, 400); for (let i = 0; i < 4; i++) await post(`p${i}@example.com`); assert.equal((await post("late@example.com")).status, 429); assert.equal((await post("sam@example.com", "203.0.113.9")).status, 200);
+  assert.equal((await fetch(`${at}/v1/early`)).status, 401); assert.equal((await api("/v1/early", "GET", "wrong")).status, 401); const l = await (await api("/v1/early")).json(); assert.equal(l.count, w.early.count()); assert.equal(l.list[0].email, "sam@example.com"); assert.equal((await (await api(`/v1/early/${l.list[0].id}`, "DELETE")).json()).count, l.count - 1);
+  const news = w.notices.list().filter((n: any) => /want/.test(n.title)); assert.equal(news.length, 1, "one line a day, not one for each"); assert.ok(!JSON.stringify(news).includes("@"));
+});
+
+test("the front door: a page for everybody, the app behind it, and a way to the code", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-early-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv: any = startServer(w, 0); await new Promise<void>(r => srv.address() ? r() : srv.once("listening", r)); t.after(() => { srv.close(); w.kill.abort(); });
+  const at = `http://127.0.0.1:${srv.address().port}`, get = (p: string) => fetch(at + p, { redirect: "manual" }); const home = await get("/"), app = await get("/app"); assert.equal(home.status, 200); assert.equal(app.status, 200); assert.match(home.headers.get("content-security-policy")!, /script-src 'self'/); assert.match(await app.text(), /desk\.js/);
+  const code = await get("/code"); assert.equal(code.status, 302); assert.match(code.headers.get("location")!, /^https:\/\/github\.com\//); assert.match(await (await get("/robots.txt")).text(), /Disallow: \//);
+});

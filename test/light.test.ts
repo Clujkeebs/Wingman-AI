@@ -45,7 +45,7 @@ test("what needs thinking goes to the model that knows other ways, and only what
   for (const said of ["Open my eBay store", "go to my chat with Lena", "go to my orders", "text Lena that I'm late"]) { const r = await w.handle(said); assert.equal(r.lane, /^text/.test(said) ? "reach" : "quick", said); assert.equal(r.ok, true); }
   assert.equal(thought.length, 4, "also the text to somebody who is not in their contacts"); assert.equal(starts(), 0);
   assert.match(w.screenLine(), /not using their iPad's screen/); assert.match(w.screenLine(), /isn't set up yet/, "it knows that it can't tap here");
-  const r = await w.handle("tap the blue button"); assert.equal(r.lane, "screen"); assert.equal(r.ok, false); assert.match(r.say, /Settings under Screen control/);
+  const r = await w.handle("tap the blue button"); assert.equal(r.lane, "screen"); assert.equal(r.ok, false); assert.match(r.say, /Settings, under More, Screen control/);
   w.device.relay.runner = true; assert.match(w.screenLine(), /can see and use/); assert.equal(w.hands.byApp(), undefined, "while the screen is in use it is used");
 });
 

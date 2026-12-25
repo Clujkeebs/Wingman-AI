@@ -1,4 +1,5 @@
-// Everything Wingman needs to tap and type in your other apps, in order, with one button to repeat after a restart.
+// Tapping and typing inside your other apps: an extra that is off until you turn it on, because it needs a second app and iPadOS shows
+// Apple's notice while that works. Then: everything it needs, in order, with one button to repeat after a restart.
 // One model for the whole app: leaving the screen, the app or the iPad never starts it over.
 import SwiftUI
 import UIKit
@@ -32,24 +33,20 @@ final class DeviceControl: ObservableObject {
     /// What to do next, when it is not a problem.
     @Published var note = ""
     private var checking = false
-    /// You want Wingman to be able to use your apps. This one answer decides about the outage notification and
-    /// about carrying on by itself. Tapping Start says yes, Turn off says no.
-    var wantsOn: Bool {
-        get { UserDefaults.standard.object(forKey: "controlOn") as? Bool ?? (unfinished || Pairing.shared.paired) }
-        set {
-            guard UserDefaults.standard.object(forKey: "controlOn") as? Bool != newValue else { return }
-            objectWillChange.send()
-            UserDefaults.standard.set(newValue, forKey: "controlOn")
-            holdLink()
-        }
+    /// "Let Wingman tap in other apps". Off, nothing here starts the helper or asks for it. A new answer on purpose: whoever had the helper
+    /// before this switch was there starts with off as well.
+    @Published private(set) var taps = Fixture.on ? ["device", "pair", "screen"].contains(Fixture.scene) : UserDefaults.standard.bool(forKey: "tapsOn")
+    var wantsOn: Bool { taps }
+    /// Chosen here, and the server doesn't know it yet. Until then it counts here.
+    private var untold: Bool {
+        get { UserDefaults.standard.bool(forKey: "tapsUntold") }
+        set { UserDefaults.standard.set(newValue, forKey: "tapsUntold") }
     }
+    /// The server ends the helper through this device. For that it gets through a moment longer after you said no.
+    private var ending = Date.distantPast
+    var lets: Bool { taps || Date() < ending }
     /// While you want control on, Wingman stays awake behind other apps, or the brain could not reach them.
     func holdLink() { Voice.shared.keepAlive(wantsOn && SharedConfig.configured) }
-    /// Setting up was cut short: carry on by itself next time the app is open.
-    private var unfinished: Bool {
-        get { UserDefaults.standard.bool(forKey: "controlWanted") }
-        set { UserDefaults.standard.set(newValue, forKey: "controlWanted") }
-    }
     /// The server ended the helper because nothing needed it. The next request starts it again.
     @Published var resting = false
     /// You want it on all the time. The server keeps this.
@@ -116,8 +113,49 @@ final class DeviceControl: ObservableObject {
         #endif
     }
 
+    // MARK: The switch
+
+    func setTaps(_ on: Bool) {
+        guard on != taps else { return }
+        untold = true
+        turn(on)
+        Task { await syncTaps() }
+    }
+    /// The server keeps this too, so that it doesn't plan with something you don't want.
+    func syncTaps() async {
+        guard untold else { await Prefs.shared.load(); return }
+        let mine = taps
+        if await Prefs.shared.keep("taps", mine), mine == taps { untold = false }
+    }
+    /// What the server says, with every answer about the settings.
+    func heard(taps on: Bool) { if !untold, on != taps { turn(on) } }
+
+    private func turn(_ on: Bool) {
+        taps = on
+        UserDefaults.standard.set(on, forKey: "tapsOn")
+        holdLink()
+        if on { Relay.shared.hurry() } else { turnOff() }
+    }
+    private func turnOff() {
+        startBy = nil; tapped = false; told = false
+        Notify.shared.helperBack()
+        problem = ""; note = ""
+        resting = true; keep = false
+        #if WINGMAN_DDI
+        if files.running { Task { await files.pause() } }
+        #endif
+        endHelper()
+    }
+    /// The server ends the helper, and Apple's notice goes with it.
+    private func endHelper() {
+        guard !Fixture.on, SharedConfig.configured else { return }
+        ending = .now.addingTimeInterval(20)
+        Task { _ = try? await SharedConfig.post("/v1/devices/" + SharedConfig.deviceName + "/control", ["keep": false]) }
+    }
+
     /// Called when the app opens: finish what an earlier tap started.
     func resume() async {
+        guard taps else { startBy = nil; return }
         #if WINGMAN_DDI
         paired = PairingFileStore.exists
         if !mounted && Self.filesMounted { mounted = true }
@@ -134,49 +172,45 @@ final class DeviceControl: ObservableObject {
 
     /// From a notification: iOS opens Wingman first, and only then may it open the helper.
     func startWhenOpen() {
+        guard taps else { return }
         startBy = .distantFuture; told = true
         if UIApplication.shared.applicationState == .active { Task { await resume() } }
     }
 
     func turnOn(remount: Bool = false) async {
-        guard busy.isEmpty, !Fixture.on else { return }
+        guard taps, busy.isEmpty, !Fixture.on else { return }
         busy = "Getting hold of your screen"
         problem = ""; note = ""
-        wantsOn = true
         defer { busy = ""; progress = nil }
         await Relay.shared.checkRunner()
-        guard !Relay.shared.runnerUp else { unfinished = false; return }
+        guard !Relay.shared.runnerUp else { return }
         #if WINGMAN_DDI
         if Self.filesMounted { mounted = true }
         if remount || !mounted { guard await prepare() else { return } }
         #endif
-        // Opening the helper is one try per tap. Left set, every return to Wingman would open it again.
-        unfinished = false
         await launch()
     }
 
     /// Apple's files if missing, tunnel, mount. Every finished part is kept.
     private func prepare() async -> Bool {
         #if WINGMAN_DDI
-        unfinished = true
         defer { progress = nil; Loopback.shared.stop() }
         let ticker = Task { while !Task.isCancelled { follow(); try? await Task.sleep(for: .milliseconds(300)) } }
         defer { ticker.cancel() }
         if !files.complete {
             busy = "Downloading Apple’s files"
-            do { try await files.download() } catch { problem = error.localizedDescription; return false }
+            do { try await files.download() } catch { problem = taps ? error.localizedDescription : ""; return false }
         }
         busy = "Checking the tunnel"
         tunnel = false
         for _ in 0..<10 where !tunnel { await check(); if !tunnel { try? await Task.sleep(for: .seconds(1)) } }
-        guard PairingFileStore.exists else { problem = "Apple’s files are saved. Now choose your pairing file below."; unfinished = false; return false }
-        guard tunnel else { problem = "Apple’s files are saved, but the tunnel isn’t answering. Turn on Loopback in WireGuard, on Wi-Fi, close SideStore and try again."; unfinished = false; return false }
+        guard PairingFileStore.exists else { problem = "Apple’s files are saved. Now choose your pairing file below."; return false }
+        guard tunnel else { problem = "Apple’s files are saved, but the tunnel isn’t answering. Turn on Loopback in WireGuard, on Wi-Fi, close SideStore and try again."; return false }
         busy = "Turning on control"
         // A quick look at another app must not cut this short.
         let hold = BackgroundHold("Turn on control")
         await mounter.mount()
         hold.end()
-        unfinished = false
         switch mounter.phase {
         case .mounted: mounted = true; return true
         case .failed(let why): problem = plain(why)
@@ -189,6 +223,7 @@ final class DeviceControl: ObservableObject {
     }
 
     private func launch() async {
+        guard taps else { return } // switched off while it was being prepared
         busy = "Getting hold of your screen"
         guard UIApplication.shared.applicationState == .active else {
             startBy = tapped ? .distantFuture : .now.addingTimeInterval(120)
@@ -211,16 +246,6 @@ final class DeviceControl: ObservableObject {
         problem = "It did not start. Tap Start again, and if the \(UIDevice.current.model) asks for your passcode, enter it before you leave that screen."
     }
 
-    /// Off until you start it again: requests no longer bring it back.
-    func turnOff() {
-        wantsOn = false
-        unfinished = false; startBy = nil
-        Notify.shared.helperBack()
-        problem = ""
-        resting = true; keep = false
-        Task { _ = try? await SharedConfig.post("/v1/devices/" + SharedConfig.deviceName + "/control", ["keep": false]) }
-    }
-
     // MARK: When it stops by itself
 
     func runnerChanged(_ up: Bool) {
@@ -228,8 +253,9 @@ final class DeviceControl: ObservableObject {
             downAt = nil; tried = false; resting = false
             startBy = nil
             problem = ""; note = ""
-            if UserDefaults.standard.object(forKey: "controlOn") == nil { wantsOn = true }
             Notify.shared.helperBack()
+            // It runs although tapping is off: left from before the switch was there, or started by hand.
+            if !taps { Task { for _ in 0..<30 where !Relay.shared.connected { try? await Task.sleep(for: .seconds(1)) }; if !taps { endHelper() } } }
         } else {
             if !Relay.shared.connected { resting = true } // out of the server's reach it ends by itself: no failure, and the next request starts it
             // Refused right after you asked: it was already gone, nobody had looked yet.
@@ -240,8 +266,8 @@ final class DeviceControl: ObservableObject {
 
     /// The server has something to do on this screen and the helper isn't running. Nil: it answers now.
     func needed(_ why: String) async -> String? {
+        guard taps else { return "off" }
         if Relay.shared.runnerUp { return nil }
-        guard wantsOn else { return "off" }
         if !busy.isEmpty { return await settled() ? nil : "failed" }
         let active = UIApplication.shared.applicationState == .active
         // You ended it yourself in the middle of something: only a new request of yours brings it back.
@@ -262,9 +288,9 @@ final class DeviceControl: ObservableObject {
 
     /// Stay on for instant taps from any app, or only while there is something to do.
     func setKeep(_ on: Bool) {
+        guard taps else { return }
         let before = keep
         keep = on
-        if on { wantsOn = true }
         Task {
             guard (try? await SharedConfig.post("/v1/devices/" + SharedConfig.deviceName + "/control", ["keep": on])) != nil else { keep = before; problem = "That didn’t reach Wingman. Try again."; return }
             if on, !Relay.shared.runnerUp { await turnOn() }
@@ -326,54 +352,23 @@ struct DeviceControlView: View {
     var body: some View {
         Listing {
             Section {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(title).headline3()
-                        Text(detail).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !control.busy.isEmpty { ControlProgress() }
-                    else if relay.runnerUp, pairing.paired { Button { control.letGo() } label: { QuietLabel(text: "Let go now", filled: true) }.buttonStyle(Pressed()) }
-                    else if !relay.runnerUp {
-                        Button { control.startHelper() } label: { QuietLabel(text: pairing.paired ? "Start now" : "Start", filled: true) }.buttonStyle(Pressed())
-                        if control.available && control.mounted && !control.problem.isEmpty {
-                            Button("Turn on control again") { Task { await control.turnOn(remount: true) } }.buttonStyle(.bordered).tint(Palette.ink)
-                        }
-                    }
-                    if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(Palette.holdText) }
-                    if !control.note.isEmpty { Text(control.note).font(.footnote) }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Wingman does nearly everything without this").headline3()
+                    Text("It is only for tapping and typing inside other apps. That needs a second app, a helper made with Apple’s developer tools. While the helper works, the \(UIDevice.current.model) shows “Automation Running” and gets darker. That is Apple’s safety notice, and it can’t be hidden.").font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 6)
-            }
-            if feed.helperOld, let newer = Self.newer {
-                Section { Button("Update the second app") { openURL(newer) } } footer: {
-                    Footnote("Yours is an old one. The new one lets go by itself when Wingman is closed, and the “Automation Running” label goes with it. SideStore puts it over the old one. Don’t delete that first.")
-                }
-            }
-            if pairing.paired {
-                Section {
-                    Toggle("Stay ready all the time", isOn: Binding(get: { control.keep }, set: { control.setKeep($0) }))
-                } header: { Text("The “Automation Running” label") } footer: {
-                    Footnote("Apple shows this label while Wingman taps and types in your apps, and nobody can hide it. Most things don’t need that: Wingman opens apps and pages, reads your calendar and writes your mail without it. When it does need your screen, it lets go right after, and the label goes with it. Stay ready keeps it on, and the label too.")
-                }
-                Section { Button("Never use my screen", role: .destructive) { control.turnOff() } } footer: { Footnote("To stop everything at once, hold both volume buttons.") }
-            }
-            if relay.runnerUp || pairing.paired || pairing.until != nil { PairSection() }
-            if control.available && !relay.runnerUp {
-                if control.tunnel && control.paired {
-                    Section { DisclosureGroup("Setup help", isExpanded: $helpOpen) { setup } }
-                } else {
-                    Section("Set up once") { setup }
-                }
-            } else if !control.available {
-                Section { Text("This build doesn’t include on-device control. Install Wingman from the Wingman source.").font(.callout) }
-            }
+                Toggle("Let Wingman tap in other apps", isOn: Binding(get: { control.taps }, set: { control.setTaps($0) }))
+            } footer: { Footnote(control.taps ? "To stop everything at once, hold both volume buttons." : "Off, Wingman never starts the helper and never asks for it.") }
+            if control.taps { helper }
         }
         .navigationTitle("Screen control").titled()
         .onChange(of: control.problem, initial: true) { _, why in if why.contains("tunnel") || why.contains("pairing file") { helpOpen = true } }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.propertyList, .xml, .data]) { result in
             if case .success(let url) = result { control.importPairing(url) }
         }
-        .task {
+        .task(id: control.taps) {
+            await control.syncTaps()
+            guard control.taps else { return }
             await pairing.check()
             while !Task.isCancelled && !Fixture.on {
                 if control.busy.isEmpty { await control.check() }
@@ -383,19 +378,64 @@ struct DeviceControlView: View {
         .onDisappear { if control.busy.isEmpty { Loopback.shared.stop() } }
     }
 
+    /// Installing, pairing and starting it. Only for those who turned it on.
+    @ViewBuilder private var helper: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).headline3()
+                    Text(detail).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                if !control.busy.isEmpty { ControlProgress() }
+                else if relay.runnerUp, pairing.paired { Button { control.letGo() } label: { QuietLabel(text: "Let go now", filled: true) }.buttonStyle(Pressed()) }
+                else if !relay.runnerUp {
+                    Button { control.startHelper() } label: { QuietLabel(text: pairing.paired ? "Start now" : "Start", filled: true) }.buttonStyle(Pressed())
+                    if control.available && control.mounted && !control.problem.isEmpty {
+                        Button("Turn on control again") { Task { await control.turnOn(remount: true) } }.buttonStyle(.bordered).tint(Palette.ink)
+                    }
+                }
+                if !control.problem.isEmpty { Text(control.problem).font(.footnote).foregroundStyle(Palette.holdText) }
+                if !control.note.isEmpty { Text(control.note).font(.footnote) }
+            }
+            .padding(.vertical, 6)
+        }
+        if feed.helperOld, let newer = Self.newer {
+            Section { Button("Update the second app") { openURL(newer) } } footer: {
+                Footnote("Yours is an old one. The new one lets go by itself when Wingman is closed, and the “Automation Running” label goes with it. SideStore puts it over the old one. Don’t delete that first.")
+            }
+        }
+        if pairing.paired {
+            Section {
+                Toggle("Stay ready all the time", isOn: Binding(get: { control.keep }, set: { control.setKeep($0) }))
+            } header: { Text("The “Automation Running” label") } footer: {
+                Footnote("Apple shows this label while Wingman taps and types in your apps, and nobody can hide it. Most things don’t need that: Wingman opens apps and pages, reads your calendar and writes your mail without it. When it does need your screen, it lets go right after, and the label goes with it. Stay ready keeps it on, and the label too.")
+            }
+        }
+        if relay.runnerUp || pairing.paired || pairing.until != nil { PairSection() }
+        if control.available && !relay.runnerUp {
+            if control.tunnel && control.paired {
+                Section { DisclosureGroup("Setup help", isExpanded: $helpOpen) { setup } }
+            } else {
+                Section("Set up once") { setup }
+            }
+        } else if !control.available {
+            Section { Text("This build doesn’t include on-device control. Install Wingman from the Wingman source.").font(.callout) }
+        }
+    }
+
     /// Ready only when the helper answers, it is paired and the server can reach this device.
     private var ready: Bool { relay.runnerUp && relay.connected && pairing.paired }
     private var title: String {
         if ready { return "Ready to tap for you" }
         if relay.runnerUp { return pairing.paired ? "Reconnecting" : "Pair it to finish" }
         if pairing.paired, control.wantsOn { return "Off until you need it" }
-        return "Let Wingman tap in your apps"
+        return "Start the helper"
     }
     private var detail: String {
         if ready { return "Try “Open Notes and start a shopping list.”" }
         if relay.runnerUp { return pairing.paired ? "It is running. Wingman is connecting to your server." : "It is running. Pair it once below." }
         if pairing.paired, control.wantsOn { return "Ask for something that needs tapping, and it starts by itself for as long as that takes." }
-        return "Only for tapping and typing inside other apps. Everything else works without it. Tap Start: a second app opens for a moment and brings you back. If the \(UIDevice.current.model) asks for your passcode, enter it first. After a restart, do this again."
+        return "Tap Start: a second app opens for a moment and brings you back. If the \(UIDevice.current.model) asks for your passcode, enter it first. After a restart, do this again."
     }
 
     @ViewBuilder private var setup: some View {

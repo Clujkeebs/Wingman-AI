@@ -12,9 +12,11 @@ export const MANIFEST = JSON.stringify({
 });
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2" };
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png" };
 const HOME = [join(import.meta.dirname, "../../web"), join(process.cwd(), "web")].find(d => existsSync(join(d, "index.html"))) ?? "", kept = new Map<string, { data: Buffer; tag: string }>();
 
+/** The public page stands at the front door, the app behind it. */
+export const SITE = "site.html", ROBOTS = "User-agent: *\nAllow: /$\nAllow: /desk/\nAllow: /og.png\nDisallow: /\n", CODE = "https://github.com/Clujkeebs/Wingman-AI";
 /** One of the page's own files. The name has been checked already. Undefined: there is none. */
 export function webFile(name: string, req: IncomingMessage, res: ServerResponse): true | undefined {
   const at = join(HOME, name); if (!HOME || !existsSync(at)) return; let f = kept.get(name);

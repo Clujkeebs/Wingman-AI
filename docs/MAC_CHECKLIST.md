@@ -10,7 +10,7 @@ these short sessions only.
 1. Plug in the iPad and tap Trust.
 2. Install SideStore with iLoader (or AltServer), signed in with your Apple ID.
 3. In the same tool, export the pairing file (`*.mobiledevicepairing`). AirDrop it to the iPad, then
-   import it in SideStore and in Wingman (Settings, then Screen control).
+   import it in SideStore and in Wingman (Settings, More, Screen control).
 4. Unplug. You are done with the Mac.
 
 ## On the iPad, not the Mac
@@ -19,7 +19,7 @@ these short sessions only.
    `iCTRL-Runner.ipa`. Open each with SideStore.
 2. In Wingman Setup, enter the brain URL `https://wingman-brain-production.up.railway.app` and the token
    from Railway (service wingman-brain, then Variables, then `WINGMAN_TOKEN`).
-3. Turn on Loopback in WireGuard, tap Settings, Screen control, Start, then the runner's icon. The dot turns green.
+3. Turn on Loopback in WireGuard, tap Settings, More, Screen control, Start, then the runner's icon. The dot turns green.
 
 ## Only with a paid Apple Developer account (optional)
 

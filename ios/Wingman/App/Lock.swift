@@ -227,7 +227,10 @@ struct LockApps: View {
             if !fine.isEmpty {
                 Section("Always fine") { ForEach(fine, id: \.self) { app in Text(app).swipeActions { Button("Remove", role: .destructive) { fine.removeAll { $0 == app }; save() } } } }
             }
-            Section { } footer: { Footnote("The first time, Wingman only tells you. If you stay, or come back a third time, it takes you out of the app. For this Wingman has to see which app is in front, so it uses your screen while a session runs that names an app to stay out of.") }
+            Section { } footer: {
+                if DeviceControl.shared.taps { Footnote("The first time, Wingman only tells you. If you stay, or come back a third time, it takes you out of the app. For this Wingman has to see which app is in front, so it uses your screen while a session runs that names an app to stay out of.") }
+                else { Footnote("Wingman can’t see here which app is in front. It keeps the time and holds small news back.") }
+            }
             if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
         }
         .navigationTitle("Locking in").titled()
