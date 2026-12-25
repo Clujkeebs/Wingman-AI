@@ -18,6 +18,7 @@ import { AGAIN, chance, rings, type Rings } from "./rings.js";
 import { figures, sums } from "./sums.js";
 import { voicing, type Voicing } from "./voicing.js";
 import { lockWords, type Ask } from "./lockin.js";
+import { steer, steerHere, type Steer, type Team } from "./steer.js";
 export type Lane =
   | { lane: "round"; question: string; goal: string; say: string } // one question to all of the owner's AIs
   | { lane: "notes"; op: "start" | "stop" | "pause" | "resume"; title: string; say: string } // listen to the room and write along
@@ -47,6 +48,7 @@ export type Lane =
   | { lane: "project"; op: "create"; name: string; goal: string; say: string }
   | { lane: "rule"; text: string; say: string }
   | { lane: "remind"; kind: "timer" | "alarm" | "reminder"; text: string; goal: string; say: string } // Wingman's own, no model and no other app
+  | { lane: "crew"; ask: Steer; goal: string; say: string }                    // stop, pause, reschedule, rename or remove his agents, or hear what one found: no model
   | { lane: "team"; agent: string; text: string; goal: string; say: string }   // said to one of his agents by name
   | { lane: "hire"; goal: string; say: string }                                 // wants an agent; empty: did not say for what
   | { lane: "self"; op: "improve" | "undo"; text: string; say: string }         // about Wingman itself
@@ -86,6 +88,10 @@ const DEVICE = /\b(on (my|the) (iphone|phone)|tap|text|message|imessage|reply|dm
 /** "Every Friday send me my sales": something to set up, not something to do on the screen now. */
 const REPEATS = /\b(?:every|each) (?:other )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|weekday|weekend|month|hour|\d+ (?:minutes|hours|days)|few (?:minutes|hours|days))s?\b|^(?:when(?:ever)?|as soon as|once) (?:my|the|an?|any|some(?:one|body)|it|he|she|they|scout|i) .+?,? (?:tell|text|send|remind|let|notify|ping|email|message|warn|ring) me\b/;
 
+/** After its name: something said about it, and not to it. */
+const ABOUT_IT = "is|isn't|was|wasn't|did|didn't|has|hasn't|had|does|doesn't|do|said|says|found|finds|keeps|got|gets|just|and|or|still|never|always|sent|told|stopped|seems|looks|looked|asked|asks|wants|wanted|won't|will|would|could|can|can't|cannot|might|may|shouldn't|agent|bot|how|how's|what|what's|why|where|when|who|app|store|to|from|in|on|of|for|with|at|vs|versus";
+/** Names that are something else first: such an agent is spoken to with a comma, or with "tell". */
+const COMMON = /^(?:music|e?-?mails?|notes?|calendar|reminders?|messages?|texts?|photos?|news|weather|lights?|timers?|alarms?|camera|maps?|home|settings|files?|clock|phone|call|search|find|open|play|check|watch|trips?|cards?|inbox|shared)$/i;
 /** One new agent, and what it is for. Several at once, or a change to one that is there, is for the model that knows them. */
 const HIRE = /^(?:(?:please|can you|could you|hey|okay|ok|now|i want you to|i need you to|i'd like you to|let's|go ahead and)[ ,]+)*(?:(?:make|create|set up|build|spin up|give me|new)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: (?!(?:the|my|our|this|that|your|his|her|their|its)\b)[\w-]+)? (?:agent|bot|helper|worker)|(?:start|launch|get me|hire|add|i want|i need|i'd like)(?: me| us)?(?: an?| another| one more)?(?: new)?(?: (?!(?:the|my|our|this|that|your|his|her|their|its)\b)[\w-]+(?= \w+ (?:that|which|who)\b))? (?:agent|bot|helper|worker))\b[,:.!?]?\s*((?:(?:it|that|which|who|to(?! (?:the|my|our|a|an|this)\b)|for|called|named|and|whose|with|where|when|every|on)\b|["“])[\s\S]*|)$/i;
 
@@ -125,6 +131,8 @@ export interface RouteCtx { lastGoal?: string; recipes?: { name: string; intent:
   lock?: { on: boolean; now: number; tz: string; rest?: boolean; mine?: string[] };
   /** His agents, to know when one is spoken to. */
   agents?: { slug: string; name: string }[];
+  /** The same, with what it takes to steer them: their hours, and which one the talk was about. */
+  crew?: Team;
   /** Is this the name of an app that is known to be here? */
   knownApp?: (name: string) => boolean }
 
@@ -254,6 +262,12 @@ export function eyesWords(said: string, on: boolean, sees = false): { op: "open"
 
 /** The whole sentence first. Only when no rule knew it, it is looked at again without what people say around a request. A model always hears every word. */
 export function route(utterance: string, ctx: RouteCtx = {}): Lane {
+  const l = found(utterance, ctx);
+  // What is said about their agents is never something to do on the screen.
+  return l.lane === "screen" && ctx.crew?.agents.length && !ctx.teaching && ABOUT_AGENTS(ctx.crew).test(utterance) ? { lane: "quick", goal: l.goal, say: "" } : l;
+}
+const ABOUT_AGENTS = (t: Team) => new RegExp(`\\b(?:(?:my|the|that|this|which|an?|another|all) (?:\\w+ )?agents?|${t.agents.filter(a => !t.else?.(a.name.toLowerCase())).map(a => a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "$^"})\\b`, "i");
+function found(utterance: string, ctx: RouteCtx): Lane {
   const whole = ways(utterance, ctx), own = unwake(utterance).trim(); if (ctx.question !== undefined || ctx.teaching || utterance.length > 400) return whole;
   // A reminder whose time can't be read is no reminder yet: "at like 8 tonight".
   const works = (l: Lane) => l.lane !== "remind" || (l.kind === "timer" ? !!duration(l.text) : !!when(l.kind === "alarm" ? `at ${l.text}` : l.text, ctx.lock?.now ?? Date.now(), ctx.lock?.tz ?? "America/New_York") || l.kind === "alarm" && !!when(l.text, ctx.lock?.now ?? Date.now(), ctx.lock?.tz ?? "America/New_York")), open = (l: Lane) => l.lane === "quick" || l.lane === "screen" || !works(l);
@@ -271,7 +285,7 @@ export function route(utterance: string, ctx: RouteCtx = {}): Lane {
   return whole;
 }
 /** What may start by itself in a sentence that was looked at again. */
-const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach)$/;
+const AT_ONCE = /^(?:direct|control|local|dial|voice|clock|photos|live|around|day|remind|rings|lock|hire|memory|offers|reach|crew)$/;
 function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   const u = norm(utterance).replace(/\s+on (my|the) (iphone|phone|ipad)$/, "");   // which device is picked before routing
   if (!u) return { lane: "control", op: "status", say: "I'm here." };
@@ -284,10 +298,11 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   }
   // The same without "um", "okay" and "can you", when what is left is plain by itself.
   const bare = unfill(u);
-  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day") return l; }
+  if (bare !== u && ctx.question === undefined) { const l = route(bare, ctx); if (l.lane === "direct" || l.lane === "control" || l.lane === "local" || l.lane === "dial" || l.lane === "voice" || l.lane === "clock" || l.lane === "photos" || l.lane === "live" || l.lane === "around" || l.lane === "day" || l.lane === "crew") return l; }
   // "No, open Mail": the correction is over once the rest is plain by itself. Otherwise the model hears all of it.
   const rest = u.match(/^(?:(?:no|nope|wait|actually|sorry|never ?mind|forget (?:it|about it)|scratch that|i said|i meant|no i said|no i meant)\b[,. ]*)+(.{3,})$/);
-  if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
+  if (rest) { const l = route(rest[1]!, { ...ctx, question: undefined }); if (l.lane === "direct" || l.lane === "crew") return l; if (/^(?:never ?mind|forget|scratch)/.test(u)) return l.lane === "memory" || l.lane === "control" ? { lane: "screen", goal: utterance.trim(), say: "On it." } : l; }
+  if (ctx.crew && !ctx.teaching) { const ask = steer(unwake(utterance), ctx.crew); if (ask) return { lane: "crew", ask, goal: utterance.trim(), say: "" }; }
   if (ctx.dials && !ctx.teaching) { const d = dial(u); if (d) return { lane: "dial", dial: d, goal: utterance.trim(), say: "" }; }
   if (!ctx.teaching) { const v = voicing(u, !!ctx.voicing, ctx.voices); if (v) return { lane: "voice", ask: v, goal: utterance.trim(), say: "" }; const c = clock(u, figures); if (c) return { lane: "clock", ask: c, goal: utterance.trim(), say: "" };
     const l = live(u); if (l) return { lane: "live", ask: l, goal: utterance.trim(), say: "" };
@@ -323,9 +338,15 @@ function ways(utterance: string, ctx: RouteCtx = {}): Lane {
   // To one of his agents by name: "tell Scout to check Reddit too", "Scout, stop looking at that".
   if (ctx.agents?.length) {
     const names = ctx.agents.map(a => a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|");
-    const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )((?:no|ok)\\b.*|.{3,})$`, "i"));
-    if (t) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
+    const t = said.match(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let) (?:my |the )?(${names})(?: agent| bot)?,? (?:to |that |about )?|(?:hey |ok |okay )?(${names})[,:] )((?:no|ok)\\b.*|.{3,})$`, "i"))
+      // "Scout check Walmart too", "make Scout look at Walmart as well": to it as well, when it is told something and not talked about.
+      ?? said.match(new RegExp(`^(?:please )?(?:(?:make) (?:my |the )?(${names}) (?=\\w+ \\w)|(?:hey |ok |okay )?(${names}) (?:(?:should|must|has to|needs to|can you|could you|please) )?(?!(?:${ABOUT_IT})\\b))(\\w+ .{2,})$`, "i"));
+    if (t && /^and /i.test(t[3]!) && ctx.agents.some(a => t[3]!.toLowerCase().startsWith(`and ${a.name.toLowerCase()}`))) return { lane: "quick", goal: utterance.trim(), say: "" }; // two of them together
+    if (t && (t[2] == null || /^[^,:]*[,:]/.test(said) || !ctx.crew?.else?.(t[2].toLowerCase()) && !COMMON.test(t[2]))) { const who = (t[1] ?? t[2])!.toLowerCase(), a = ctx.agents.find(x => x.name.toLowerCase() === who); if (a) return { lane: "team", agent: a.slug, text: t[3]![0]!.toUpperCase() + t[3]!.slice(1), goal: said, say: "" }; }
   }
+  // "Have an agent look into flights", "put an agent on it": a new one too. "Somebody" may be a person, so that is thought about.
+  if (!ctx.teaching && /^(?:(?:please|can you|could you|i want you to|i need you to|let's|go ahead and)[ ,]+)*(?:have|get|put|let|send|use) (?:an?|another|a new|one more) (?:new )?(?:agent|bot|helper) (?!(?:that|which|who)\b.*\b(?:is|are) \w+ing\b)(?:to |on |onto )?.{4,}/i.test(said) && !/^\W*(?:have|get|put|let|send|use) (?:an?|another) (?:new )?(?:agent|bot|helper) on (?:it|this|that)$/i.test(said.replace(/[.!?]+$/, ""))) return { lane: "hire", goal: said, say: "" };
+  if (!ctx.teaching && /^(?:(?:please|can you|could you|i want you to|i need you to)[ ,]+)*(?:have|get|put|find|let) (?:me )?(?:someone|somebody) /i.test(said)) return { lane: "quick", goal: utterance.trim(), say: "" };
   // "Make me an agent that watches flats in Boston": one sentence, and it works.
   if (!ctx.teaching && (m = said.match(HIRE))) { const rest = m[1]!.trim().replace(/[.!?]+$/, ""); if (!rest) return { lane: "hire", goal: "", say: "" }; if (rest.split(/\s+/).length > 1) return { lane: "hire", goal: said, say: "" }; }
   const undo = !!ctx.back && !ctx.teaching && /^(?:(?:no|never ?mind|wait|oops|actually)[, ]+)*(?:please )?(?:undo|undo (?:that|it|this|them|all of (?:that|it)|the last (?:one|thing))|(?:take|put) (?:that|it|them|this) back)(?: (?:again|please|then))*$/.test(u);

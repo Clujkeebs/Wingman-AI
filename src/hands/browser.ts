@@ -265,7 +265,12 @@ export class Browsers {
   }
   /** Its sign-ins stay for next time. */
   private async keep(scope: string, t: Tab) { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); await within(t.ctx.storageState({ path: this.file(scope) }), 3000, STUCK).catch(() => {}); }
+  private closing = new Map<string, Promise<void>>();
+  /** Also waits for a close that is under way: its sign-ins are still being written then. */
   async close(scope: string): Promise<void> {
+    if (!this.tabs.has(scope)) return this.closing.get(scope); const p = this.shut(scope).finally(() => { if (this.closing.get(scope) === p) this.closing.delete(scope); }); this.closing.set(scope, p); return p;
+  }
+  private async shut(scope: string): Promise<void> {
     const t = this.tabs.get(scope); if (!t) return; this.tabs.delete(scope); await this.keep(scope, t); await within(t.ctx.close(), 8000, STUCK).catch(() => {}); this.onChange(scope); await this.rest();
   }
   /** Nobody uses it: the whole browser goes. */

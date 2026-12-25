@@ -1,7 +1,8 @@
 // "Undo that." Wingman does small things without asking first, so each of them can be taken back: entries in the owner's
-// calendar and Reminders, in their small apps, and Wingman's own reminders and rules. What one answer did goes back together,
+// calendar and Reminders, in their small apps, their agents, and Wingman's own reminders and rules. What one answer did goes back together,
 // the newest part first, for a day, and once. What was sent to somebody can't be taken back, and is never listed here.
 import type { DB } from "../core/db.js";
+import type { Was } from "./crew.js";
 import type { Wingman } from "./wingman.js";
 
 export type Act =
@@ -11,7 +12,9 @@ export type Act =
   | { on: "job"; id: number; active: boolean }
   /** An entry of a small app as it was, and as it was left. Null: there was none. */
   | { on: "row"; app: string; id: number; was: string | null; now: string | null }
-  | { on: "when"; id: number };
+  | { on: "when"; id: number }
+  /** An agent as it was: its name, its hours, its pause, or that it was there. */
+  | { on: "agent"; id: number; was: Was };
 interface Row { id: number; ts: number; task: number | null; acts: string }
 interface Part { act: Act; say: string }
 const DAY = 24 * 3_600_000;
@@ -50,7 +53,7 @@ export class Back {
   private async turn(a: Act): Promise<void> {
     const w = this.w;
     if (a.on === "day") { w.sawDay(await w.onDeviceApp(a.what, a.args)); return; }
-    if (a.on === "when") return w.whens.remove(a.id);
+    if (a.on === "when") return w.whens.remove(a.id); if (a.on === "agent") return w.crew.restore(a.id, a.was);
     if (a.on === "row") { const app = w.minis.get(a.app); if (!app) throw new Error("That app is gone."); w.minis.put(app, a.id, a.was, a.now); w.emit({ type: "minis" }); return; }
     if (!a.active) return w.cancelReminder(a.id);
     if (!w.reinstate(a.id)) throw new Error("Its time has passed.");

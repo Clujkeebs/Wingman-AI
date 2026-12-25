@@ -50,8 +50,13 @@ export class Agents {
   set(id: number, p: Partial<Pick<Agent, "name" | "role" | "repo" | "branch" | "base" | "schedule" | "task" | "may" | "ai" | "status" | "session_id" | "session_by" | "note" | "last_at">>) {
     for (const [k, v] of Object.entries(p)) this.db.prepare(`update agents set ${k}=? where id=?`).run(k === "may" ? JSON.stringify(v) : v as any, id);
   }
+  /** Back in the list, under its old address when nobody else has it now. */
+  revive(id: number, slug: string): boolean { let s = slug; for (let i = 2; this.get(s); i++) s = `${slug.slice(0, 28)}-${i}`; return this.db.prepare("update agents set active=1, slug=? where id=? and active=0").run(s, id).changes > 0; }
+  /** Read and done with: nobody has to act on it any more. */
+  read(msg: number) { this.db.prepare("update agent_msgs set taken=1, seen=1 where id=?").run(msg); }
+  readAll(id: number) { this.db.prepare("update agent_msgs set taken=1 where agent=? and taken=0").run(id); }
   /** Gone from the list. What it wrote stays in its folder. */
-  remove(id: number) { this.setFree(id, []); this.db.prepare("update agents set active=0, status='idle', slug=slug||'-'||id where id=?").run(id); this.db.prepare("update asks set status='no' where agent=? and status='open'").run(id); }
+  remove(id: number) { this.setFree(id, []); this.db.prepare("update agents set active=0, status='idle', slug=slug||'~'||id where id=?").run(id); this.db.prepare("update asks set status='no' where agent=? and status='open'").run(id); }
 
   say(id: number, who: AgentMsg["who"], text: string): number {
     const m = Number(this.db.prepare("insert into agent_msgs(agent,ts,who,text,taken,seen) values(?,?,?,?,?,?)").run(id, Date.now(), who, redactPrivate(text, false).slice(0, 16_000), who === "agent" ? 1 : 0, who === "agent" ? 0 : 1).lastInsertRowid);

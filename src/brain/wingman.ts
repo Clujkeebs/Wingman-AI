@@ -41,6 +41,7 @@ import { UsageMeter, openrouterChat, codexExec, FAST_MODEL, FAST_FALLBACK, ChatM
 import { dialed, type Dial } from "../core/dials.js";
 import { nextVoice, voiced, type Voiced, type Voicing } from "../core/voicing.js";
 import { Clocks } from "./clock.js";
+import { Crew } from "./crew.js";
 import { PhotoRoll } from "./photos.js";
 import { Outbox } from "./out.js";
 import { tellRings } from "../core/rings.js";
@@ -667,7 +668,7 @@ export class Wingman {
     const just = !!last && (last.task != null ? last.task === newest?.id : last.ts >= (newest?.ts ?? 0)) && (last.task ?? 0) >= this.touchedBy;
     return { lastGoal: this.lastGoal, teaching: !!this.teaching, notes: !!this.notes.live(), looks: Date.now() - this.looks.touched < 40 * 60_000, eyes: !!this.eyes.now || !!this.eyes.watching, back: just || !!this.mail.holding() ? "now" : last ? "maybe" : undefined, app: seen || (h.paired ? "unknown" : undefined), active: Date.now() - this.touched < 5 * 60_000,
       lock: { on: !!this.lock.get(), rest: (this.lock.get()?.rest ?? 0) > Date.now(), mine: this.lock.mine.watch, now: Date.now(), tz: this.ownerZone(sent) ?? "America/New_York" },
-      question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), knownApp: n => !!h.knows(n),
+      question: open?.text ?? (q || (source === "voice" && Date.now() - (this.lastNotice?.at ?? 0) < 900) ? undefined : this.noticeQuestion()?.text), questionDoes: open?.does, agents: this.agents.list().filter(a => a.slug !== LOOKOUT).map(a => ({ slug: a.slug, name: a.name })), crew: this.crew.team(this.crew.near(newest?.id)), knownApp: n => !!h.knows(n),
       dials: this.has("dial"), photos: this.photos.there ? this.photos.recent(this.touched) ? "shown" : "there" : undefined, voices: VOICES, voicing: newest?.lane === "voice" && Date.now() - newest.ts < 3 * 60_000, around: this.has("around"), places: this.world.places(this.touched), day: this.day.there, reach: this.has("open") && this.has("contacts"), recipes: (this.recipes.list() as any[]).filter(r => this.recipes.known(r.intent, seen)?.name === r.name) };
   }
   /** Requests that did something on the screen in front of them, not only on the web or in a page out of sight. */
@@ -707,7 +708,7 @@ export class Wingman {
     return true;
   }
   /** The session is out of date (new sign-in, servers or memory). An answer in progress finishes on the old one. */
-  private refreshWarm() { if (this.retireWarm()) this.warmSoon(); }
+  refreshWarm() { if (this.retireWarm()) this.warmSoon(); }
   /** Start the next session shortly, so the owner's next request does not wait for it. Several changes make one start. */
   private warmSoon() {
     clearTimeout(this.rewarm);
@@ -886,11 +887,11 @@ export class Wingman {
     this.history.push({ role: "assistant", text: this.taint.on && (onDevice || lane.lane === "quick") ? "(answered)" : say, ts: Date.now(), did: this.taint.on ? undefined : this.did.get(task) });
     this.did.delete(task);
     if (this.history.length > 200) this.history.splice(0, this.history.length - 200);
-    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
+    if (!["control", "memory", "local", "dial", "around", "day", "voice", "clock", "photos", "live", "crew"].includes(lane.lane)) this.lastGoal = "goal" in lane ? lane.goal : text;
     this.emit({ type: "done", task, say, ok, ms: doneMs, ackMs, lane: lane.lane, tokens });
     this.emit({ type: "status", task, state: "done", text: say });
     if (tact) tact.full.then(t => this.tact.finish(t.run, { outcome: ok ? "done" : "failed", summary: `${lane.lane}: ${say}`, proof: `task ${task}, ${doneMs.toFixed(0)}ms, ${tokens} tokens`, problems: error || !ok ? [{ what: (error ?? say).slice(0, 190) }] : undefined, worked: ok ? [`${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s`] : undefined })).catch(() => {});
-    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
+    if (!["control", "memory", "flow", "local", "dial", "around", "day", "reach", "voice", "clock", "photos", "live", "crew"].includes(lane.lane)) this.learn(text, ok, ok ? `${lane.lane} via ${model} in ${(doneMs / 1000).toFixed(1)}s` : (error ?? say), "me").catch(() => {});
     return { task, lane: lane.lane, say, ok, ackMs, doneMs, tokens };
   }
 
@@ -1094,14 +1095,14 @@ export class Wingman {
         return this.onScreen(goal, task, onText, already);
       }
       case "autopilot": {
-        if (this.meter.choose("reason").some(p => p === "claude-plan" || p === "anthropic-api")) { const a = await hire(this, lane.goal, { signal: this.focus.getStore()?.signal }); this.showAgent(a.slug, task); return { ...none, ok: true, say: hired(a) }; }
+        if (this.meter.choose("reason").some(p => p === "claude-plan" || p === "anthropic-api")) { const a = await hire(this, lane.goal, { signal: this.focus.getStore()?.signal }); this.showAgent(a.slug, task); this.crew.meant(a.slug, task); return { ...none, ok: true, say: hired(a) }; }
         const id = this.enqueueAutopilot(lane.goal);
         return { ...none, ok: true, say: "Queued run #" + id + (this.paused ? ". Autopilot is paused. Resume it in Activity." : ". Check Activity for progress.") };
       }
       case "hire": {
         if (!lane.goal) { this.emit({ type: "hire" }); return { ...none, ok: true, say: "Sure. What should it do?" }; }
         if (!this.meter.choose("reason").length && !this.ais.all().some(a => a.model)) return { ...none, ok: false, say: "There is no AI yet that an agent could think with. Choose one in Settings, under AIs." };
-        const a = await hire(this, lane.goal, { signal: this.focus.getStore()?.signal }); this.showAgent(a.slug, task); return { ...none, ok: true, say: hired(a) };
+        const a = await hire(this, lane.goal, { signal: this.focus.getStore()?.signal }); this.showAgent(a.slug, task); this.crew.meant(a.slug, task); return { ...none, ok: true, say: hired(a) };
       }
       case "dial": try { return { ...none, ok: true, say: await this.dial(lane.dial) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "voice": try { return { ...none, ok: true, say: await this.voice(lane.ask) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
@@ -1128,10 +1129,11 @@ export class Wingman {
       case "lock": return { ...none, ok: true, say: this.locking(lane.ask) };
       case "notes": return { ...none, ...await this.noting(lane.op, lane.title) };
       case "eyes": return { ...none, ...await this.camera(lane.op, lane.about, lane.app, lane.ask) };
+      case "crew": try { return { ...none, ...await this.crew.do(lane.ask, task) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "team": {
         const a = this.agents.get(lane.agent);
         if (!a) return this.quick(lane.goal, task, onText);
-        this.tellAgent(a, lane.text); this.showAgent(a.slug, task);
+        this.tellAgent(a, lane.text); this.showAgent(a.slug, task); this.crew.meant(a.slug, task);
         return { ...none, ok: true, say: `Told ${a.name}.` };
       }
       case "self": return { ...none, ok: true, say: lane.op === "undo" ? await this.undoImprovement() : this.improve(lane.text) };
@@ -1358,8 +1360,8 @@ export class Wingman {
 
   /** Said aloud, and under it each one that works or waits, live. */
   whoDoesWhat(who = "", task: number | null = null): string {
-    const open = this.agents.openAsks(), all = this.agentList().filter(a => !a.own || a.status !== "idle"), see = (a: (typeof all)[number]): Working => ({ name: a.name, status: a.status, step: a.step, asks: open.find(x => x.agent === this.agents.get(a.slug)?.id)?.text.split("\n")[0]!.replace(`${a.name}: `, "") ?? (a.status === "waiting" ? a.last?.text : null), last: a.last, unseen: a.unseen, failed: a.failed, next: a.next ? this.sayMoment(a.next).replace(/^(?=[A-Z][a-z]+day\b)/, "on ") : null });
-    const one = who && who !== "all" ? all.find(a => a.name.toLowerCase() === who.toLowerCase()) : null; if (one) { this.showAgent(one.slug, task); return tellOne(see(one)); }
+    const open = this.agents.openAsks(), all = this.agentList().filter(a => !a.own || a.status !== "idle"), see = (a: (typeof all)[number]): Working => ({ name: a.name, status: a.status, step: a.step, asks: open.find(x => x.agent === this.agents.get(a.slug)?.id)?.text.split("\n")[0]!.replace(`${a.name}: `, "") ?? (a.status === "waiting" ? a.last?.text : null), last: a.last, unseen: a.unseen, failed: a.failed, until: a.until ? this.sayMoment(a.until) : null, next: a.next ? this.sayMoment(a.next).replace(/^(?=[A-Z][a-z]+day\b)/, "on ") : null });
+    const one = who && who !== "all" ? all.find(a => a.name.toLowerCase() === who.toLowerCase()) : null; if (one) { this.crew.meant(one.slug, task); this.showAgent(one.slug, task); return tellOne(see(one)); }
     for (const a of all.filter(a => a.status === "waiting" || a.status === "working").slice(0, 4)) this.showAgent(a.slug, task);
     return tellDoing(all.map(see), who ? [] : [...this.running.values()].filter(r => r.lane !== "control").map(r => r.text), !who);
   }
@@ -2134,6 +2136,7 @@ export class Wingman {
     // A restart or a stop in the middle of the checks: they start again, for exactly the same change.
     const cut = kvGet(this.db, "self:shipping");
     if (self && cut && !this.shipping && !this.paused && !this.db.prepare("select 1 from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").get(self.id)) void this.ship(self, JSON.parse(cut).approved).catch(e => this.log("ship: " + e.message));
+    this.crew.wake(now); this.crew.clear(null, now);
     if (this.paused) return;
     for (const [i, at] of (process.env.WINGMAN_LOOK ?? "daily 09:10, daily 16:10").split(",").entries()) {
       if (at.trim() === "off") break;
@@ -2143,7 +2146,7 @@ export class Wingman {
     for (const j of on ? this.jobs.due(now) : []) {
       if (j.kind === "remind") continue;
       if (j.kind === "agent") {
-        this.db.prepare("update jobs set last_at=?, next_at=? where id=?").run(now, nextRun(j.schedule!, now, j.spec.timezone), j.id);
+        if (j.spec.once) this.db.prepare("update jobs set active=0, last_at=? where id=?").run(now, j.id); else this.db.prepare("update jobs set last_at=?, next_at=? where id=?").run(now, nextRun(j.schedule!, now, j.spec.timezone), j.id);
         const a = this.agents.byId(j.spec.agent);
         if (a?.active && a.status !== "paused" && !this.agents.hasNew(a.id)) this.tellAgent(a, `Scheduled run. ${j.spec.task}`, "note", "schedule");
         continue;
@@ -2297,13 +2300,15 @@ export class Wingman {
     // "Tell Scout yes" answers what Scout asked.
     const word = who === "owner" ? text.trim().match(/^(?:(yes|yeah|yep|ok|okay|sure|go ahead|do it|approved?)|(no|nope|don't|do not|stop that))[.!]?$/i) : null, asked = word ? this.agents.openAsks().filter(x => x.agent === a.id) : [];
     if (word && asked.length === 1) { this.answerAsk(asked[0]!.id, !!word[1]); return; }
-    this.agents.say(a.id, who, text);
+    const msg = this.agents.say(a.id, who, text);
+    // "Thanks" is kept, and is no job.
+    if (who === "owner" && a.status !== "waiting" && /^(?:(?:ok|okay|great|cool)[, ]+)?(?:thanks|thank you|thx|good job|great job|nice(?: work| job| one)?|good work|well done|perfect|awesome|amazing|love it|great)(?: (?:so much|a lot|man|buddy))?[.!]*$/i.test(text.trim())) { this.agents.read(msg); this.emit({ type: "agents" }); return; }
     // Asking for work is his go-ahead: a pause from earlier must not swallow it.
     if (who === "owner") { this.goAhead(); if (a.status === "paused") this.agents.set(a.id, { status: "idle" }); }
     if (!nudge(a.id)) this.startAgent(a, why);
     this.emit({ type: "agents" });
   }
-  private goAhead() { this.awakeAt = Date.now(); if (this.paused) { kvSet(this.db, "paused", "0"); this.audit.log("owner", "resume", "new work"); } }
+  goAhead() { this.awakeAt = Date.now(); if (this.paused) { kvSet(this.db, "paused", "0"); this.audit.log("owner", "resume", "new work"); } }
   private startAgent(a: Agent, why: string) {
     const has = this.db.prepare("select id from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=?").get(a.id);
     if (!has) this.labelRun(Number(this.db.prepare("insert into queue(ts,lane,task) values(?,'agent',?)").run(Date.now(), JSON.stringify({ agent: a.id, title: a.name, why })).lastInsertRowid));
@@ -2313,7 +2318,7 @@ export class Wingman {
   makeAgent(o: { name: string; role: string; kind?: AgentKind; repo?: string; schedule?: string; task?: string; may?: Does["kind"][]; origin?: string }, first?: string): Agent {
     const repo = o.repo ? repoName(o.repo) : null;
     if (o.repo && !repo) throw new Error("Name the repository as owner/name.");
-    const a = this.agents.create({ ...o, repo: repo ?? undefined, origin: this.testing ? "test" : o.origin });
+    const a = this.agents.create({ ...o, repo: repo ?? undefined, origin: this.testing ? "test" : o.origin }); this.crew.clear(a.slug);
     if (o.schedule) this.scheduleAgent(a, o.schedule, o.task ?? o.role);
     this.audit.log("owner", "agent.create", a.slug, `${a.kind}${a.repo ? ` ${a.repo}` : ""}${o.schedule ? ` ${o.schedule}` : ""}`);
     if (first) this.tellAgent(a, first); else this.emit({ type: "agents" });
@@ -2329,13 +2334,23 @@ export class Wingman {
     for (const s of all) this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: task ?? a.task ?? a.role, timezone: tz }), s, nextRun(s, Date.now(), tz));
     this.agents.set(a.id, { schedule: all.join(", ") || null, ...(task ? { task } : {}) });
   }
-  pauseAgent(a: Agent, on: boolean) {
-    this.agents.set(a.id, { status: on ? "paused" : "idle" });
+  pauseAgent(a: Agent, on: boolean, until?: number) {
+    this.agents.set(a.id, { status: on ? "paused" : "idle" }); if (on && until) kvSet(this.db, `agent:until:${a.id}`, String(until)); else this.db.prepare("delete from kv where k=?").run(`agent:until:${a.id}`);
     if (on) for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id);
     else if (this.agents.hasNew(a.id)) this.startAgent(a, "resumed");
     this.audit.log("owner", on ? "agent.pause" : "agent.resume", a.slug); this.emit({ type: "agents" });
   }
-  removeAgent(a: Agent) { this.closeAsks(a, ""); void this.web.forget(`agent-${a.slug}`); void this.pad.close(`agent-${a.slug}`); this.lessons.forget(a.id); this.db.prepare("delete from kv where k in (?,?)").run(`taint:${a.id}`, `github:waits:${a.id}`); this.db.prepare("delete from kv where k in (?,?)").run(`pad:waits:${a.id}`, `fetched:${a.id}`); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
+  /** For good, at once. */
+  removeAgent(a: Agent) { this.endAgent(a); this.forgetAgent(a.id, a.slug); this.agents.remove(a.id); this.audit.log("owner", "agent.remove", a.slug); this.refreshWarm(); this.emit({ type: "agents" }); }
+  /** Nothing of it runs or waits any more. */
+  endAgent(a: Agent) { this.closeAsks(a, ""); const at = `agent-${a.slug}`; void this.web.close(at); void this.pad.close(at); this.pauseAgent(a, true); this.scheduleAgent(a, null); endAll(a); }
+  /** Where it is signed in, what it learned and what it was warned about. */
+  forgetAgent(id: number, slug: string) { void this.web.forget(`agent-${slug}`); this.lessons.forget(id); for (const k of ["taint", "github:waits", "pad:waits", "fetched", "agent:until", "agent:options", "agent:quiet"]) this.db.prepare("delete from kv where k=?").run(`${k}:${id}`); }
+  agentBusy(id: number): boolean { return !!this.db.prepare("select 1 from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").get(id); }
+  /** Ends what it does or asks right now. It stays, with its hours. */
+  stopAgent(a: Agent) { this.closeAsks(a, ""); kvSet(this.db, `agent:options:${a.id}`, "null"); this.agents.readAll(a.id); for (const q of this.db.prepare("select id from queue where lane='agent' and status in ('queued','running') and json_extract(task,'$.agent')=?").all(a.id) as any[]) this.cancelQueued(q.id); this.agents.set(a.id, { status: "idle" }); this.audit.log("owner", "agent.stop", a.slug); this.emit({ type: "agents" }); }
+  /** One run at that moment, besides its hours. */
+  runAgentAt(a: Agent, at: number) { this.db.prepare("insert into jobs(kind,spec,schedule,next_at) values('agent',?,?,?)").run(JSON.stringify({ agent: a.id, task: a.task ?? a.role, once: true }), "off", at); this.audit.log("owner", "agent.later", a.slug, new Date(at).toISOString()); this.emit({ type: "agents" }); }
   /** Something the owner shared in from another app. What they wrote with it is the job; what they shared is what it is about. */
   async shared(o: { to?: string; say: string; text?: string; link?: string; files: number[]; ref?: string }): Promise<{ agent: string; name: string; notes?: string }> {
     if (this.core.missing) throw new Error(this.core.first);
@@ -2364,7 +2379,7 @@ export class Wingman {
     const soon = !q && a.status === "idle" && !this.paused && this.meter.choose("reason").length > 0 && !!this.db.prepare("select 1 from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=?").get(a.id);
     const step = q ? this.nowOn.get(q.id) ?? (this.db.prepare("select text from steps where qid=? order by id desc limit 1").get(q.id) as any)?.text ?? null : soon ? this.autopilotActive < Number(process.env.WINGMAN_PARALLEL ?? 4) ? "Getting started" : "Starting as soon as another one is done" : null;
     const next = (this.db.prepare("select min(next_at) t from jobs where kind='agent' and active=1 and json_extract(spec,'$.agent')=?").get(a.id) as any)?.t ?? null;
-    return { slug: a.slug, name: a.name, kind: a.kind, role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, next: this.paused ? null : next, failed: !q && last?.who === "agent" && last.text.startsWith("I stopped: "), browser: (this.pad.has(`agent-${a.slug}`) ? { ...this.pad.where(`agent-${a.slug}`)!, pad: true } : null) ?? this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: [...a.may, ...this.agents.free(a.id).map(x => `${x.kind} ${placeName(x.place)}`)], ai: this.ais.get(a.ai)?.name ?? null, lessons: this.lessons.list(a.id).length, status: soon ? "working" as const : a.status, run: q?.id ?? null, since: q?.ts ?? null, step, unseen: this.agents.unseen(a.id), asks: a.status === "waiting" ? safeJson(kvGet(this.db, `agent:options:${a.id}`)) : null,
+    return { slug: a.slug, name: a.name, kind: a.kind, role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, next: this.paused || a.status === "paused" ? null : next, until: a.status === "paused" ? Number(kvGet(this.db, `agent:until:${a.id}`)) || null : null, failed: !q && last?.who === "agent" && last.text.startsWith("I stopped: "), browser: (this.pad.has(`agent-${a.slug}`) ? { ...this.pad.where(`agent-${a.slug}`)!, pad: true } : null) ?? this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: [...a.may, ...this.agents.free(a.id).map(x => `${x.kind} ${placeName(x.place)}`)], ai: this.ais.get(a.ai)?.name ?? null, lessons: this.lessons.list(a.id).length, status: soon ? "working" as const : a.status, run: q?.id ?? null, since: q?.ts ?? null, step, unseen: this.agents.unseen(a.id), asks: a.status === "waiting" ? safeJson(kvGet(this.db, `agent:options:${a.id}`)) : null,
       last: last ? { ts: last.ts, who: last.who, text: last.text.slice(0, 280) } : null, at: a.last_at ?? a.created, own: a.origin === "wingman" };
   }
   agentList() { return this.agents.list().filter(a => a.slug !== LOOKOUT && (this.testing || a.origin !== "test")).map(a => this.agentView(a)); }
@@ -2560,6 +2575,7 @@ export class Wingman {
   }
   readonly clocks = new Clocks(this);
   readonly photos = new PhotoRoll(this);
+  readonly crew = new Crew(this);
   readonly out = new Outbox(this);
   readonly facts = new LiveFacts(this);
   /** Listening to the room happens on the device, which says itself when it can't. */
@@ -2637,7 +2653,7 @@ export class Wingman {
         if (quiet) { const o = this.offered(true); this.notices.add({ kind: q ? "needs" : "done", title: (o?.title ?? "Done").slice(0, 90), body: q ?? plain.slice(0, 280), agent: a!.slug, key: `offer:${o?.id ?? it.id}:${q ? "q" : "a"}`, urgent: true }); }
         // Its own change is reported once it is live. A question about it cannot wait for that.
         if (me && q) this.notices.add({ kind: "needs", title: "A question about your complaint", body: q, agent: a!.slug, key: `agent:${a!.slug}:${it.id}:q` });
-        if (!me && !quiet) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
+        if (!me && !quiet && (q || !this.crew.quiet(a!.id))) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
         if (!me && !quiet && !q) this.whens.agent(a!.slug, plain);
         this.emit({ type: "agents" });
       } }).catch((e: any): AgentResult => ({ text: "", error: String(e.message ?? e).slice(0, 300), sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider }));

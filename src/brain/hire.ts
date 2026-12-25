@@ -2,6 +2,7 @@
 // starts in the same moment, so there is something to see at once. When no model answers, it starts with the sentence as it is.
 import { z } from "zod";
 import type { Agent } from "../core/agents.js";
+import { sayHours } from "../core/steer.js";
 import { jsonOf, think } from "./think.js";
 import type { Wingman } from "./wingman.js";
 
@@ -43,6 +44,6 @@ export async function hire(w: Wingman, said: string, o: { ask?: typeof think; si
 }
 /** What is said about it: that it works now, and when again. */
 export function hired(a: Agent): string {
-  const again = (a.schedule ?? "").split(",").map(s => s.trim()).filter(Boolean).map(s => { const [, how, day, time] = s.match(/^(daily|weekdays|weekly|every)(?: (sun|mon|tue|wed|thu|fri|sat))?(?: (.+))?$/i) ?? []; if (how === "every") return `every ${(time ?? "").replace(/^1 ?h$/i, "hour").replace(/ ?h$/i, " hours").replace(/^1 ?d$/i, "day").replace(/ ?d$/i, " days")}`; const [h, m] = (time ?? "").split(":").map(Number), at = Number.isFinite(h) ? `${h! % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h! < 12 ? "AM" : "PM"}` : ""; return `${how === "daily" ? "every day" : how === "weekdays" ? "every weekday" : `every ${({ sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" } as Record<string, string>)[(day ?? "").toLowerCase()] ?? "week"}`} at ${at}`; });
-  return `${a.name} is on it now${again.length ? `, and then ${again.join(" and ")}` : ". I'll tell you when it's done"}.`;
+  const again = sayHours(a.schedule);
+  return `${a.name} is on it now${again ? `, and then ${again}` : ". I'll tell you when it's done"}.`;
 }

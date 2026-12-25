@@ -5,6 +5,12 @@ The owner talks to one voice. Everything that takes longer than a moment becomes
 "What are my agents doing?", "how is Scout doing?", "does anyone need me?": answered at once, who waits for you first, with each one live under
 it (`src/core/doing.ts`).
 
+"Stop Scout", "pause it until Monday", "have Scout run every weekday at 7", "run Scout tomorrow at 9", "rename Scout to Price Hawk",
+"mute Scout", "delete Scout", "what did Scout find?": done at once and without a model (`src/core/steer.ts`, `src/brain/crew.ts`). "It" is
+the agent the last answer was about. On an agent's own page the name is left out. Pausing, hours, names, quiet and deleting can be undone for
+a day; what a deleted agent knew and where it was signed in is erased only then, or as soon as a new one takes its name. Nothing that is
+said about an agent is ever done on the screen.
+
 ## What an agent is (`core/agents.ts`, `brain/team.ts`)
 
 A name, a job, a schedule if it needs one, a folder of its own on the server and one conversation that is carried on for as
