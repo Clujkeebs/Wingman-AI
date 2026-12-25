@@ -284,7 +284,7 @@ final class Brain: ObservableObject {
                     if !self.connected {
                         Task { await self.recover(); await self.restore(); await HomeFeed.shared.load(); LooksDesk.shared.reload() }
                         // Notifications are this app's job while it is connected, if iOS lets it.
-                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed(), "can": DeviceTools.can]); self.tellSites() }
+                        Task { self.send(["type": "hello", "notifies": await Notify.shared.allowed(), "can": DeviceTools.can, "pages": Array(Pages.shared.open.keys)]); self.tellSites() }
                     }
                     self.connected = true; self.backoff = 0.5
                     if case .string(let s) = msg, let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(obj) }

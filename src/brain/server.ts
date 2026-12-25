@@ -654,7 +654,8 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean) {
   ws.on("message", async raw => {
     missed = 0; let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
     if (m.type === "partial") return w.prefetch(String(m.text ?? ""));
-    if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } if (Array.isArray(m.can)) w.canDo(ws, from, m.can.filter((x: unknown) => typeof x === "string").slice(0, 20), o => ws.send(JSON.stringify(o))); return; }
+    if (m.type === "hello") { if (!knows) { knows = true; w.knowing++; } const now = m.notifies === true; if (now !== hears) { w.audience += now ? 1 : -1; hears = now; } if (Array.isArray(m.can)) w.canDo(ws, from, m.can.filter((x: unknown) => typeof x === "string").slice(0, 20), o => ws.send(JSON.stringify(o)));
+      if (Array.isArray(m.pages)) w.pad.keep(from, m.pages.filter((x: unknown) => typeof x === "string")); return; }
     if (m.type === "answer") return w.answered(String(m.id), m.ok === true, m.ok === true ? m.value : String(m.error ?? "it failed").slice(0, 300));
     if (m.type === "sites") return w.keepSites(m.hosts, from);
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);

@@ -83,6 +83,12 @@ const CONFIRMS = /^(?:ok(?:ay)?|yes|confirm|continue|proceed|submit|agree|i agre
 
 const COMPOSE = /\b(?:imessage|text message|message|reply|comment|write|say something|what's happening|post|caption|tell|note to seller|body|subject|to:|chat|status update|thoughts|conversation|jot|aa|mensaje|nachricht)\b/i;
 const FINDS = /\b(?:search|find|filter|address|url|website|look up|go to|jump|where to|destination|title|name|label|location|starts?|ends?|quantity|amount|price|size|zip|city|phone|date|time|tags?|folder)\b/i;
+/** What Return does in a field of a web page, by the name of the field. "unknown" has to count as sending when nothing else says what it is for. */
+export function returnIn(name: string): "search" | "compose" | "plain" | "unknown" {
+  const f = clean(name); if (/^(?:type to |start typing to )?(?:search|find|filter|look ?up|jump to|go to)\b/i.test(f)) return "search"; if (COMPOSE.test(f)) return "compose"; if (/\bsearch\b/i.test(f)) return "search";
+  if (/^(?:ask|say|talk|type|tell|send|respond|answer|leave|drop|speak|share|join the|start (?:a|the)|add a (?:note|comment|message|reply))\b/i.test(f)) return "unknown";
+  return FINDS.test(f) || /^(?:from|to)$|\b(?:postal|coupon|promo|voucher|code|e-?mail|user ?name|minimum|maximum|min|max|state|country|region|neighbou?rhood|street|page|number|age|weight|height|guests?|keywords?|link|company|year|month|day|hours?|minutes?|qty|colou?r|category|nickname)\b/i.test(f) ? "plain" : "unknown";
+}
 const CHATS = /MobileSMS|whatsapp|telegra(?:m|ph)|discord|slack|tinyspeck|chatly|messenger|instagram|snapchat|picaboo|signal|teams|wechat|xin\b|mail|outlook|gmail|twitter|atebits|tweetie|threads|barcelona|facebook|tiktok|musically|reddit/i;
 const WRITES = /mobilenotes|reminders|pages|docs|notability|goodnotes|bear|notion|obsidian|word|onenote|freeform/i;
 const PUBLIC = /\b(?:post your reply|comment|what's happening|caption|tweet|add a comment|status update|post)\b/i;

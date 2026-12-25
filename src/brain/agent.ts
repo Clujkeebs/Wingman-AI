@@ -100,6 +100,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     tool("agent_change", "Change an agent: name, job, schedule (empty text stops it), what it may do without asking, or pause it.", { agent: z.string(), name: z.string().optional(), role: z.string().optional(), schedule: SCHEDULE, task: z.string().optional(), may: MAY, paused: z.boolean().optional() }, async a => tryIt(() => {
       const x = pick(a.agent);
       if (a.schedule !== undefined) w.scheduleAgent(x, a.schedule || null, a.task);
+      if (a.may) w.agents.setFree(x.id, []); // what they said yes to for good is part of it
       w.agents.set(x.id, { ...(a.name ? { name: a.name } : {}), ...(a.role ? { role: a.role } : {}), ...(a.may ? { may: allowed(a.may) } : {}) });
       if (a.paused !== undefined) w.pauseAgent(x, a.paused); else w.emit({ type: "agents" });
       w.audit.log("owner", "agent.change", x.slug, Object.keys(a).filter(k => k !== "agent").join(", "));

@@ -2,6 +2,7 @@
 // lines, the way the iPad's screen is read, and every step passes the same gate. The owner can watch it live in the app and
 // take over, which is also how they sign in: passwords are typed by them and never by an agent. Everything it loads goes
 // through gate.ts, which keeps it out of this server's own network.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser as Chrome, type BrowserContext, type Frame, type Page, type Request } from "playwright-core";
@@ -12,13 +13,15 @@ import { Gate, publicAddress } from "./gate.js";
 const SIZE = { width: 1180, height: 820 }, TABS = 3, IDLE = 10 * 60_000, STUCK = "This page has stopped answering. Open another one.";
 export const CHANGED = "The page changed. Read it again.";
 /** It was carried out, so it must not be tried again. */
+/** Carried out, and then something was in the way of reading on. */
+export const done = (why: string) => `(It was done. Do not do it again. ${why})`;
 export const LATE = "(It was done, and the next page is still loading. Do not do it again: read the page in a moment.)";
 /** Only the public internet: never this server's own network. */
 export const reachable = async (host: string): Promise<boolean> => !!await publicAddress(host);
-export interface Seen { url: string; title: string; /** What can be used or read, numbered. */ elements: Element[]; text: string; /** The page goes on below. */ more: boolean }
+export interface Seen { url: string; title: string; /** What can be used or read, numbered. */ elements: Element[]; text: string; /** The page goes on below. */ more: boolean; /** Stands for everything that is written in its fields, whole. */ filled?: string }
 /** What a control is right now. `names`: what it calls itself, which can be two different things, say a label for screen readers and the words on it. */
 export interface Told { kind: string; names: string[]; /** It has no words, so its name is a guess from the page's code. */ guessed: boolean; /** It hands in a form that is not a search. */ submits: boolean; /** A password, a code, a card number, or something the owner typed. */ secret: boolean }
-/** What has the cursor. `button`: the one that Return would press in its form, null when the field is not in one. */
+/** What has the cursor. `button`: the one that Return presses then, whatever has the cursor; null when there is none. */
 export interface Focus { on: "control" | "field" | "nothing"; told?: Told; button?: Told | null; search?: boolean }
 interface Spot { frame: Frame; i: number; kind: string; names: string[] }
 interface Tab { ctx: BrowserContext; page: Page; at: number; seen: Seen | null; spots: Spot[]; field?: string; /** What the owner typed here, never shown to a model. */ typed: string[]; stuck?: boolean }
@@ -33,6 +36,11 @@ async function within<T>(p: Promise<T>, ms: number, say: string): Promise<T> {
   try { return await Promise.race([p, new Promise<never>((_, no) => { late = setTimeout(() => no(new Error(say)), ms); })]); } finally { clearTimeout(late); }
 }
 
+/** A long text is shown cut, with a mark that says so. */
+export const cut = (v: string) => v.length > 200 ? `${v.slice(0, 199)}…` : v;
+/** The same for the same words in every field, and for nothing else. */
+export const filled = (items: { k: string; v?: string }[]) => createHash("sha256").update(items.filter(x => /Field|TextView/.test(x.k)).map(x => x.v ?? "").join("\u0000")).digest("hex").slice(0, 16);
+
 /** Runs in the page: what a control is and what it is called. */
 const LIB = `
   const tidy = s => (s || "").replace(/\\s+/g, " ").trim(), letters = s => /[\\p{L}\\p{N}]/u.test(s), his = (window.__wmHis ??= new WeakSet());
@@ -41,7 +49,7 @@ const LIB = `
   const kind = e => { const g = e.tagName, r = e.getAttribute("role"), y = (e.type || "").toLowerCase();
     if (g === "INPUT") return y === "password" ? "SecureTextField" : y === "search" ? "SearchField" : /^(?:checkbox|radio)$/.test(y) ? "Switch" : /^(?:submit|button|image|reset)$/.test(y) ? "Button" : y === "hidden" ? "" : "TextField";
     if (g === "TEXTAREA" || e.isContentEditable && !e.parentElement?.isContentEditable) return "TextView"; if (g === "SELECT") return "PopUpButton";
-    if (g === "BUTTON" || g === "SUMMARY" || r === "button" || r === "menuitem" || r === "option") return "Button"; if (r === "tab") return "Tab"; if (r === "checkbox" || r === "switch" || r === "radio") return "Switch"; if (r === "searchbox" ) return "SearchField"; if (r === "textbox" || r === "combobox") return "TextField";
+    if (g === "BUTTON" || g === "SUMMARY" || r === "button" || r === "menuitem" || r === "option") return "Button"; if (r === "tab") return "Tab"; if (r === "checkbox" || r === "switch" || r === "radio") return "Switch"; if (/^(?:searchbox|textbox|combobox)$/.test(r) && !e.querySelector("input,textarea,select,[contenteditable]")) return r === "searchbox" ? "SearchField" : "TextField"; // else the real one is inside
     if (g === "A" && (e.hasAttribute("href") || e.hasAttribute("onclick")) || r === "link") return g === "A" && acts(e) ? "Button" : "Link"; return null };
   const names = e => { const out = [], add = s => { s = tidy(s).slice(0, 200); if (s && !out.some(x => x.toLowerCase() === s.toLowerCase())) out.push(s) };
     const y = (e.type || "").toLowerCase(), by = e.getAttribute("aria-labelledby"), push = e.tagName === "INPUT" && /^(?:submit|button|reset|image)$/.test(y), field = !push && (/^(?:INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable);
@@ -55,6 +63,9 @@ const LIB = `
     for (const s of from) { const w = String(s || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter(x => known.test(x)); if (w.length) return w[w.length - 1] === "hamburger" ? "menu" : w[w.length - 1] } return "" };
   const finds = f => f.getAttribute("role") === "search" || !!f.closest("[role=search]") || !!f.querySelector("input[type=search]") || (f.method || "get").toLowerCase() !== "post" && [...f.elements].some(x => /^(?:q|query|search|s|k|keywords?|search_query|term)$/i.test(x.name || ""));
   const isSubmit = e => (e.tagName === "BUTTON" && (e.type || "submit") === "submit" || e.tagName === "INPUT" && /^(?:submit|image)$/.test(e.type)) && !!e.form;
+  // What Return presses with the cursor there: the button itself, else the first one that hands in the form around it, else that form.
+  const pushes = e => { if (/^(?:BUTTON|A|SUMMARY)$/.test(e.tagName) || e.tagName === "INPUT" && /^(?:submit|button|reset|image)$/.test(e.type)) return e; if (e.tagName === "TEXTAREA" || e.isContentEditable) return null;
+    const f = e.form || e.closest("form"); return f ? [...f.elements, ...f.querySelectorAll("input[type=image]")].find(x => isSubmit(x) && !x.disabled) || f : null };
   const secret = e => { if (e.tagName === "INPUT" && e.type === "password") his.add(e); return his.has(e) || /password|one-time-code|^cc-/i.test(e.getAttribute?.("autocomplete") || "") };
   const tell = e => { const n = names(e), k = kind(e) || "", g = n.some(letters) || !/^(?:Button|Link|Tab|Switch)$/.test(k) ? "" : guess(e); return { kind: k, names: g ? [g] : n, guessed: !!g, submits: isSubmit(e) && !finds(e.form), secret: secret(e) } };`;
 export const run = (body: string) => `(() => { ${LIB} ${body} })()`;
@@ -69,16 +80,16 @@ export const COLLECT = run(`
     if (n.nodeType !== 1 || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IFRAME)$/i.test(n.tagName)) return;
     const k = kind(n); if (k === "") return;
     if (k) { const b = seen(n); if (b || n.type === "checkbox" || n.type === "radio") { const x = tell(n), v = x.secret ? (n.value || n.innerText ? "(filled)" : "") : /Field|TextView/.test(k) ? (theirs(n.value ?? n.innerText ?? "") ? "(filled)" : n.value ?? n.innerText ?? "") : k === "PopUpButton" ? n.selectedOptions?.[0]?.text ?? "" : k === "Switch" ? ((n.checked ?? n.getAttribute("aria-checked") === "true") ? "on" : "off") : "";
-      out.push({ k, names: x.names, guessed: x.guessed, v: String(v).slice(0, 200), off: !!n.disabled || n.getAttribute("aria-disabled") === "true", b: b || { x: 0, y: 0, width: 0, height: 0 }, i: kept.push(n) - 1 }); } return; }
+      out.push({ k, names: x.names, guessed: x.guessed, v: String(v).slice(0, 6000), off: !!n.disabled || n.getAttribute("aria-disabled") === "true", b: b || { x: 0, y: 0, width: 0, height: 0 }, i: kept.push(n) - 1 }); } return; }
     for (const c of (n.shadowRoot ? [...n.shadowRoot.childNodes, ...n.childNodes] : n.childNodes)) walk(c); };
   walk(document.body || document.documentElement); window.__wm = kept;
   return { title: document.title, items: out.map(({ p, ...x }) => ({ ...x, b: [x.b.x, x.b.y, x.b.width, x.b.height].map(Math.round) })), more: document.documentElement.scrollHeight > scrollY + innerHeight + 40 };`);
 const DEEP = `let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;`;
 export const FOCUS = run(`${DEEP}
-  if (!a || a === document.body || a === document.documentElement) return { on: "nothing" }; if (/^I?FRAME$/.test(a.tagName)) return { on: "frame" };
-  const t = tell(a); if (!t.kind) return { on: "nothing" }; if (!/Field|TextView|PopUpButton/.test(t.kind)) return { on: "control", told: t };
-  const f = a.form || a.closest("form"), b = f && [...f.elements, ...f.querySelectorAll("input[type=image]")].find(x => isSubmit(x) && !x.disabled);
-  return { on: "field", told: t, search: t.kind === "SearchField" || !!f && finds(f) || !!a.closest("[role=search]"), button: f && t.kind !== "TextView" ? (b ? tell(b) : { kind: "Button", names: ["Submit"], guessed: false, submits: true, secret: false }) : null };`);
+  if (!a || a === document.body || a === document.documentElement) return { on: "nothing", button: null }; if (/^I?FRAME$/.test(a.tagName)) return { on: "frame" };
+  const t = tell(a), p = pushes(a), f = a.form || a.closest("form"), search = t.kind === "SearchField" || !!f && finds(f) || !!a.closest("[role=search]");
+  const button = !p || p === a ? null : p !== f ? tell(p) : search ? null : { kind: "Button", names: ["Submit"], guessed: false, submits: true, secret: false };
+  return { on: !t.kind ? "nothing" : /Field|TextView|PopUpButton/.test(t.kind) ? "field" : "control", told: t, search, button };`);
 /** While the owner types, whatever takes the words is his, also when the cursor jumps from box to box. */
 const HIS = (on: boolean) => run(`window.__wmOn = ${on}; if (!window.__wmEar) { window.__wmEar = true; document.addEventListener("input", e => { if (window.__wmOn) his.add(e.composedPath()[0] || e.target) }, true); }`);
 
@@ -149,7 +160,7 @@ export class Browsers {
     finally { p.off("request", asks); p.off("requestfailed", over); p.off("requestfinished", over); p.off("framenavigated", moved); }
   }
   private async after(scope: string, t: Tab, slow: boolean): Promise<Seen> {
-    this.onChange(scope); if (!slow) { await this.settle(t.page); return this.read(scope); }
+    this.onChange(scope); if (!slow) { await this.settle(t.page); const no = await this.read(scope).then(s => { t.seen = s; return null; }, e => e as Error); if (!no) return t.seen!; return t.seen = { url: t.page.url(), title: t.seen?.title ?? "", elements: [], text: done(no.message), more: false }; }
     return t.seen = { url: t.page.url(), title: t.seen?.title ?? "", elements: [], text: LATE, more: false };
   }
 
@@ -170,7 +181,7 @@ export class Browsers {
       const g = got[k]; if (!g || g === "stuck") continue;
       if (frame === main) more = g.more; else if (g.items.length) lines.push("(inside a frame)");
       for (const x of g.items) {
-        const words = x.k === "StaticText" ? x.t : /Field|TextView|PopUpButton/.test(x.k) ? x.names[0] ?? "" : x.names.join(" / "), v = x.v && x.v !== "(filled)" && /Field|TextView/.test(x.k) && (SECRET_FIELD.test(x.names.join(" ")) || this.his(t, x.v)) ? "(filled)" : x.v;
+        const words = x.k === "StaticText" ? x.t : /Field|TextView|PopUpButton/.test(x.k) ? x.names[0] ?? "" : x.names.join(" / "), v = x.v && x.v !== "(filled)" && /Field|TextView/.test(x.k) && (SECRET_FIELD.test(x.names.join(" ")) || this.his(t, x.v)) ? "(filled)" : cut(String(x.v ?? ""));
         const n = elements.length + 1, text = `${words}${v ? ` = ${v}` : ""}`; if (!text.trim() && x.k === "StaticText") continue;
         if ((size += text.length) > 14_000) { more = true; break; }
         elements.push({ n, kind: x.k, text: x.guessed ? "" : text, x: Math.round(x.b[0] + x.b[2] / 2), y: Math.round(x.b[1] + x.b[3] / 2), w: x.b[2], h: x.b[3] }); t.spots.push({ frame, i: x.i ?? -1, kind: x.k, names: x.names ?? [] });
@@ -178,7 +189,7 @@ export class Browsers {
       }
     }
     const url = t.page.url(), title = String(top?.title ?? "").slice(0, 160); if (/^https?:/.test(url)) this.last.set(scope, { url, title });
-    return t.seen = { url, title, elements, text: lines.join("\n"), more };
+    return t.seen = { url, title, elements, text: lines.join("\n"), more, filled: filled(got.flatMap(g => g && g !== "stuck" ? g.items : [])) };
   }
   /** Is this value something he typed himself? Pages often put a new field in place of the one he used. */
   private his(t: Tab, v: string): boolean { const all = t.typed.join(""); return v.length > 2 && all.includes(v) || t.typed.some(x => x.trim().length > 3 && v.includes(x.trim())); }

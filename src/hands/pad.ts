@@ -4,7 +4,7 @@
 import { SECRET_FIELD } from "../core/effects.js";
 import type { Element } from "../ictrl/pagesource.js";
 import { publicAddress } from "./gate.js";
-import { CHANGED, COLLECT, FOCUS, LATE, run, type Focus, type Seen, type Told } from "./browser.js";
+import { CHANGED, COLLECT, cut, done, filled, FOCUS, LATE, run, type Focus, type Seen, type Told } from "./browser.js";
 
 /** One step in the app, on the device that has the page. `value` is what a script gave back, as JSON. `late`: another page is on its way and not there yet. */
 export type OnPad = (args: { op: "open" | "run" | "back" | "shot" | "close" | "ask"; page: string; [more: string]: unknown }, ms: number, device?: string) => Promise<any>;
@@ -12,6 +12,7 @@ interface Leaf { device?: string; url: string; title: string; seen: Seen | null;
 
 /** Stands in every page from its first moment: what the owner types there themselves is marked, and never read. The app has the same words, in Pages.swift. */
 export const EAR = `(() => { if (window.__wmTyped) return; const his = (window.__wmHis ??= new WeakSet()), typed = (window.__wmTyped = new Map()); document.addEventListener("input", e => { if (!e.isTrusted || window.__wmMine) return; const t = e.composedPath()[0] || e.target; his.add(t); typed.set(t, String(t.value ?? t.innerText ?? "").trim()); }, true); })()`;
+const FRAME = "The cursor is in a part of the page that comes from another site, where no keys reach from here. Click the button instead.";
 const WAIT = "The page is still loading. Read it again in a moment.";
 /** As the app runs it: the answer comes back as words. */
 export const wrap = (js: string) => `return JSON.stringify(${js})`;
@@ -25,9 +26,9 @@ export const TYPE = (i: number, text: string) => run(`${at(i)} const text = ${JS
   const P = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : e.tagName === "INPUT" && kind(e) !== "Button" ? HTMLInputElement : null; if (!P) return "off";
   Object.getOwnPropertyDescriptor(P.prototype, "value").set.call(e, text); tell2("input", InputEvent, { data: text, inputType: "insertText" }); tell2("change"); return "ok";`);
 /** Return hands in the form a field is in, presses a button, and follows a link, unless the page does something of its own with the key. */
-export const KEY = (key: string) => run(`let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; e = e || document.body; const key = ${JSON.stringify(key)}, o = { key, code: key, bubbles: true, cancelable: true, composed: true, keyCode: { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34 }[key] };
+export const KEY = (key: string) => run(`let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; e = e || document.body; if (/^I?FRAME$/.test(e.tagName)) return "frame"; const key = ${JSON.stringify(key)}, o = { key, code: key, bubbles: true, cancelable: true, composed: true, keyCode: { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34 }[key] };
   const free = e.dispatchEvent(new KeyboardEvent("keydown", o)); if (key === "Enter") e.dispatchEvent(new KeyboardEvent("keypress", o)); e.dispatchEvent(new KeyboardEvent("keyup", o)); if (!free) return "ok";
-  if (key === "Enter") { if (e.tagName === "TEXTAREA" || e.isContentEditable) return "ok"; const f = e.form || e.closest && e.closest("form"); if (/^(?:BUTTON|A|SUMMARY)$/.test(e.tagName)) e.click(); else if (f) { const b = [...f.elements].find(x => isSubmit(x) && !x.disabled); if (b) b.click(); else if (f.requestSubmit) f.requestSubmit(); } }
+  if (key === "Enter") { const p = pushes(e); if (p && p.tagName === "FORM") { if (p.requestSubmit) p.requestSubmit(); } else if (p) p.click(); }
   else if (key === "PageDown" || key === "PageUp") scrollBy(0, (key === "PageDown" ? 0.85 : -0.85) * innerHeight); else if (key === "Backspace" && "value" in e) { window.__wmMine = true; try { document.execCommand("delete"); } finally { window.__wmMine = false; } } return "ok";`);
 /** The page itself, or the part of it that scrolls. */
 export const SCROLL = (down: boolean) => run(`const d = ${down ? 1 : -1} * 0.85 * innerHeight, was = scrollY; scrollBy(0, d); if (scrollY !== was) return "ok"; let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); while (e && !(e.scrollHeight > e.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; if (e) e.scrollBy(0, d); return "ok";`);
@@ -38,7 +39,7 @@ export class PadPages {
   /** Is the app open on that device? Its pages stay while it is away for a moment. */
   there: (device: string) => boolean = () => true;
   constructor(private pad: OnPad, private reach: (host: string) => Promise<string | null> = publicAddress) {}
-  has(scope: string): boolean { const p = this.pages.get(scope); return !!p && (!p.device || this.there(p.device)); }
+  has(scope: string): boolean { const p = this.pages.get(scope); return !!p?.device && this.there(p.device); }
   where(scope: string): { url: string; title: string } | null { const p = this.pages.get(scope); return p ? { url: p.url, title: p.title } : null; }
   seen(scope: string): Seen | null { return this.pages.get(scope)?.seen ?? null; }
   field(scope: string): string | undefined { return this.pages.get(scope)?.field; }
@@ -52,7 +53,9 @@ export class PadPages {
   /** The app waits for the page that a step led to, which can take a while. */
   private script(scope: string, js: string, settle = false) { this.page(scope); return this.step(scope, { op: "run", js: wrap(js), settle }, settle ? 45_000 : 20_000); }
   private async does(scope: string, js: string, no: Record<string, string>): Promise<Seen> {
-    const how = await this.script(scope, js, true), p = this.page(scope); if (how !== "ok") throw new Error(how == null && p.late ? WAIT : no[how] ?? CHANGED); this.onChange(scope); return p.late ? this.later(p, LATE) : this.read(scope);
+    const how = await this.script(scope, js, true), p = this.page(scope); if (how !== "ok") throw new Error(how == null && p.late ? WAIT : no[how] ?? CHANGED); this.onChange(scope); if (p.late) return this.later(p, LATE);
+    // It happened, whatever comes of reading on: they tapped into the page, or it closed itself.
+    return this.read(scope).catch(e => this.later(p, done(e.message)));
   }
   /** What is there still is the page before, so nothing of it is shown or used. */
   private later(p: Leaf, say: string): Seen { p.spots = []; return p.seen = { url: p.url, title: p.title, elements: [], text: say, more: false }; }
@@ -69,25 +72,27 @@ export class PadPages {
   async read(scope: string): Promise<Seen> {
     const g: any = await this.script(scope, COLLECT), p = this.page(scope), elements: Element[] = [], lines: string[] = []; if (!g) return this.later(p, `(${WAIT})`); p.spots = []; let more = !!g?.more, size = 0;
     for (const x of g?.items ?? []) {
-      const words = x.k === "StaticText" ? x.t : /Field|TextView|PopUpButton/.test(x.k) ? x.names[0] ?? "" : x.names.join(" / "), v = x.v && x.v !== "(filled)" && /Field|TextView/.test(x.k) && SECRET_FIELD.test(x.names.join(" ")) ? "(filled)" : x.v, text = `${words}${v ? ` = ${v}` : ""}`; if (!text.trim() && x.k === "StaticText") continue;
+      const words = x.k === "StaticText" ? x.t : /Field|TextView|PopUpButton/.test(x.k) ? x.names[0] ?? "" : x.names.join(" / "), v = x.v && x.v !== "(filled)" && /Field|TextView/.test(x.k) && SECRET_FIELD.test(x.names.join(" ")) ? "(filled)" : cut(String(x.v ?? "")), text = `${words}${v ? ` = ${v}` : ""}`; if (!text.trim() && x.k === "StaticText") continue;
       if ((size += text.length) > 14_000) { more = true; break; } const n = elements.length + 1;
       elements.push({ n, kind: x.k, text: x.guessed ? "" : text, x: Math.round(x.b[0] + x.b[2] / 2), y: Math.round(x.b[1] + x.b[3] / 2), w: x.b[2], h: x.b[3] }); p.spots.push({ i: x.i ?? -1, kind: x.k, names: x.names ?? [] });
       lines.push(x.k === "StaticText" ? text : `[${n}] ${x.k} ${x.guessed ? `(an icon, probably ${words})` : text || "(no name)"}${x.off ? " (off)" : ""}`);
     }
-    return p.seen = { url: p.url, title: p.title, elements, text: lines.join("\n"), more };
+    return p.seen = { url: p.url, title: p.title, elements, text: lines.join("\n"), more, filled: filled(g.items ?? []) };
   }
   spot(scope: string, n: number): { element: Element; seen: Seen } { const p = this.pages.get(scope), e = p?.seen?.elements[n - 1]; if (!p?.seen || !e || !(p.spots[n - 1]!.i >= 0)) throw new Error(`There is nothing to use at ${n}. Read the page again.`); return { element: e, seen: p.seen }; }
   async look(scope: string, n: number): Promise<Told> {
     this.spot(scope, n); const s = this.page(scope).spots[n - 1]!, flat = (x: string[]) => x.join("|").toLowerCase().replace(/\d+/g, "#"), now: Told | null = await this.script(scope, run(`const e = window.__wm && window.__wm[${s.i}]; return e && e.isConnected ? tell(e) : null;`));
     if (!now && this.page(scope).late) throw new Error(WAIT); if (!now || now.kind !== s.kind || flat(now.names) !== flat(s.names)) throw new Error(CHANGED); return now;
   }
-  async focus(scope: string): Promise<Focus> { const f = await this.script(scope, FOCUS); if (!f && this.page(scope).late) throw new Error(WAIT); return f?.on === "frame" || !f ? { on: "nothing" } : f; }
+  async focus(scope: string): Promise<Focus> { const f = await this.script(scope, FOCUS); if (!f && this.page(scope).late) throw new Error(WAIT); if (f?.on === "frame") throw new Error(FRAME); return f ?? { on: "nothing", button: null }; }
   async click(scope: string, n: number): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); p.field = /Field|TextView/.test(e.kind) ? e.text.split(" = ")[0] : undefined; return this.does(scope, CLICK(p.spots[n - 1]!.i), { off: "That is switched off right now." }); }
   async type(scope: string, n: number, text: string): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); p.field = e.text.split(" = ")[0]; return this.does(scope, TYPE(p.spots[n - 1]!.i, e.kind === "TextView" ? text : text.replace(/[\r\n]+/g, " ").trimEnd()), { none: `"${text}" is not one of the choices.`, off: "Nothing can be typed there." }); }
-  async key(scope: string, key: string): Promise<Seen> { return this.does(scope, KEY(key), {}); }
+  async key(scope: string, key: string): Promise<Seen> { return this.does(scope, KEY(key), { frame: FRAME }); }
   async scroll(scope: string, down: boolean): Promise<Seen> { return this.does(scope, SCROLL(down), {}); }
   async back(scope: string): Promise<Seen> { const p = this.page(scope); p.field = undefined; await this.step(scope, { op: "back" }, 45_000); return p.late ? this.later(p, `(${WAIT})`) : this.read(scope); }
-  async shot(scope: string): Promise<Buffer | null> { const p = this.page(scope), r = await this.pad({ op: "shot", page: scope }, 6000, p.device).catch(() => null); return typeof r?.jpeg === "string" ? Buffer.from(r.jpeg, "base64") : null; }
+  /** The pages that are really open there, as the app says when it comes back. The others went with it. */
+  keep(device: string, open: string[]) { for (const [s, p] of this.pages) if (p.device === device && !open.includes(s)) { this.pages.delete(s); this.onChange(s); } }
+  async shot(scope: string): Promise<Buffer | null> { const p = this.page(scope), r = await this.pad({ op: "shot", page: scope }, 6000, p.device).catch(e => { if (/^closed$/i.test(e.message)) { this.pages.delete(scope); this.onChange(scope); } return null; }); return typeof r?.jpeg === "string" ? Buffer.from(r.jpeg, "base64") : null; }
   async close(scope: string): Promise<void> { const p = this.pages.get(scope); if (!this.pages.delete(scope)) return; await this.pad({ op: "close", page: scope }, 4000, p!.device).catch(() => {}); this.onChange(scope); }
   /** The owner does something there themselves: a sign-in, or proving that they are human. */
   async hand(scope: string, who: string, why: string): Promise<string> { const p = this.page(scope), r = await this.pad({ op: "ask", page: scope, who, why }, 20_000, p.device); if (typeof r?.url === "string") p.url = r.url; p.seen = null; return new URL(p.url).hostname.replace(/^www\./, ""); }

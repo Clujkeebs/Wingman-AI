@@ -12,7 +12,7 @@ import { ChatGPT } from "../core/chatgpt.js";
 import { Audit } from "../core/audit.js";
 import { Memory, makeEmbedder } from "../core/memory.js";
 import { Rules, Facts, Match, Effect } from "../core/rules.js";
-import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
+import { askedFor, wantsMany, callsFor, effectsOf, ownerNamed, payingScreen, returnIn, toolEffects, type Effect as Does, type Doing } from "../core/effects.js";
 import { Recipes, intentKey, repeatable } from "../core/recipes.js";
 import { FastClaude, SMALL_MODEL } from "./fast.js";
 import { Autopilot, Project } from "../core/autopilot.js";
@@ -523,7 +523,7 @@ export class Wingman {
     return job == null ? undefined : String((this.db.prepare("select text from tasks where id=?").get(job) as any)?.text ?? "") || undefined;
   }
   /** One action on the device, judged by what it does to the controls it touches. */
-  private judge(op: Doing["op"], action: string, text: string | undefined, at: { controls: At["controls"]; screen: At["screen"] | null; field?: string }, scope: string, tainted: boolean, more: { submit?: boolean; app?: string; declared?: Does["kind"]; /** Something could go out with it, so a "go on" from before is not enough. */ leaves?: boolean; /** A yes is good for this place only, and only while the card would say the same. */ place?: string } = {}): Promise<Decision> {
+  private judge(op: Doing["op"], action: string, text: string | undefined, at: { controls: At["controls"]; screen: At["screen"] | null; field?: string }, scope: string, tainted: boolean, more: { submit?: boolean; app?: string; declared?: Does["kind"]; /** Something could go out with it, so a "go on" from before is not enough. */ leaves?: boolean; /** A yes is good for this place only, and only while the card would say the same. */ place?: string; /** Which page of it, and what stands in its fields. */ mark?: string; /** The field written in last. */ box?: string } = {}): Promise<Decision> {
     const asked = this.ownerWords(scope), base = { screen: at.screen, field: at.field, asked, text, declared: more.declared };
     const does: Does[] = op === "tap" && at.controls.length ? at.controls.flatMap(control => effectsOf({ ...base, op, control })) : effectsOf({ ...base, op, ...(op === "tap" ? { control: { kind: "", text: text ?? "" } } : {}) });
     if (more.submit) does.push(...effectsOf({ ...base, op: "enter" }));
@@ -534,7 +534,7 @@ export class Wingman {
     // He asked for exactly this a moment ago. That is his yes.
     const wanted = does.length > 0 && !tainted && this.lenient && does.every(d => askedFor(d, this.saidLately(scope), at.screen, text)) && this.firstOf(scope, does.map(d => d.kind));
     const mutates = !looks && (tainted || op === "tap" || op === "type" || op === "enter" || op === "shortcut" || does.length > 0);
-    const card = effectCard(does.map(d => d.kind), text, called, at.screen) ?? cardWords(action, text, called, more.submit), key = more.place === undefined ? undefined : createHash("sha256").update(`${more.place}\n${action}\n${text ?? ""}\n${card.text}`).digest("hex").slice(0, 32);
+    const card = effectCard(does.map(d => d.kind), text, called, at.screen, more.box) ?? cardWords(action, text, called, more.submit), key = more.place === undefined ? undefined : createHash("sha256").update(`${more.place}\n${does.length ? more.mark ?? "" : ""}\n${action}\n${calm(text ?? "")}\n${calm(card.text)}`).digest("hex").slice(0, 32);
     return this.decide({ action, app, text, mutates, tainted, named, asked: wanted, effects: does.map(d => d.kind), many: !tainted && wantsMany(does, this.saidLately(scope)), source: scope === "me" ? this.currentSource : scope.startsWith("agent-") ? "agent" : "autopilot", leaves: more.leaves, key, place: more.place }, scope, card, { device: true }).then(d => does.length ? { ...d, lasts: true } : d);
   }
   /** One sentence is a yes for one message or one thing gone. A second one in the same request is asked about. */
@@ -2384,18 +2384,18 @@ export class Wingman {
   async browse(scope: string, a: { do: "open" | "read" | "click" | "type" | "press" | "scroll" | "back" | "close"; url?: string; n?: number; text?: string; key?: string; up?: boolean; /** ipad: the pages in the app. */ on?: "here" | "ipad" }, taint: Taint): Promise<Seen | null> {
     const web = a.on === "ipad" ? this.pad : this.web, seen = web.seen(scope), screen: any = seen ? { app: "com.apple.mobilesafari", name: seen.title || "the browser", elements: seen.elements } : null, spot = a.n == null ? null : web.spot(scope, a.n).element;
     const site = (u: string) => { try { return new URL(u); } catch { return null; } }, here = seen ? site(seen.url) : null;
-    const ask = async (op: Doing["op"], text: string | undefined, how: { controls?: { kind: string; text: string }[]; field?: string; leaves?: boolean; declared?: Does["kind"]; place?: string } = {}) => {
+    const ask = async (op: Doing["op"], text: string | undefined, how: { controls?: { kind: string; text: string }[]; field?: string; leaves?: boolean; declared?: Does["kind"]; place?: string; box?: string } = {}) => {
       // After "go on with this job", looking around goes on. What could carry something out still asks, each time.
       const out = taint.on && !!how.leaves, odd = taint.on && (out || !this.trusts(scope));
-      const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "" });
+      const d = await this.judge(op, op === "url" ? "open" : op, text, { controls: (how.controls ?? []).map(c => ({ n: 0, x: 0, y: 0, w: 0, h: 0, ...c })), screen, field: how.field }, scope, odd, { app: "browser", declared: how.declared, leaves: out, place: how.place ?? here?.origin ?? "", mark: here ? `${pageOf(here)}\n${seen?.filled ?? ""}` : "", box: how.box ?? web.field(scope) });
       if (!d.allow) throw new Error(d.reason ?? "The owner has to say yes to that first.");
     };
     /** As a tap on it: every name it goes by counts, and one without any that hands in a form asks. */
-    const press = (t: Told) => ask("tap", t.names.join(" / ") || "a button without a name", { controls: (t.names.length ? t.names : [""]).map(text => ({ kind: t.kind === "Link" && payingScreen(screen) ? "Button" : t.kind, text })), ...(t.submits && !t.names.length ? { declared: "unclear" as const } : {}) });
-    /** What a yes was for has to be what happens: a page can change while they decide. A number may count on, an amount may not. `looks`: the step looks again by itself. */
+    const press = (t: Told, box?: string) => ask("tap", t.names.join(" / ") || "a button without a name", { ...(box ? { box } : {}), controls: (t.names.length ? t.names : [""]).map(text => ({ kind: t.kind === "Link" && payingScreen(screen) ? "Button" : t.kind, text })), ...(t.submits && !t.names.length ? { declared: "unclear" as const } : {}) });
+    /** What a yes was for has to be what happens: a page can change while they decide. A countdown may go on, an amount or a time may not change. `looks`: the step looks again by itself. */
     const still = async (was: Told | null | undefined, again: () => Promise<Told | null | undefined>, looks = false) => {
-      const flat = (t?: Told | null) => t ? `${t.kind}|${t.names.join("|")}` : "", costs = (s: string) => /[$\u20ac\u00a3\u00a5\u20b9]|\d[.,]\d\d\b/.test(s), x = flat(was), y = looks && !costs(x) ? x : flat(await again());
-      if (web.seen(scope) !== seen || (costs(x + y) ? x !== y : x.replace(/\d+/g, "#") !== y.replace(/\d+/g, "#"))) throw new Error("The page changed while this was decided, so nothing was done. Read it again.");
+      const flat = (t?: Told | null) => t ? calm(`${t.kind}|${t.names.join("|")}`) : "", counts = (s: string) => (s.match(/[$\u20ac\u00a3\u00a5\u20b9]\s?\d[\d.,]*|\d[\d.,]*\s?(?:dollars?|euros?|pounds?|usd|eur|gbp)\b|\d+[.,:]\d\d\b/gi) ?? []).join(" "), x = flat(was), y = looks && !counts(x) ? x : flat(await again());
+      if (web.seen(scope) !== seen || counts(x) !== counts(y) || x.replace(/\d+/g, "#") !== y.replace(/\d+/g, "#")) throw new Error("The page changed while this was decided, so nothing was done. Read it again.");
     };
     if (a.do === "close") { await web.close(scope); if (web === this.web) this.web.last.set(scope, null); return null; }
     if (a.do === "read") return web.read(scope);
@@ -2409,12 +2409,14 @@ export class Wingman {
       if (/^Arrow/.test(k) && (await web.focus(scope)).told?.kind === "PopUpButton") throw new Error("Use type with the choice to pick from a list.");
       if (k === "Enter") {
         // Return does what the cursor is on: it presses a button, or the one that hands in the form around a field.
-        const f = await web.focus(scope), finds = !!f.search || /\b(?:search|find|filter|look ?up|suche|buscar|cherche)/i.test(f.told?.names.join(" ") ?? "");
-        if (f.on === "control") { await press(f.told!); await still(f.told, async () => (await web.focus(scope)).told); }
-        else if (f.on === "field" && f.button && !f.search) { await press(f.button); await still(f.button, async () => (await web.focus(scope)).button); }
-        // On its own in a page, Return in a field that doesn't search sends what was written, whatever the field is called.
-        else if (f.on === "field" && !finds) { await ask("enter", undefined, { field: f.told?.names[0] || "a field without a name", declared: payingScreen(screen) ? "unclear" : "send" }); await still(f.told, async () => (await web.focus(scope)).told); }
-        else await ask("enter", undefined, { field: "SearchField" });
+        const f = await web.focus(scope), name = f.told?.names[0] ?? "", is = f.search ? "search" : returnIn(f.told?.names.join(" ") ?? ""), again = () => web.focus(scope), pays = payingScreen(screen);
+        const hands = !!f.button && (f.button.submits && !f.button.names.length || f.button.names.some(text => effectsOf({ op: "tap", control: { kind: f.button!.kind, text }, screen }).length > 0));
+        if (f.on === "control" && f.told!.kind !== "Switch") { await press(f.told!); await still(f.told, async () => (await again()).told); }
+        // The button it presses is judged as a click on it would be, wherever the cursor is.
+        if (f.button && (hands || f.on !== "field" || is !== "compose")) { await press(f.button, name); await still(f.button, async () => (await again()).button); }
+        // Where nothing hands in a form, the page does something of its own with Return. In a field for words that is sending them.
+        else if (f.on === "field" && (is === "compose" || is === "unknown")) { await ask("enter", undefined, { field: name || "a field without a name", box: name, declared: pays ? "unclear" : "send" }); await still(f.told, async () => (await again()).told); }
+        else await ask("enter", undefined, { field: "SearchField", ...(pays && is !== "search" ? { declared: "unclear" as const } : {}) });
       }
       return web.key(scope, k);
     }
@@ -2922,11 +2924,15 @@ export class Wingman {
   }
 }
 
+/** A countdown and a counter in brackets go on while they decide: "Pay $45.00 (9:59)", "Send in 5 s", "Messages (3)". */
+const calm = (s: string) => s.replace(/\(\s*\d{1,3}(?::\d\d){0,2}\s*(?:s|sec|seconds|m|min|minutes)?\s*\)|\b(in|expires in|ends in|left:?)\s+\d+(?::\d\d){0,2}\s*(?:s|sec|seconds?|m|min|minutes?)?\b|\b\d+(?::\d\d){0,2}\s*(?:s|sec|seconds?|min|minutes?)? left\b/gi, "$1 #").replace(/\s+/g, " ").trim();
+/** Which page of a site, without what changes at every visit. */
+const pageOf = (u: URL) => { const q = [...u.searchParams].filter(([k, v]) => v.length <= 60 && !/^(?:_|utm|ref|src|source|trk|sid|session|token|nonce|csrf|state|ts|t|time|cb|rand|click|fbclid|gclid)/i.test(k)).sort().map(([k, v]) => `${k}=${v}`).join("&"); return `${u.pathname}?${q}${u.hash.length > 1 && u.hash.length < 200 ? u.hash : ""}`; };
 /** Where a yes for good holds, in words: "on ebay.com", "in Messages", "with Gmail". Empty where one name stands for everything at once. */
 const placeName = (p?: string | null): string => {
   if (!p) return ""; if (/^https?:/.test(p)) try { return `on ${new URL(p).hostname.replace(/^www\./, "")}`; } catch { return ""; }
-  const app = p.match(/^app:(.+)$/)?.[1]; if (app) return app === "browser" ? "" : `in ${appName(app)}`;
-  const tool = p.match(/^tool:([a-z0-9-]+?)__/i)?.[1]; return !tool || /^(?:composio|wingman|hands)$/i.test(tool) ? "" : `with ${entry(tool)?.name ?? tool[0]!.toUpperCase() + tool.slice(1)}`;
+  const app = p.match(/^app:(.+)$/)?.[1]; if (app) return /^browser$|safari|chrome|firefox|edgemac|msedge|brave|duckduckgo|opera/i.test(app) ? "" : `in ${appName(app)}`;
+  const tool = p.match(/^tool:([a-z0-9-]+?)__/i)?.[1]; return !tool || /^(?:composio|rube|zapier|make|n8n|pipedream|ifttt|wingman|hands)$/i.test(tool) ? "" : `with ${entry(tool)?.name ?? tool[0]!.toUpperCase() + tool.slice(1)}`;
 };
 /** It asks to be taken somewhere, and not at a time or for something that changes. */
 /** Is this what an agent could do, and not a no or a question of its own? */

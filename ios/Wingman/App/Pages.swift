@@ -78,7 +78,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         }
         if op == "ask" {
             guard await arrived(page, within: 12) else { throw Problem("The page is still loading. Ask again in a moment.") }
-            guard at[page]?.scheme == "https" else { throw Problem("This page isn’t safe to sign in on.") }
+            guard address(page)?.scheme == "https" else { throw Problem("This page isn’t safe to sign in on.") }
             ask(page, agent: a["who"] as? String ?? "", why: a["why"] as? String ?? "")
             return state(page, view, nil)
         }
@@ -112,24 +112,30 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
     /// While another page is on its way, the address is still the one of the page that is there.
     private func state(_ page: String, _ v: WKWebView, _ value: String?) -> [String: Any] {
         let late = going.contains(page)
-        var s: [String: Any] = ["url": (late ? at[page] : v.url ?? at[page])?.absoluteString ?? "", "title": v.title ?? "", "late": late]
+        var s: [String: Any] = ["url": address(page)?.absoluteString ?? "", "title": v.title ?? "", "late": late]
         if let value { s["value"] = value }
         return s
     }
     /// Until no other page is on its way.
     private func arrived(_ page: String, within seconds: TimeInterval) async -> Bool {
         let end = Date() + seconds
-        while going.contains(page), Date() < end { try? await Task.sleep(for: .milliseconds(150)) }
+        while going.contains(page), Date() < end {
+            try? await Task.sleep(for: .milliseconds(150))
+            // Another place in the same page ("#sent") is there at once, and nothing says so.
+            if let view = open[page], !view.isLoading { going.remove(page) }
+        }
         return !going.contains(page)
     }
+    /// Where a page really is. The one on its way does not count yet.
+    private func address(_ page: String) -> URL? { going.contains(page) ? at[page] : open[page]?.url ?? at[page] }
     private func go(_ page: String, _ address: String) async throws -> [String: Any] {
         guard let url = URL(string: address), Self.may(url) else { throw Problem("That address can’t be opened.") }
         guard showing?.page != page else { throw Problem("They are signing in there right now. Wait until you hear that they are done.") }
         let view = self.view(for: page)
         failed[page] = nil
         wants.removeAll { $0.page == page } // whoever goes somewhere new asks again if it has to
-        going.insert(page)
         view.load(URLRequest(url: url, timeoutInterval: 25))
+        going.insert(page)
         await settle(page, view, first: 400)
         if let why = failed[page] { throw Problem("The page didn’t open: " + why) }
         return state(page, view, nil)
@@ -193,7 +199,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         open[page]?.stopLoading(); open[page]?.removeFromSuperview()
         open[page] = nil; used[page] = nil; failed[page] = nil; at[page] = nil; hosts[page] = nil
         going.remove(page)
-        if showing?.page == page { showing = nil }
+        if let want = showing, want.page == page { showing = nil; if !want.agent.isEmpty { wants.append(want) } } // it still waits for you
     }
     private func name(of view: WKWebView) -> String? { open.first { $0.value === view }?.key }
 
@@ -228,7 +234,7 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         return parts.dropFirst().joined(separator: ".")
     }
     private func ask(_ page: String, agent: String, why: String) {
-        let want = Want(page: page, agent: agent, host: Self.host(at[page]), why: why, address: at[page]?.absoluteString ?? "")
+        let want = Want(page: page, agent: agent, host: Self.host(address(page)), why: why, address: address(page)?.absoluteString ?? "")
         wants.removeAll { $0.page == page }
         // Wingman asks because you are talking with it. An agent waits until you come to it.
         guard agent.isEmpty else { wants.append(want); return }
@@ -327,7 +333,11 @@ final class Pages: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegat
         failed[page] = error.localizedDescription
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { if let page = name(of: webView), !webView.isLoading { going.remove(page) } }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { if let page = name(of: webView) { close(page) } }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let page = name(of: webView) else { return }
+        // iOS takes the memory back while you look up a code in another app. The sheet stays, and its page comes again.
+        if showing?.page == page, let url = at[page] { webView.load(URLRequest(url: url)) } else { close(page) }
+    }
 }
 
 // MARK: - Where you see them
