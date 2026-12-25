@@ -11,6 +11,7 @@ export function amend(said: string, had: Timed, now: number, tz: string): number
   let u = said.toLowerCase().replace(/[’]/g, "'").replace(/\b([ap])\.m\.?(?=\W|$)/g, "$1m").replace(/[!?;,]|\.(?!\d)/g, " ").replace(/\s+/g, " ").trim(), sure = false;
   for (let m; (m = u.match(/^(no|nope|wait|actually|sorry|oops|i meant|i mean|i said|make that|um+|uh+|oh|and|but|okay|ok|hm+|well|please|can you|could you|let's|hey|or) (?=\S)/)) && m[1] !== "make that";) { sure ||= /^(?:no|nope|wait|actually|sorry|oops|i )/.test(m[1]!); u = u.slice(m[0].length); }
   for (let m; (m = u.match(/ (please|instead|rather|then|actually|not \d{1,2}(?::\d\d)?(?: ?[ap]m)?)$/));) { sure ||= /^(?:instead|rather|actually|not)/.test(m[1]!); u = u.slice(0, -m[0].length); }
+  if (new RegExp(`^wait (?:for )?${LONG}$`).test(said.toLowerCase().replace(/[.!,]/g, "").trim())) return null; // that is something to wait for
   let m: RegExpMatchArray | null, to: string;
   // An hour later, half an hour earlier, five more minutes.
   const by = (ms: number | null, back: boolean) => { if (!ms || had.repeats) return null; const at = had.at + (back ? -ms : ms); return at > now + 1000 ? at : null; }, long = (s: string) => duration(digits(s).replace(/^at /, ""));

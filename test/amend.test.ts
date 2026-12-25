@@ -20,7 +20,7 @@ test("another time for what was set last: the day or the clock stays when only t
   for (const [s, min] of [["make it 10 minutes", 10], ["make it 10", 10], ["no, 7 minutes", 7], ["five more minutes", 10], ["add another minute", 6], ["two minutes less", 3], ["make it half an hour", 30]] as const) assert.equal((amend(s, timer, NOW, TZ)! - NOW) / 60_000, min, s);
 });
 test("anything else is not a time", () => {
-  for (const s of ["no that's wrong", "actually never mind", "no, call Mom", "make that two reminders", "actually Matt is coming at 5", "no thanks", "make it a list", "make it shorter", "change it to ship the Luka", "noon", "at 5", "tomorrow", "make it", "ok"]) assert.equal(said(s, reminder), null, s);
+  for (const s of ["no that's wrong", "actually never mind", "no, call Mom", "make that two reminders", "actually Matt is coming at 5", "no thanks", "make it a list", "make it shorter", "change it to ship the Luka", "noon", "at 5", "tomorrow", "make it", "ok", "wait 10 minutes", "and at 6", "wait what time is it", "no wait call her at 6"]) assert.equal(said(s, reminder), null, s);
   for (const s of ["make it at Joe's", "make it 2 hours long", "make it two hours"]) assert.equal(said(s, event), null, s); for (const s of ["make it Monday", "an hour later"]) assert.equal(said(s, daily), null, s); assert.equal(said("make it noon", timer), null);
   const ctx: any = { lock: { on: false, now: NOW, tz: TZ }, agents: [{ slug: "scout", name: "Scout" }] }; assert.equal(route("actually make that noon", { ...ctx, timed: reminder }).lane, "amend"); assert.notEqual(route("actually make that noon", ctx).lane, "amend"); assert.notEqual(route("no, 8", { ...ctx, timed: reminder, question: "Send it at 7?" }).lane, "amend");
 });
