@@ -59,11 +59,23 @@ repository is public.
 - Locked in: an agent goes on round after round until a thing is done and can show it (`src/brain/goals.ts`, tools `my_goal`, `agent_goal`,
   `POST /v1/agents/:slug/goal`). Agents ask each other (`colleague`, a thread of two in `groups.ts`), keep tables (`src/core/tables.ts`,
   `my_data`, `/v1/agents/:slug/data`), and learn from a post only what the owner says yes to (`src/brain/tips.ts`, `posts.ts`, `learn_from`,
-  `/v1/learn`). `GET /v1/agents/:slug` has `goal`, `items`, `data`, `how`. The apps don't show these four yet.
+  `/v1/learn`). `GET /v1/agents/:slug` has `goal`, `items`, `data`, `how`.
 - One lead, many at work (`docs/LEAD.md`): the board (`src/brain/board.ts`, `GET /v1/board`), the desk in front of a busy agent (`weigh`), the
   quiet step that puts words in order and may not change a fact (`src/brain/sharpen.ts`, `keepsFacts`), effort and Auto (`src/core/gauge.ts`,
   `src/brain/auto.ts`), usage (`GET /v1/usage`, tool `usage`), the free AI without a key (preset `kilo` in `src/core/ais.ts`; `leaky()` keeps
   everything private away from it).
+- Logins for the agents (`src/core/vault.ts`, `Browsers.signIn`, `Wingman.login`, `/v1/vault`): encrypted, typed in by code only on exactly that
+  site, never seen by an AI. Cards stay in the iPad's Keychain; `do: card` asks there with shop and total, needs the face, and covers one press
+  of the button that pays (`Wingman.payCard`, `paysNow`, `Browsers.card`).
+- Pages online with a database and accounts (`src/core/hosted.ts`, `src/brain/online.ts`, tool `site_data`, `/v1/hosted`), in a database file of
+  its own (`hosted.db`). A hosted page's sign-in lives in the tab's name, because its sandbox has no storage.
+- Real iPhone and iPad apps by agents (`src/brain/apps.ts`, tool `ipad_app`, `src/brain/appkit/`): private repository `wingman-apps`, a Mac at
+  GitHub, a file with Install (`sidestore://`), address `/i/...` that ends after a day or two.
+- Servers from the internet are read before an AI gets their tools, and daily (`src/core/mcpguard.ts`).
+- `/privacy`, `/terms`, `/safety` (`web/*.html`; where to write to comes from `WINGMAN_CONTACT`).
+- Wingman improving itself: a change needs a test that fails on what is live (`proves` in `src/brain/ship.ts`), failed and corrected agent
+  runs are evidence, a version that starts three times in twenty minutes is taken back (`shaky`).
+- The page on computers shows all of it (`web/board.js`, `work.js`, `accounts.js`, `learn.js`, `page.js`). Contract: `handover/contract-more.md`.
 - What the iPad app does without the helper, seen from the brain: `src/brain/native.ts`, `src/core/tunes.ts`.
 
 ## Being built
@@ -73,18 +85,15 @@ repository is public.
 
 | What | Where | What is left |
 |---|---|---|
-| iPad app: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing, "What Wingman can use" | in `ios/`, built by `ios.yml` since commit `63d65dd` | Read the build, fix what Xcode refuses, look at the pictures (`Wingman-screens-*`), put the green run's id into `release/ipad-run`, push. The device build uses Xcode 26.3 (AlarmKit), the simulator jobs the machine's own |
-| The iPad app for all of it: board, goal, tables, tips, waiting messages, AIs with Auto, usage, logins, cards in the Keychain with a pay sheet, online pages | merged into `ios/`; type check on Linux is clean, **not yet built with Xcode** | Push without `[skip actions]` once run 51833373304 is through, read the build, look at the pictures, then try card and Face ID on a real iPad |
-| The same for the page on computers (`web/board.js`, `work.js`, `accounts.js`, `learn.js`) | merged | Nobody has tried it in Safari or Firefox yet |
-| Logins for the agents' own browser: `src/core/vault.ts`, `Browsers.signIn`, `Wingman.login`, routes `/v1/vault` | done on the brain, `test/vault.test.ts`; the pages for it come with the two helpers | The apps |
-| Pages online with a database and accounts (`src/core/hosted.ts`, `src/brain/online.ts`), paying with the owner's card (`Browsers.card`, `Wingman.payCard`), `/privacy`, `/terms`, `/safety` (`web/*.html`, address from `WINGMAN_CONTACT`) | done on the brain, `test/hosted.test.ts`, `card.test.ts`, `early.test.ts` | A lawyer should read the three pages before Wingman is sold; set `WINGMAN_CONTACT` |
-| Apps an agent builds, installed from Wingman: tool `ipad_app`, `src/brain/apps.ts`, script and starter in `src/brain/appkit/` | done; `.github/workflows/app-kit.yml` builds the starter on a real Mac | Read that run. Nobody has installed one on a real iPad yet |
-| Servers from the internet (`src/core/mcpguard.ts`): their tools are read before an AI gets them, and daily | done, `test/mcpguard.test.ts` | The apps show why one is off as its error; a button of its own for "use it anyway" is missing |
-| Wingman improving itself: a change needs a test that fails on what is live (`proves` in `src/brain/ship.ts`), failed and corrected agent runs are evidence, a version that starts three times in 20 minutes is taken back | done, `test/agents.test.ts` | It has not yet had to take back a real one |
+| iPad app, first round: new look, an agent's panel, groups, AlarmKit alarms, music, Shortcuts with results, screen sharing | run 51833373304 of `ios.yml` (commit `63d65dd`) | One picture job was slow and has to run again; then put the id into `release/ipad-run` |
+| iPad app, second round: board, goal, tables, tips, waiting messages, Auto, usage, logins, cards with a pay sheet, online pages, Install | merged into `ios/`, type check on Linux is clean, **not yet built with Xcode** | Push without `[skip actions]`, read the build, look at the pictures, release. Card and Face ID can only be tried on a real iPad |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |
 
 ## Known gaps
 
+- Nobody has paid with a real card, kept a real login or installed an agent's app on a real iPad yet; all of it is tested with stand-ins.
+- A lawyer should read `/privacy` and `/terms` before Wingman is sold, and `WINGMAN_CONTACT` has to be set.
+- The new page on computers hasn't been tried in Safari or Firefox.
 - Nobody has seen the newest iPad build on a real iPad except the owner.
 - The Mac program is tried on Intel Macs; the build for Apple chips is made but not tried on one.
 - There is no App Store version: that needs a paid developer account and the owner's yes.
