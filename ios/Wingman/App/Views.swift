@@ -45,7 +45,7 @@ struct SettingsEntry: Identifiable, Hashable {
     /// The pages under More, each with what it is for.
     static let more: [(id: String, title: String, detail: String)] = [
         ("tries", "What you can say", "Things that work right now"), ("whens", "When something happens", "“When this happens, do that”"), ("memory", "What it remembers", "Look, change, forget"),
-        ("activity", "Everything it did", "Every request and every run"), ("lock", "Locking in", "Which apps pull you away"), ("typing", "Dictation and keyboard", ""),
+        ("computers", "Computers", "Wingman on your Mac or PC"), ("activity", "Everything it did", "Every request and every run"), ("lock", "Locking in", "Which apps pull you away"), ("typing", "Dictation and keyboard", ""),
     ]
 }
 
@@ -127,6 +127,7 @@ struct SettingsPage: View {
         case "learned": LessonsView(who: "wingman-self", name: "Wingman")
         case "lock": LockApps()
         case "people": PeopleView()
+        case "computers": ComputersPage()
         case "me": MyAccountView()
         case "memory": MemoryView()
         case "rules": RulesView()

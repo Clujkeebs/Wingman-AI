@@ -151,6 +151,15 @@ final class TeamTests: XCTestCase {
         XCTAssertEqual(TodayItem(id: "w", title: "w", at: now.addingTimeInterval(20 * h), event: false, whole: true).when(now, calendar: utc), "Tomorrow")
     }
 
+    func testAComputerComesInWithSixDigits() {
+        XCTAssertEqual(ComputerItem.code("482 913"), "482913"); XCTAssertEqual(ComputerItem.code("482-913"), "482913")
+        for wrong in ["", "48291", "4829134", "abc def"] { XCTAssertNil(ComputerItem.code(wrong), wrong) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(ComputerItem(["id": 3, "name": "Chrome on Windows", "last": 1_799_999_000_000.0])?.state(now), "In use")
+        XCTAssertTrue(ComputerItem(["id": 3, "name": "Chrome on Windows", "last": 1_799_000_000_000.0])?.state(now).hasPrefix("Last here") ?? false)
+        XCTAssertNil(ComputerItem(["name": "no number"]))
+    }
+
     func testAGuestIsInvitedHereOrPaused() {
         let now = Date(timeIntervalSince1970: 1_800_000_000), ms = 1_800_000_000_000.0
         XCTAssertEqual(Guest(["id": 1, "name": "Dana"])?.state(now), "Invited"); XCTAssertEqual(Guest(["id": 1, "name": "Dana", "joined": ms, "last": ms - 5000])?.state(now), "Here now")
