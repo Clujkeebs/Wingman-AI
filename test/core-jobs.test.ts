@@ -53,7 +53,7 @@ test("connecting ChatGPT leaves Claude on; only the owner's switch changes it", 
 test("agent processes do not inherit the brain's secrets, and only one Claude sign-in is present", () => {
   const all = { PATH: "/bin", HOME: "/h", GITHUB_TOKEN: "g", GH_TOKEN: "g", CLAUDE_CODE_OAUTH_TOKEN: "plan", ANTHROPIC_API_KEY: "key", ANTHROPIC_AUTH_TOKEN: "a", OPENAI_API_KEY: "o",
     WINGMAN_TOKEN: "s", WINGMAN_HANDS_KEY: "s", SLACK_BOT_TOKEN: "s", TELEGRAM_BOT_TOKEN: "s", GMAIL_REFRESH_TOKEN: "s", TACT_MCP_TOKEN: "s", OPENROUTER_API_KEY: "s", ELEVENLABS_API_KEY: "s", DEEPGRAM_API_KEY: "s" };
-  const keep = ["PATH", "HOME", "GITHUB_TOKEN", "GH_TOKEN"];
+  const keep = ["CLAUDE_CODE_DISABLE_AUTO_MEMORY", "PATH", "HOME", "GITHUB_TOKEN", "GH_TOKEN"];
   assert.deepEqual(Object.keys(agentEnv("claude-plan", all)), [...keep, "CLAUDE_CODE_OAUTH_TOKEN"]);
   assert.deepEqual(Object.keys(agentEnv("anthropic-api", all)), [...keep, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
   assert.deepEqual(Object.keys(agentEnv("codex", all)), [...keep, "OPENAI_API_KEY"]);

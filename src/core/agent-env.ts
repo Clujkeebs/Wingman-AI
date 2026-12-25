@@ -11,5 +11,6 @@ const CLAUDE_KEY = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 /** The environment for one provider's agent: only that provider's sign-in is present, so a key can never quietly win over the plan. */
 export function agentEnv(provider?: Provider, from: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const drop = [...(provider === "claude-plan" ? [] : CLAUDE_PLAN), ...(provider === "anthropic-api" ? [] : CLAUDE_KEY), ...(provider === "codex" ? [] : ["OPENAI_API_KEY"])];
-  return Object.fromEntries(Object.entries(from).filter(([k, v]) => v !== undefined && !drop.includes(k) && !BRAIN_ONLY.some(re => re.test(k)))) as Record<string, string>;
+  // Claude Code would keep a memory of its own beside ours, which nobody reads or checks.
+  return { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ...Object.fromEntries(Object.entries(from).filter(([k, v]) => v !== undefined && !drop.includes(k) && !BRAIN_ONLY.some(re => re.test(k)))) } as Record<string, string>;
 }

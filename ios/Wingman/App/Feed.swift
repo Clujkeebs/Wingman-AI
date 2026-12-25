@@ -9,6 +9,7 @@ struct WorkItem: Identifiable, Equatable { let id: Int; let title: String; let s
 final class HomeFeed: ObservableObject {
     static let shared = HomeFeed()
     @Published var agents: [AgentItem] = []
+    @Published var groups: [GroupItem] = []
     @Published var notices: [NoticeItem] = []
     @Published var reminders: [ReminderItem] = []
     @Published var work: [WorkItem] = []
@@ -23,6 +24,8 @@ final class HomeFeed: ObservableObject {
     @Published var busy: Set<Int> = []
     /// An agent to open, asked for from a notification. Empty is Home itself.
     @Published var wanted: String?
+    /// A group to open, asked for the same way.
+    @Published var wantedGroup: String?
     /// You asked for an agent out loud, without saying what for.
     @Published var hiring = false
     /// An account to sign in to, asked for by voice.
@@ -57,7 +60,7 @@ final class HomeFeed: ObservableObject {
 
     /// Nothing of yours is left on this screen.
     func empty() {
-        agents = []; notices = []; reminders = []; work = []; busy = []
+        agents = []; groups = []; notices = []; reminders = []; work = []; busy = []
         lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
         MiniApps.shared.list = []; Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
         Stage.shared.drafts = [:]; Stage.shared.photo = nil
@@ -70,6 +73,8 @@ final class HomeFeed: ObservableObject {
             func rows(_ key: String) -> [[String: Any]] { home[key] as? [[String: Any]] ?? [] }
             startOver(home["fresh"] as? String ?? "")
             agents = rows("agents").compactMap(AgentItem.init)
+            let together = rows("groups").compactMap(GroupItem.init)
+            if groups != together { groups = together }
             notices = rows("notices").compactMap(NoticeItem.init)
             let invited = home["guest"] as? Bool ?? false, bare = home["needsAi"] as? Bool ?? false
             if guest != invited { guest = invited }

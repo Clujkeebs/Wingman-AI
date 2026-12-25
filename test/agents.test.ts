@@ -24,13 +24,15 @@ process.env.WINGMAN_QUIET = "1"; process.env.WINGMAN_WARM = "0"; process.env.CLA
 delete process.env.OPENROUTER_API_KEY; delete process.env.ANTHROPIC_API_KEY; delete process.env.GITHUB_TOKEN;
 const until = async (f: () => unknown, ms = 3000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("timed out waiting"); await wait(5); } };
 type Do = (w: Wingman, first: string, on: { answer: (t: string) => void; signal: AbortSignal; slug: string }) => Promise<void> | void;
+/** What stands in front, where it stands, has a test of its own (self.test.ts). */
+const after = (first: string) => { assert.match(first, /^\[Wingman\] Where you stand\. /); return first.replace(/^\[Wingman\] Where you stand\. [^\n]*(?:\n\n)?/, ""); };
 function rig(work: Do = (_w, _f, on) => on.answer("Done.")) {
   const dir = mkdtempSync(join(tmpdir(), "wm-ag-")), w = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), events: any[] = [], given: string[] = [];
   w.on(e => events.push(e));
   w.notices.setQuiet("off");
   w.runAgent = (async (_w: Wingman, a: any, run: any) => {
-    given.push(run.first); run.onSession?.(`s-${a.slug}`);
-    await work(w, run.first, { answer: run.onAnswer, signal: run.signal, slug: a.slug });
+    given.push(after(run.first)); run.onSession?.(`s-${a.slug}`);
+    await work(w, after(run.first), { answer: run.onAnswer, signal: run.signal, slug: a.slug });
     return { text: "", sessionId: `s-${a.slug}`, tokensIn: 1, tokensOut: 1, costUsd: 0, ms: 1, ok: !run.signal.aborted, rateLimited: false, model: "claude-plan", acted: true };
   }) as any;
   const idle = () => until(() => !(w.db.prepare("select 1 from queue where status in ('queued','running')").get()));
@@ -210,7 +212,7 @@ test("a restart of the brain carries on where an agent was", async () => {
   const { w, dir } = rig(async (_w, _f, on) => { await new Promise<void>(r => on.signal.addEventListener("abort", () => r())); });
   w.makeAgent({ name: "Long", role: "x" }, "a long job"); await until(() => w.agents.get("long")!.session_id);
   const two = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), given: string[] = [];
-  two.runAgent = (async (_w: any, a: any, run: any) => { given.push(`${a.session_id}: ${run.first}`); run.onAnswer("finished"); return { text: "", sessionId: "s", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 1, ok: true, rateLimited: false, model: "x" }; }) as any;
+  two.runAgent = (async (_w: any, a: any, run: any) => { given.push(`${a.session_id}: ${after(run.first)}`); run.onAnswer("finished"); return { text: "", sessionId: "s", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 1, ok: true, rateLimited: false, model: "x" }; }) as any;
   await two.tick(); await until(() => given.length); assert.match(given[0]!, /^s-long: \[Wingman\] The app restarted/);
 });
 

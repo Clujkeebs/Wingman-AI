@@ -213,7 +213,7 @@ struct LetterBlock: View {
                 .onChange(of: say) { _, t in if t.hasSuffix("\n") { say = String(t.dropLast()); hand() } }
             if say.isEmpty, !busy {
                 // Said out loud, it goes to Wingman with the letter it is about.
-                Button { writing = false; Stage.shared.listen(for: nil, before: "About my reply to \(letter.who): ") } label: { Image(systemName: "mic.fill").font(.body.weight(.semibold)).foregroundStyle(Kin.wing.t).frame(width: 44, height: 44).background(Kin.wing.c, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Say it")
+                Button { writing = false; Stage.shared.listen(for: nil, before: "About my reply to \(letter.who): ") } label: { Image(systemName: "mic.fill").font(.body.weight(.semibold)).foregroundStyle(Palette.buttonText).frame(width: 44, height: 44).background(Palette.button, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Say it")
             } else { Button(action: hand) { QuietLabel(text: busy ? "Writing" : button, filled: true) }.buttonStyle(Pressed()).disabled(busy) }
         }
     }

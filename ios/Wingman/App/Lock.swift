@@ -108,7 +108,6 @@ struct LockRoom: View {
     private var now: Date { Fixture.now ?? Date() }
     private var across: Bool { page.width > page.height && page.width >= 620 }
     private var listening: Bool { voice.mode == .command }
-    private let kin = Kin.wing
 
     var body: some View {
         let side = across ? min(page.height - 72, page.width * 0.44) : min(page.width - 2 * page.gutter, page.height * 0.42)
@@ -117,7 +116,7 @@ struct LockRoom: View {
             Button { Stage.shared.go(.wingman) } label: {
                 Label(lock.on ? "Back to Wingman" : "Not now", systemImage: "chevron.left").font(.body.weight(.semibold)).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(kin.roomText2)
+            .buttonStyle(.plain).foregroundStyle(Palette.ink2)
             layout {
                 if !across { disc(max(140, side)).frame(maxWidth: .infinity) }
                 Group { if listening { heard } else if lock.on { session } else { start } }.frame(maxWidth: across ? .infinity : 560, maxHeight: .infinity, alignment: across ? .leading : .topLeading)
@@ -126,14 +125,14 @@ struct LockRoom: View {
             .frame(maxHeight: .infinity)
         }
         .padding(.horizontal, across ? 40 : page.gutter).padding(.top, 20).padding(.bottom, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(kin.roomText)
-        .background { kin.room.ignoresSafeArea() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(Palette.ink)
+        .background { Palette.page.ignoresSafeArea() }
     }
 
     private func disc(_ side: CGFloat) -> some View {
         ZStack {
-            if lock.on { LockPie(lock: lock, left: kin.roomText2, gone: kin.room3) }
-            else { Circle().fill(kin.room3); Slice(part: CGFloat(minutes) / 90).fill(kin.roomText2).animation(Spring.room, value: minutes) }
+            if lock.on { LockPie(lock: lock, left: Palette.accent, gone: Palette.you) }
+            else { Circle().fill(Palette.you); Slice(part: CGFloat(minutes) / 90).fill(Palette.accent).animation(Spring.room, value: minutes) }
         }
         .frame(width: side, height: side)
     }
@@ -146,7 +145,7 @@ struct LockRoom: View {
                 Text(resting ? "On a break" : lock.goal.isEmpty ? "Locked in" : lock.goal).giant(across ? 60 : 40).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) { LockClock(lock: lock); Text(resting ? "of it left" : "left, until " + lock.until.formatted(date: .omitted, time: .shortened)) }.font(.title2.weight(.semibold))
-                    Text(note).font(.callout).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
+                    Text(note).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 10) {
                     main("I’m done") { LockWork.send("end"); Stage.shared.go(.wingman) }
@@ -171,12 +170,12 @@ struct LockRoom: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 Text("What’s the one thing?").giant(across ? 56 : 38).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                TextField("", text: $goal, prompt: Text("Finish my essay").foregroundStyle(kin.roomText2.opacity(0.7))).font(.title2.weight(.semibold)).focused($typing).submitLabel(.go).onSubmit(begin)
-                    .padding(.horizontal, 22).frame(minHeight: 60).background(kin.room3, in: Capsule()).accessibilityLabel("Your one thing")
+                TextField("", text: $goal, prompt: Text("Finish my essay").foregroundStyle(Palette.ink2)).font(.title2.weight(.semibold)).focused($typing).submitLabel(.go).onSubmit(begin)
+                    .padding(.horizontal, 22).frame(minHeight: 60).background(Palette.you, in: Capsule()).accessibilityLabel("Your one thing")
                 HStack(spacing: 10) { ForEach([25, 50, 90], id: \.self) { length($0) } }
                 main("Lock in", wide: true, begin)
                 trouble
-                Text("You can also just say “lock in for 50 minutes on my essay, no Instagram”." + (lock.record.isEmpty ? "" : " " + lock.record + ".")).font(.callout).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
+                Text("You can also just say “lock in for 50 minutes on my essay, no Instagram”." + (lock.record.isEmpty ? "" : " " + lock.record + ".")).font(.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: across ? 520 : .infinity, alignment: .leading)
         }
@@ -185,23 +184,23 @@ struct LockRoom: View {
     @ViewBuilder private var trouble: some View { if !feed.lockProblem.isEmpty { Text(feed.lockProblem).font(.callout) } }
     private var talk: some View {
         Button { listening ? voice.talk() : Stage.shared.listen(for: nil) } label: {
-            HStack(spacing: 14) { Bars(level: voice.level, live: listening, color: kin.roomText); Text("Talk to Wingman").font(.body.weight(.semibold)) }
-                .padding(.horizontal, 22).frame(minHeight: 56).background(kin.room2, in: Capsule()).contentShape(Capsule())
+            HStack(spacing: 14) { Bars(level: voice.level, live: listening, color: Palette.ink); Text("Talk to Wingman").font(.body.weight(.semibold)) }
+                .padding(.horizontal, 22).frame(minHeight: 56).background(Palette.you, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).padding(.top, 12)
     }
     private func main(_ title: String, wide: Bool = false, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Text(title).font(.title3.weight(.semibold)).lineLimit(1).foregroundStyle(kin.roomButtonText).padding(.horizontal, 26).frame(maxWidth: wide ? .infinity : nil, minHeight: 58).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
+            Text(title).font(.title3.weight(.semibold)).lineLimit(1).foregroundStyle(Palette.buttonText).padding(.horizontal, 26).frame(maxWidth: wide ? .infinity : nil, minHeight: 58).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed())
     }
     private func side(_ title: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 20).frame(minHeight: 58).background(kin.room2, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
+        Button(action: run) { Text(title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 20).frame(minHeight: 58).background(Palette.you, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
     }
     private func length(_ n: Int) -> some View {
         Button { minutes = n; Haptics.tick() } label: {
-            Text("\(n) min").font(.body.weight(.semibold)).foregroundStyle(minutes == n ? kin.roomButtonText : kin.roomText).padding(.horizontal, 20).frame(minHeight: 48).background(minutes == n ? kin.roomButton : kin.room2, in: Capsule()).contentShape(Capsule())
+            Text("\(n) min").font(.body.weight(.semibold)).foregroundStyle(minutes == n ? Palette.buttonText : Palette.ink).padding(.horizontal, 20).frame(minHeight: 48).background(minutes == n ? Palette.button : Palette.you, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).accessibilityAddTraits(minutes == n ? .isSelected : [])
     }

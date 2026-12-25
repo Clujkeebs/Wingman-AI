@@ -65,16 +65,16 @@ struct BubbleFace: Equatable {
     // MARK: Drawing
 
     private static func hex(_ v: UInt32) -> UIColor { UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
-    static let page = hex(0x1B2F9E)
-    private static let accent = hex(0xFFC53F), quiet = hex(0xD3DCFF)
+    static let page = hex(0x18181B)
+    private static let accent = hex(0x7C97FF), quiet = hex(0xA0A0A8)
 
     /// The disc behind the two wings.
     private var disc: UIColor {
         switch mood {
-        case .waiting: return Self.hex(0xFFC53F)
+        case .waiting: return Self.hex(0xF08A00)
         case .error: return Self.hex(0xE3365A)
-        case .paused: return Self.hex(0x545C84)
-        default: return Self.hex(0x4D67EE)
+        case .paused: return Self.hex(0x4A4A52)
+        default: return Self.hex(Wings.blue)
         }
     }
     private var glyph: String? {
@@ -108,7 +108,7 @@ struct BubbleFace: Equatable {
         let w = size.width / k, h = size.height / k
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             let c = context.cgContext
-            (mood == .waiting ? Self.hex(0x7A5000) : Self.page).setFill()
+            Self.page.setFill()
             context.fill(CGRect(origin: .zero, size: size))
             c.scaleBy(x: k, y: k)
             drawMark(middle: CGPoint(x: 46, y: h / 2))
@@ -137,7 +137,7 @@ struct BubbleFace: Equatable {
         }
         disc.setFill(); circle(side / 2).fill()
         let box = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
-        for (path, color) in Art.leaves(in: box) { (mood == .waiting ? Self.hex(0x382300) : color).setFill(); UIBezierPath(cgPath: path.cgPath).fill() }
+        for (path, color) in Wings.leaves(in: box) { (mood == .waiting ? .white : color).setFill(); UIBezierPath(cgPath: path.cgPath).fill() }
         if mood == .working {
             let from = CGFloat(beat) / 16 * 2 * .pi, ring = side / 2 + 6
             UIColor.white.withAlphaComponent(0.25).setStroke()
@@ -155,14 +155,14 @@ struct BubbleFace: Equatable {
 
     @MainActor private func drawMap(_ c: CGContext, _ map: Map, in r: CGRect) {
         let screen = UIBezierPath(roundedRect: r, cornerRadius: 9)
-        Self.hex(0x162782).setFill(); screen.fill()
+        Self.hex(0x26262B).setFill(); screen.fill()
         c.saveGState()
         screen.addClip()
         for kind in [1, 2, 0] {
             for b in map.boxes where b.kind == kind {
                 var f = CGRect(x: r.minX + b.frame.minX * r.width, y: r.minY + b.frame.minY * r.height, width: b.frame.width * r.width, height: b.frame.height * r.height)
                 if kind == 0 { f = f.insetBy(dx: 0, dy: f.height * 0.25) }
-                (kind == 1 ? Self.hex(0x3A52CC) : Self.quiet.withAlphaComponent(kind == 0 ? 0.4 : 0.22)).setFill()
+                (kind == 1 ? Self.hex(0x3A3A42) : Self.quiet.withAlphaComponent(kind == 0 ? 0.4 : 0.22)).setFill()
                 UIBezierPath(roundedRect: f, cornerRadius: min(2.5, min(f.width, f.height) / 2)).fill()
             }
         }

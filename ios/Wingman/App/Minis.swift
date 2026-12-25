@@ -45,15 +45,20 @@ struct Mini: Identifiable, Equatable {
         count = r["count"] as? Int ?? rows.count; undo = r["undo"] as? Bool ?? false
     }
 
-    @MainActor var kin: Kin {
+    /// Its colour is in its sign. The rest of it is as quiet as everything else.
+    var sign: Color {
+        let colour: BirdColour
         switch color {
-        case "red", "orange": return .coral
-        case "yellow": return .marigold
-        case "green": return .mint
-        case "blue", "teal": return .sky
-        case "pink": return .rose
-        default: return .lilac
+        case "red": colour = .brick
+        case "orange": colour = .tangerine
+        case "yellow": colour = .sun
+        case "green": colour = .leaf
+        case "blue": colour = .cobalt
+        case "teal": colour = .lagoon
+        case "pink": colour = .raspberry
+        default: colour = .violet
         }
+        return Kin(colour).name
     }
     func field(_ key: String) -> Field? { fields.first { $0.key == key } }
 
@@ -186,24 +191,24 @@ final class MiniApps: ObservableObject {
 
 // MARK: - Under My things
 
-/// Its colour, its name and the number that matters most.
+/// Its sign, its name and the number that matters most.
 struct MiniTile: View {
     let mini: Mini
     var body: some View {
-        let kin = mini.kin, top = mini.totals.first
+        let top = mini.totals.first, shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         Button { Stage.shared.show(.mini(mini.slug)) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    Text(mini.title).font(.callout.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(mini.title).font(.callout.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 6)
-                    Image(systemName: SymbolName.real(mini.icon)).font(.body.weight(.semibold)).foregroundStyle(kin.t2)
+                    Image(systemName: SymbolName.real(mini.icon)).font(.body.weight(.semibold)).foregroundStyle(mini.sign)
                 }
                 Spacer(minLength: 18)
                 Text(top.map(mini.written) ?? String(mini.count)).headline2().lineLimit(1).minimumScaleFactor(0.55).contentTransition(.numericText())
-                Text(top?.label ?? (mini.count == 1 ? mini.one : mini.one + "s")).font(.footnote.weight(.medium)).foregroundStyle(kin.t2).lineLimit(1)
+                Text(top?.label ?? (mini.count == 1 ? mini.one : mini.one + "s")).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
             }
-            .padding(16).frame(maxWidth: .infinity, minHeight: 128, alignment: .leading).foregroundStyle(kin.t)
-            .background(kin.c, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            .padding(16).frame(maxWidth: .infinity, minHeight: 128, alignment: .leading).foregroundStyle(Palette.ink)
+            .background(Palette.raised, in: shape).overlay { shape.strokeBorder(Palette.line) }.contentShape(Rectangle())
         }
         .buttonStyle(Pressed()).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
@@ -255,32 +260,31 @@ struct MiniRoom: View {
         } else { CornerPage(title: "Gone", page: page) { EmptyView() } content: { Text("That app isn’t there any more.").foregroundStyle(Palette.ink2) } }
     }
     private func head(_ m: Mini) -> some View {
-        let kin = m.kin
-        return VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .top) {
                 Text(m.title).headline1().lineLimit(2).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 12)
-                Image(systemName: SymbolName.real(m.icon)).font(.title.weight(.semibold)).foregroundStyle(kin.t2).padding(.top, 6)
+                Image(systemName: SymbolName.real(m.icon)).font(.title.weight(.semibold)).foregroundStyle(m.sign).padding(.top, 6)
             }
             if !m.totals.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 16) {
                     ForEach(m.totals, id: \.label) { t in
                         VStack(alignment: .leading, spacing: 0) {
                             Text(m.written(t)).font(.title2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
-                            Text(t.label).font(.footnote.weight(.medium)).foregroundStyle(kin.t2)
+                            Text(t.label).font(.footnote).foregroundStyle(Palette.ink2)
                         }
                         .accessibilityElement(children: .combine)
                     }
                 }
             }
             Flow(spacing: 10) {
-                Button { Stage.shared.listen(for: nil, before: "In my app \(m.title): ") } label: { key("Say it", "mic.fill", kin.button, kin.buttonText) }
-                Button { Stage.shared.show(.eyes); Eyes.shared.write(app: m.title) } label: { key("Show it", "camera.fill", kin.t.opacity(0.13), kin.t) }
-                Button { withAnimation(Spring.answer) { writing = 0 } } label: { key("Type it in", "plus", kin.t.opacity(0.13), kin.t) }
+                Button { Stage.shared.listen(for: nil, before: "In my app \(m.title): ") } label: { key("Say it", "mic.fill", Palette.button, Palette.buttonText) }
+                Button { Stage.shared.show(.eyes); Eyes.shared.write(app: m.title) } label: { key("Show it", "camera.fill", Palette.line, Palette.ink) }
+                Button { withAnimation(Spring.answer) { writing = 0 } } label: { key("Type it in", "plus", Palette.line, Palette.ink) }
             }
             .buttonStyle(Pressed())
         }
-        .padding(24).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(kin.t).background(kin.c, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous))
+        .padding(24).frame(maxWidth: .infinity, alignment: .leading).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
     private func key(_ text: String, _ icon: String, _ back: Color, _ ink: Color) -> some View {
         Label(text, systemImage: icon).font(.body.weight(.semibold)).lineLimit(1).foregroundStyle(ink).padding(.horizontal, 18).frame(minHeight: 48).background(back, in: Capsule()).contentShape(Capsule())

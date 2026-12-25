@@ -174,10 +174,13 @@ enum SharedConfig {
         _ = try checked(data, response)
     }
 
-    static func post(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 330) async throws -> [String: Any] {
+    static func post(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 330) async throws -> [String: Any] { try await send("POST", path, body, timeout) }
+    /// Changes only what is in it.
+    static func patch(_ path: String, _ body: [String: Any]) async throws -> [String: Any] { try await send("PATCH", path, body, 60) }
+    private static func send(_ method: String, _ path: String, _ body: [String: Any], _ timeout: TimeInterval) async throws -> [String: Any] {
         guard let url = URL(string: brainURL + path) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: timeout)
-        req.httpMethod = "POST"
+        req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)

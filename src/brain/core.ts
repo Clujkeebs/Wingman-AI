@@ -117,14 +117,14 @@ export class Core {
     return briefText(b);
   }
   /** What came of it goes back, and a coding session leaves a note any other AI can go on from. */
-  async close(a: Agent, r: { ok: boolean; text: string; error?: string; needs?: string }) {
+  async close(a: Agent, r: { ok: boolean; text: string; /** It says itself that it didn't get it all done. */ fell?: boolean; error?: string; needs?: string }) {
     const k = `tact:run:${a.id}`, was = JSON.parse(kvGet(this.w.db, k) ?? "null") as { run: string; asks: number } | null;
     if (!this.tact.remote) return; const said = r.text.replace(/\s+/g, " ").trim();
     if (was) {
       this.w.db.prepare("delete from kv where k=?").run(k);
-      await this.tact.finish(was.run, { outcome: !r.ok ? "failed" : r.needs ? "partial" : "done", summary: said || r.error || "No answer.", proof: r.ok && said ? said : undefined, problems: r.ok ? undefined : [{ what: r.error ?? "it stopped without a result" }],
+      await this.tact.finish(was.run, { outcome: !r.ok ? "failed" : r.needs || r.fell ? "partial" : "done", summary: said || r.error || "No answer.", proof: r.ok && said ? said : undefined, problems: r.ok ? undefined : [{ what: r.error ?? "it stopped without a result" }],
         // One ask is closed by its result. With several, the agent closed each with its own proof; what it did not close is still open, and shows.
-        ...(r.ok && !r.needs && said && was.asks < 2 ? { asks: [{ n: 1, state: "done" as const, proof: said }] } : r.needs ? { asks: [{ n: 1, state: "waiting" as const, proof: r.needs }] } : {}) }).catch(() => {});
+        ...(r.ok && !r.needs && !r.fell && said && was.asks < 2 ? { asks: [{ n: 1, state: "done" as const, proof: said }] } : r.needs ? { asks: [{ n: 1, state: "waiting" as const, proof: r.needs }] } : {}) }).catch(() => {});
     }
     if (a.kind === "code" && a.repo && said) await this.tact.saveJob({ name: `wm-${a.slug}`.slice(0, 40), project: this.projectOf(a), goal: a.role.replace(/\s+/g, " ").slice(0, 280), done: [said.slice(0, 280)], next: r.needs ? [`Get the owner's answer: ${r.needs}`.slice(0, 280)] : ["Check what is on the branch, then go on with the goal"], ...(a.branch ? { files: [`https://github.com/${a.repo}/tree/${a.branch}`] } : {}), notes: `Wingman's session "${a.name}" on ${a.repo}${a.branch ? `, branch ${a.branch}` : ""}.` }).catch(e => this.w.log(`tact checkpoint: ${e.message}`));
     this.soon();

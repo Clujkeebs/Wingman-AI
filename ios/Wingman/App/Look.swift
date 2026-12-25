@@ -1,4 +1,5 @@
-// Wingman's look: ink on white, one deep blue for Wingman, and a map of where it is acting.
+// Wingman's look: near-black on white, soft grey cards, tight friendly headlines, and a map of where it is acting. Colour belongs to
+// the birds: everything else is neutral.
 // The springs and the 4-point grid are adapted from Freefall (MIT, Copyright (c) 2026 Freefall contributors,
 // github.com/walidboulanouar/freefall); see NOTICE. Colours, marks and drawing are ours.
 import SwiftUI
@@ -16,50 +17,99 @@ extension Color {
     }
 }
 
-/// Night-sky ink on white, and one deep blue that is Wingman itself. Everyone else has a colour of their own (see Kin).
+/// Neutral by day and by night. An agent's own colour is in its bird, in the light card of its question and in its name (see Kin).
 enum Palette {
-    static let accent = Color.pair(0x2742D0, 0x7088FF)
-    static let accentHi = Color.pair(0x4D67EE, 0x93A6FF)
-    static let accentDeep = Color.pair(0x1E36B4, 0x4D67EE)
-    /// Behind white button text: dark enough to read in both modes.
-    static let button = Color.pair(0x2742D0, 0x3A56E4)
-    /// Blue words.
-    static let signal = Color.pair(0x2742D0, 0x9DB1FF)
-    static let hold = Color.pair(0xFFC53F, 0xFFC53F)
-    static let holdText = Color.pair(0x7A5000, 0xFFC53F)
+    /// Switches, links, what is live, and what you have not seen.
+    static let accent = Color.pair(0x2F5BFF, 0x7C97FF)
+    /// The same blue for words you can tap.
+    static let signal = accent
+    /// The main button, and the words on it.
+    static let button = Color.pair(0x131316, 0xF4F4F2)
+    static let buttonText = Color.pair(0xFFFFFF, 0x131316)
+    /// It waits for you: the dot, and the words.
+    static let hold = Color.pair(0xF08A00, 0xFFB454)
+    static let holdText = Color.pair(0xA85400, 0xFFB454) // a shade darker than on white alone: it is read on the grey rows too
     static let bad = Color.pair(0xC62348, 0xFF7E97)
     static let good = Color.pair(0x0B7A50, 0x66D2A3)
-    static let ink = Color.pair(0x0F1538, 0xEEF1FF)
-    static let ink2 = Color.pair(0x545C84, 0xA6B0DA)
-    static let line = Color.pair(0x0F1538, 0xEEF1FF, 0.10, 0.14)
-    static let page = Color.pair(0xFFFFFF, 0x0B1130)
+    static let ink = Color.pair(0x131316, 0xF4F4F2)
+    static let ink2 = Color.pair(0x6B6B73, 0xA0A0A8)
+    static let line = Color.pair(0x131316, 0xFFFFFF, 0.09, 0.10)
+    static let page = Color.pair(0xFFFFFF, 0x121214)
     /// The list of who is there.
-    static let side = Color.pair(0xF2F5FD, 0x111840)
-    static let card = Color.pair(0xF2F5FD, 0x18214E)
-    static let raised = Color.pair(0xFFFFFF, 0x212A5B)
-    /// What you said, and round keys.
-    static let you = Color.pair(0xE4E9FB, 0x263066)
-    /// The calm room: your day, settings.
-    static let room = Color.pair(0xE6ECFC, 0x141C47)
-    static let sky: [Color] = [Color.pair(0x1E36B4, 0x0B1130), Color.pair(0x2742D0, 0x162782), Color.pair(0x5B78F5, 0x2742D0)]
+    static let side = Color.pair(0xF7F7F5, 0x18181B)
+    static let card = Color.pair(0xF4F4F2, 0x1F1F23)
+    static let raised = Color.pair(0xFFFFFF, 0x26262B)
+    /// What you said, the row you are on, and round keys.
+    static let you = Color.pair(0xEFEFEC, 0x2A2A30)
+    /// Beside the talk: your things, an agent's details, settings.
+    static let room = side
+}
+
+/// Colours as numbers, to make a light card out of a bright one and words that can be read on it.
+enum Shades {
+    /// `part` of the second colour in the first.
+    static func mix(_ a: UInt32, _ b: UInt32, _ part: Double) -> UInt32 {
+        var sum: UInt32 = 0
+        for at: UInt32 in [16, 8, 0] {
+            let x = Double(a >> at & 255), y = Double(b >> at & 255)
+            sum |= UInt32((x + (y - x) * part).rounded()) << at
+        }
+        return sum
+    }
+    private static func light(_ c: UInt32) -> Double {
+        func part(_ at: UInt32) -> Double {
+            let v = Double(c >> at & 255) / 255
+            return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+    }
+    /// How well one is read on the other, from 1 to 21.
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        let x = light(a), y = light(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    /// The same colour, darker or lighter until it can be read on that ground.
+    static func readable(_ c: UInt32, on ground: UInt32) -> UInt32 {
+        let to: UInt32 = light(ground) > 0.4 ? 0x000000 : 0xFFFFFF
+        for step in 0..<20 {
+            let now = mix(c, to, Double(step) / 20)
+            if contrast(now, ground) >= 4.6 { return now }
+        }
+        return to
+    }
+}
+
+/// The typeface of the headlines: Funnel Display (SIL Open Font License, Fonts/OFL.txt). Where it is missing the system's own stands in.
+enum Display {
+    private static let here = UIFont(name: "FunnelDisplay-Medium", size: 12) != nil
+    static func font(_ size: CGFloat, _ style: Font.TextStyle, heavy: Bool, scaled: CGFloat) -> Font {
+        guard here else { return .system(size: scaled, weight: heavy ? .semibold : .medium) }
+        return .custom(heavy ? "FunnelDisplay-SemiBold" : "FunnelDisplay-Medium", size: size, relativeTo: style)
+    }
+    /// The large names at the top of lists are drawn by iOS. Called once, before the first of them.
+    @MainActor static func titles() {
+        guard let large = UIFont(name: "FunnelDisplay-Medium", size: 34), let small = UIFont(name: "FunnelDisplay-SemiBold", size: 17) else { return }
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large), .kern: -1.1]
+        UINavigationBar.appearance().titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: small, maximumPointSize: 24), .kern: -0.2]
+    }
 }
 
 /// Wingman's own sizes of type. They grow with the size you set in iPadOS.
 struct Sized: ViewModifier {
-    @ScaledMetric private var size: CGFloat
-    private let weight: Font.Weight, tight: CGFloat
-    init(_ size: CGFloat, _ weight: Font.Weight, _ style: Font.TextStyle, tight: CGFloat) {
-        _size = ScaledMetric(wrappedValue: size, relativeTo: style)
-        self.weight = weight; self.tight = tight
+    @ScaledMetric private var scaled: CGFloat
+    private let size: CGFloat, style: Font.TextStyle, heavy: Bool, tight: CGFloat
+    init(_ size: CGFloat, _ style: Font.TextStyle, heavy: Bool = false, tight: CGFloat) {
+        _scaled = ScaledMetric(wrappedValue: size, relativeTo: style)
+        self.size = size; self.style = style; self.heavy = heavy; self.tight = tight
     }
-    func body(content: Content) -> some View { content.font(.system(size: size, weight: weight)).tracking(-size * tight) }
+    func body(content: Content) -> some View { content.font(Display.font(size, style, heavy: heavy, scaled: scaled)).tracking(-scaled * tight) }
 }
 extension View {
     /// The one thing on the screen.
-    func giant(_ size: CGFloat = 60) -> some View { modifier(Sized(size, .bold, .largeTitle, tight: 0.034)) }
-    func headline1() -> some View { modifier(Sized(44, .bold, .largeTitle, tight: 0.03)) }
-    func headline2() -> some View { modifier(Sized(30, .bold, .title, tight: 0.026)) }
-    func headline3() -> some View { modifier(Sized(21, .semibold, .title3, tight: 0.018)) }
+    func giant(_ size: CGFloat = 60) -> some View { modifier(Sized(size, .largeTitle, tight: 0.045)) }
+    func headline1() -> some View { modifier(Sized(44, .largeTitle, tight: 0.04)) }
+    func headline2() -> some View { modifier(Sized(30, .title, tight: 0.035)) }
+    func headline3() -> some View { modifier(Sized(21, .title3, heavy: true, tight: 0.02)) }
 }
 
 enum Spring {
@@ -85,11 +135,7 @@ struct Page: Equatable {
     /// The room for the map of the screen.
     var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(400, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
 }
-extension EnvironmentValues {
-    /// The height of the status bar over a room that runs up to the top edge of the window.
-    @Entry var topInset: CGFloat = 0
-}
-enum Radius { static let small: CGFloat = 12, card: CGFloat = 24, field: CGFloat = 28, block: CGFloat = 28, room: CGFloat = 40 }
+enum Radius { static let small: CGFloat = 14, window: CGFloat = 18, card: CGFloat = 24 }
 
 /// One centred column with the same side margins for the header, the work and the input.
 struct Column: ViewModifier {
@@ -99,9 +145,12 @@ struct Column: ViewModifier {
     }
 }
 
-/// High and cool to low and warm. Only on the welcome screen and the second display.
-struct Sky: View {
-    var body: some View { LinearGradient(colors: Palette.sky, startPoint: .top, endPoint: .bottom).ignoresSafeArea() }
+/// The land from above. Behind the big moments only: the welcome, and an agent's browser. Words never sit on it, only on what stands
+/// on top of it.
+struct Land: View {
+    var body: some View {
+        Color.clear.overlay { Image("Land").resizable().scaledToFill() }.clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
 }
 
 enum Mood: Equatable {
@@ -134,15 +183,17 @@ struct Wing: Shape {
     }
 }
 
-/// Wingman itself, with what it is doing: rings with your voice, a turning ring while it works, a badge when it needs you.
+/// Wingman itself, with what it is doing: rings with your voice, a turning ring while it works, a dot when it needs you.
 struct Companion: View {
     var mood: Mood
     var level: Float = 0
     var size: CGFloat = 28
+    /// What it sits on.
+    var behind = Palette.side
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shakes: CGFloat = 0
 
-    private var state: Mark.State {
+    private var state: Standing {
         switch mood {
         case .thinking, .working, .connecting: return .working
         case .waiting: return .asks
@@ -160,7 +211,7 @@ struct Companion: View {
                 Circle().fill(Palette.accent.opacity(0.14)).scaleEffect(reduceMotion ? 1.3 : outer)
                 Circle().fill(Palette.accent.opacity(0.22)).scaleEffect(reduceMotion ? 1.15 : inner)
             }
-            Mark(art: .wings, kin: .wing, size: size, state: state)
+            Mark(size: size, state: state, behind: behind)
             if let glyph {
                 Image(systemName: glyph).font(.system(size: size * 0.22, weight: .heavy)).foregroundStyle(.white).frame(width: size * 0.42, height: size * 0.42)
                     .background(mood == .error ? Palette.bad : Palette.good, in: Circle()).offset(x: size * 0.36, y: -size * 0.36)
@@ -182,7 +233,7 @@ private struct Shake: GeometryEffect {
 extension View {
     /// A quiet card on the page.
     func plate() -> some View { background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)) }
-    /// Lists and forms sit in the calm room, with their name in large letters.
+    /// Lists and forms sit on the quiet grey, with their name in large letters.
     func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.room).tint(Palette.signal).textCase(nil) }
     /// The bar is clear at the top and solid once rows pass under it.
     func titled() -> some View { navigationBarTitleDisplayMode(.large).toolbarBackground(Palette.room, for: .navigationBar) }
@@ -252,7 +303,7 @@ struct AimMap: View {
             Circle().stroke(Palette.accent, lineWidth: 2.5).frame(width: 40, height: 40)
                 .scaleEffect(aim.pressed ? 1 : 0.3).opacity(aim.pressed ? 1 : 0).position(x: x, y: y)
             // The wing's nose, at 4 of its 28 points, is the exact spot.
-            Wing().fill(LinearGradient(colors: [Palette.accentHi, Palette.accent, Palette.accentDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
+            Wing().fill(Palette.accent)
                 .overlay(Wing().stroke(.white, style: StrokeStyle(lineWidth: 2, lineJoin: .round)))
                 .frame(width: 28, height: 28).scaleEffect(aim.pressed ? 0.84 : 1, anchor: .topLeading)
                 .offset(x: x - 4, y: y - 4).opacity(resting ? 0.55 : 1)

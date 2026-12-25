@@ -12,9 +12,10 @@ struct ShownCard: Identifiable, Equatable {
     struct Series: Equatable { let name: String, points: [Point] }
     struct Try: Equatable { let say: String, what: String }
     struct Said: Equatable { let name: String, model: String, text: String, why: String }
+    struct Crew: Equatable { let slug: String, did: String, needs: String }
     enum What: Equatable {
         case choices([Choice], button: String), checklist([String]), table([String], [[String]]), facts([Fact])
-        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String), photos([String], count: Int), text(String)
+        case chart(bars: Bool, unit: String, [Series]), mini(String), mail(String), file(Int), voices([Said]), tries([Try]), looks(String), agent(String), photos([String], count: Int), text(String), crew([Crew])
     }
     let id: Int, title: String, what: What, at: Date
     var ticked: Set<Int>, picked: Int?
@@ -60,6 +61,9 @@ struct ShownCard: Identifiable, Equatable {
         case "mini": return words(c["slug"]).isEmpty ? nil : .mini(words(c["slug"]))
         case "mail": return words(c["thread"]).isEmpty ? nil : .mail(words(c["thread"]))
         case "file": return (c["id"] as? Int).map { .file($0) }
+        case "crew":
+            let list = (c["rows"] as? [[String: Any]] ?? []).map { Crew(slug: words($0["slug"]), did: words($0["did"]), needs: words($0["needs"])) }.filter { !$0.slug.isEmpty }
+            return list.isEmpty ? nil : .crew(list)
         case "photos":
             let ids = c["ids"] as? [String] ?? []
             return ids.isEmpty ? nil : .photos(ids, count: max(ids.count, c["count"] as? Int ?? 0))
@@ -162,6 +166,7 @@ struct CardView: View {
             case .agent(let slug): AgentLine(slug: slug)
             case .photos(let ids, let count): PhotosCard(ids: ids, count: count)
             case .text(let text): TextCard(text: text)
+            case .crew(let rows): CrewCard(rows: rows)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -175,21 +180,76 @@ struct AgentLine: View {
     @ObservedObject private var feed = HomeFeed.shared
     var body: some View {
         if let a = feed.agents.first(where: { $0.slug == slug }) {
-            let kin = Faces.of(a).kin
             Button { Stage.shared.go(.agent(slug)) } label: {
                 HStack(spacing: 14) {
-                    AgentFace(agent: a, size: 44, behind: kin.tint)
+                    AgentFace(agent: a, size: 42, behind: Palette.card)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(a.name).font(.body.weight(.bold)).lineLimit(1)
-                        Text(Doing.of(a, brain)).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
+                        Text(a.name).font(.body.weight(.medium)).lineLimit(1)
+                        Text(Doing.of(a, brain)).font(.subheadline).foregroundStyle(a.waiting ? Palette.holdText : Palette.ink2).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12).background(kin.tint, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+                .padding(.horizontal, 16).padding(.vertical, 12).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
+    }
+}
+
+/// Who did what, and what needs you: a table where there is room for one, else one under the other. A tap opens the agent.
+private struct CrewCard: View {
+    let rows: [ShownCard.Crew]
+    @ObservedObject private var feed = HomeFeed.shared
+    @Environment(\.dynamicTypeSize) private var type
+    var body: some View {
+        Group {
+            if type.isAccessibilitySize { list } else { ViewThatFits(in: .horizontal) { table.frame(minWidth: 470, idealWidth: 470, maxWidth: .infinity); list } }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 8).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+    }
+    private var table: some View {
+        VStack(spacing: 0) {
+            line { Text("Agent") } did: { Text("What it did") } needs: { Text("Needs you") }.font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).padding(.vertical, 8)
+            ForEach(rows, id: \.slug) { r in
+                Palette.line.frame(height: 1)
+                open(r) { line { who(r) } did: { Text(r.did) } needs: { needs(r) }.font(.callout).padding(.vertical, 10) }
+            }
+        }
+    }
+    private func line<A: View, B: View, C: View>(@ViewBuilder _ who: () -> A, @ViewBuilder did: () -> B, @ViewBuilder needs: () -> C) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            who().frame(width: 132, alignment: .leading)
+            did().frame(maxWidth: .infinity, alignment: .leading)
+            needs().frame(width: 124, alignment: .leading)
+        }
+        .multilineTextAlignment(.leading)
+    }
+    private var list: some View {
+        VStack(spacing: 0) {
+            ForEach(rows, id: \.slug) { r in
+                if r != rows.first { Palette.line.frame(height: 1) }
+                open(r) {
+                    VStack(alignment: .leading, spacing: 4) { who(r); Text(r.did); if !r.needs.isEmpty { needs(r) } }
+                        .font(.callout).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
+                }
+            }
+        }
+    }
+    private func agent(_ r: ShownCard.Crew) -> AgentItem? { feed.agents.first { $0.slug == r.slug } }
+    private func who(_ r: ShownCard.Crew) -> some View {
+        HStack(spacing: 8) {
+            if let a = agent(r) { AgentFace(agent: a, size: 26, behind: Palette.card, plain: true) }
+            Text(agent(r)?.name ?? r.slug.capitalized).fontWeight(.medium).lineLimit(2)
+        }
+    }
+    private func needs(_ r: ShownCard.Crew) -> some View {
+        Text(r.needs.isEmpty ? "Nothing" : r.needs).foregroundStyle(r.needs.isEmpty ? Palette.ink2 : Palette.holdText).fontWeight(r.needs.isEmpty ? .regular : .medium)
+    }
+    private func open<L: View>(_ r: ShownCard.Crew, @ViewBuilder _ label: () -> L) -> some View {
+        let words = label()
+        return Button { Stage.shared.go(.agent(r.slug)) } label: { words.fixedSize(horizontal: false, vertical: true).contentShape(Rectangle()) }
+            .buttonStyle(.plain).disabled(agent(r) == nil).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
 }
 

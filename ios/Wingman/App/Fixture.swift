@@ -101,6 +101,12 @@ enum Fixture {
         case "agent": stage.at = .agent("scout")
         case "inbox": stage.at = .agent("inbox")
         case "code": stage.at = .agent("shop-page")
+        case "agentdetails", "agentmore", "birds":
+            stage.at = .agent("scout")
+            AgentChat.open("scout").part = scene == "agentmore" ? .more : .details
+            AgentChat.open("scout").details = true
+        case "group", "groupsheet": stage.at = .group("mugs")
+        case "newgroup": stage.at = .newGroup
         case "new": stage.at = .new
         case "making": stage.at = .new; NewAgent.shared.making = "Find apartments in Boston under $2,000 and tell me when a new one shows up"
         case "quiet": stage.at = .agent("inbox")
@@ -185,6 +191,9 @@ enum Fixture {
         case "code": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }
         case "asks": brain.requests = [dentist]; brain.confirms = [ready, buy].compactMap { $0 }; feed.notices += [NoticeItem(["id": 9, "kind": "idea", "title": "Take the earlier train on Friday?", "body": "Yours is 40 minutes late. There is one at 14:05 with seats.", "ts": ms - 12 * minute])].compactMap { $0 }
         case "agent": brain.confirms = [buy].compactMap { $0 }
+        case "group", "groupsheet": brain.confirms = [PendingConfirm(["id": "a21", "text": "Inbox: Send the mail about the new mugs to 14 people", "agent": "inbox", "from": "Inbox"])].compactMap { $0 }
+        case "crew": brain.requests = [done("k", "What did everybody get done?", "Three of them were busy. Two things need you.", 60, task: 90)]
+            Cards.shared.take(cards(1, ["kind": "crew", "title": "Since yesterday", "rows": [["slug": "inbox", "did": "Sorted 41 mails and drafted 3 answers", "needs": "Read 2 drafts"], ["slug": "scout", "did": "Compared five stores. The iPad Air is down to $479", "needs": NSNull()], ["slug": "shop-page", "did": "Made the product page load in 0.9 seconds and added a size guide", "needs": "A yes to put it live"], ["slug": "trips", "did": "Nothing. It is paused", "needs": NSNull()]]]))
         case "agentpage": brain.confirms = [PendingConfirm(["id": "a8", "text": "Scout: Send to cardfan22: “I can do 200 for the Luka.”", "agent": "scout", "from": "Scout", "always": "on ebay.com"])].compactMap { $0 }
         case "acting", "full":
             brain.requests = [late, dentist]
@@ -233,16 +242,19 @@ enum Fixture {
         if scene == "agentpage" { web = ["url": "https://www.ebay.com/sh/ovw", "title": "Your sales", "pad": true] }
         let rows: [[String: Any]] = [
             ["slug": "scout", "name": "Scout", "status": asks ? "waiting" : "working", "kind": "agent", "run": 41, "since": now - 4 * minute, "step": "Comparing three stores", "unseen": 0, "at": now - 2 * minute, "next": now + 1340 * minute,
-             "browser": web,
+             "browser": web, "bird": ["shape": "owl", "kin": "cobalt"],
              "role": "Watch the price of the 11-inch iPad Air at the big stores every morning and tell me when it drops below $500.", "last": last("On it.", 2)],
-            ["slug": "inbox", "name": "Inbox", "status": "idle", "kind": "agent", "unseen": 1, "at": now - 34 * minute, "next": now + 60 * minute,
+            ["slug": "inbox", "name": "Inbox", "status": "idle", "kind": "agent", "bird": ["shape": "pelican", "kin": "raspberry"], "unseen": 1, "at": now - 34 * minute, "next": now + 60 * minute,
              "role": "Sort new mail every hour and draft answers.", "last": last("Two answers are drafted: the invoice question from Lena and the pickup time for Saturday.", 34)],
-            ["slug": "trips", "name": "Trips", "status": "paused", "kind": "agent", "unseen": 0, "at": now - 4000 * minute, "role": "Plan my travel.", "last": last("Asleep until you need it.", 4000)],
-            ["slug": "shop-page", "name": "Shop page", "status": ["home", "hud", "quiet", "strip", "answer"].contains(scene) ? "idle" : "waiting", "kind": "code", "unseen": 0, "at": now - 6 * minute, "repo": "example/shop", "branch": "wingman/shop-page",
+            ["slug": "trips", "name": "Trips", "status": "paused", "kind": "agent", "bird": ["shape": "flamingo", "kin": "tangerine"], "unseen": 0, "at": now - 4000 * minute, "role": "Plan my travel.", "last": last("Asleep until you need it.", 4000)],
+            ["slug": "shop-page", "name": "Shop page", "status": ["home", "hud", "quiet", "strip", "answer"].contains(scene) ? "idle" : "waiting", "kind": "code", "bird": ["shape": "woodpecker", "kin": "leaf"], "unseen": 0, "at": now - 6 * minute, "repo": "example/shop", "branch": "wingman/shop-page",
              "browser": ["url": "https://preview.example/shop", "title": "A preview only you can see"],
              "role": "Make the product page load faster and add a size guide.", "last": last("The page now loads in 0.9 seconds instead of 3.4. The size guide is in, and all 48 tests pass.", 6)],
         ]
         feed.agents = rows.compactMap(AgentItem.init)
+        let busy = ["group", "groupsheet"].contains(scene)
+        feed.groups = [["slug": "mugs", "name": "Mug launch", "about": "The new mugs go on sale on Saturday.", "answers": "lead", "lead": "shop-page", "members": ["shop-page", "inbox", "scout"], "status": busy ? "working" : "idle",
+                        "step": busy ? "Shop page: Checking the page on a phone" : NSNull(), "last": ["who": "agent", "agent": "inbox", "text": "One mail is drafted for 14 people.", "ts": now - 4 * minute], "unseen": busy ? 0 : 2, "at": now - 4 * minute] as [String: Any]].compactMap(GroupItem.init)
         let news: [[String: Any]] = [
             ["id": 8, "kind": "done", "title": "The iPad Air is down to $479", "body": "It was $549 for weeks. The other stores are still at $529 or more.", "agent": "scout", "ts": now - 90 * minute, "seen": 1],
         ]
@@ -325,6 +337,35 @@ enum Fixture {
             ["id": 2, "preset": "groq", "name": "Groq", "model": "a-quick-model", "key": "…91aa", "ok": true, "agents": false],
         ]
         OwnAis.shared.take(["presets": names, "list": list, "roles": ["answers": 1, "screen": 2]])
+    }
+
+    /// What a sample agent does by itself, keeps in mind and may use.
+    static func details(_ slug: String) -> [String: Any] {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, hour = 3_600_000.0
+        guard slug == "scout" else { return ["routines": [[String: Any]](), "notes": [[String: Any]]()] }
+        return ["routines": [
+                    ["id": "m1", "title": "Check the prices", "when": "Every day at 8:00", "task": "Look up the 11-inch iPad Air at the five stores and compare it with yesterday.", "on": true, "next": now + 22 * hour, "last": now - 2 * hour, "kind": "time", "schedule": "daily 08:00"],
+                    ["id": "m2", "title": "Friday summary", "when": "Fridays at 16:00", "task": "Write down in three lines how the prices moved this week.", "on": false, "next": NSNull(), "last": NSNull(), "kind": "time", "schedule": "weekly fri 16:00"],
+                    ["id": "w3", "title": "Sale mails", "when": "When a mail from a store comes in", "task": "See if the iPad Air is in it.", "on": true, "next": NSNull(), "last": now - 30 * hour, "kind": "event", "schedule": NSNull()]] as [[String: Any]],
+                "notes": [
+                    ["id": 3, "text": "Only the 128 GB one, in blue or grey.", "from": "You said it", "at": now - 3 * hour, "until": NSNull()],
+                    ["id": 2, "text": "Northgate adds $15 for delivery, so pickup is cheaper.", "from": "It noticed", "at": now - 26 * hour, "until": NSNull()],
+                    ["id": 1, "text": "The gift card runs out at the end of January.", "from": "From an email from Lena", "at": now - 90 * hour, "until": now + 800 * hour]] as [[String: Any]],
+                "apps": [["id": "gmail", "name": "Gmail", "use": "read"], ["id": "calendar", "name": "Google Calendar", "use": "off"], ["id": "drive", "name": "Google Drive", "use": "all"]]]
+    }
+
+    /// The talk of a sample group.
+    static func group(_ slug: String) -> [String: Any] {
+        let now = (Fixture.now ?? Date()).timeIntervalSince1970 * 1000, minute = 60_000.0
+        func m(_ id: Int, _ who: String, _ agent: String, _ ago: Double, _ text: String) -> [String: Any] { ["id": id, "who": who, "agent": agent, "ts": now - ago * minute, "text": text] }
+        return ["asks": ["a21"], "messages": [
+            m(1, "note", "", 48, "Shop page leads this group."),
+            m(2, "owner", "", 47, "@Shop page put the new mugs online, and @Inbox write to the people who asked for them."),
+            m(3, "agent", "shop-page", 31, "The page is ready: six mugs, with sizes and pictures. @Scout what do others ask for one like this?"),
+            m(4, "agent", "scout", 22, "Between $28 and $39 in four shops. **$34** sits well in the middle."),
+            m(5, "agent", "scout", 22, "The cheapest one has no handle, so I left it out."),
+            m(6, "agent", "shop-page", 12, "The price is in. @Inbox you can write now."),
+            m(7, "agent", "inbox", 4, "One mail is drafted for 14 people. @you have a look before it goes out?")]]
     }
 
     /// The conversation of a sample agent.

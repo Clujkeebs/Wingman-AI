@@ -20,21 +20,21 @@ struct HUDView: View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             HStack(spacing: side * 0.1) {
-                Companion(mood: mood, level: voice.level, size: side * 0.28)
+                Companion(mood: mood, level: voice.level, size: side * 0.24, behind: Palette.page)
                 VStack(alignment: .leading, spacing: side * 0.03) {
-                    Text(now == nil || mood != .working ? mood.word : brain.liveLine).font(.system(size: side * 0.045, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text(now == nil || mood != .working ? mood.word : brain.liveLine).font(.system(size: side * 0.045, weight: .medium)).foregroundStyle(Palette.ink2)
                     Text(voice.mode == .command ? (voice.transcript.isEmpty ? "What do you need?" : voice.transcript) : now?.text ?? (brain.lastSay.isEmpty ? "All clear." : Speech.plain(brain.lastSay)))
-                        .font(.system(size: side * 0.075, weight: .bold)).lineLimit(5).minimumScaleFactor(0.5)
+                        .font(Display.font(side * 0.085, .largeTitle, heavy: false, scaled: side * 0.085)).tracking(-side * 0.003).lineLimit(5).minimumScaleFactor(0.5)
                     ForEach(Array(OwnerStep.shown(now?.steps ?? []).suffix(3).enumerated()), id: \.offset) { _, step in
                         Label(step.text, systemImage: "checkmark").font(.system(size: side * 0.036)).lineLimit(1)
                     }
                 }
-                .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(side * 0.08).frame(width: geo.size.width, height: geo.size.height)
             .overlay(alignment: .bottom) { team(side).padding(side * 0.05) }
         }
-        .background { Sky() }.preferredColorScheme(.dark)
+        .foregroundStyle(Palette.ink).background { Palette.page.ignoresSafeArea() }.preferredColorScheme(.dark)
     }
 
     /// Your agents along the bottom: who is working, and on what.
@@ -43,18 +43,18 @@ struct HUDView: View {
             HStack(spacing: side * 0.03) {
                 ForEach(feed.agents.prefix(3)) { a in
                     HStack(spacing: side * 0.02) {
-                        AgentFace(agent: a, size: side * 0.065, behind: Color(hex: 0x162782))
+                        AgentFace(agent: a, size: side * 0.08, behind: Palette.card)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(a.name).font(.system(size: side * 0.03, weight: .semibold))
-                            Text(a.line).font(.system(size: side * 0.024)).foregroundStyle(.white.opacity(0.75))
+                            Text(a.line).font(.system(size: side * 0.024)).foregroundStyle(a.waiting ? Palette.holdText : Palette.ink2)
                         }
                         .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .foregroundStyle(.white).padding(.horizontal, side * 0.04).padding(.vertical, side * 0.025)
-            .background(Color(hex: 0x162782), in: RoundedRectangle(cornerRadius: side * 0.04, style: .continuous))
+            .padding(.horizontal, side * 0.04).padding(.vertical, side * 0.025)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: side * 0.04, style: .continuous))
         }
     }
 }

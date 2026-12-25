@@ -17,7 +17,7 @@ struct WingmanApp: App {
 
     init() {
         Notify.shared.setup()
-        MainActor.assumeIsolated { Wiring.hooks(); if Fixture.on { Fixture.seed() } }
+        MainActor.assumeIsolated { Display.titles(); Wiring.hooks(); if Fixture.on { Fixture.seed() } }
     }
 
     var body: some Scene {
@@ -123,6 +123,9 @@ enum Wiring {
         case "agent":
             guard HomeFeed.shared.has(rest) else { return false }
             stage.go(.agent(rest))
+        case "group":
+            guard HomeFeed.shared.groups.contains(where: { $0.slug == rest }) else { return false }
+            stage.go(.group(rest))
         case "mini":
             guard !rest.isEmpty else { return false }
             stage.show(.mini(rest))

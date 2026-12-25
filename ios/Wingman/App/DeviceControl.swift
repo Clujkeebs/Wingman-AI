@@ -454,7 +454,7 @@ struct PairSection: View {
             else if !relay.runnerUp {
                 Text("It isn’t running. Tap Start above.").font(.callout)
             } else if !pairing.paired {
-                Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).disabled(!brain.connected)
+                Button("Pair") { pairing.start() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(Palette.buttonText).disabled(!brain.connected)
             }
             if !pairing.note.isEmpty { Text(pairing.note).font(.callout) }
         }

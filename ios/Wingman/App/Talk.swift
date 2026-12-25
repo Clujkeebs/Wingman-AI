@@ -1,4 +1,4 @@
-// What was said. Your words on the right, Wingman's plain on the left, news from your agents in their colour, and what needs
+// What was said. Your words on the right, Wingman's plain on the left, news from your agents with their bird, and what needs
 // you always last, right above the Talk button, with buttons that say what they do.
 import SwiftUI
 import PhotosUI
@@ -66,89 +66,90 @@ struct Question: Identifiable {
     }
 }
 
-/// Something that needs you, in the full colour of who asks. The first one is large, the others wait as one line each.
+/// Something that needs you, on a card in the light colour of who asks. The first one is large, the others wait as one line each.
 struct QuestionBlock: View {
     let q: Question
     var large = true
     /// How tall its words may grow before they scroll.
     var limit: CGFloat = 220
     @State private var tall: CGFloat = 60
-    private var kin: Kin { q.agent.map { Faces.of($0).kin } ?? .wing }
+    private var kin: Kin { q.agent.map { Faces.kin($0) } ?? .wing }
 
     var body: some View {
         Group { if large { big } else { small } }
-            .foregroundStyle(kin.t).background(kin.c, in: RoundedRectangle(cornerRadius: large ? Radius.block : 22, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: large ? Radius.block : 22, style: .continuous))
+            .foregroundStyle(Palette.ink).background(kin.tint, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             .transition(.scale(scale: 0.96, anchor: .bottom).combined(with: .opacity))
     }
+    @ViewBuilder private func face(_ size: CGFloat) -> some View {
+        if let a = q.agent { AgentFace(agent: a, size: size, behind: kin.tint, plain: true) } else { Mark(size: size) }
+    }
     private var big: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let a = q.agent, Faces.of(a).art == .awning { Awning(kin: kin, height: 30) }
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    Text(q.from).font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 0)
-                    if let end = q.expires, end > Date() {
-                        Text(timerInterval: Date()...end, countsDown: true).font(.subheadline.monospacedDigit()).foregroundStyle(kin.t2).multilineTextAlignment(.trailing).frame(maxWidth: 60, alignment: .trailing)
-                            .accessibilityLabel("Time left to answer")
-                    }
-                }
-                ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
-                    .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
-                if q.options.isEmpty { HStack(spacing: 10) { yes(52); no(52) } } else { picks }
-                if let always = q.always {
-                    Button { Haptics.tick(); withAnimation(Spring.answer) { always() } } label: {
-                        Text("Yes, and don’t ask again \(q.place)").font(.callout.weight(.semibold)).foregroundStyle(kin.t2).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(Pressed()).padding(.vertical, -6)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                face(32)
+                Text(q.from).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                if let end = q.expires, end > Date() {
+                    Text(timerInterval: Date()...end, countsDown: true).font(.subheadline.monospacedDigit()).foregroundStyle(Kin.quiet).multilineTextAlignment(.trailing).frame(maxWidth: 60, alignment: .trailing)
+                        .accessibilityLabel("Time left to answer")
                 }
             }
-            .padding(20)
+            ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
+                .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
+            if q.options.isEmpty { HStack(spacing: 10) { yes(50); no(50) } } else { picks }
+            if let always = q.always {
+                Button { Haptics.tick(); withAnimation(Spring.answer) { always() } } label: {
+                    Text("Yes, and don’t ask again \(q.place)").font(.callout.weight(.medium)).foregroundStyle(Kin.quiet).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(Pressed()).padding(.vertical, -6)
+            }
         }
+        .padding(18)
     }
     private var picks: some View {
         VStack(spacing: 8) {
             ForEach(Array(q.options.enumerated()), id: \.offset) { i, o in
-                Button { Haptics.tick(); withAnimation(Spring.answer) { q.choose(o) } } label: {
-                    Text(o).font(.body.weight(.semibold)).multilineTextAlignment(.leading).foregroundStyle(i == 0 ? kin.buttonText : kin.t).padding(.horizontal, 20).padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).background(i == 0 ? kin.button : kin.t.opacity(0.13), in: RoundedRectangle(cornerRadius: 25, style: .continuous)).contentShape(Rectangle())
-                }
-                .buttonStyle(Pressed())
+                Button { Haptics.tick(); withAnimation(Spring.answer) { q.choose(o) } } label: { pick(o, first: i == 0) }.buttonStyle(Pressed())
             }
         }
+    }
+    private func pick(_ text: String, first: Bool) -> some View {
+        Text(text).font(.body.weight(.medium)).multilineTextAlignment(.leading).foregroundStyle(first ? Palette.buttonText : Palette.ink).padding(.horizontal, 20).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).background(first ? Palette.button : Palette.line, in: RoundedRectangle(cornerRadius: 25, style: .continuous)).contentShape(Rectangle())
     }
     private var words: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(q.text).headline2().accessibilityAddTraits(.isHeader)
-            if !q.detail.isEmpty { Text(q.detail).font(.callout).foregroundStyle(kin.t2) }
+            if !q.detail.isEmpty { Text(q.detail).font(.callout).foregroundStyle(Kin.quiet) }
         }
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
     private var small: some View {
         HStack(spacing: 12) {
+            face(30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(q.from).font(.footnote.weight(.semibold)).foregroundStyle(kin.t2)
-                Text(q.text).font(.body.weight(.semibold)).lineLimit(2)
+                Text(q.from).font(.footnote.weight(.medium)).foregroundStyle(Kin.quiet)
+                Text(q.text).font(.body.weight(.medium)).lineLimit(2)
             }
             Spacer(minLength: 0)
-            if q.options.isEmpty { no(44, short: true); yes(44) } else if let a = q.agent { Button { Stage.shared.go(.agent(a.slug)) } label: { Text("Answer").font(.body.weight(.semibold)).foregroundStyle(kin.buttonText).padding(.horizontal, 18).frame(minHeight: 44).background(kin.button, in: Capsule()) }.buttonStyle(Pressed()) }
+            if q.options.isEmpty { no(44, short: true); yes(44) } else if let a = q.agent { Button { Stage.shared.go(.agent(a.slug)) } label: { QuietLabel(text: "Answer", filled: true) }.buttonStyle(Pressed()) }
         }
-        .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
     }
     private func yes(_ h: CGFloat) -> some View {
         Button { Haptics.tick(); withAnimation(Spring.answer) { q.accept() } } label: {
-            Text(q.yes).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(kin.buttonText).padding(.horizontal, 18)
-                .frame(maxWidth: large ? .infinity : nil, minHeight: h).background(kin.button, in: Capsule()).contentShape(Capsule())
+            Text(q.yes).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Palette.buttonText).padding(.horizontal, 18)
+                .frame(maxWidth: large ? .infinity : nil, minHeight: h).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed())
     }
-    @ViewBuilder private func no(_ h: CGFloat, short: Bool = false) -> some View {
+    private func no(_ h: CGFloat, short: Bool = false) -> some View {
         Button { Haptics.tick(); withAnimation(Spring.answer) { q.refuse() } } label: {
             Group {
-                if short { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: h) }
+                if short { Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: h) }
                 else { Text(q.no).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 18).frame(maxWidth: .infinity) }
             }
-            .frame(minHeight: h).background(kin.t.opacity(0.13), in: Capsule()).contentShape(Capsule())
+            .frame(minHeight: h).background(Palette.line, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).accessibilityLabel(q.no)
     }
@@ -164,9 +165,12 @@ struct Pressed: ButtonStyle {
 
 struct YouSaid: View {
     let text: String
+    /// Who may be named in it, in a group.
+    var names: [String: Kin]?
+    private var words: Text { names.map { Text(Mentions.tinted(AttributedString(text), $0)) } ?? Text(text) }
     var body: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 22, bottomTrailingRadius: 7, topTrailingRadius: 22, style: .continuous)
-        Text(text).padding(.horizontal, 16).padding(.vertical, 10).background(Palette.you, in: shape).contentShape(shape)
+        words.padding(.horizontal, 16).padding(.vertical, 10).background(Palette.you, in: shape).contentShape(shape)
             .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text } }
             .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 44)
     }
@@ -250,7 +254,7 @@ struct StepRow: View {
 
 /// A faint full ring with a turning part, so it says "working" when it stands still too.
 struct Spinner: View {
-    var color = Palette.accent
+    var color = Palette.ink2
     var size: CGFloat = 18
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
@@ -287,33 +291,38 @@ struct TurnActions: View {
     }
 }
 
-/// Something an agent or Wingman wants you to know, in the pale colour of who says it.
+/// Something an agent, a group or Wingman wants you to know.
 struct NewsBlock: View {
     let notice: NoticeItem
     @ObservedObject private var feed = HomeFeed.shared
     private var agent: AgentItem? { feed.agents.first { $0.slug == notice.agent && !notice.agent.isEmpty } }
+    private var group: GroupItem? { feed.groups.first { $0.slug == notice.group && !notice.group.isEmpty } }
     var body: some View {
-        let kin = agent.map { Faces.of($0).kin } ?? .wing
-        let trouble = notice.kind == "problem"
-        Button { if let agent { Stage.shared.go(.agent(agent.slug)) } else if !notice.notes.isEmpty { Notes.shared.follow(notice.notes) } } label: {
+        Button(action: open) {
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(agent?.name ?? "Wingman").fontWeight(.semibold)
-                        Text(notice.at.formatted(date: .omitted, time: .shortened)).foregroundStyle(Palette.ink2)
-                    }
-                    .font(.subheadline)
-                    Text(notice.title).headline3().multilineTextAlignment(.leading)
-                    if !notice.body.isEmpty { Text(Speech.plain(notice.body)).font(.callout).foregroundStyle(Palette.ink2).lineLimit(notice.kind == "needs" ? nil : 5).multilineTextAlignment(.leading) }
-                }
+                if let group { GroupFace(group: group, size: 40, behind: Palette.card, plain: true) } else if let agent { AgentFace(agent: agent, size: 40, behind: Palette.card, plain: true) } else { Mark(size: 36) }
+                words
                 Spacer(minLength: 0)
-                if let agent { AgentFace(agent: agent, size: 44, plain: true) }
             }
-            .padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .background(trouble ? Palette.bad.opacity(0.12) : kin.tint, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(notice.kind == "problem" ? Palette.bad.opacity(0.12) : Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(agent == nil && notice.notes.isEmpty).foregroundStyle(Palette.ink)
+        .buttonStyle(.plain).disabled(agent == nil && group == nil && notice.notes.isEmpty).foregroundStyle(Palette.ink)
         .contextMenu { Button("Clear", systemImage: "xmark") { feed.dismiss([notice]) } }
+    }
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(group?.name ?? agent?.name ?? "Wingman").fontWeight(.medium)
+                Text(notice.at.formatted(date: .omitted, time: .shortened)).foregroundStyle(Palette.ink2)
+            }
+            .font(.subheadline)
+            Text(notice.title).headline3().multilineTextAlignment(.leading)
+            if !notice.body.isEmpty { Text(Speech.plain(notice.body)).font(.callout).foregroundStyle(Palette.ink2).lineLimit(notice.kind == "needs" ? nil : 5).multilineTextAlignment(.leading) }
+        }
+    }
+    private func open() {
+        if let group { Stage.shared.go(.group(group.slug)) } else if let agent { Stage.shared.go(.agent(agent.slug)) } else if !notice.notes.isEmpty { Notes.shared.follow(notice.notes) }
     }
 }
 
@@ -502,15 +511,12 @@ struct SetupBlock: View {
     @EnvironmentObject var relay: Relay
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var services = Services.shared
-    @ObservedObject private var control = DeviceControl.shared
     @ObservedObject private var updates = Updates.shared
     /// An agent stands still until you sign in to this.
     private var wanted: Service? { services.list.first { $0.id == feed.wants && $0.state != "connected" } }
 
     var body: some View {
         if feed.needsAi, !LocalAnswer.ready { NoteLine(text: "Wingman needs an AI to think with. Bring one you have, or get one that runs right here for free.", button: "Choose") { Stage.shared.settings("ais") } }
-        else if !control.busy.isEmpty { NoteLine(text: control.busy, button: "Details") { Stage.shared.settings("screen") } }
-        else if control.told, !control.problem.isEmpty { NoteLine(text: control.problem, button: "Fix") { control.told = false; Stage.shared.settings("screen") } }
         else if feed.paused { NoteLine(text: "Everything is paused, your agents too.", button: "Resume") { feed.resume() } }
         else if let s = wanted { signIn(s) }
         else if updates.available != nil, updates.countdown == nil { UpdateBanner() }
@@ -538,20 +544,21 @@ struct QuietLabel: View {
     let text: String
     var filled = false
     var body: some View {
-        Text(text).font(.callout.weight(.semibold)).lineLimit(1).foregroundStyle(filled ? Palette.page : Palette.ink).padding(.horizontal, 18).frame(minHeight: 44)
-            .background(filled ? Palette.ink : Palette.line, in: Capsule()).contentShape(Capsule())
+        Text(text).font(.callout.weight(.semibold)).lineLimit(1).foregroundStyle(filled ? Palette.buttonText : Palette.ink).padding(.horizontal, 18).frame(minHeight: 44)
+            .background(filled ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
     }
 }
 
 // MARK: - The dock
 
-/// Talk is the main button, in the colour of whoever hears it. Typing is the small round key beside it, and Stop is there
-/// whenever something runs.
+/// Talk is the main button. Typing is the small round key beside it, and Stop is there whenever something runs.
 struct Dock<Above: View>: View {
-    let to: String, kin: Kin
     /// Whose hand your files go to. Nil where there is nobody yet.
     var place: Place?
+    /// What the button says.
     var prompt: String
+    /// What the empty field says, when that is something else.
+    var hint: String?
     var listening = false
     var running = false
     @Binding var typed: String
@@ -591,7 +598,7 @@ struct Dock<Above: View>: View {
     @ViewBuilder private var buttons: some View {
         Button(action: talk) {
             HStack(spacing: 14) {
-                Bars(level: level, live: listening, color: kin.t)
+                Bars(level: level, live: listening, color: Palette.buttonText)
                 // Beside Stop on a phone there is only place for the word itself.
                 ViewThatFits(in: .horizontal) {
                     Text(listening ? "Send" : prompt).lineLimit(1).fixedSize()
@@ -599,35 +606,35 @@ struct Dock<Above: View>: View {
                 }
                 .font(.title3.weight(.semibold))
             }
-            .foregroundStyle(kin.t).padding(.horizontal, 24).frame(maxWidth: .infinity, minHeight: 62, alignment: .leading).background(kin.c, in: Capsule()).contentShape(Capsule())
+            .foregroundStyle(Palette.buttonText).padding(.horizontal, 24).frame(maxWidth: .infinity, minHeight: 58, alignment: .leading).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).accessibilityLabel(listening ? "Finish and send" : prompt)
         if listening { key("xmark", "Cancel", act: cancel) }
         if running { // also while it listens: the microphone may have opened by itself
             Button(action: stop) {
-                Text("Stop").font(.title3.weight(.semibold)).foregroundStyle(Palette.page).padding(.horizontal, 24).frame(minHeight: 62).background(Palette.ink, in: Capsule()).contentShape(Capsule())
+                Text("Stop").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink).padding(.horizontal, 24).frame(minHeight: 58).background(Palette.you, in: Capsule()).contentShape(Capsule())
             }
             .buttonStyle(Pressed()).keyboardShortcut(.escape, modifiers: [])
         }
         if !listening { key(clean.isEmpty ? "keyboard" : "pencil.line", clean.isEmpty ? "Type" : "Go on writing") { typing = true } }
     }
     private func key(_ icon: String, _ label: String, act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(Palette.ink).frame(width: 62, height: 62).background(Palette.you, in: Circle()).contentShape(Circle()) }
+        Button(action: act) { Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(Palette.ink).frame(width: 58, height: 58).background(Palette.you, in: Circle()).contentShape(Circle()) }
             .buttonStyle(Pressed()).accessibilityLabel(label)
     }
     @ViewBuilder private var field: some View {
         HStack(alignment: .bottom, spacing: 4) {
             if let place { GiveKey(place: place).padding(.leading, 8) }
-            TextField(prompt, text: $typed, prompt: Text(prompt).foregroundStyle(Palette.ink2), axis: .vertical).lineLimit(1...6).focused($focused).submitLabel(.send)
-                .padding(.vertical, 18).padding(.leading, place == nil ? 22 : 2)
+            TextField(hint ?? prompt, text: $typed, prompt: Text(hint ?? prompt).foregroundStyle(Palette.ink2), axis: .vertical).lineLimit(1...6).focused($focused).submitLabel(.send)
+                .padding(.vertical, 17).padding(.leading, place == nil ? 22 : 2)
                 .onChange(of: typed) { _, t in if t.hasSuffix("\n") { typed = String(t.dropLast()); if ready { send() } } } // Return sends
             Button { if ready { send() } else { typing = false; focused = false; talk() } } label: {
-                Image(systemName: ready ? "arrow.up" : "mic.fill").font(.title3.weight(.semibold)).foregroundStyle(kin.t).frame(width: 50, height: 50).background(kin.c, in: Circle()).contentShape(Circle())
+                Image(systemName: ready ? "arrow.up" : "mic.fill").font(.title3.weight(.semibold)).foregroundStyle(Palette.buttonText).frame(width: 46, height: 46).background(Palette.button, in: Circle()).contentShape(Circle())
             }
             .buttonStyle(Pressed()).padding(6).accessibilityLabel(ready ? "Send" : "Talk")
         }
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 31, style: .continuous))
-        if running { Button(action: stop) { Image(systemName: "stop.fill").font(.title3).foregroundStyle(Palette.page).frame(width: 62, height: 62).background(Palette.ink, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Stop") }
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 29, style: .continuous))
+        if running { Button(action: stop) { Image(systemName: "stop.fill").font(.title3).foregroundStyle(Palette.ink).frame(width: 58, height: 58).background(Palette.you, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Stop") }
     }
 }
 
@@ -678,7 +685,7 @@ struct WingmanDock: View {
     }
 
     var body: some View {
-        Dock(to: "Wingman", kin: .wing, place: before.isEmpty ? .wingman : nil, prompt: dictates ? "Dictate" : asksGPT ? "Ask ChatGPT" : prompt, listening: listening, running: brain.requests.contains(where: \.running), typed: $typed, typing: $typing, level: voice.level,
+        Dock(place: before.isEmpty ? .wingman : nil, prompt: dictates ? "Dictate" : asksGPT ? "Ask ChatGPT" : prompt, hint: dictates || asksGPT || !before.isEmpty ? nil : "Message Wingman", listening: listening, running: brain.requests.contains(where: \.running), typed: $typed, typing: $typing, level: voice.level,
              talk: { typing = false; stage.listen(for: nil, before: listening ? stage.before : before) }, cancel: { voice.cancelCommand() }, stop: { Haptics.tick(); voice.stopSpeaking(); brain.stop() }, send: send) { modes }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }

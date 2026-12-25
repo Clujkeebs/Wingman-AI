@@ -1,4 +1,5 @@
-// The rooms: the screen Wingman is working on, what you opened, an agent with its browser, and the page where a new agent begins.
+// The rooms: the screen Wingman is working on, what you opened, an agent's browser on the land, its talk, and the page where a new
+// agent begins. An agent's details are in AgentPanel.swift.
 import SwiftUI
 
 // MARK: - Beside the talk with Wingman
@@ -12,8 +13,8 @@ struct DayRoom: View {
 
     var body: some View {
         ZStack {
-            if stage.corner != .day { CornerRoom(corner: stage.corner, page: page).transition(.opacity).modifier(RoomBack(shape: shape, look: nil)) }
-            if let acting, let spot = stage.spot { ActingRoom(request: acting, aim: spot, resting: brain.aim == nil, page: page).modifier(RoomBack(shape: shape, look: (.wings, .wing))).transition(.opacity) }
+            if stage.corner != .day { CornerRoom(corner: stage.corner, page: page).transition(.opacity).modifier(RoomBack(shape: shape)) }
+            if let acting, let spot = stage.spot { ActingRoom(request: acting, aim: spot, resting: brain.aim == nil, page: page).modifier(RoomBack(shape: shape)).transition(.opacity) }
         }
         .animation(Spring.room, value: acting?.id)
     }
@@ -29,12 +30,12 @@ struct ActingRoom: View {
         VStack(alignment: .leading, spacing: low ? 12 : 24) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("On your \(device) now").font(.subheadline.weight(.semibold)).foregroundStyle(Kin.wing.roomText2)
+                    Text("On your \(device) now").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2)
                     Text(OwnerStep.shown(request.progress) ?? "Working").headline2().lineLimit(2).contentTransition(.opacity)
                 }
                 Spacer(minLength: 12)
                 Button { Haptics.tick(); brain.stop() } label: {
-                    Text("Stop").font(.title3.weight(.semibold)).foregroundStyle(Kin.wing.roomButtonText).padding(.horizontal, 26).frame(minHeight: 56).background(Kin.wing.roomButton, in: Capsule()).contentShape(Capsule())
+                    Text("Stop").font(.title3.weight(.semibold)).foregroundStyle(Palette.buttonText).padding(.horizontal, 26).frame(minHeight: 56).background(Palette.button, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(Pressed())
             }
@@ -197,154 +198,114 @@ struct WorkRow: View {
     }
 }
 
-// MARK: - An agent
+// MARK: - An agent's browser
 
-/// Its browser, live, or the page on which you change it. Without either there is no room, and the talk says it all.
-struct HelperRoom: View {
+/// Above the talk, where there is no column for it: the page an agent is on.
+struct AgentScreen: View {
     let slug: String, page: Page
     @ObservedObject private var feed = HomeFeed.shared
-    @ObservedObject private var pages = Pages.shared
     @ObservedObject private var chat: AgentChat
     init(slug: String, page: Page) { self.slug = slug; self.page = page; chat = AgentChat.open(slug) }
-    private var agent: AgentItem? { feed.agents.first { $0.slug == slug } ?? chat.agent }
-
     var body: some View {
-        if let agent {
-            let kin = Faces.of(agent).kin
-            Group {
-                switch chat.panel {
-                case .none: if agent.onPad, pages.open["agent-" + slug] != nil { PageRoom(agent: agent, kin: kin, page: page) } else if agent.browserURL != nil { BrowserRoom(agent: agent, kin: kin, page: page) } else { Color.clear }
-                case .edit: AgentEditor(chat: chat)
-                case .learned: NavigationStack { LessonsView(who: slug, name: agent.name).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { chat.panel = .none } } } }
-                case .teach(let m): TeachView(who: slug, name: agent.name, ask: chat.asked(before: m), answer: m.text, done: { chat.panel = .none })
-                }
-            }
-            // The coloured words belong to the coloured room. What opens in it has white cards of its own.
-            .foregroundStyle(chat.panel == .none ? kin.roomText : Palette.ink)
-            .animation(Spring.snappy, value: chat.panel)
-        } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        ZStack {
+            Land().ignoresSafeArea(edges: .horizontal)
+            if let agent = feed.agents.first(where: { $0.slug == slug }) ?? chat.agent { AgentWindow(agent: agent, width: page.width - 48).padding(.horizontal, 24).padding(.vertical, page.height < 460 ? 14 : 24) }
+        }
     }
+}
+
+/// Its page, wherever that is open: on the server, or here on the iPad.
+struct AgentWindow: View {
+    let agent: AgentItem, width: CGFloat
+    @ObservedObject private var pages = Pages.shared
+    var body: some View {
+        if agent.onPad, pages.open["agent-" + agent.slug] != nil { PageRoom(agent: agent) } else if agent.browserURL != nil { BrowserRoom(agent: agent, width: width) }
+    }
+}
+
+/// A white window, by day and by night: a web page has its own colours.
+enum Paperwhite {
+    static let ink = Color(hex: 0x131316), quiet = Color(hex: 0x6B6B73), bar = Color(hex: 0xF4F4F2)
 }
 
 /// Its browser, live and large. Take over, and you tap, scroll and type in it yourself.
 struct BrowserRoom: View {
-    let agent: AgentItem, kin: Kin, page: Page
+    let agent: AgentItem, width: CGFloat
     @StateObject private var feed: BrowserFeed
     @ObservedObject private var chat: AgentChat
     @State private var typed = ""
-    init(agent: AgentItem, kin: Kin, page: Page) { self.agent = agent; self.kin = kin; self.page = page; chat = AgentChat.open(agent.slug); _feed = StateObject(wrappedValue: BrowserFeed(agent.slug)) }
+    init(agent: AgentItem, width: CGFloat) { self.agent = agent; self.width = width; chat = AgentChat.open(agent.slug); _feed = StateObject(wrappedValue: BrowserFeed(agent.slug)) }
     private var mine: Bool { chat.mine }
-    private var low: Bool { page.height < 460 }
-    private var wide: CGFloat { max(1, page.width - 48) }
     private var host: String { agent.browserURL.flatMap { URL(string: $0)?.host() } ?? "" }
-    private var state: String { mine ? "You’re in control" : agent.waiting ? "Stopped here, waiting for your yes" : agent.browserTitle.isEmpty ? host : agent.browserTitle }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(agent.name)’s browser").headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
-                    Text(state).font(.subheadline).foregroundStyle(kin.roomText2).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if !agent.onPad { Button { Haptics.tick(); withAnimation(Spring.snappy) { chat.mine.toggle() }; if !mine { typed = "" } } label: {
-                    Text(mine ? "Give it back" : "Take over").font(.body.weight(.semibold)).lineLimit(1).foregroundStyle(kin.roomButtonText).padding(.horizontal, 20).frame(minHeight: 48).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
-                }
-                .buttonStyle(Pressed()) } // a page on the iPad is used there
-            }
+        VStack(spacing: 12) {
             if mine { keys } // above the page, where the keyboard never covers them
             window.layoutPriority(1)
-            if !feed.problem.isEmpty { Text(feed.problem).font(.callout) }
+            if !feed.problem.isEmpty { Text(feed.problem).font(.callout).padding(.horizontal, 16).padding(.vertical, 10).background(Palette.raised, in: Capsule()) }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 24).padding(.top, low ? 14 : Faces.of(agent).art == .awning ? 66 : 30).padding(.bottom, 20)
         .task { await feed.follow(every: agent.browserClosed ? 6 : 1.6) }
         .onDisappear { chat.mine = false }
     }
     private var window: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "lock.fill").font(.caption2).foregroundStyle(Color(hex: 0x545C84)).accessibilityHidden(true)
-                Text(host).font(.footnote.weight(.medium)).foregroundStyle(Color(hex: 0x0F1538)).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, minHeight: 34).background(Color(hex: 0xEEF1F8))
-            if let picture = feed.picture, !mine {
-                // Watching: as wide as the room and from the top. What does not fit is cut off below, never shrunk.
-                let tall = wide * picture.size.height / max(1, picture.size.width)
-                Color.clear.frame(maxWidth: .infinity, idealHeight: tall, maxHeight: tall)
-                    .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFill() }.clipped().accessibilityElement().accessibilityLabel("The page it is on")
-            } else if let picture = feed.picture {
-                Image(uiImage: picture).resizable().scaledToFit()
-                    .overlay { GeometryReader { geo in Color.clear.contentShape(Rectangle()).onTapGesture { at in if mine { tap(at, geo.size) } } } }
-                    .accessibilityLabel("The page it is on").frame(maxWidth: .infinity).background(Color(hex: 0xEEF1F8))
-            } else {
-                VStack(spacing: 12) { Spinner(color: Color(hex: 0x545C84), size: 26); if agent.browserClosed { Text("Opening its page").font(.callout).foregroundStyle(Color(hex: 0x545C84)) } }
-                    .frame(maxWidth: .infinity, idealHeight: wide / 1.4, maxHeight: wide / 1.4).background(Color.white)
-            }
+        let shape = RoundedRectangle(cornerRadius: Radius.window, style: .continuous)
+        return VStack(spacing: 0) { bar; screen }
+            .background(Color.white).clipShape(shape)
+            .overlay { if mine { shape.strokeBorder(Color(hex: 0x2F5BFF), lineWidth: 3) } }
+            .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+    }
+    private var bar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.fill").font(.caption2).foregroundStyle(Paperwhite.quiet).accessibilityHidden(true)
+            Text(host).font(.footnote.weight(.medium)).foregroundStyle(Paperwhite.ink).lineLimit(1)
+            Spacer(minLength: 8)
+            if !agent.onPad { take } // a page on the iPad is used there
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay { if mine { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(kin.roomButton, lineWidth: 3) } }
-        .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
+        .padding(.leading, 16).padding(.trailing, 5).frame(maxWidth: .infinity, minHeight: 46).background(Paperwhite.bar)
+    }
+    private var take: some View {
+        Button { Haptics.tick(); withAnimation(Spring.snappy) { chat.mine.toggle() }; if !mine { typed = "" } } label: {
+            Text(mine ? "Give it back" : "Take over").font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 36).background(Paperwhite.ink, in: Capsule()).frame(minHeight: 46).contentShape(Rectangle())
+        }
+        .buttonStyle(Pressed()).accessibilityHint(mine ? "\(agent.name) goes on by itself" : "You tap and type in its browser yourself")
+    }
+    @ViewBuilder private var screen: some View {
+        if let picture = feed.picture, !mine {
+            // Watching: as wide as the window and from the top. What does not fit is cut off below, never shrunk.
+            let tall = max(1, width) * picture.size.height / max(1, picture.size.width)
+            Color.clear.frame(maxWidth: .infinity, idealHeight: tall, maxHeight: tall)
+                .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFill() }.clipped().accessibilityElement().accessibilityLabel("The page it is on")
+        } else if let picture = feed.picture {
+            Image(uiImage: picture).resizable().scaledToFit()
+                .overlay { GeometryReader { geo in Color.clear.contentShape(Rectangle()).onTapGesture { at in if mine { tap(at, geo.size) } } } }
+                .accessibilityLabel("The page it is on").frame(maxWidth: .infinity).background(Paperwhite.bar)
+        } else {
+            VStack(spacing: 12) { Spinner(color: Paperwhite.quiet, size: 26); if agent.browserClosed { Text("Opening its page").font(.callout).foregroundStyle(Paperwhite.quiet) } }
+                .frame(maxWidth: .infinity, idealHeight: width / 1.5, maxHeight: width / 1.5)
+        }
     }
     private func tap(_ at: CGPoint, _ size: CGSize) {
         guard let place = BrowserFeed.place(at, in: size) else { return }
         Haptics.tick(); feed.send(["tap": place])
     }
     private var keys: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            SecureField("Tap a field in the page, then type here", text: $typed).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.send).onSubmit(type)
+                .padding(.horizontal, 16).frame(minHeight: 46).background(Palette.you, in: Capsule())
             HStack(spacing: 8) {
-                SecureField("Tap a field in the page, then type here", text: $typed).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.send).onSubmit(type)
-                    .foregroundStyle(kin.roomText).padding(.horizontal, 18).frame(minHeight: 48).background(kin.roomText.opacity(0.12), in: Capsule())
                 key("delete.left", "Delete") { feed.send(["key": "Backspace"]) }
                 key("return", "Return") { if typed.isEmpty { feed.send(["key": "Enter"]) } else { type() } }
                 key("chevron.up", "Scroll up") { feed.send(["scroll": -0.8]) }
                 key("chevron.down", "Scroll down") { feed.send(["scroll": 0.8]) }
             }
-            Text("What you type goes straight to the page. \(agent.name) and Wingman’s log never see it.").font(.footnote).foregroundStyle(kin.roomText2)
+            Text("You’re in control. What you type goes straight to the page. \(agent.name) and Wingman’s log never see it.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
+        .padding(14).foregroundStyle(Palette.ink).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).shadow(color: .black.opacity(0.14), radius: 18, y: 8)
     }
     private func type() { let t = typed; typed = ""; guard !t.isEmpty else { return }; feed.send(["text": t]) }
     private func key(_ icon: String, _ label: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 48, height: 48).background(kin.roomText.opacity(0.12), in: Circle()).contentShape(Circle()) }.buttonStyle(Pressed()).accessibilityLabel(label)
-    }
-}
-
-/// Pause, change, what it learned, which AI, remove.
-struct AgentMenu: View {
-    let slug: String
-    var kin: Kin?
-    @ObservedObject private var chat: AgentChat
-    @ObservedObject private var ais = OwnAis.shared
-    @State private var removing = false
-    init(slug: String, kin: Kin? = nil) { self.slug = slug; self.kin = kin; chat = AgentChat.open(slug) }
-    private var able: [OwnAi] { ais.list.filter(\.agents) }
-    private func runOn(_ id: Int?) { Task { _ = await chat.change(["ai": id.map { $0 as Any } ?? NSNull()]) } }
-
-    var body: some View {
-        let paused = chat.agent?.paused == true, own = chat.agent?.own == true, name = chat.agent?.name ?? "it"
-        Menu {
-            Button(paused ? "Wake it up" : "Pause", systemImage: paused ? "play" : "pause") { Task { _ = await chat.change(["paused": !paused]) } }
-            if !own { Button("Change its name or job", systemImage: "pencil") { chat.panel = .edit } }
-            Button("What it learned", systemImage: "graduationcap") { chat.panel = .learned }
-            if chat.agent?.free == true { Button("Ask me before it sends", systemImage: "hand.raised") { Task { _ = await chat.change(["may": [String]()]) } } }
-            if let code = chat.agent?.page { Link(destination: code) { Label("Its code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right") } }
-            if !own, !able.isEmpty {
-                Menu("Thinks with", systemImage: "cpu") {
-                    let now = chat.agent?.ai ?? ""
-                    Toggle("Wingman’s own", isOn: Binding(get: { now.isEmpty }, set: { _ in runOn(nil) }))
-                    ForEach(able) { ai in Toggle(ai.name, isOn: Binding(get: { now == ai.name }, set: { _ in runOn(ai.id) })) }
-                }
-            }
-            Divider()
-            Button("Remove", systemImage: "trash", role: .destructive) { removing = true }
-        } label: {
-            Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(kin?.roomText ?? Palette.ink).frame(width: 48, height: 48).background((kin?.roomText ?? Palette.ink).opacity(0.12), in: Circle()).contentShape(Circle())
-        }
-        .accessibilityLabel("More about \(name)").disabled(chat.agent == nil)
-        .confirmationDialog("Remove \(name)?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { Task { await chat.remove() } }
-        } message: { Text(chat.agent?.code == true ? "It stops working. What it already saved on GitHub stays there." : "It stops working and leaves your list.") }
-        .task { if ais.presets.isEmpty { await ais.load() } }
+        Button(action: act) { Image(systemName: icon).font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44).background(Palette.you, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed()).accessibilityLabel(label)
     }
 }
 
@@ -352,6 +313,8 @@ struct AgentMenu: View {
 
 struct AgentTalk: View {
     let slug: String, page: Page
+    /// Its details have a place beside the talk. Elsewhere they open over it.
+    var panel = false
     /// No room beside it: its browser stands above the talk.
     var alone = false
     @EnvironmentObject var brain: Brain
@@ -363,16 +326,17 @@ struct AgentTalk: View {
     @State private var typed: String
     @State private var typing: Bool
     @State private var place = ScrollPosition(edge: .bottom)
+    /// The answer you are making right.
+    @State private var teaching: AgentMessage?
     /// The page may be drawn anew at any time, so what you had not sent comes from the stage.
-    init(slug: String, page: Page, alone: Bool = false) {
-        self.slug = slug; self.page = page; self.alone = alone
+    init(slug: String, page: Page, panel: Bool = false, alone: Bool = false) {
+        self.slug = slug; self.page = page; self.panel = panel; self.alone = alone
         let there = AgentChat.open(slug), kept = Stage.shared.drafts[.agent(slug)] ?? ""
         chat = there
-        _typed = State(wrappedValue: kept); _typing = State(wrappedValue: !kept.isEmpty && !there.inUse)
+        _typed = State(wrappedValue: kept); _typing = State(wrappedValue: !kept.isEmpty && !there.mine)
     }
 
     private var agent: AgentItem? { feed.agents.first { $0.slug == slug } ?? chat.agent }
-    private var kin: Kin { agent.map { Faces.of($0).kin } ?? .wing }
     private var questions: [Question] {
         let open = brain.confirms.filter { $0.lasting && $0.agent == slug }.map { Question.confirm($0, brain, feed) }
         guard open.isEmpty, let agent, agent.waiting, !agent.options.isEmpty else { return open }
@@ -383,25 +347,34 @@ struct AgentTalk: View {
         guard let run = agent?.run else { return [] }
         return OwnerStep.shown((brain.jobSteps[run] ?? []).map { StepLine(text: Speech.plain($0.text), at: $0.at) })
     }
-    private var panel: Bool { alone && chat.panel != .none }
+    private var over: Binding<Bool> { Binding(get: { chat.details && !panel }, set: { chat.details = $0 }) }
 
     var body: some View {
-        if panel { HelperRoom(slug: slug, page: page).background(Palette.page) } else { talk }
+        talk
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let agent { AgentTop(agent: agent, page: page, alone: alone) { if panel { withAnimation(Spring.room) { stage.details.toggle() } } else { chat.details = true } } }
+                else if alone { BackToWingman().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, page.gutter).padding(.top, 6) } // not known here, or not yet
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+            .sheet(isPresented: over) { AgentPanel(slug: slug, page: Page(width: 560, height: 700), sheet: true, close: { chat.details = false }).background { Palette.room.ignoresSafeArea() } }
+            .sheet(item: $teaching) { m in TeachView(who: slug, name: agent?.name ?? "it", ask: chat.asked(before: m), answer: m.text, done: { teaching = nil }) }
+            .onChange(of: typed) { _, now in stage.drafts[.agent(slug)] = now }
+            .onChange(of: chat.unsent, initial: true) { _, lost in
+                guard !lost.isEmpty else { return }
+                typed = typed.isEmpty ? lost : lost + " " + typed
+                typing = true; chat.unsent = ""
+            }
+            // In its browser now: the field folds, with your words in it, so the keyboard goes where you type next.
+            .onChange(of: chat.mine) { _, on in if on { typing = false } }
+            .task { await follow() }
+            .onChange(of: feed.agents) { _, _ in Task { await chat.load() } }
+            .onAppear { feed.reading = slug }
+            .onDisappear { if feed.reading == slug { feed.reading = "" } }
     }
     private var talk: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if listening { SpokenWords(text: voice.transcript) } else {
-                    if alone, let agent, agent.browserURL != nil, !typing {
-                        BrowserRoom(agent: agent, kin: kin, page: Page(width: min(page.width, Page.column) - 2 * page.gutter, height: 420)).foregroundStyle(kin.roomText).background(kin.room, in: RoundedRectangle(cornerRadius: Radius.block, style: .continuous))
-                    }
-                    ForEach(chat.messages) { m in bubble(m); CardStack(cards: beside(m), helper: slug) }
-                    CardStack(cards: cards.of(helper: slug).filter { c in chat.messages.last.map { c.at > $0.at } ?? true }, helper: slug)
-                    if let agent, agent.working { working(agent) }
-                    SignInAsk(slug: slug)
-                    if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
-                    ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in QuestionBlock(q: q, large: i == 0, limit: page.decision) }
-                }
+                if listening { SpokenWords(text: voice.transcript) } else { said }
             }
             .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
@@ -409,23 +382,19 @@ struct AgentTalk: View {
         // Your own words and its questions come into sight. What it writes by itself never pulls you away from what you read.
         .onChange(of: chat.messages.last?.id) { _, _ in if chat.messages.last?.mine == true { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
         .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let agent { AgentTop(agent: agent, kin: kin, page: page, alone: alone) }
-            else if alone { BackToWingman().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, page.gutter).padding(.top, 6) } // not known here, or not yet
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) { dock }
-        .onChange(of: typed) { _, now in stage.drafts[.agent(slug)] = now }
-        .onChange(of: chat.unsent, initial: true) { _, lost in
-            guard !lost.isEmpty else { return }
-            typed = typed.isEmpty ? lost : lost + " " + typed
-            typing = true; chat.unsent = ""
-        }
-        // In its room now: the field folds, with your words in it, so the keyboard goes where you type next.
-        .onChange(of: chat.inUse) { _, on in if on { typing = false } }
-        .task { await follow() }
-        .onChange(of: feed.agents) { _, _ in Task { await chat.load() } }
-        .onAppear { feed.reading = slug }
-        .onDisappear { if feed.reading == slug { feed.reading = "" } }
+    }
+    @ViewBuilder private var said: some View {
+        if alone, let agent, agent.browserURL != nil, !typing { screen(agent) }
+        ForEach(chat.messages) { m in bubble(m); CardStack(cards: beside(m), helper: slug) }
+        CardStack(cards: cards.of(helper: slug).filter { c in chat.messages.last.map { c.at > $0.at } ?? true }, helper: slug)
+        if let agent, agent.working { working(agent) }
+        SignInAsk(slug: slug)
+        if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
+        ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in QuestionBlock(q: q, large: i == 0, limit: page.decision) }
+    }
+    private func screen(_ a: AgentItem) -> some View {
+        let width = min(page.width, Page.column) - 2 * page.gutter
+        return AgentWindow(agent: a, width: width - 32).padding(16).frame(maxHeight: 420, alignment: .top).background { Land() }.clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
     /// What it showed on the way to this message stands under it.
     private func beside(_ m: AgentMessage) -> [ShownCard] {
@@ -448,14 +417,14 @@ struct AgentTalk: View {
             }
             .padding(.trailing, 12).contentShape(Rectangle())
             .contextMenu {
-                Button("Teach", systemImage: "graduationcap") { chat.panel = .teach(m) }
+                Button("Teach", systemImage: "graduationcap") { teaching = m }
                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
             }
         }
     }
     private var dock: some View {
-        let name = agent?.name ?? ""
-        return Dock(to: name, kin: kin, place: .agent(slug), prompt: agent?.code == true ? "Say what to change" : "Talk to \(name)", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
+        let name = agent?.name ?? "", code = agent?.code == true
+        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? nil : "Message \(name)", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
                     talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {}, send: send) { EmptyView() }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
@@ -478,49 +447,57 @@ struct AgentTalk: View {
     }
 }
 
-/// Who this is, what it is doing now, what it is for and when it works again. The same above every agent's talk.
+/// Who this is and what it is doing now. The same above every agent's talk. The rest is behind the dots.
 struct AgentTop: View {
-    let agent: AgentItem, kin: Kin, page: Page
+    let agent: AgentItem, page: Page
     var alone = false
+    let more: () -> Void
     @EnvironmentObject private var brain: Brain
     @ObservedObject private var feed = HomeFeed.shared
-    @State private var whole = false
     @State private var stopping = false
-    private var again: String {
+    private var line: String {
+        if agent.working || agent.waiting { return Doing.of(agent, brain) }
         if agent.paused { return agent.until == nil ? "Paused. It does nothing until you wake it." : agent.pause }
         if feed.paused { return "Everything is paused" }
         if agent.failed { return "It stopped. Tell it to try again, or what to do differently." }
-        guard let next = agent.next else { return "" }
-        let time = next.formatted(date: .omitted, time: .shortened)
-        return "Works again " + (Calendar.current.isDateInToday(next) ? "today at " : Calendar.current.isDateInTomorrow(next) ? "tomorrow at " : next.formatted(.dateTime.weekday(.wide)) + " at ") + time
+        guard let next = agent.next else { return "Ready for the next thing" }
+        return "Works again " + AgentItem.spell(next)
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                if alone { Button { Stage.shared.go(.wingman) } label: { Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 32, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Back to Wingman") }
-                AgentFace(agent: agent, size: 44, behind: Palette.page)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(agent.name).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
-                    Text(agent.working || agent.waiting ? Doing.of(agent, brain) : again.isEmpty ? "Ready for the next thing" : again).font(.subheadline).foregroundStyle(agent.waiting ? Palette.signal : Palette.ink2).lineLimit(1).contentTransition(.opacity)
-                }
-                Spacer(minLength: 8)
-                if agent.working { Button { stop() } label: { QuietLabel(text: "Stop", filled: true) }.buttonStyle(Pressed()).disabled(stopping).accessibilityLabel("Stop \(agent.name)") }
-                AgentMenu(slug: agent.slug)
+        HStack(spacing: 12) {
+            if alone { BackKey() }
+            AgentFace(agent: agent, size: 42, behind: Palette.page)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(agent.name).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
+                Text(line).font(.subheadline).foregroundStyle(agent.waiting ? Palette.holdText : Palette.ink2).lineLimit(1).contentTransition(.opacity)
             }
-            if !page.short {
-                Text(agent.job).font(.callout).foregroundStyle(Palette.ink2).lineLimit(whole ? 12 : 2).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
-                    .onTapGesture { withAnimation(Spring.snappy) { whole.toggle() } }.accessibilityHint(whole ? "Shows less" : "Shows its whole job")
-            }
+            Spacer(minLength: 8)
+            if agent.working { Button(action: stop) { QuietLabel(text: "Stop") }.buttonStyle(Pressed()).disabled(stopping).accessibilityLabel("Stop \(agent.name)") }
+            Button(action: more) { RoundKey(icon: "ellipsis", size: 44) }.buttonStyle(Pressed()).accessibilityLabel("More about \(agent.name)")
         }
-        .padding(.horizontal, page.gutter).padding(.top, alone ? 6 : 18).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
-        .background { Palette.page.ignoresSafeArea(edges: .top) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .modifier(TalkTop(page: page, alone: alone))
     }
     /// Only what it does right now ends. It stays, and keeps its schedule.
     private func stop() {
         guard let run = agent.run, !Fixture.on else { return }
         stopping = true; Haptics.tick()
         Task { _ = try? await SharedConfig.post("/v1/queue/\(run)/cancel"); await HomeFeed.shared.load(); await AgentChat.open(agent.slug).load(); stopping = false }
+    }
+}
+
+/// The line above a talk with an agent or a group.
+struct TalkTop: ViewModifier {
+    let page: Page, alone: Bool
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, page.gutter).padding(.top, alone ? 6 : 16).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
+            .background { Palette.page.ignoresSafeArea(edges: .top) }
+            .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
+    }
+}
+
+struct BackKey: View {
+    var body: some View {
+        Button { Stage.shared.go(.wingman) } label: { Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 32, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Back to Wingman")
     }
 }
 
@@ -618,7 +595,6 @@ struct NewTalk: View {
                             HStack(spacing: 12) {
                                 Text(idea).font(.body.weight(.medium)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
-                                Image(systemName: "arrow.down.left").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
                             }
                             .padding(.vertical, 14).contentShape(Rectangle())
                         }
@@ -631,13 +607,13 @@ struct NewTalk: View {
     }
     private var making: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Mark(art: .eye, kin: .wing, size: 84, state: .working, behind: Palette.page)
+            BirdView(bird: Bird(.pip, .cobalt), size: 84, state: .working, behind: Palette.page)
             Text("Getting it ready").headline1().accessibilityAddTraits(.isHeader)
             Text(new.making).font(.title3).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
     private var dock: some View {
-        Dock(to: "", kin: .wing, prompt: "Say what it should do", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
+        Dock(prompt: "Say what it should do", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
              talk: { typing = false; stage.listen(for: nil, before: NewAgent.mark) }, cancel: { voice.cancelCommand() }, stop: {}, send: send) { EmptyView() }
             .disabled(!new.making.isEmpty).opacity(new.making.isEmpty ? 1 : 0.4)
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)

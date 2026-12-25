@@ -27,13 +27,16 @@ final class AgentChat: ObservableObject {
     @Published var messages: [AgentMessage] = []
     @Published var problem = ""
     @Published var sending = false
-    /// What stands in its room instead of its work.
-    enum Panel: Equatable { case none, edit, learned, teach(AgentMessage) }
-    @Published var panel = Panel.none { didSet { if panel != oldValue { Stage.shared.objectWillChange.send() } } }
-    /// You took over its browser: you tap and type in it yourself.
+    /// What it does by itself, what it keeps in mind, and what it may use. Nil: this server doesn't say.
+    @Published var routines: [Routine]?
+    @Published var notes: [AgentNote]?
+    @Published var apps: [AgentApp] = []
+    /// Its details are open over the talk, where there is no place beside it.
+    @Published var details = false
+    /// The part of its details you chose. Until then it is its browser while there is something to see, else the details.
+    @Published var part: AgentPart?
+    /// You took over its browser: you tap and type in it yourself, and its room is yours for now.
     @Published var mine = false { didSet { if mine != oldValue { Stage.shared.objectWillChange.send() } } }
-    /// Its room is yours for now.
-    var inUse: Bool { mine || panel != .none }
     /// Your words that did not reach it, on their way back into the field.
     @Published var unsent = ""
 
@@ -49,7 +52,7 @@ final class AgentChat: ObservableObject {
 
     private init(_ slug: String) {
         self.slug = slug
-        if Fixture.on { agent = HomeFeed.shared.agents.first { $0.slug == slug }; messages = Fixture.talk(slug) }
+        if Fixture.on { agent = HomeFeed.shared.agents.first { $0.slug == slug }; messages = Fixture.talk(slug); take(Fixture.details(slug)) }
     }
     private var path: String { "/v1/agents/" + slug }
 
@@ -61,9 +64,18 @@ final class AgentChat: ObservableObject {
             let now = (row["messages"] as? [[String: Any]] ?? []).compactMap(AgentMessage.init)
             if now != messages { messages = now }
             Cards.shared.put(row["cards"], helper: slug)
+            take(row)
             problem = ""
             if agent?.unseen ?? 0 > 0 { _ = try? await SharedConfig.post(path + "/seen") }
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    private func take(_ row: [String: Any]) {
+        let does = (row["routines"] as? [[String: Any]])?.compactMap(Routine.init), keeps = (row["notes"] as? [[String: Any]])?.compactMap(AgentNote.init)
+        let may = (row["apps"] as? [[String: Any]] ?? []).compactMap(AgentApp.init)
+        if does != routines { routines = does }
+        if keeps != notes { notes = keeps }
+        if may != apps { apps = may }
     }
 
     /// Your words, typed or said out loud. What does not arrive goes back into its field, and you are told why wherever you are.
@@ -96,10 +108,88 @@ final class AgentChat: ObservableObject {
         } catch { problem = error.localizedDescription; return false }
     }
 
+    // MARK: Its details. What goes wrong comes back as words, to be said where you are.
+
+    /// Why something in its details could not be changed.
+    @Published var trouble = ""
+    /// Shows it as the server has it again, and says why.
+    func tell(_ why: String?) async {
+        if why != nil { await load() }
+        trouble = why ?? ""
+    }
+    private func run(_ work: () async throws -> Void) async -> String? {
+        do { try await work(); return nil } catch { return error.localizedDescription }
+    }
+    /// "check prices every Monday at 9": the server reads the time out of it.
+    func add(routine say: String) async -> String? {
+        await run {
+            guard !Fixture.on, let new = Routine(try await SharedConfig.post(path + "/routines", ["say": say], timeout: 60)["routine"] as? [String: Any] ?? [:]) else { return }
+            withAnimation(Spring.answer) { routines = (routines ?? []).filter { $0.id != new.id } + [new] }
+        }
+    }
+    func set(_ r: Routine, _ change: [String: Any]) async -> String? {
+        if let on = change["on"] as? Bool, let i = routines?.firstIndex(where: { $0.id == r.id }) { routines?[i].on = on } // the switch moves at once
+        guard !Fixture.on else { return nil }
+        return await run {
+            let now = try await SharedConfig.patch(path + "/routines/" + r.id, change)["routine"] as? [String: Any]
+            if let now = now.flatMap(Routine.init), let i = routines?.firstIndex(where: { $0.id == r.id }) { routines?[i] = now } else { await load() }
+        }
+    }
+    func start(_ r: Routine) async -> String? {
+        guard !Fixture.on else { return nil }
+        return await run { _ = try await SharedConfig.post(path + "/routines/" + r.id + "/run"); await HomeFeed.shared.load() }
+    }
+    func remove(_ r: Routine) async -> String? {
+        withAnimation(Spring.answer) { routines?.removeAll { $0.id == r.id } }
+        guard !Fixture.on else { return nil }
+        return await run { try await SharedConfig.delete(path + "/routines/" + r.id) }
+    }
+    func add(note text: String) async -> String? {
+        await run {
+            guard !Fixture.on, let new = AgentNote(try await SharedConfig.post(path + "/notes", ["text": text])["note"] as? [String: Any] ?? [:]) else { return }
+            withAnimation(Spring.answer) { notes = [new] + (notes ?? []).filter { $0.id != new.id } }
+        }
+    }
+    func set(_ n: AgentNote, _ text: String) async -> String? {
+        guard !Fixture.on else { return nil }
+        return await run {
+            let now = try await SharedConfig.patch(path + "/notes/\(n.id)", ["text": text])["note"] as? [String: Any]
+            if let now = now.flatMap(AgentNote.init), let i = notes?.firstIndex(where: { $0.id == n.id }) { notes?[i] = now } else { await load() }
+        }
+    }
+    func remove(_ n: AgentNote) async -> String? {
+        withAnimation(Spring.answer) { notes?.removeAll { $0.id == n.id } }
+        guard !Fixture.on else { return nil }
+        return await run { try await SharedConfig.delete(path + "/notes/\(n.id)") }
+    }
+    func allow(_ app: AgentApp, _ use: AgentApp.Use) async -> String? {
+        if let i = apps.firstIndex(where: { $0.id == app.id }) { apps[i].use = use }
+        return await look(["apps": [app.id: use.rawValue]])
+    }
+    func wear(_ bird: Bird) async -> String? {
+        agent?.bird = bird
+        if let i = HomeFeed.shared.agents.firstIndex(where: { $0.slug == slug }) { HomeFeed.shared.agents[i].bird = bird }
+        return await look(["bird": bird.row])
+    }
+    private func look(_ change: [String: Any]) async -> String? {
+        guard !Fixture.on else { return nil }
+        return await run { agent = AgentItem(try await SharedConfig.patch(path, change)) ?? agent; await HomeFeed.shared.load() }
+    }
+    /// The same job, look and notes, with a talk of its own.
+    func copy() async -> String? {
+        guard !Fixture.on else { return nil }
+        return await run {
+            let new = AgentItem(try await SharedConfig.post(path + "/copy"))
+            await HomeFeed.shared.load()
+            if let new { details = false; Stage.shared.go(.agent(new.slug)) }
+        }
+    }
+
     func remove() async {
         do {
             try await SharedConfig.delete(path)
             Self.all[slug] = nil
+            details = false
             Stage.shared.go(.wingman)
             await HomeFeed.shared.load()
         } catch { problem = error.localizedDescription }
@@ -108,6 +198,7 @@ final class AgentChat: ObservableObject {
 
 struct AgentEditor: View {
     @ObservedObject var chat: AgentChat
+    let done: () -> Void
     @State private var name = ""
     @State private var job = ""
     @State private var saving = false
@@ -121,7 +212,7 @@ struct AgentEditor: View {
             }
             .navigationTitle("Change").titled()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { chat.panel = .none } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty || job.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
             .onAppear { name = chat.agent?.name ?? ""; job = chat.agent?.job ?? "" }
@@ -132,7 +223,7 @@ struct AgentEditor: View {
         saving = true
         Task {
             defer { saving = false }
-            if await chat.change(["name": name.trimmingCharacters(in: .whitespaces), "role": job.trimmingCharacters(in: .whitespacesAndNewlines)]) { chat.panel = .none }
+            if await chat.change(["name": name.trimmingCharacters(in: .whitespaces), "role": job.trimmingCharacters(in: .whitespacesAndNewlines)]) { done() }
         }
     }
 }

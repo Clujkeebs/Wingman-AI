@@ -412,7 +412,7 @@ final class Brain: ObservableObject {
         case "notice":
             HomeFeed.shared.soon()
             if let n = NoticeItem(e) { Notify.shared.notice(n, job: e["job"] as? Int, several: (e["more"] as? Int ?? 0) > 0, ids: e["ids"] as? [Int] ?? [n.id]) }
-        case "agents", "reminders": HomeFeed.shared.soon()
+        case "agents", "groups", "reminders": HomeFeed.shared.soon()
         case "ask": // the server wants something from this device's own calendar, reminders or contacts
             guard let id = e["id"] as? String, let what = e["do"] as? String else { return }
             let args = e["args"] as? [String: Any] ?? [:], window = CommandWindow()

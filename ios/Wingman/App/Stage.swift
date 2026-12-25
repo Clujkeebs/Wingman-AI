@@ -3,7 +3,7 @@
 // list. When that is over the room is gone again.
 import SwiftUI
 
-enum Place: Hashable { case wingman, agent(String), new, lock, settings }
+enum Place: Hashable { case wingman, agent(String), group(String), new, newGroup, lock, settings }
 
 @MainActor
 final class Stage: ObservableObject {
@@ -23,22 +23,27 @@ final class Stage: ObservableObject {
         let now = running ? aim ?? spot : nil
         if (now == nil) != (spot == nil) { withAnimation(Spring.room) { spot = now } } else if now != spot { spot = now }
     }
-    /// Is there something to show beside the talk?
+    /// An agent's details stand beside its talk in a wide window, until you put them away.
+    @Published var details = Fixture.on || UserDefaults.standard.object(forKey: "agentDetails") as? Bool ?? true {
+        didSet { if !Fixture.on { UserDefaults.standard.set(details, forKey: "agentDetails") } }
+    }
+    /// Is there something to look at beside the talk, or above it?
     func room(_ agents: [AgentItem]) -> Bool {
         switch at {
         case .wingman: return corner != .day || acting
         case .settings: return true
-        case .new, .lock: return false
+        case .new, .newGroup, .group, .lock: return false
         case .agent(let slug):
-            if AgentChat.open(slug).panel != .none { return true }
             guard let a = agents.first(where: { $0.slug == slug }) else { return false }
             return a.browserURL != nil && (!a.browserClosed || a.waiting)
         }
     }
     /// The list is folded to faces.
     @Published var folded = false
-    /// The helper your spoken words are for. Nil is Wingman.
+    /// The helper your spoken words are for, or a group (see `ear`). Nil is Wingman.
     @Published var hearing: String?
+    /// A group, as someone who hears you. No agent's short name has a colon in it.
+    static func ear(_ group: String) -> String { "group:" + group }
     /// Words to put in the field. Nothing is sent until you send it.
     @Published var draft: String?
     /// What was heard, while you correct it: the difference teaches Wingman your names.
@@ -50,9 +55,9 @@ final class Stage: ObservableObject {
     var photo: Data?
     /// The field under the talk is open.
     var typing = false
-    /// You are doing something in a helper's room: signing in on its page, changing its job, teaching it.
+    /// You are doing something in a helper's room, like signing in on its page.
     var inRoom: Bool {
-        if case .agent(let slug) = at { return AgentChat.open(slug).inUse }
+        if case .agent(let slug) = at { return AgentChat.open(slug).mine }
         return at == .wingman && corner != .day && cornerTyping
     }
 
@@ -92,11 +97,12 @@ final class Stage: ObservableObject {
         guard via != "tap" else { return }
         hearing = via == "carry-on" ? last : nil; before = ""
     }
-    /// The words you just said, for a helper. False when they are for Wingman.
+    /// The words you just said, for a helper or a group. False when they are for Wingman.
     func heard(_ text: String) -> Bool {
         last = hearing
         guard let slug = hearing else { return false }
         hearing = nil
+        if slug.hasPrefix(Self.ear("")) { Task { await GroupChat.open(String(slug.dropFirst(Self.ear("").count))).say(text) }; return true }
         if Hand.shared.give(text, on: .agent(slug)) { return true }
         Task { await AgentChat.open(slug).say(text) }
         return true
@@ -113,23 +119,6 @@ final class Stage: ObservableObject {
 
 extension Spring {
     static let room = Animation.spring(response: 0.5, dampingFraction: 0.86)
-}
-
-/// Colour that grows out from the row you tapped.
-struct Spread: Shape {
-    var part: CGFloat
-    var animatableData: CGFloat { get { part } set { part = newValue } }
-    func path(in r: CGRect) -> Path {
-        let far = hypot(r.width, r.height) * 1.25 * part
-        return Path(ellipseIn: CGRect(x: r.minX - far, y: r.minY + r.height * 0.28 - far, width: far * 2, height: far * 2))
-    }
-}
-private struct SpreadIn: ViewModifier {
-    let part: CGFloat
-    func body(content: Content) -> some View { content.clipShape(Spread(part: part)) }
-}
-extension AnyTransition {
-    static var spread: AnyTransition { .asymmetric(insertion: .modifier(active: SpreadIn(part: 0.02), identity: SpreadIn(part: 1)), removal: .opacity) }
 }
 
 struct ShellView: View {
@@ -153,9 +142,9 @@ struct ShellView: View {
 
     private var busy: Bool { brain.requests.contains(where: \.running) || !feed.work.isEmpty }
 
-    // Four parts, one around the other: in one piece the compiler gives up on it.
+    // Five parts, one around the other: in one piece the compiler gives up on it.
     var body: some View {
-        asking
+        grouped
         .onChange(of: feed.wanted, initial: true) { _, slug in
             guard let slug else { return }
             feed.wanted = nil
@@ -175,6 +164,20 @@ struct ShellView: View {
     /// The agent on the screen was removed.
     private func left(_ now: [String]) {
         guard case .agent(let slug) = stage.at, !now.contains(slug), !Fixture.on else { return }
+        stage.go(.wingman)
+    }
+
+    private var grouped: some View {
+        asking
+        .onChange(of: feed.wantedGroup, initial: true) { _, slug in
+            guard let slug else { return }
+            feed.wantedGroup = nil
+            stage.go(.group(slug))
+        }
+        .onChange(of: feed.groups.map(\.slug)) { _, now in gone(now) }
+    }
+    private func gone(_ now: [String]) {
+        guard case .group(let slug) = stage.at, !now.contains(slug), !Fixture.on else { return }
         stage.go(.wingman)
     }
 
@@ -219,13 +222,13 @@ struct ShellView: View {
             let page = Page(width: geo.size.width, height: geo.size.height)
             let form = Page(width: geo.size.width, height: max(geo.size.height, window.height))
             Group {
-                if tact.needed { TactDoor(page: page) }
+                if tact.needed { TactDoor() }
                 else if stage.at == .lock { LockRoom(page: page) }
                 else if form.three { wide(page) }
                 else if form.two { tall(page) }
                 else { PhoneShell(page: page) }
             }
-            .frame(width: geo.size.width, height: geo.size.height).environment(\.topInset, geo.safeAreaInsets.top)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .background { GeometryReader { geo in Color.clear.onChange(of: geo.size, initial: true) { _, now in window = now } }.ignoresSafeArea() }
         .background { Palette.page.ignoresSafeArea() }
@@ -241,17 +244,20 @@ struct ShellView: View {
     // MARK: Wide
 
     private func wide(_ page: Page) -> some View {
-        let open = stage.room(feed.agents), folded = stage.folded || page.width < 940
+        let open = beside, folded = stage.folded || page.width < 940
         let side: CGFloat = folded ? 92 : 300
         let rest: CGFloat = page.width - side
         let middle: CGFloat = open ? talkWidth(rest) : rest
         return HStack(spacing: 0) {
             SideList(style: folded ? .faces : .full, canFold: page.width >= 940).frame(width: side).background { Palette.side.ignoresSafeArea() }
-            MiddleColumn(page: Page(width: middle, height: page.height)).frame(width: middle)
+            MiddleColumn(page: Page(width: middle, height: page.height), panel: true).frame(width: middle)
             if open { RoomColumn(page: Page(width: rest - middle, height: page.height), shape: .side).frame(maxWidth: .infinity, maxHeight: .infinity).transition(.move(edge: .trailing)) }
         }
         .animation(Spring.room, value: open)
     }
+
+    /// An agent has its details there, whether or not there is a page to look at.
+    private var beside: Bool { if case .agent = stage.at { return stage.details } else { return stage.room(feed.agents) } }
 
     /// How wide the talk is beside something that is open.
     private func talkWidth(_ rest: CGFloat) -> CGFloat {
@@ -287,7 +293,7 @@ struct ShellView: View {
 
     private func roomMost(_ page: Page) -> CGFloat {
         switch stage.at {
-        case .agent(let slug): return AgentChat.open(slug).inUse ? page.height * 0.62 : min(page.height * 0.52, 610)
+        case .agent(let slug): return AgentChat.open(slug).mine ? page.height * 0.62 : min(page.height * 0.52, 610)
         default: return min(page.height * 0.46, 540)
         }
     }
@@ -330,11 +336,15 @@ struct ShellView: View {
 /// What was said, with whoever you are with.
 struct MiddleColumn: View {
     let page: Page
+    /// An agent's details have a place beside it.
+    var panel = false
     @ObservedObject private var stage = Stage.shared
     var body: some View {
         switch stage.at {
-        case .agent(let slug): AgentTalk(slug: slug, page: page).id(slug)
+        case .agent(let slug): AgentTalk(slug: slug, page: page, panel: panel).id(slug)
+        case .group(let slug): GroupTalk(slug: slug, page: page).id(slug)
         case .new: NewTalk(page: page)
+        case .newGroup: NewGroup(page: page)
         case .settings: SettingsIndex()
         default: WingmanTalk(page: page)
         }
@@ -349,41 +359,28 @@ struct RoomColumn: View {
     var body: some View {
         ZStack {
             switch stage.at {
-            case .agent(let slug): HelperRoom(slug: slug, page: page).modifier(RoomBack(shape: shape, look: look(slug))).id(slug).transition(.spread)
-            case .settings: SettingsRoom().modifier(RoomBack(shape: shape, look: nil, square: true)).transition(.opacity)
+            case .agent(let slug):
+                if shape == .side { AgentPanel(slug: slug, page: page, close: { withAnimation(Spring.room) { stage.details = false } }).modifier(RoomBack(shape: shape)).id(slug).transition(.opacity) }
+                else { AgentScreen(slug: slug, page: page).id(slug).transition(.opacity) }
+            case .settings: SettingsRoom().modifier(RoomBack(shape: shape)).transition(.opacity)
             default: DayRoom(page: page, shape: shape)
             }
         }
-        .ignoresSafeArea(.keyboard, edges: shape == .side ? .bottom : []) // above the talk it already has the height that is left
+        // Above the talk it already has the height that is left, and an agent's details have fields low down.
+        .ignoresSafeArea(.keyboard, edges: shape == .side && !details ? .bottom : [])
     }
-    private func look(_ slug: String) -> (Art, Kin) {
-        guard let a = HomeFeed.shared.agents.first(where: { $0.slug == slug }) else { return (.wings, .wing) }
-        return Faces.of(a)
-    }
+    private var details: Bool { if case .agent = stage.at { return true } else { return false } }
 }
 
-/// The colour a room stands in, out to the edges of the window. Without a look it is the calm one.
+/// The quiet grey a room stands on, out to the edges of the window, with a hairline to the talk.
 struct RoomBack: ViewModifier {
     let shape: RoomColumn.Side
-    let look: (art: Art, kin: Kin)?
-    /// Lists paint their own background into the corners, so there are none to round.
-    var square = false
-    @Environment(\.topInset) private var top
-    private var outline: UnevenRoundedRectangle {
-        square ? UnevenRoundedRectangle() : shape == .side ? UnevenRoundedRectangle(topLeadingRadius: Radius.room, bottomLeadingRadius: Radius.room, style: .continuous)
-            : UnevenRoundedRectangle(topLeadingRadius: Radius.room, bottomLeadingRadius: Radius.room, style: .continuous)
-    }
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .foregroundStyle(look?.kin.roomText ?? Palette.ink)
-            .background {
-                ZStack {
-                    look?.kin.room ?? Palette.room
-                    if let look { RoomArt(art: look.art, kin: look.kin) }
-                }
-                .clipShape(outline).ignoresSafeArea(edges: shape == .side ? .all : .horizontal)
+            .background { Palette.room.ignoresSafeArea(edges: shape == .side ? .all : .horizontal) }
+            .overlay(alignment: shape == .side ? .leading : .bottom) {
+                Palette.line.frame(width: shape == .side ? 1 : nil, height: shape == .side ? nil : 1).ignoresSafeArea(edges: shape == .side ? .vertical : .horizontal)
             }
-            .environment(\.topInset, shape == .side ? top : 0)
     }
 }
 
@@ -412,13 +409,13 @@ struct SideList: View {
             }
             .frame(height: canFold ? 44 : 16)
             ScrollView {
-                VStack(spacing: style == .names ? 10 : 4) {
-                    SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), on: stage.at == .wingman, kin: .wing, takes: .wingman) {
-                        Companion(mood: WingmanLine.mood(brain, voice), level: voice.level, size: 48)
-                    } go: { if stage.at == .wingman { stage.show(.day) } else { stage.go(.wingman) } }
-                    if style == .full, !feed.agents.isEmpty { head("Your agents") }
+                VStack(spacing: style == .names ? 8 : 2) {
+                    wingman
+                    if !feed.agents.isEmpty { head("Your agents") }
                     ForEach(feed.team + feed.sessions) { a in row(a) }
-                    SideRow(style: style, title: "New agent", line: feed.agents.isEmpty && style == .full ? "Say what it should do" : "", on: stage.at == .new, kin: .wing) { NewFace(size: 48) } go: { stage.go(.new) }
+                    if !feed.groups.isEmpty { head("Groups") }
+                    ForEach(feed.groups) { g in row(g) }
+                    new.padding(.top, style == .full ? 6 : 0)
                 }
                 .padding(.top, 4).padding(.bottom, 12)
             }
@@ -428,13 +425,34 @@ struct SideList: View {
         .padding(.horizontal, style == .full ? 10 : 8).padding(.bottom, 12)
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
-    private func head(_ text: String) -> some View {
-        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink2).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.top, 16).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
+    @ViewBuilder private func head(_ text: String) -> some View {
+        if style == .full {
+            Text(text).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12).padding(.top, 16).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+        }
+    }
+    private var wingman: some View {
+        let on = stage.at == .wingman, mood = WingmanLine.mood(brain, voice)
+        return SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), tone: mood == .waiting ? .asks : .plain, on: on, takes: .wingman) {
+            Companion(mood: mood, level: voice.level, size: 44, behind: on ? Palette.you : Palette.side)
+        } go: { if on { stage.show(.day) } else { stage.go(.wingman) } }
     }
     private func row(_ a: AgentItem) -> some View {
-        SideRow(style: style, title: a.name, line: Doing.of(a, brain), since: a.working ? a.since : nil, tone: a.waiting ? .asks : a.working ? .works : a.unseen > 0 ? .new : .rests, on: stage.at == .agent(a.slug), kin: Faces.of(a).kin, takes: .agent(a.slug)) {
-            AgentFace(agent: a, behind: stage.at == .agent(a.slug) ? Faces.of(a).kin.tint : Palette.side)
+        let on = stage.at == .agent(a.slug)
+        return SideRow(style: style, title: a.name, line: Doing.of(a, brain), since: a.working ? a.since : nil, tone: a.waiting ? .asks : a.working ? .works : a.unseen > 0 ? .new : .rests, on: on, takes: .agent(a.slug)) {
+            AgentFace(agent: a, behind: on ? Palette.you : Palette.side)
         } go: { stage.go(.agent(a.slug)) }
+    }
+    private func row(_ g: GroupItem) -> some View {
+        let on = stage.at == .group(g.slug)
+        return SideRow(style: style, title: g.name, line: g.line(feed.agents), tone: g.waiting ? .asks : g.working ? .works : g.unseen > 0 ? .new : .rests, on: on) {
+            GroupFace(group: g, behind: on ? Palette.you : Palette.side)
+        } go: { stage.go(.group(g.slug)) }
+    }
+    /// With two agents there can be a group too.
+    @ViewBuilder private var new: some View {
+        let on = stage.at == .new || stage.at == .newGroup, many = feed.agents.count > 1
+        let label = SideLabel(style: style, title: many ? "New" : "New agent", line: feed.agents.isEmpty && style == .full ? "Say what it should do" : "", on: on) { NewFace(size: 44) }
+        if many { NewMenu { label } } else { Button { stage.go(.new) } label: { label }.buttonStyle(.plain).accessibilityLabel("New agent") }
     }
 
     @ViewBuilder private var foot: some View {
@@ -445,12 +463,12 @@ struct SideList: View {
                 // With large letters the picture says it.
                 if style == .full, !type.isAccessibilitySize { Text("My things").font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
             }
-            .foregroundStyle(things ? Palette.page : Palette.ink).padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 52, minHeight: 52).background(things ? Palette.ink : Palette.line, in: Capsule()).contentShape(Capsule())
+            .foregroundStyle(things ? Palette.buttonText : Palette.ink).padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 52, minHeight: 52).background(things ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(.plain).accessibilityLabel("My things")
         let gear = Button { stage.go(.settings) } label: {
-            Image(systemName: "gearshape.fill").font(.body.weight(.semibold)).foregroundStyle(stage.at == .settings ? Palette.page : Palette.ink).frame(width: 52, height: 52)
-                .background(stage.at == .settings ? Palette.ink : Palette.line, in: Circle()).contentShape(Circle())
+            Image(systemName: "gearshape.fill").font(.body.weight(.semibold)).foregroundStyle(stage.at == .settings ? Palette.buttonText : Palette.ink).frame(width: 52, height: 52)
+                .background(stage.at == .settings ? Palette.button : Palette.line, in: Circle()).contentShape(Circle())
         }
         .buttonStyle(.plain).accessibilityLabel("Settings")
         if style == .full { HStack(spacing: 8) { mine; gear } } else { VStack(spacing: 8) { mine; gear } }
@@ -466,7 +484,7 @@ enum Doing {
         if a.working, let run = a.run, let step = brain.jobSteps[run]?.last.flatMap({ OwnerStep.shown($0.text) }) { return flat(Speech.plain(step)) }
         return a.line
     }
-    static func flat(_ s: String) -> String { s.replacing("\n", with: " ") }
+    nonisolated static func flat(_ s: String) -> String { s.replacing("\n", with: " ") }
     /// "for 4 min", from the first minute on.
     static func spell(_ since: Date?, now: Date = Fixture.now ?? Date()) -> String {
         guard let since else { return "" }
@@ -476,53 +494,71 @@ enum Doing {
 }
 
 private struct SideRow<Face: View>: View {
-    enum Tone { case plain, works, asks, new, rests }
     let style: SideList.Style, title: String, line: String
     var since: Date?
-    var tone = Tone.plain
-    let on: Bool, kin: Kin
+    var tone = SideTone.plain
+    let on: Bool
     /// Who gets what you drop on it.
     var takes: Place?
     @ViewBuilder let face: () -> Face
     let go: () -> Void
     @State private var over = false
+
+    var body: some View {
+        Button(action: go) { SideLabel(style: style, title: title, line: line, since: since, tone: tone, on: on, over: over, face: face) }
+            .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? title : title + ", " + line).accessibilityAddTraits(on ? .isSelected : [])
+            .modifier(Takes(place: takes, over: $over))
+    }
+}
+
+enum SideTone { case plain, works, asks, new, rests }
+
+/// Who it is and what it is doing, as a row, a bird alone, or a bird with its name.
+private struct SideLabel<Face: View>: View {
+    let style: SideList.Style, title: String, line: String
+    var since: Date?
+    var tone = SideTone.plain
+    let on: Bool
+    /// Something is held over it.
+    var over = false
+    @ViewBuilder let face: () -> Face
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        Button(action: go) {
-            Group {
-                switch style {
-                case .full: full
-                case .faces: face().frame(width: 72, height: 68)
-                case .names:
-                    VStack(spacing: 6) { face().frame(width: 52, height: 52); Text(title).font(.footnote.weight(.semibold)).lineLimit(1) }
-                        .padding(.vertical, 8).frame(maxWidth: .infinity)
-                }
+        Group {
+            switch style {
+            case .full: full
+            case .faces: face().frame(width: 72, height: 64)
+            case .names:
+                VStack(spacing: 6) { face().frame(width: 52, height: 48); Text(title).font(.footnote.weight(.medium)).lineLimit(1) }
+                    .padding(.vertical, 8).frame(maxWidth: .infinity)
             }
-            .background(on || over ? kin.tint : .clear, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
-            .overlay { if over { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(kin.c, lineWidth: 3) } }
         }
-        .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? title : title + ", " + line).accessibilityAddTraits(on ? .isSelected : [])
-        .modifier(Takes(place: takes, over: $over))
+        .background(on || over ? Palette.you : .clear, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous)).contentShape(Rectangle())
+        .overlay { if over { RoundedRectangle(cornerRadius: Radius.small, style: .continuous).strokeBorder(Palette.accent, lineWidth: 2) } }
     }
     private var full: some View {
-        HStack(alignment: .top, spacing: 14) {
-            face().frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: 12) {
+            face().frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title).font(.body.weight(.bold)).lineLimit(type.isAccessibilitySize ? 2 : 1)
+                    Text(title).font(.body.weight(.medium)).lineLimit(type.isAccessibilitySize ? 2 : 1)
                     Spacer(minLength: 0)
-                    if tone == .works, !type.isAccessibilitySize { TimelineView(.periodic(from: .now, by: 30)) { _ in Text(Doing.spell(since)).font(.footnote.monospacedDigit()).foregroundStyle(Palette.ink2).lineLimit(1).fixedSize() } }
+                    if tone == .works, since != nil, !type.isAccessibilitySize { clock }
                 }
-                if !line.isEmpty {
-                    // A question and the work in hand are worth two lines. What rests needs one.
-                    Text(line).font(.subheadline.weight(tone == .asks || tone == .new ? .semibold : .regular)).foregroundStyle(tone == .asks ? Palette.signal : tone == .works || tone == .new ? Palette.ink : Palette.ink2)
-                        .lineLimit(tone == .rests || tone == .plain ? 1 : 2).multilineTextAlignment(.leading).contentTransition(.opacity)
-                }
+                if !line.isEmpty { said }
             }
-            .frame(minHeight: 52, alignment: .center)
+            .frame(minHeight: 48, alignment: .center)
         }
-        .padding(.horizontal, 10).padding(.vertical, 10)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+    private var clock: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in Text(Doing.spell(since)).font(.footnote.monospacedDigit()).foregroundStyle(Palette.ink2).lineLimit(1).fixedSize() }
+    }
+    /// A question and news are worth two lines. The rest needs one.
+    private var said: some View {
+        Text(line).font(.subheadline).foregroundStyle(tone == .asks ? Palette.holdText : tone == .new ? Palette.ink : Palette.ink2)
+            .lineLimit(tone == .asks || tone == .new ? 2 : 1).multilineTextAlignment(.leading).contentTransition(.opacity)
     }
 }
 
@@ -532,13 +568,23 @@ private struct Takes: ViewModifier {
     func body(content: Content) -> some View { if let place { content.takesDrops(place, over: $over) } else { content } }
 }
 
+/// A new agent, or a group of those you have.
+struct NewMenu<Face: View>: View {
+    @ViewBuilder let label: () -> Face
+    var body: some View {
+        Menu {
+            Button("New agent", systemImage: "bird") { Stage.shared.go(.new) }
+            Button("New group", systemImage: "person.2") { Stage.shared.go(.newGroup) }
+        } label: { label() }
+        .buttonStyle(.plain).accessibilityLabel("New agent or group")
+    }
+}
+
 /// An empty place for someone new.
 struct NewFace: View {
     var size: CGFloat = 48
-    var color = Palette.ink2
     var body: some View {
-        Circle().strokeBorder(color.opacity(0.7), style: StrokeStyle(lineWidth: max(1.5, size * 0.025), dash: [size * 0.07, size * 0.075])).frame(width: size, height: size)
-            .overlay { Image(systemName: "plus").font(.system(size: size * 0.32, weight: .medium)).foregroundStyle(color) }.accessibilityHidden(true)
+        Image(systemName: "plus").font(.system(size: size * 0.36, weight: .medium)).foregroundStyle(Palette.ink2).frame(width: size, height: size).background(Palette.line, in: Circle()).accessibilityHidden(true)
     }
 }
 
@@ -576,7 +622,9 @@ struct PhoneShell: View {
         switch stage.at {
         case .settings: SettingsStack(back: { stage.go(.wingman) })
         case .agent(let slug): AgentTalk(slug: slug, page: page, alone: true).id(slug)
+        case .group(let slug): GroupTalk(slug: slug, page: page, alone: true).id(slug)
         case .new: NewTalk(page: page, alone: true)
+        case .newGroup: NewGroup(page: page, alone: true)
         default:
             if stage.corner != .day {
                 CornerRoom(corner: stage.corner, page: page).background { Palette.room.ignoresSafeArea() }
@@ -616,7 +664,7 @@ struct PhoneTop: View {
             faces
         }
         .padding(.top, 6).padding(.bottom, short ? 6 : 12)
-        .background { UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }
+        .background { UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }
     }
     /// In a low window only the faces, so that the talk keeps its place.
     private var size: CGFloat { short ? 34 : 50 }
@@ -626,7 +674,10 @@ struct PhoneTop: View {
                 ForEach(feed.team + feed.sessions) { a in
                     face(a.name, a.waiting ? "Asks you" : a.working ? "Working" : a.failed ? "Stopped" : a.unseen > 0 ? "Done" : "") { AgentFace(agent: a, size: size, behind: Palette.side) } go: { stage.go(.agent(a.slug)) }
                 }
-                face("New agent", "") { NewFace(size: size) } go: { stage.go(.new) }
+                ForEach(feed.groups) { g in
+                    face(g.name, g.waiting ? "Asks you" : g.working ? "Working" : g.unseen > 0 ? "New" : "") { GroupFace(group: g, size: size, behind: Palette.side) } go: { stage.go(.group(g.slug)) }
+                }
+                if feed.agents.count > 1 { NewMenu { name("New", "") { NewFace(size: size) } } } else { face("New agent", "") { NewFace(size: size) } go: { stage.go(.new) } }
             }
             .padding(.horizontal, 14).padding(.top, short ? 0 : 4)
         }
@@ -635,17 +686,17 @@ struct PhoneTop: View {
     private func key(_ icon: String, _ name: String, go: @escaping () -> Void) -> some View {
         Button(action: go) { Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.ink).frame(width: 44, height: 44).background(Palette.line, in: Circle()).frame(width: 48, height: 48).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(name)
     }
-    private func face<Face: View>(_ name: String, _ state: String, @ViewBuilder _ mark: () -> Face, go: @escaping () -> Void) -> some View {
-        let picture = mark()
-        return Button(action: go) {
-            VStack(spacing: 4) {
-                picture
-                if !short { Text(name).font(.footnote.weight(.semibold)).lineLimit(1) }
-                if !short, !state.isEmpty { Text(state).font(.caption2.weight(.medium)).foregroundStyle(state == "Asks you" ? Palette.signal : Palette.ink2).lineLimit(1) }
-            }
-            .frame(width: short ? 46 : 76).frame(minHeight: 44).contentShape(Rectangle())
+    private func face<Face: View>(_ title: String, _ state: String, @ViewBuilder _ mark: () -> Face, go: @escaping () -> Void) -> some View {
+        let label = name(title, state, mark)
+        return Button(action: go) { label }.buttonStyle(.plain).accessibilityLabel(state.isEmpty ? title : title + ", " + state)
+    }
+    private func name<Face: View>(_ title: String, _ state: String, @ViewBuilder _ mark: () -> Face) -> some View {
+        VStack(spacing: 4) {
+            mark()
+            if !short { Text(title).font(.footnote.weight(.medium)).lineLimit(1) }
+            if !short, !state.isEmpty { Text(state).font(.caption2.weight(.medium)).foregroundStyle(state == "Asks you" ? Palette.holdText : Palette.ink2).lineLimit(1) }
         }
-        .buttonStyle(.plain).accessibilityLabel(state.isEmpty ? name : name + ", " + state)
+        .frame(width: short ? 46 : 76).frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 

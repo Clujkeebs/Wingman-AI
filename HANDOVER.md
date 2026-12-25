@@ -37,15 +37,29 @@ repository is public.
 - Per agent: routines with switches (`src/brain/routines.ts`), notes with where they are from (`src/core/known.ts`), a bird (`src/core/birds.ts`,
   drawn in `web/flock.js`), which linked apps it may use, a copy of itself.
 
+- Agents that know themselves (`src/core/runs.ts`, `src/brain/self.ts`, `test/self.test.ts`): each run is written down by code with how it
+  ended, "Where you stand" goes in front of every run, `my_history` and `my_list`, fresh conversations for routines and for long old ones, a
+  guard against the same failure three times, invented links go back before the owner sees them, one more go when the steps run out. Claude
+  Code's own hidden memory is off.
+
 ## Being built
 
-1. **iPad app**: the new look (birds, land from above, neutral colours, Funnel Display), an agent's details panel (routines, notes, apps),
-   groups, "What Wingman can use", alarms (AlarmKit), music, Shortcuts with results, seeing the screen through Apple's screen sharing.
-2. **Computer page** (`web/`): the same look and parts, first class on phones, installable, Cmd/Ctrl+K.
-3. **Website** (`web/site.html`), to be served at `/`; the app stays at `/app`. It needs `POST /v1/early` (early access list), `/og.png`, `/code`.
-4. **Agents that know themselves** (ideas from open source harnesses, built anew): no second memory of Claude Code
-   (`autoMemoryEnabled: false`), a run log and "where you stand" in front of every run, fresh sessions when that is cheap, searching their own past,
-   a guard against repeating what failed, a task list over many runs, checking claims against what was really done, lessons from runs.
+**Nothing of this is only on somebody's machine.** What is not finished lies as patches in `handover/`, made against commit `4132945` and
+refreshed with every push. To go on with one: `git worktree add ../desk 4132945 && cd ../desk && git apply ../Wingman-AI/handover/desk.patch`,
+finish it, then bring it over to the branch (`git diff --binary`, `git apply --3way`) and delete the patch.
+
+| What | Where | What is left |
+|---|---|---|
+| iPad app, new look: birds, land, neutral colours, an agent's panel (routines, notes, apps), groups | in `ios/`, merged | It type-checks against stand-ins, Xcode has not built it. Wait for the next piece, push both once, look at the pictures of `ios.yml` |
+| iPad without the helper: AlarmKit alarms, music, Shortcuts with results, seeing the screen by Apple's screen sharing, "What Wingman can use" | `handover/free.patch`, contract in `handover/contract-ipad-abilities.md` | Finish, merge over the new look (`DeviceTools`, `Fixture`, `Views`, `Info.plist`, `ios.yml` overlap), then the brain's tools `alarm`, `music`, `shortcut`, `screen` and the `sharing` message |
+| Computer and phone page in the same look, installable, Cmd/Ctrl+K | `handover/desk.patch`, contract in `handover/contract-brain.md` | Finish, take new files into the list in `src/brain/web.ts`, theme colours in its manifest |
+| Website | `handover/site.patch` | Serve `web/site.html` at `/` (the app stays at `/app`), `POST /v1/early` (early access list, public, rate limited), `/og.png`, `/code` to the repository |
+
+After that: the morning card "who did what" (`crew`), lessons from an agent's failed runs (`weekly`/`evidence` in `ship.ts` can read `agent_runs`),
+looking ahead for the owner again, carefully (it was switched off after it offered made-up things).
+
+Two releases wait: an iPad build of the old look (run 51821228701, put it in `release/ipad-run` when it is fully green), and the computer
+program, which is out (`computers-latest`, passed on a real Mac and Windows machine).
 
 ## Known gaps
 

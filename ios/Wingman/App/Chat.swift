@@ -45,20 +45,23 @@ enum Block: Equatable {
 
 struct Formatted: View {
     let source: String
+    /// Who may be named in it, with their colours. Then "@Scout" and "@you" stand out.
+    var names: [String: Kin]?
+    private func rich(_ text: String) -> AttributedString { names.map { Mentions.tinted(Rich.text(text), $0) } ?? Rich.text(text) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(Block.parse(source).enumerated()), id: \.offset) { _, block in
                 switch block {
-                case .text(let text): Text(Rich.text(text)).fixedSize(horizontal: false, vertical: true)
-                case .heading(let text): Text(Rich.text(text)).font(.headline).padding(.top, 8).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                case .text(let text): Text(rich(text)).fixedSize(horizontal: false, vertical: true)
+                case .heading(let text): Text(rich(text)).font(.headline).padding(.top, 8).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 case .item(let marker, let text, let depth):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if !marker.isEmpty { Text(marker).foregroundStyle(Palette.ink2).monospacedDigit().frame(minWidth: 20, alignment: .leading) }
-                        Text(Rich.text(text)).fixedSize(horizontal: false, vertical: true)
+                        Text(rich(text)).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(depth) * 16)
                 case .quote(let text):
-                    Text(Rich.text(text)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).padding(.leading, 12)
+                    Text(rich(text)).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).padding(.leading, 12)
                         .overlay(alignment: .leading) { Capsule().fill(Palette.line).frame(width: 3) }
                 case .code(let text):
                     ScrollView(.horizontal, showsIndicators: false) { Text(text).font(.callout.monospaced()).padding(12) }

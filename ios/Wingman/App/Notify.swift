@@ -61,11 +61,14 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     /// Something Wingman or an agent wants you to know. `job` is the reminder it is about, `ids` every notice it stands for.
     @MainActor func notice(_ n: NoticeItem, job: Int?, several: Bool, ids: [Int]) {
         Self.shown = Self.remember(ids.map(String.init), in: Self.shown)
-        guard several || n.agent.isEmpty || n.agent != HomeFeed.shared.reading || UIApplication.shared.applicationState != .active else { return }
+        // What stands in front of you needs no sound: an agent's talk, or its group's.
+        let there = n.group.isEmpty ? n.agent : Stage.ear(n.group)
+        guard several || there.isEmpty || there != HomeFeed.shared.reading || UIApplication.shared.applicationState != .active else { return }
         let kind = !several && n.asksToPick ? pick(n) : Self.category(n, several: several)
         guard let job else {
             var info = ["notice": String(n.id), "agent": several || n.idea ? "" : n.agent]
             if !several, !n.notes.isEmpty { info["notes"] = n.notes }
+            if !several, !n.group.isEmpty { info["group"] = n.group }
             if !several { for (i, o) in n.options.enumerated() { info["option-\(i)"] = o } }
             post("notice-\(n.id)", n.title, n.body, category: kind, info: info)
             return
@@ -207,7 +210,7 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         if UIApplication.shared.applicationState == .active { Brain.shared.notice = title + ". " + text } else { finished(title, text) }
     }
 
-    @MainActor private func answered(_ id: Int, agent: String, notes: String, action: String, words: String) async {
+    @MainActor private func answered(_ id: Int, agent: String, group: String, notes: String, action: String, words: String) async {
         do {
             // A tap opens the page at once. That it was read is said beside it.
             if action == UNNotificationDefaultActionIdentifier { Task { _ = try? await SharedConfig.post("/v1/notices/\(id)/opened", timeout: 20) } }
@@ -220,12 +223,13 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             case "do":
                 let r = try await SharedConfig.post("/v1/notices/\(id)/do")
                 if r["ok"] as? Bool != true { tell("That didn’t start", "Ask Wingman for it instead.") }
-            case "reply" where !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-                _ = try await SharedConfig.post("/v1/agents/\(agent)/say", ["text": words])
+            case "reply" where !(agent + group).isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                _ = try await SharedConfig.post(group.isEmpty ? "/v1/agents/\(agent)/say" : "/v1/groups/\(group)/say", ["text": words])
                 _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
             case "no": _ = try await SharedConfig.post("/v1/notices/\(id)/dismissed")
             case UNNotificationDefaultActionIdentifier:
                 if !notes.isEmpty { Notes.shared.follow(notes); if notes.hasPrefix("start:") { _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]]) }; break }
+                if !group.isEmpty { HomeFeed.shared.wantedGroup = group; break }
                 // An offer, or several at once, are on Home. An agent opens only when you have it.
                 if !agent.isEmpty, !HomeFeed.shared.has(agent) { await HomeFeed.shared.load() }
                 HomeFeed.shared.wanted = HomeFeed.shared.has(agent) ? agent : ""
@@ -257,10 +261,10 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         if let id = (info["notice"] as? String).flatMap({ Int($0) }) {
-            let agent = info["agent"] as? String ?? "", notes = info["notes"] as? String ?? "", chosen = info[action] as? String
+            let agent = info["agent"] as? String ?? "", group = info["group"] as? String ?? "", notes = info["notes"] as? String ?? "", chosen = info[action] as? String
             let words = chosen ?? (response as? UNTextInputNotificationResponse)?.userText ?? "" // an answer you tapped is what you say
             Task { @MainActor in
-                await self.answered(id, agent: agent, notes: notes, action: chosen == nil ? action : "reply", words: words)
+                await self.answered(id, agent: agent, group: group, notes: notes, action: chosen == nil ? action : "reply", words: words)
                 done()
             }
             return

@@ -4,19 +4,19 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-private func hex(_ v: UInt32) -> Color { Color(red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255) }
-
-/// The same colours as in the app: the block, words on it, and quieter words.
-struct WidgetKin {
-    let back: Color, ink: Color, ink2: Color
-    static func of(_ name: String) -> WidgetKin {
+/// As in the app: quiet, with the colour of a small app in its sign.
+private enum Quiet {
+    static let back = pair(0xFFFFFF, 0x1F1F23), ink = pair(0x131316, 0xF4F4F2), ink2 = pair(0x6B6B73, 0xA0A0A8)
+    static func sign(_ name: String) -> Color {
         switch name {
-        case "red", "orange": return WidgetKin(back: hex(0xFF966B), ink: hex(0x401200), ink2: hex(0x662405))
-        case "yellow": return WidgetKin(back: hex(0xFFC53F), ink: hex(0x382300), ink2: hex(0x5C3D00))
-        case "green": return WidgetKin(back: hex(0x66D2A3), ink: hex(0x042D1D), ink2: hex(0x0A4A31))
-        case "blue", "teal": return WidgetKin(back: hex(0x80D1E6), ink: hex(0x042D38), ink2: hex(0x0B4856))
-        case "pink": return WidgetKin(back: hex(0xFF9DB0), ink: hex(0x47091B), ink2: hex(0x6E1D33))
-        default: return WidgetKin(back: hex(0xC3A8FF), ink: hex(0x210F4F), ink2: hex(0x3F2880))
+        case "red": return pair(0xB24927, 0xF5C9B5)
+        case "orange": return pair(0xB34F0B, 0xFFD3AE)
+        case "yellow": return pair(0x8A6500, 0xFFEDB0)
+        case "green": return pair(0x0B7F42, 0xB6EBC9)
+        case "blue": return pair(0x2F5BFF, 0xB9C9FF)
+        case "teal": return pair(0x077F8A, 0xB3ECEF)
+        case "pink": return pair(0xC61D50, 0xFFC2D2)
+        default: return pair(0x6232CF, 0xD8C8FF)
         }
     }
 }
@@ -128,7 +128,7 @@ private struct MiniWidgetView: View {
         }
     }
     @ViewBuilder private func filled(_ m: WidgetMini) -> some View {
-        let kin = WidgetKin.of(m.color), top = m.totals[0]
+        let top = m.totals[0]
         switch family {
         case .accessoryInline: Text(m.title + ": " + top.value)
         case .accessoryRectangular:
@@ -140,33 +140,37 @@ private struct MiniWidgetView: View {
             .frame(maxWidth: .infinity, alignment: .leading).containerBackground(.clear, for: .widget).widgetURL(m.link)
         case .systemMedium:
             HStack(alignment: .top, spacing: 20) {
-                numbers(m, kin).frame(maxWidth: .infinity, alignment: .leading)
-                side(m, kin).frame(maxWidth: .infinity, alignment: .leading)
+                numbers(m).frame(maxWidth: .infinity, alignment: .leading)
+                side(m).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .foregroundStyle(kin.ink).containerBackground(kin.back, for: .widget).widgetURL(m.link)
-        default: numbers(m, kin).foregroundStyle(kin.ink).containerBackground(kin.back, for: .widget).widgetURL(m.link)
+            .foregroundStyle(Quiet.ink).containerBackground(Quiet.back, for: .widget).widgetURL(m.link)
+        default: numbers(m).foregroundStyle(Quiet.ink).containerBackground(Quiet.back, for: .widget).widgetURL(m.link)
         }
     }
-    private func numbers(_ m: WidgetMini, _ kin: WidgetKin) -> some View {
+    private func numbers(_ m: WidgetMini) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(m.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            HStack(alignment: .top, spacing: 6) {
+                Text(m.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                Spacer(minLength: 0)
+                Image(systemName: UIImage(systemName: m.icon) == nil ? "square.grid.2x2.fill" : m.icon).font(.footnote.weight(.semibold)).foregroundStyle(Quiet.sign(m.color)).accessibilityHidden(true)
+            }
             Spacer(minLength: 6)
-            Text(m.totals[0].value).font(.system(size: 34, weight: .bold)).tracking(-0.9).lineLimit(1).minimumScaleFactor(0.5).contentTransition(.numericText())
-            Text(m.totals[0].label).font(.footnote.weight(.medium)).foregroundStyle(kin.ink2).lineLimit(1)
+            Text(m.totals[0].value).font(.system(size: 34, weight: .semibold)).tracking(-0.9).lineLimit(1).minimumScaleFactor(0.5).contentTransition(.numericText())
+            Text(m.totals[0].label).font(.footnote.weight(.medium)).foregroundStyle(Quiet.ink2).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     /// What is still to do, to tick off here. Without that, the other numbers.
-    @ViewBuilder private func side(_ m: WidgetMini, _ kin: WidgetKin) -> some View {
+    @ViewBuilder private func side(_ m: WidgetMini) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             if !m.done.isEmpty, !m.rows.isEmpty {
                 ForEach(m.rows.prefix(4)) { r in
                     Button(intent: TickEntryIntent(app: m.slug, entry: r.id, field: m.done)) {
                         HStack(spacing: 8) {
-                            Circle().strokeBorder(kin.ink2, lineWidth: 2).frame(width: 18, height: 18)
+                            Circle().strokeBorder(Quiet.ink2, lineWidth: 2).frame(width: 18, height: 18)
                             Text(r.title).font(.footnote.weight(.semibold)).lineLimit(1)
                             Spacer(minLength: 4)
-                            Text(r.value).font(.footnote.monospacedDigit()).foregroundStyle(kin.ink2).lineLimit(1)
+                            Text(r.value).font(.footnote.monospacedDigit()).foregroundStyle(Quiet.ink2).lineLimit(1)
                         }
                         .contentShape(Rectangle())
                     }
@@ -176,7 +180,7 @@ private struct MiniWidgetView: View {
                 ForEach(m.totals.dropFirst().prefix(3), id: \.label) { t in
                     VStack(alignment: .leading, spacing: 0) {
                         Text(t.value).font(.headline).lineLimit(1)
-                        Text(t.label).font(.caption).foregroundStyle(kin.ink2).lineLimit(1)
+                        Text(t.label).font(.caption).foregroundStyle(Quiet.ink2).lineLimit(1)
                     }
                 }
             }
@@ -241,7 +245,7 @@ private struct WaitingView: View {
             ForEach(entry.lines.prefix(most)) { l in
                 Link(destination: URL(string: "wingman://open?" + l.link)!) {
                     HStack(spacing: 12) {
-                        Image(systemName: l.icon).font(.footnote.weight(.semibold)).foregroundStyle(small ? AnyShapeStyle(.primary) : AnyShapeStyle(hex(0x4D67EE))).frame(width: 20)
+                        Image(systemName: l.icon).font(.footnote.weight(.semibold)).foregroundStyle(small ? AnyShapeStyle(.primary) : AnyShapeStyle(accent)).frame(width: 20)
                         Text(l.text).font(small ? .caption.weight(.semibold) : .subheadline.weight(.semibold)).lineLimit(1)
                         Spacer(minLength: 0)
                     }

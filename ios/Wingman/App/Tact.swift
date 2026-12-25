@@ -95,33 +95,14 @@ final class TactDesk: ObservableObject {
 
 /// The first page until you are signed in. One thing to do, and what it is for.
 struct TactDoor: View {
-    let page: Page
     @ObservedObject private var services = Services.shared
     private var busy: Bool { services.busy == "tact" }
     var body: some View {
-        let kin = Kin.wing, low = page.height < 640
-        ScrollView {
-            VStack(alignment: .leading, spacing: low ? 24 : 36) {
-                Mark(art: .wings, kin: .wing, size: low ? 72 : 104, behind: kin.room).padding(.bottom, low ? 0 : 12)
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Sign in with Tact").giant(page.width < 500 ? 44 : 60).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                    Text("Tact remembers who you are, what you’re building and what you asked for, across every AI you use. Wingman works from it, so it knows you from the first minute.").font(.title3.weight(.medium)).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
-                }
-                if !services.problem.isEmpty { Text(services.problem).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
-                Button { Haptics.tick(); Task { await services.link("tact") } } label: {
-                    HStack(spacing: 12) {
-                        if busy { Spinner(color: kin.roomButtonText) }
-                        Text(busy ? "Opening Tact" : "Sign in").font(.title3.weight(.semibold))
-                    }
-                    .foregroundStyle(kin.roomButtonText).padding(.horizontal, 36).frame(minHeight: 62).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
-                }
-                .buttonStyle(Pressed()).disabled(busy)
-                Text("No account yet? The same page makes you one.").font(.subheadline).foregroundStyle(kin.roomText2)
-            }
-            .frame(maxWidth: 620, alignment: .leading).padding(.horizontal, page.wide ? 72 : 28).padding(.vertical, 48).frame(maxWidth: .infinity, minHeight: page.height, alignment: .leading)
+        FirstPage(title: "Sign in with Tact", text: "Tact remembers who you are, what you’re building and what you asked for, across every AI you use. Wingman works from it, so it knows you from the first minute.", busy: busy) {
+            if !services.problem.isEmpty { Text(services.problem).font(.callout.weight(.medium)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
+            Button { Haptics.tick(); Task { await services.link("tact") } } label: { FirstKey(text: busy ? "Opening Tact" : "Sign in", busy: busy) }.buttonStyle(Pressed()).disabled(busy)
+            Text("No account yet? The same page makes you one.").font(.subheadline).foregroundStyle(Palette.ink2)
         }
-        .scrollBounceBehavior(.basedOnSize).foregroundStyle(kin.roomText)
-        .background { ZStack { kin.room; RoomArt(art: .wings, kin: kin) }.ignoresSafeArea() }
     }
 }
 

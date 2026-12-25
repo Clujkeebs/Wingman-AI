@@ -173,13 +173,6 @@ final class TeamTests: XCTestCase {
         XCTAssertEqual(Answer.asked("Put the page live"), "Put the page live?"); XCTAssertEqual(Answer.asked("Really?"), "Really?"); XCTAssertEqual(Answer.asked("Three mails wait."), "Three mails wait.")
     }
 
-    func testAFaceFitsTheJobAndNobodyLooksTheSame() {
-        XCTAssertEqual(Faces.art(name: "Inbox", job: "Sort new mail every hour", code: false), .fold)
-        XCTAssertEqual(Faces.art(name: "Scout", job: "Watch the price of the iPad", code: false), .eye)
-        XCTAssertEqual(Faces.art(name: "Shop page", job: "Make it faster", code: true), .awning); XCTAssertEqual(Faces.art(name: "Bot", job: "A chat bot", code: true), .tiles)
-        XCTAssertEqual(Faces.colour(.eye, taken: []), 0); XCTAssertEqual(Faces.colour(.eye, taken: [0, 1]), 2); XCTAssertEqual(Faces.colour(.eye, taken: Set(0..<Kin.all.count)), 0)
-    }
-
     func testTheShapeFollowsTheWindow() {
         XCTAssertTrue(Page(width: 1180, height: 776).three); XCTAssertFalse(Page(width: 820, height: 1130).three); XCTAssertTrue(Page(width: 820, height: 1130).two)
         XCTAssertFalse(Page(width: 1024, height: 1320).three); XCTAssertFalse(Page(width: 393, height: 760).two)

@@ -103,50 +103,29 @@ struct WelcomeView: View {
     @FocusState private var focused: Bool
 
     @State private var byHand = false
-    private let kin = Kin.wing
 
     var body: some View {
-        GeometryReader { geo in
-            let wide = geo.size.width >= 600, low = geo.size.height < 640
-            ScrollView {
-                VStack(alignment: .leading, spacing: low ? 24 : 32) {
-                    Mark(art: .wings, kin: .wing, size: low ? 72 : 104, state: checking ? .working : .still, behind: kin.room).padding(.bottom, low ? 0 : 12)
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Connect Wingman").giant(wide ? 60 : 44).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                        Text("Open the Wingman page you were sent and tap Connect Wingman. Or copy its link and paste it here.").font(.title3.weight(.medium)).foregroundStyle(kin.roomText2).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
-                    key("Paste my Wingman link", action: paste)
-                    if byHand { fields } else {
-                        Button { withAnimation(Spring.room) { byHand = true } } label: { Text("Enter it by hand").font(.body.weight(.semibold)).foregroundStyle(kin.roomText2).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
-                    }
-                }
-                .frame(maxWidth: 620, alignment: .leading).padding(.horizontal, wide ? 72 : 28).padding(.vertical, 48).frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .leading)
+        FirstPage(title: "Connect Wingman", text: "Open the Wingman page you were sent and tap Connect Wingman. Or copy its link and paste it here.", busy: checking) {
+            if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout.weight(.medium)).foregroundStyle(Palette.holdText).fixedSize(horizontal: false, vertical: true) }
+            key("Paste my Wingman link", action: paste)
+            if byHand { fields } else {
+                Button { withAnimation(Spring.room) { byHand = true } } label: { Text("Enter it by hand").font(.body.weight(.medium)).foregroundStyle(Palette.ink2).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
             }
-            .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
         }
-        .foregroundStyle(kin.roomText).tint(kin.roomText)
-        .background { ZStack { kin.room; RoomArt(art: .wings, kin: kin) }.ignoresSafeArea() }
         .connectPrompt(links, connected: onDone)
     }
     private var fields: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("", text: $url, prompt: Text("Server address").foregroundStyle(kin.roomText2)).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).modifier(Plate(kin: kin)).accessibilityLabel("Server address")
-            SecureField("", text: $token, prompt: Text("Owner key").foregroundStyle(kin.roomText2)).focused($focused).submitLabel(.go).onSubmit(byKey).modifier(Plate(kin: kin)).accessibilityLabel("Owner key")
+            TextField("", text: $url, prompt: Text("Server address").foregroundStyle(Palette.ink2)).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).modifier(Plate()).accessibilityLabel("Server address")
+            SecureField("", text: $token, prompt: Text("Owner key").foregroundStyle(Palette.ink2)).focused($focused).submitLabel(.go).onSubmit(byKey).modifier(Plate()).accessibilityLabel("Owner key")
             key(checking ? "Checking" : "Connect", action: byKey).disabled(checking || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .transition(.opacity)
     }
     private struct Plate: ViewModifier {
-        let kin: Kin
-        func body(content: Content) -> some View { content.font(.body.weight(.medium)).padding(.horizontal, 22).frame(minHeight: 56).background(kin.room3, in: Capsule()) }
+        func body(content: Content) -> some View { content.font(.body.weight(.medium)).padding(.horizontal, 20).frame(minHeight: 54).background(Palette.you, in: Capsule()) }
     }
-    private func key(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.title3.weight(.semibold)).foregroundStyle(kin.roomButtonText).padding(.horizontal, 32).frame(minHeight: 60).background(kin.roomButton, in: Capsule()).contentShape(Capsule())
-        }
-        .buttonStyle(Pressed())
-    }
+    private func key(_ title: String, action: @escaping () -> Void) -> some View { Button(action: action) { FirstKey(text: title) }.buttonStyle(Pressed()) }
     private func byKey() { connect(ConnectLink(url: url, token: token)) }
 
     private func paste() {
@@ -164,6 +143,44 @@ struct WelcomeView: View {
             defer { checking = false }
             if await links.connect(link) { onDone() }
         }
+    }
+}
+
+/// The first thing anyone sees: the land from above, and one white card with one thing to do.
+struct FirstPage<Content: View>: View {
+    let title: String, text: String
+    var busy = false
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        GeometryReader { geo in
+            let wide = geo.size.width >= 600, low = geo.size.height < 640
+            ScrollView {
+                VStack(alignment: .leading, spacing: low ? 20 : 26) {
+                    Mark(size: low ? 60 : 76, state: busy ? .working : .still, behind: Palette.raised)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(title).giant(wide ? 56 : 42).accessibilityAddTraits(.isHeader)
+                        Text(text).font(.title3).foregroundStyle(Palette.ink2)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    content()
+                }
+                .padding(wide ? 44 : 26).frame(maxWidth: 580, alignment: .leading)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).shadow(color: .black.opacity(0.18), radius: 40, y: 18)
+                .padding(wide ? 40 : 16).frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+        }
+        .foregroundStyle(Palette.ink).background { Land().ignoresSafeArea() }
+    }
+}
+
+/// Its main button.
+struct FirstKey: View {
+    let text: String
+    var busy = false
+    var body: some View {
+        HStack(spacing: 12) { if busy { Spinner(color: Palette.buttonText) }; Text(text).font(.title3.weight(.semibold)) }
+            .foregroundStyle(Palette.buttonText).padding(.horizontal, 30).frame(minHeight: 58).background(Palette.button, in: Capsule()).contentShape(Capsule())
     }
 }
 

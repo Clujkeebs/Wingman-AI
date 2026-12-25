@@ -71,8 +71,8 @@ struct MailForm: View {
             plate { TextField("", text: $smtp, prompt: hint(g.smtp)).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL) }.accessibilityLabel("Server for sending")
         }
         Button(action: connect) {
-            HStack(spacing: 12) { if busy { Spinner(color: Palette.page) }; Text(busy ? "Signing in" : "Connect").font(.title3.weight(.semibold)) }
-                .foregroundStyle(Palette.page).padding(.horizontal, 32).frame(minHeight: 58).background(Palette.ink, in: Capsule()).contentShape(Capsule())
+            HStack(spacing: 12) { if busy { Spinner(color: Palette.buttonText) }; Text(busy ? "Signing in" : "Connect").font(.title3.weight(.semibold)) }
+                .foregroundStyle(Palette.buttonText).padding(.horizontal, 32).frame(minHeight: 58).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).disabled(busy || password.isEmpty)
     }

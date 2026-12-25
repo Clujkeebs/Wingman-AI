@@ -1,7 +1,7 @@
 // What the server says about your agents, coding sessions, notifications and reminders.
 import Foundation
 
-private func when(_ v: Any?) -> Date? { (v as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } }
+private func moment(_ v: Any?) -> Date? { (v as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } }
 private func words(_ v: Any?) -> String { v as? String ?? "" }
 
 /// An agent, or a coding session: the same thing with a repository.
@@ -32,6 +32,8 @@ struct AgentItem: Identifiable, Equatable {
     let since: Date?
     /// What it asks, with answers to pick from.
     let question: String, options: [String]
+    /// The bird it is. Nil from an older server: then one is picked here (see Faces).
+    var bird: Bird?
     var id: String { slug }
     var working: Bool { status == "working" }
     var waiting: Bool { status == "waiting" }
@@ -44,6 +46,9 @@ struct AgentItem: Identifiable, Equatable {
         let near = at.timeIntervalSince(now) < 6 * 86_400
         return (near ? at.formatted(.dateTime.weekday(.wide)) : at.formatted(.dateTime.month(.wide).day())) + " at " + time
     }
+
+    /// "today at 8:00", "Monday at 9:00".
+    static func spell(_ at: Date) -> String { (Calendar.current.isDateInToday(at) ? "today at " : "") + said(at) }
 
     init?(_ row: [String: Any]) {
         guard let slug = row["slug"] as? String, let name = row["name"] as? String, let status = row["status"] as? String else { return nil }
@@ -61,10 +66,11 @@ struct AgentItem: Identifiable, Equatable {
         let said = row["last"] as? [String: Any]
         last = said?["who"] as? String == "note" ? "" : words(said?["text"])
         lastMine = said?["who"] as? String == "owner"
-        at = when(row["at"]) ?? .distantPast
-        next = when(row["next"]); since = when(row["since"]); until = when(row["until"])
+        at = moment(row["at"]) ?? .distantPast
+        next = moment(row["next"]); since = moment(row["since"]); until = moment(row["until"])
         let asks = row["asks"] as? [String: Any]
         question = words(asks?["q"]); options = asks?["options"] as? [String] ?? []
+        bird = Bird(row["bird"])
     }
 
     /// Where the branch it works on can be read.
@@ -79,7 +85,81 @@ struct AgentMessage: Identifiable, Equatable {
     /// Wingman's own notes to an agent stay out of the conversation.
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? Int, let who = row["who"] as? String, who != "note", let said = row["text"] as? String, !said.isEmpty else { return nil }
-        self.id = id; mine = who == "owner"; text = said; at = when(row["ts"]) ?? Date()
+        self.id = id; mine = who == "owner"; text = said; at = moment(row["ts"]) ?? Date()
+    }
+}
+
+/// Something an agent does by itself: at its time, or when something happens.
+struct Routine: Identifiable, Equatable {
+    let id: String, title: String, when: String, task: String
+    /// How the server writes the time. Nil when something else sets it off.
+    let schedule: String?
+    let event: Bool, next: Date?, last: Date?
+    var on: Bool
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? String, let title = row["title"] as? String else { return nil }
+        self.id = id; self.title = title
+        when = words(row["when"]); task = words(row["task"]); schedule = row["schedule"] as? String
+        event = row["kind"] as? String == "event"; on = row["on"] as? Bool ?? true
+        next = moment(row["next"]); last = moment(row["last"])
+    }
+}
+
+/// The days and the time of a routine: "daily 07:30", "weekdays 15:30", "weekly mon 09:00". What reads otherwise is changed in the talk.
+struct Hours: Equatable {
+    enum Days: Hashable { case every, work, one(String) }
+    static let names = [("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"), ("thu", "Thursday"), ("fri", "Friday"), ("sat", "Saturday"), ("sun", "Sunday")]
+    var days: Days, hour: Int, minute: Int
+    init?(_ text: String?) {
+        let parts = (text ?? "").lowercased().split(separator: " ").map(String.init)
+        guard let clock = parts.last?.split(separator: ":").compactMap({ Int($0) }), clock.count == 2, (0..<24).contains(clock[0]), (0..<60).contains(clock[1]) else { return nil }
+        hour = clock[0]; minute = clock[1]
+        switch (parts.first, parts.count) {
+        case ("daily", 2): days = .every
+        case ("weekdays", 2): days = .work
+        case ("weekly", 3): guard Self.names.contains(where: { $0.0 == parts[1] }) else { return nil }; days = .one(parts[1])
+        default: return nil
+        }
+    }
+    var text: String {
+        let clock = String(format: "%02d:%02d", hour, minute)
+        switch days {
+        case .every: return "daily " + clock
+        case .work: return "weekdays " + clock
+        case .one(let day): return "weekly " + day + " " + clock
+        }
+    }
+}
+
+/// Something an agent keeps in mind, and where it has it from.
+struct AgentNote: Identifiable, Equatable {
+    let id: Int, text: String, from: String, at: Date?
+    /// It forgets it by itself then.
+    let until: Date?
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? Int, let text = row["text"] as? String, !text.isEmpty else { return nil }
+        self.id = id; self.text = text; from = words(row["from"]); at = moment(row["at"]); until = moment(row["until"])
+    }
+    /// "You said it, Tuesday".
+    var line: String {
+        let day = at.map { Calendar.current.isDateInToday($0) ? "today" : Calendar.current.isDateInYesterday($0) ? "yesterday" : $0.formatted(.dateTime.day().month(.abbreviated)) }
+        let held = until.map { "until " + $0.formatted(.dateTime.day().month(.abbreviated)) }
+        return [from, day ?? "", held ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+/// One of your connected apps, and what an agent may do in it.
+struct AgentApp: Identifiable, Equatable {
+    enum Use: String, CaseIterable, Identifiable {
+        case all, read, off
+        var id: String { rawValue }
+        var title: String { self == .all ? "Yes" : self == .read ? "Only look" : "No" }
+    }
+    let id: String, name: String
+    var use: Use
+    init?(_ row: [String: Any]) {
+        guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
+        self.id = id; self.name = name; use = (row["use"] as? String).flatMap(Use.init(rawValue:)) ?? .off
     }
 }
 
@@ -87,6 +167,8 @@ struct NoticeItem: Identifiable, Equatable {
     let id: Int, kind: String, title: String, body: String, agent: String, approval: String, seen: Bool, at: Date
     /// The notes it is about.
     let notes: String
+    /// The group it is about.
+    let group: String
     /// It has rung. One that is held back for a better moment has not.
     let sent: Bool
     /// Wingman offers to do something: yes starts it.
@@ -96,12 +178,12 @@ struct NoticeItem: Identifiable, Equatable {
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? Int, let title = row["title"] as? String else { return nil }
         self.id = id; self.title = title
-        kind = words(row["kind"]); body = words(row["body"]); agent = words(row["agent"]); approval = words(row["approval"])
+        kind = words(row["kind"]); body = words(row["body"]); agent = words(row["agent"]); approval = words(row["approval"]); group = words(row["group"])
         idea = row["idea"] as? Bool ?? (kind == "idea")
         let key = words(row["key"])
         notes = key.hasPrefix("notes:") ? String(key.dropFirst(6)) : words(row["notes"])
         seen = (row["seen"] as? Int ?? 0) != 0; sent = (row["sent"] as? Int ?? 1) != 0
-        at = when(row["ts"]) ?? Date()
+        at = moment(row["ts"]) ?? Date()
         let raw = (row["options"] as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? row["options"]
         options = raw as? [String] ?? []
     }
@@ -115,7 +197,7 @@ struct NoticeItem: Identifiable, Equatable {
 struct ReminderItem: Identifiable, Equatable {
     let id: Int, at: Date, text: String, kind: String, repeats: Bool
     init?(_ row: [String: Any]) {
-        guard let id = row["id"] as? Int, let at = when(row["at"]) else { return nil }
+        guard let id = row["id"] as? Int, let at = moment(row["at"]) else { return nil }
         self.id = id; self.at = at
         text = words(row["text"]); kind = words(row["kind"])
         repeats = !words(row["schedule"]).isEmpty
@@ -132,7 +214,7 @@ struct ChangeItem: Identifiable, Equatable {
     let at: Date, text: String, url: URL?
     var id: Double { at.timeIntervalSince1970 }
     init?(_ row: [String: Any]) {
-        guard row["kind"] as? String == "self", let at = when(row["ts"]), let said = row["text"] as? String, !said.isEmpty else { return nil }
+        guard row["kind"] as? String == "self", let at = moment(row["ts"]), let said = row["text"] as? String, !said.isEmpty else { return nil }
         self.at = at; text = said; url = (row["url"] as? String).flatMap { URL(string: $0) }
     }
 }

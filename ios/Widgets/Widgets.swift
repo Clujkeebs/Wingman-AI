@@ -17,8 +17,14 @@ struct WingmanWidgetsBundle: WidgetBundle {
 }
 
 private func hex(_ v: UInt32) -> Color { Color(red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255) }
-/// Dark enough behind white words.
-private let button = hex(0x2742D0)
+/// The main button, as in the app: near-black by day, near-white by night, and the words on it.
+let button = pair(0x131316, 0xF4F4F2), buttonText = pair(0xFFFFFF, 0x131316), accent = pair(0x2F5BFF, 0x7C97FF), holds = pair(0xF08A00, 0xFFB454)
+func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+    Color(uiColor: UIColor { t in
+        let v = t.userInterfaceStyle == .dark ? dark : light
+        return UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    })
+}
 
 /// One of the two wings, in a box of 100 by 100: root, how high it rises, top, tip, how far it falls, lower edge, heel. The same as in the app.
 private struct Leaf: Shape {
@@ -38,22 +44,19 @@ private struct Leaf: Shape {
     }
 }
 
-/// Wingman's face: yellow when it needs you, blue for everything else, with a small mark for how it stands.
+/// Wingman itself: two wings on a blue disc, with an orange dot when it needs you and a check when it is done.
 private struct WidgetWing: View {
     let state: String
     var size: CGFloat
-    private var glyph: String? {
-        switch state { case "needs-you": return "questionmark"; case "done": return "checkmark"; default: return nil }
-    }
     var body: some View {
-        let asks = state == "needs-you"
         ZStack {
-            Circle().fill(asks ? hex(0xFFC53F) : hex(0x2742D0))
-            Leaf.big.fill(asks ? hex(0x382300) : .white)
-            Leaf.small.fill(asks ? hex(0x382300).opacity(0.6) : hex(0x9DB1FF))
+            Circle().fill(hex(0x2742D0))
+            Leaf.big.fill(.white)
+            Leaf.small.fill(hex(0x9DB1FF))
         }
-        .overlay(alignment: .topTrailing) {
-            if let glyph { Image(systemName: glyph).font(.system(size: size * 0.2, weight: .heavy)).foregroundStyle(hex(0x2742D0)).frame(width: size * 0.4, height: size * 0.4).background(.white, in: Circle()).offset(x: size * 0.08, y: -size * 0.08) }
+        .overlay(alignment: .bottomTrailing) {
+            if state == "needs-you" { Circle().fill(holds).frame(width: size * 0.3, height: size * 0.3).offset(x: size * 0.04, y: size * 0.02) }
+            else if state == "done" { Image(systemName: "checkmark").font(.system(size: size * 0.18, weight: .heavy)).foregroundStyle(hex(0x2742D0)).frame(width: size * 0.36, height: size * 0.36).background(.white, in: Circle()).offset(x: size * 0.06, y: size * 0.04) }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -64,7 +67,7 @@ private struct ActivityButton: View {
     let working: Bool
     var body: some View {
         if working { Button(intent: StopTaskIntent()) { Image(systemName: "stop.fill") }.tint(.red).accessibilityLabel("Stop this task") }
-        else { Button(intent: TalkToWingmanIntent()) { Image(systemName: "mic.fill") }.tint(button).accessibilityLabel("Talk") }
+        else { Button(intent: TalkToWingmanIntent()) { Image(systemName: "mic.fill").foregroundStyle(buttonText) }.buttonStyle(.borderedProminent).tint(button).accessibilityLabel("Talk") }
     }
 }
 
@@ -85,7 +88,7 @@ private struct AskRow: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(ask.text).font(.headline).lineLimit(3)
             HStack(spacing: 10) {
-                Button(intent: AnswerIntent(question: ask.id, yes: true)) { Text(ask.yes).fontWeight(.semibold).frame(maxWidth: .infinity) }.tint(button)
+                Button(intent: AnswerIntent(question: ask.id, yes: true)) { Text(ask.yes).fontWeight(.semibold).foregroundStyle(buttonText).frame(maxWidth: .infinity) }.tint(button)
                 Button(intent: AnswerIntent(question: ask.id, yes: false)) { Text("Not yet").fontWeight(.semibold).frame(maxWidth: .infinity) }.tint(.gray)
             }
             .buttonStyle(.borderedProminent)
@@ -100,7 +103,7 @@ private struct HelperRows: View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(list, id: \.name) { h in
                 HStack(spacing: 8) {
-                    Circle().fill(h.asks ? hex(0xFFC53F) : hex(0x4D67EE)).frame(width: 8, height: 8)
+                    Circle().fill(h.asks ? holds : accent).frame(width: 8, height: 8)
                     Text(h.name).fontWeight(.semibold)
                     Text(h.line).foregroundStyle(.secondary)
                 }
@@ -174,7 +177,7 @@ struct WingmanHomeWidget: Widget {
                 Text(e.status).font(.subheadline.weight(.medium)).lineLimit(3)
                 Spacer(minLength: 0)
                 HStack {
-                    Button(intent: TalkToWingmanIntent()) { Label("Talk", systemImage: "mic.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(button)
+                    Button(intent: TalkToWingmanIntent()) { Label("Talk", systemImage: "mic.fill").foregroundStyle(buttonText).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(button)
                     if e.state == "working" { Button(intent: StopTaskIntent()) { Image(systemName: "stop.fill") }.tint(.red).accessibilityLabel("Stop this task") }
                 }
             }.containerBackground(.fill.tertiary, for: .widget)

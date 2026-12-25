@@ -38,7 +38,7 @@ struct EyesRoom: View {
     // MARK: The live picture
 
     private var glass: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.room, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         return ZStack {
             Color.black
             if Fixture.on { FixtureTable() } else { LensView(lens: eyes.lens, on: eyes.on, round: eyes.round).opacity(eyes.on ? 1 : 0) }

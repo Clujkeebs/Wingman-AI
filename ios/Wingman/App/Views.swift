@@ -61,11 +61,11 @@ struct SettingsIndex: View {
                     let on = (stage.page ?? "connections") == e.id
                     Button { Haptics.tick(); stage.page = e.id } label: {
                         HStack(spacing: 14) {
-                            Image(systemName: e.icon).font(.body.weight(.semibold)).foregroundStyle(on ? Palette.signal : Palette.ink2).frame(width: 26)
-                            Text(e.title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                            Image(systemName: e.icon).font(.body.weight(.semibold)).foregroundStyle(on ? Palette.ink : Palette.ink2).frame(width: 26)
+                            Text(e.title).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 14).frame(minHeight: 52).background(on ? Kin.wing.tint : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).contentShape(Rectangle())
+                        .padding(.horizontal, 14).frame(minHeight: 52).background(on ? Palette.you : .clear, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous)).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -345,7 +345,7 @@ struct MemoryView: View {
             Section {
                 HStack {
                     TextField("Remember that I…", text: $fact, axis: .vertical).lineLimit(1...4)
-                    Button("Save") { save() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).controlSize(.small)
+                    Button("Save") { save() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(Palette.buttonText).controlSize(.small)
                         .disabled(fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

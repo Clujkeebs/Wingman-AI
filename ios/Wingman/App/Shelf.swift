@@ -284,7 +284,7 @@ struct GiveKey: View {
                 Button("Take notes", systemImage: "waveform") { NotesKey.start() }
             }
             Button("What I copied", systemImage: "doc.on.clipboard") { Hand.shared.take(UIPasteboard.general.itemProviders, for: place) }
-        } label: { Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 62).contentShape(Rectangle()) }
+        } label: { Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 58).contentShape(Rectangle()) }
         .accessibilityLabel("Add something")
         .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: 5, matching: .images)
         .onChange(of: picked) { _, now in now.forEach { Hand.shared.take(photo: $0, for: place) }; if !now.isEmpty { picked = [] } }

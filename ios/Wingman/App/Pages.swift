@@ -410,7 +410,7 @@ struct SignInPage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 Button { Haptics.tick(); pages.done(want) } label: {
-                    Text("Done, I’m in").font(.body.weight(.semibold)).foregroundStyle(Kin.wing.t).frame(maxWidth: 420, minHeight: 52).background(Kin.wing.c, in: Capsule()).contentShape(Capsule())
+                    Text("Done, I’m in").font(.body.weight(.semibold)).foregroundStyle(Palette.buttonText).frame(maxWidth: 420, minHeight: 52).background(Palette.button, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(Pressed())
                 Label("What you type goes to \(host) only. Wingman never sees your password.", systemImage: "lock.fill").font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
@@ -435,17 +435,19 @@ struct SignInAsk: View {
 
 /// The page an agent works on here, live and large. You can use it yourself at any time.
 struct PageRoom: View {
-    let agent: AgentItem, kin: Kin, page: Page
-    private var low: Bool { page.height < 460 }
+    let agent: AgentItem
+    private var host: String { agent.browserURL.flatMap { URL(string: $0)?.host() } ?? agent.browserTitle }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(agent.name)’s page").headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
-                Text(agent.browserTitle).font(.subheadline).foregroundStyle(kin.roomText2).lineLimit(1)
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.fill").font(.caption2).foregroundStyle(Paperwhite.quiet).accessibilityHidden(true)
+                Text(host).font(.footnote.weight(.medium)).foregroundStyle(Paperwhite.ink).lineLimit(1)
+                Spacer(minLength: 0)
             }
-            PageWindow(page: "agent-" + agent.slug).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)).shadow(color: .black.opacity(0.14), radius: 18, y: 8)
+            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 40).background(Paperwhite.bar)
+            PageWindow(page: "agent-" + agent.slug).frame(minHeight: 260, idealHeight: 520)
         }
-        .padding(.horizontal, 24).padding(.top, low ? 14 : Faces.of(agent).art == .awning ? 66 : 30).padding(.bottom, 20)
+        .background(Color.white).clipShape(RoundedRectangle(cornerRadius: Radius.window, style: .continuous)).shadow(color: .black.opacity(0.18), radius: 24, y: 10)
     }
 }
 
