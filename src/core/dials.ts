@@ -32,6 +32,7 @@ export function dial(u: string): Dial | null {
   if ((m = u.match(/^(?:make it |play it |turn it |(?:it's|that's) (?:too|so) )?(?:(a bit|a little|a lot|much|way) )?(louder|quieter|softer|loud|quiet)(?: please)?$/))) {
     const too = /^(?:it's|that's)/.test(u); if (/^(?:loud|quiet)$/.test(m[2]!) && !too) return null; return { what: "volume", ...step(m[1], /loud/.test(m[2]!) !== too) };
   }
+  if ((m = u.match(/^(?:talk|speak) (?:(a bit|a little|a lot|much|way) )?(louder|up|quieter|softer|more quietly)(?: please)?$/))) return { what: "volume", ...step(m[1], /louder|up/.test(m[2]!)) };
   if ((m = u.match(/^(mute|unmute|silence)(?: (?:it|(?:the |my |this )?(?:ipad|phone|sound|volume|audio|music|video)))?(?: please)?$/)) || (m = u.match(/^(?:turn|switch) (?:the |my )?(?:sound|audio) (off|on)$/))) return { what: "volume", mute: /^(?:mute|silence|off)$/.test(m[1]!) };
   if ((m = u.match(new RegExp(`^(dim|darken|brighten|lighten)(?: (?:up|down))? ${SCREEN}${MUCH}$`)))) return { what: "brightness", ...step(m[2], /bright|light/.test(m[1]!)) };
   if ((m = u.match(new RegExp(`^make ${SCREEN} (?:(a bit|a little|a lot|much|way) )?(brighter|lighter|darker|dimmer|less bright)(?: please)?$`)))) return { what: "brightness", ...step(m[1], /^(?:brighter|lighter)$/.test(m[2]!)) };

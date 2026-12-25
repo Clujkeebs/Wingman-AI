@@ -38,11 +38,12 @@ export class PhotoRoll {
     this.shown = null; return `${n === 1 ? "It's" : `${n.toLocaleString("en-US")} are`} deleted. For 30 days ${n === 1 ? "it lies" : "they lie"} in Recently Deleted.`;
   }
 
-  async answer(a: Ask, task: number | null): Promise<string> {
+  /** Null: none of theirs, and it may have meant one from somewhere else. */
+  async answer(a: Ask, task: number | null): Promise<string | null> {
     if (a.do === "delete") return this.remove(a.those ? { ids: this.shown?.items.map(i => i.id) ?? [] } : this.want(a));
     const f = await this.find(a), days = a.span ? ` ${a.span.said}` : "", what = kindName(a.kind, f.count), few = f.limited ? " I only see the photos you picked for me; the Settings app changes that, under Wingman." : "";
     if (a.do === "count") return `${f.count ? `${f.count.toLocaleString("en-US")} ${what}` : `No ${kindName(a.kind, 0)}`}${days}.${few}`;
-    if (!f.count) return a.about ? `I found none with ${a.about}${days}${f.looked && !f.all ? `, in the newest ${f.looked.toLocaleString("en-US")}` : ""}.${few}` : `There are no ${kindName(a.kind, 0)}${days}.${few}`;
+    if (!f.count && a.maybe) return null; if (!f.count) return a.about ? `I found none with ${a.about}${days}${f.looked && !f.all ? `, in the newest ${f.looked.toLocaleString("en-US")}` : ""}.${few}` : `There are no ${kindName(a.kind, 0)}${days}.${few}`;
     this.show(f, task); return `${f.count === 1 ? "Here it is." : a.about ? `${f.count.toLocaleString("en-US")} could be it.` : a.last ? `The last ${f.count}.` : `${f.count.toLocaleString("en-US")} ${what}${days}.`}${few}`;
   }
 
@@ -59,7 +60,7 @@ export class PhotoRoll {
       return { text: f.count ? `${f.count} found${f.count > f.items.length ? `, the newest ${f.items.length} are` : ""}, newest first:\n${f.items.map((p, i) => `${i + 1}. ${p.kind}, ${this.w.sayDate(new Date(p.at).toISOString())}`).join("\n")}${f.looked && !f.all ? `\n(only the newest ${f.looked} were looked through)` : ""}${f.limited ? "\n(they let you see only some of their photos)" : ""}` : "none" };
     }
     if (a.do === "show") { const l = this.which(a.which ?? "all"); this.show({ count: l.length, items: l, limited: false }, this.w.warmTask); return { text: "they see them now" }; }
-    if (a.do === "delete") return { text: await this.remove({ ids: this.which(a.which ?? "").map(i => i.id) }) };
+    if (a.do === "delete" && !a.which?.trim()) throw new Error("say which of them, or all"); if (a.do === "delete") return { text: await this.remove({ ids: this.which(a.which ?? "").map(i => i.id) }) };
     const l = this.which(a.which ?? (a.do === "list" ? "all" : "last")); if (a.do === "look" && l.length > 6) throw new Error("six at a time at most");
     if (a.do === "look") { const all = await this.get(l); this.w.eyes.hold(all); return { text: `${all.length === 1 ? "The picture" : `${all.length} pictures`}. "photo" now means ${all.length === 1 ? "it" : "them"}, for attach and camera keep or give.`, pictures: all }; }
     // Each goes the way of a thing held up to the camera, so it is read, counted and kept with its picture.

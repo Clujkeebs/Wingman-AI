@@ -38,7 +38,7 @@ export class Day {
     if (ask.what === "event" || ask.what === "move") return this.w.has("calendar") ? ask.what === "event" ? this.event(ask.text, task, now) : this.move(ask.which, ask.to, task, now) : null;
     // A small app of that name is the list then.
     if ("on" in ask && ask.on && this.w.minis.list().some(m => listKey(m.spec.title) === listKey(ask.on!))) return null;
-    if (ask.what === "list") { if (!this.w.has("reminders")) return null; return tellList(ask.on, await this.todos(now)); }
+    if (ask.what === "list") { if (!this.w.has("reminders")) return null; const l = await this.todos(now); return onList(l, ask.on).length || /^(?:grocery|shopping|packing)$/.test(ask.on) ? tellList(ask.on, l) : null; } // "the set list" may be anything
     if (ask.what === "onlist") {
       if (!this.w.has("lists") || this.w.eyes.now) return null; let made = false, at = ask.on; await this.may({ list: ask.on, titles: ask.titles });
       for (const title of ask.titles) { const v: any = await this.w.onDeviceApp("add_todo", { title, list: ask.on }, 9000, this.w.device.name); this.w.sawDay(v); made ||= v?.new === "yes"; if (v?.list) at = safe(v.list); if (v?.id && v.undo) this.w.back.note({ on: "day", what: "remove_todo", args: { id: v.id } }, `“${title.slice(0, 80)}” is off that list again.`, task); }

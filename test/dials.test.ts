@@ -26,6 +26,7 @@ test("only an app that can do it gets it, and never before an open question", ()
   assert.equal(route("Can you turn the volume down?", { dials: true }).lane, "dial"); assert.notEqual(route("turn the volume down").lane, "dial"); assert.equal(route("pause", { dials: true }).lane, "control"); assert.equal(route("stop", { dials: true }).lane, "control"); assert.equal(route("yes", { dials: true, question: "Send it" }).lane, "control");
 });
 
+test("talking louder is the volume, talking slower is not", () => { assert.deepEqual(dial("speak up"), { what: "volume", by: 0.15 }); assert.deepEqual(dial("talk a bit quieter"), { what: "volume", by: -0.08 }); assert.equal(dial("talk slower"), null); });
 test("the app does it, and the answer is what the device says", async () => {
   const d = mkdtempSync(join(tmpdir(), "wdl-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), got: any[] = []; let back: unknown = 0.35, ok = true;
   w.canDo({}, "ipad", ["dial", "open"], (o: any) => { got.push([o.do, o.args]); setTimeout(() => w.answered(o.id, ok, back), 1); });

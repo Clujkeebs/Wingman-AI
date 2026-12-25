@@ -1078,7 +1078,7 @@ export class Wingman {
       }
       case "dial": try { return { ...none, ok: true, say: await this.dial(lane.dial) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "voice": try { return { ...none, ok: true, say: await this.voice(lane.ask) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
-      case "photos": try { return { ...none, ok: true, say: await this.photos.answer(lane.ask, task) }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
+      case "photos": try { const say = await this.photos.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { return { ...none, ok: false, say: e.message }; }
       case "clock": { const say = await this.clocks.answer(lane.ask, this.zoneSent.getStore()).catch(e => { this.log(`clock: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }
       case "around": try { const say = await this.world.answer(lane.ask, task); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; } catch (e: any) { if (/^(?:weather \d|Maps finds no place|The weather service|fetch failed|The operation|I can't tell where)/.test(e.message)) return this.quick(lane.goal, task, onText); return { ...none, ok: false, say: e.message }; }
       case "reach": { const say = await reachOut(this, lane.ask, task).catch(e => { this.log(`reach: ${e.message}`); return null; }); return say == null ? this.quick(lane.goal, task, onText) : { ...none, ok: true, say }; }

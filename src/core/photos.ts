@@ -7,7 +7,7 @@ import { moment } from "./when.js";
 export type Kind = "photo" | "screenshot" | "video" | "selfie" | "favorite";
 export interface Span { from?: number; to?: number; /** "from last weekend", to say it back. */ said: string }
 export interface Wanted { kind: Kind; span?: Span; /** Only the newest so many. */ last?: number; /** What is in it, or written in it. */ about?: string }
-export type Photos = Wanted & { do: "show" | "count" | "delete"; /** The ones that were shown a moment ago. */ those?: boolean };
+export type Photos = Wanted & { do: "show" | "count" | "delete"; /** The ones that were shown a moment ago. */ those?: boolean; /** Nothing says that it is one of theirs, so with none found it was not meant. */ maybe?: true };
 
 const DAY = 86_400_000, DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 /** Which days: "yesterday", "last weekend", "the last 3 days", "july", "christmas", "older than a month". Always days that were. */
@@ -57,8 +57,8 @@ export function photos(u: string, now: number, tz: string, shown = false): Photo
   if ((m = s.match(new RegExp(`^(show me|show|let me see|pull up|find|bring up|search for|look for|get me|where(?:'s| is| are)) ${OF}${KIND}((?: .+)?)$`)))) {
     const one = !/s$/.test(m[6]!), k = kind(m[6]!), r = rest(m[7]!, now, tz); if (!r) return null; const last = Number(m[4] ?? m[5]) || (m[3] ? one ? 1 : 12 : 0), seek = /^(?:find|search|look|where)/.test(m[1]!) && /\b(?:the|that|my) /.test(s.slice(0, s.indexOf(m[6]!)));
     // "Show me pictures of Paris" is about the world. "My photos" alone opens the Photos app.
-    if (!(m[2] || r.mine || r.span || last || k === "screenshot" || k === "selfie" || k === "favorite" || (r.about && seek))) return null; if (!r.span && !r.about && !last && k === "photo") return null;
-    return { do: "show", kind: k, ...(r.span ? { span: r.span } : {}), ...(last ? { last } : {}), ...(r.about ? { about: r.about } : {}) };
+    const own = !!(m[2] || r.mine || k === "screenshot" || k === "selfie" || k === "favorite" || (!r.about && (r.span || last))); if (!own && !(r.about && seek && k === "photo" && !last)) return null; if (!r.span && !r.about && !last && k === "photo") return null;
+    return { do: "show", kind: k, ...(r.span ? { span: r.span } : {}), ...(last ? { last } : {}), ...(r.about ? { about: r.about } : {}), ...(own ? {} : { maybe: true as const }) };
   }
   return null;
 }
