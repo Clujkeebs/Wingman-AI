@@ -8,7 +8,29 @@ enum Place: Hashable { case wingman, agent(String), group(String), new, newGroup
 @MainActor
 final class Stage: ObservableObject {
     static let shared = Stage()
-    @Published var at: Place = .wingman
+    @Published var at: Place = .wingman {
+        didSet {
+            guard at != oldValue else { return }
+            switch oldValue {
+            case .agent, .group: previous = oldValue
+            default: break
+            }
+        }
+    }
+    /// Keep a way back after a question or settings took the foreground. Cleared on account change.
+    var previous: Place?
+    func resumeChoice(_ feed: HomeFeed) -> QuickItem? {
+        guard !Alone.on, previous != at else { return nil }
+        switch previous {
+        case .agent(let slug):
+            guard let agent = feed.agents.first(where: { $0.slug == slug }) else { return nil }
+            return QuickItem(.agent(slug), "Return to " + agent.name, "arrow.uturn.left", "⌘[")
+        case .group(let slug):
+            guard let group = feed.groups.first(where: { $0.slug == slug }) else { return nil }
+            return QuickItem(.group(slug), "Return to " + group.name, "arrow.uturn.left", "⌘[")
+        default: return nil
+        }
+    }
     /// The page of Settings that is open.
     @Published var page: String?
     /// What you opened beside the talk with Wingman. `.day` is nothing: the talk is all there is.
@@ -32,6 +54,8 @@ final class Stage: ObservableObject {
         didSet { if !Fixture.on { UserDefaults.standard.set(board, forKey: "boardBeside") } }
     }
     /// The board lies over the talk, where there is no place beside it.
+    @Published var skills = false
+    @Published var quickActions = false
     @Published var who = false
     /// Shows who does what: beside the talk when that place is free, else over it.
     func openBoard(beside: Bool) {
@@ -208,7 +232,8 @@ struct ShellView: View {
     }
     private func showQuestion() {
         brain.showApproval = false
-        if brain.pressing.isEmpty { toTalk() } else { stage.go(.wingman) }
+        if brain.pressing.isEmpty { toTalk() }
+        else if brain.pressing.contains(where: { !FoldedQuestions.shared.contains($0.id, Answer.asked($0.plain)) }) { stage.go(.wingman) }
     }
     private func asked() {
         if !Fixture.on { stage.acts(nil, running: false) }
@@ -226,6 +251,8 @@ struct ShellView: View {
         } message: { _ in Text("A small app somebody made with Wingman. It comes empty and can’t see anything of yours.") }
         .sheet(isPresented: coding) { CodeSheet() }
         .sheet(isPresented: $services.mailForm) { MailForm() }
+        .sheet(isPresented: $stage.skills) { SkillMarket() }
+        .sheet(isPresented: $stage.quickActions) { QuickActions() }
         .sheet(isPresented: $stage.who) { BoardSheet() }
         .sheet(item: $pages.showing) { SignInPage(want: $0).presentationSizing(.page) }
         .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
@@ -374,8 +401,8 @@ struct MiddleColumn: View {
     @ObservedObject private var stage = Stage.shared
     var body: some View {
         switch stage.at {
-        case .agent(let slug): AgentTalk(slug: slug, page: page, panel: panel).id(slug)
-        case .group(let slug): GroupTalk(slug: slug, page: page).id(slug)
+        case .agent(let slug): AgentTalk(slug: slug, page: page, panel: panel).modifier(RoomArrival()).id(slug)
+        case .group(let slug): GroupTalk(slug: slug, page: page).modifier(RoomArrival()).id(slug)
         case .new: NewTalk(page: page)
         case .newGroup: NewGroup(page: page)
         case .settings: SettingsIndex()
@@ -434,6 +461,12 @@ struct SideList: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
+                if style != .faces {
+                    Button { stage.quickActions = true } label: {
+                        Image(systemName: "command").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).hoverEffect(.highlight).help("Quick actions (⌘K)").accessibilityLabel("Quick actions")
+                }
                 if canFold {
                     Button { withAnimation(Spring.room) { stage.folded.toggle() } } label: {
                         Image(systemName: "sidebar.left").font(.body.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle())
@@ -442,7 +475,7 @@ struct SideList: View {
                 }
                 if style == .faces { Spacer(minLength: 0) }
             }
-            .frame(height: canFold ? 44 : 16)
+            .frame(height: 44)
             ScrollView {
                 VStack(spacing: style == .names ? 8 : 2) {
                     wingman
@@ -565,6 +598,15 @@ private struct SideRow<Face: View>: View {
         Button(action: go) { SideLabel(style: style, title: title, line: line, since: since, tone: tone, on: on, over: over, face: face) }
             .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? title : title + ", " + line).accessibilityAddTraits(on ? .isSelected : [])
             .modifier(Takes(place: takes, over: $over))
+            .hoverEffect(.highlight)
+            .help(line.isEmpty ? title : title + " · " + line)
+            .contextMenu {
+                Button("Open " + title, systemImage: "arrow.right.circle", action: go)
+                Button("Quick actions", systemImage: "command") { Stage.shared.quickActions = true }
+                if !Alone.on {
+                    Button("Team board", systemImage: "rectangle.3.group") { QuickChoice.board.open() }
+                }
+            }
     }
 }
 
@@ -581,6 +623,7 @@ private struct SideLabel<Face: View>: View {
     @ViewBuilder let face: () -> Face
     @Environment(\.dynamicTypeSize) private var type
 
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         Group {
             switch style {
@@ -592,6 +635,10 @@ private struct SideLabel<Face: View>: View {
             }
         }
         .background(on || over ? Palette.you : .clear, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous)).contentShape(Rectangle())
+        .overlay(alignment: .leading) {
+            if on { Capsule().fill(Palette.accent).frame(width: 3, height: 23).transition(.opacity) }
+        }
+        .animation(reduced ? nil : .easeOut(duration: 0.18), value: on)
         .overlay { if over { RoundedRectangle(cornerRadius: Radius.small, style: .continuous).strokeBorder(Palette.accent, lineWidth: 2) } }
     }
     private var full: some View {
@@ -712,6 +759,7 @@ struct PhoneTop: View {
             HStack(spacing: 4) {
                 title
                 Spacer(minLength: 8)
+                key("command", "Quick actions") { stage.quickActions = true }
                 key(Yours.first.icon, Yours.first.name) { stage.show(Yours.first.corner) }
                 key("gearshape.fill", "Settings") { stage.go(.settings) }
             }
@@ -732,7 +780,9 @@ struct PhoneTop: View {
             }
             .foregroundStyle(Palette.ink2)
         }
-        if board.rows.isEmpty { words } else {
+        if board.rows.isEmpty {
+            Button { stage.settings("ais") } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Your AIs and model settings")
+        } else {
             Button { stage.openBoard(beside: false) } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows who does what")
         }
     }

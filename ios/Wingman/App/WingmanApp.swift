@@ -64,10 +64,22 @@ struct WingmanApp: App {
         }
         .commands {
             CommandMenu("Wingman") {
+                Group {
+                    Button("Return to conversation") { Stage.shared.resumeChoice(HomeFeed.shared)?.id.open() }.keyboardShortcut("[")
+                    Button("Quick actions") { Stage.shared.quickActions.toggle() }.keyboardShortcut("k")
+                    Button("Write a message") { QuickChoice.compose.open() }.keyboardShortcut("l")
+                    Button("Wingman") { QuickChoice.home.open() }.keyboardShortcut("1")
+                    Button("Today") { QuickChoice.today.open() }.keyboardShortcut("2")
+                    Button("Team board") { QuickChoice.board.open() }.keyboardShortcut("3")
+                    Button("New agent") { QuickChoice.newAgent.open() }.keyboardShortcut("n")
+                    Button("Settings") { QuickChoice.settings.open() }.keyboardShortcut(",")
+                    Button("Share my screen") { QuickChoice.share.open() }.keyboardShortcut("s", modifiers: [.command, .shift])
+                }
+                Divider()
                 Button("Talk") { Voice.shared.talk() }.keyboardShortcut(.space, modifiers: [.command, .shift])
                 Button("Flow mode on/off") { SharedConfig.flowMode.toggle() }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Stop everything") { Brain.shared.kill() }.keyboardShortcut(".", modifiers: [.command, .shift])
-                Button("Show bubble") { if Alone.on { Brain.shared.notice = "The small window shows what runs on a Wingman server. You can connect one in Settings." } else { Bubble.shared.start() } }.keyboardShortcut("b", modifiers: [.command, .shift])
+                Button("Toggle floating window") { QuickChoice.bubble.open() }.keyboardShortcut("b", modifiers: [.command, .shift])
             }
         }
         // A second window for another screen: drag it to an external monitor (Stage Manager) or keep it beside your work.

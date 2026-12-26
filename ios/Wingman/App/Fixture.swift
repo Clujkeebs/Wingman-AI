@@ -98,6 +98,8 @@ enum Fixture {
             stage.at = .agent("scout")
             AgentChat.open("scout").part = scene == "agentmore" ? .more : .details
             AgentChat.open("scout").details = true
+        case "skills": stage.skills = true
+        case "quick": stage.quickActions = true
         case "board": stage.who = !beside
         case "group", "groupsheet": stage.at = .group("mugs")
         case "newgroup": stage.at = .newGroup

@@ -30,6 +30,9 @@ final class AgentChat: ObservableObject {
     /// What it does by itself, what it keeps in mind, and what it may use. Nil: this server doesn't say.
     @Published var routines: [Routine]?
     @Published var notes: [AgentNote]?
+    @Published var computers: [ComputerItem] = []
+    @Published var fileComputer = 0
+    @Published var assigning = false
     @Published var apps: [AgentApp] = []
     /// The one thing it is locked in on, its list, the tables it keeps, and how the last month went.
     @Published var goal: AgentGoal?
@@ -83,6 +86,9 @@ final class AgentChat: ObservableObject {
         if does != routines { routines = does }
         if keeps != notes { notes = keeps }
         if may != apps { apps = may }
+        let choices = (row["computers"] as? [[String: Any]] ?? []).compactMap(ComputerItem.init)
+        if choices != computers { computers = choices }
+        if let id = row["fileComputer"] as? Int, id != fileComputer { fileComputer = id }
         let aim = AgentGoal(row["goal"] as? [String: Any]), todo = (row["items"] as? [[String: Any]] ?? []).compactMap(GoalItem.init)
         if aim != goal { goal = aim }
         if todo != items { items = todo }
@@ -194,6 +200,13 @@ final class AgentChat: ObservableObject {
         withAnimation(Spring.answer) { notes?.removeAll { $0.id == n.id } }
         guard !Fixture.on else { return nil }
         return await run { try await SharedConfig.delete(path + "/notes/\(n.id)") }
+    }
+    func assignComputer(_ id: Int) async {
+        guard !assigning, fileComputer != id else { return }
+        assigning = true
+        defer { assigning = false }
+        if let problem = await look(["fileComputer": id]) { await tell(problem) }
+        else { fileComputer = id; await load() }
     }
     func allow(_ app: AgentApp, _ use: AgentApp.Use) async -> String? {
         if let i = apps.firstIndex(where: { $0.id == app.id }) { apps[i].use = use }

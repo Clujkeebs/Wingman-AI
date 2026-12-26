@@ -19,7 +19,7 @@ const agentOf = slug => S.home?.agents.find(a => a.slug === slug);
 /** Everything that waits for them, what is most pressing first. */
 export function questions(slug = null) {
   // An agent's question begins with its name, which is shown above it. The button is about what comes after.
-  const own = S.confirms.map(c => ({ ...c, text: plain(c.from && c.text.startsWith(`${c.from}:`) ? c.text.slice(c.from.length + 1).trim() : c.text) })).map(c => ({ key: c.id, agent: c.agent, from: c.from || "Wingman", text: asked(c.text), detail: (c.because ?? []).join(" "), yes: yes(c.text), no: "Not yet", ok: () => answer(c.id, true), refuse: () => answer(c.id, false), always: c.always ? () => answer(c.id, true, true) : null, place: c.always, soon: !String(c.id).startsWith("a") }));
+  const own = S.confirms.map(c => ({ ...c, text: plain(c.from && c.text.startsWith(`${c.from}:`) ? c.text.slice(c.from.length + 1).trim() : c.text) })).map(c => ({ key: c.id, agent: c.agent, from: c.from || "Wingman", text: asked(c.text), detail: (c.because ?? []).join(" "), yes: yes(c.text), no: "No", ok: () => answer(c.id, true), refuse: () => answer(c.id, false), always: c.always ? () => answer(c.id, true, true) : null, place: c.always, soon: !String(c.id).startsWith("a") }));
   const rules = S.rules.map(r => ({ key: `r${r.id}`, from: "Wingman", text: `Keep this as a rule? ${r.text}`, detail: r.effect === "block" ? "I refuse it from now on." : "I ask first from now on.", yes: "Keep it", no: "No", ok: () => rule(r, true), refuse: () => rule(r, false) }));
   const done = n => { n.seen = 1; void api(`/v1/notices/${n.id}/dismissed`, { method: "POST" }).then(homeNow, () => {}); void api("/v1/notices/seen", { body: { ids: [n.id] } }).catch(() => {}); };
   const picks = (S.home?.notices ?? []).filter(n => n.kind === "needs" && !n.approval && n.agent && !n.seen && options(n).length).slice(0, 3).map(n => ({ key: `p${n.id}`, agent: n.agent, from: agentOf(n.agent)?.name ?? "Wingman", text: plain(n.body || n.title), options: options(n), pick: o => { done(n); return toAgent(n.agent, o); }, refuse: () => done(n) }));
@@ -32,8 +32,22 @@ const rule = async (r, on) => { S.rules = S.rules.filter(x => x !== r); await ap
 export function block(q, small = false) {
   const a = q.agent && agentOf(q.agent), f = a ? faceOf(a, S.home.agents) : WING, who = size => mark(f, { size });
   const go = f2 => async e => { const box = e.currentTarget.closest(".ask"); box.classList.add("gone"); try { await f2(); } catch (x) { box.classList.remove("gone"); note(x.message); } };
-  if (small) return h("section", { class: "ask small", "data-kin": f.kin }, who(30), h("div", { class: "w" }, h("small", {}, q.from), h("b", {}, q.text)), h("button", { class: "round", type: "button", "aria-label": q.no ?? "Not now", onclick: go(q.refuse) }, icon("close", 18)), q.options ? null : h("button", { class: "pill main", type: "button", onclick: go(q.ok) }, q.yes));
-  return h("section", { class: "ask", "data-kin": f.kin, "aria-label": `${q.from} asks` }, h("div", { class: "from" }, who(28), h("b", {}, q.from)), h("h2", {}, q.text), q.detail ? h("p", {}, q.detail) : null,
+  const later = h("button", { class: "round later", type: "button", title: "Answer later", "aria-label": "Answer later" }, icon("close", 18));
+  const reopen = h("button", { class: "reopen", type: "button", hidden: true }, `Question from ${q.from} · Show`);
+  const fold = on => {
+    const box = later.closest(".ask");
+    box.classList.toggle("folded", on);
+    reopen.hidden = !on;
+    (on ? reopen : later).focus();
+  };
+  later.onclick = () => fold(true);
+  reopen.onclick = () => fold(false);
+  if (small) return h("section", { class: "ask small", "data-kin": f.kin }, who(30), h("div", { class: "w" }, h("small", {}, q.from), h("b", {}, q.text)), later, reopen, h("button", { class: "pill", type: "button", onclick: e => {
+    const current = e.currentTarget.closest(".ask"), full = block(q);
+    full.dataset.key = current.dataset.key; full.dataset.sig = current.dataset.sig;
+    current.replaceWith(full); full.querySelector(".later").focus();
+  } }, "Review"));
+  return h("section", { class: "ask", "data-kin": f.kin, "aria-label": `${q.from} asks` }, h("div", { class: "from" }, who(28), h("b", {}, q.from), later), reopen, h("h2", {}, q.text), q.detail ? h("p", {}, q.detail) : null,
     q.options ? h("div", { class: "options" }, q.options.map((o, i) => h("button", { class: `pill ${i ? "" : "main"}`, type: "button", onclick: go(() => q.pick(o)) }, o))) : h("div", { class: "row" }, h("button", { class: "pill main", type: "button", onclick: go(q.ok) }, q.yes), h("button", { class: "pill", type: "button", onclick: go(q.refuse) }, q.no)),
     q.always ? h("button", { class: "always", type: "button", onclick: go(q.always) }, `Yes, and don’t ask again on ${q.place}`) : null);
 }

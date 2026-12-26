@@ -199,3 +199,44 @@ test("the real program, from the line that is pasted to a file that arrives", { 
     await w.computers.put(w.shelf.take("Card list.csv", Buffer.from("a,b"))); assert.equal(readFileSync(join(home, "Downloads", "Card list.csv"), "utf8"), "a,b"); assert.match((await say("sign my computers out")).say, /signed out/); assert.equal(await Promise.race([over, new Promise(r => setTimeout(() => r("still there"), 15_000))]), 0); assert.equal(existsSync(join(home, ".wingman", "computer.json")), false, "it takes itself off");
   } finally { c.kill(); }
 });
+
+test("a VM assignment only routes file requests to its paired helper and cancels old permission", async () => {
+  const agent = w.agents.create({ name: "VM files", role: "Read receipts" });
+  const machine = w.doors.make("Office VM", 0, "helper"), laptop = w.doors.make("Laptop", 0, "helper");
+  const vm = machine.door.id, pc = laptop.door.id, path = "/v1/agents/" + agent.slug;
+  const guest = w.doors.make("Guest", 1, "helper").door.id, page = w.doors.make("Page").door.id;
+  const personal = await program(laptop.key, {});
+  let virtual: Awaited<ReturnType<typeof program>> | undefined;
+  const current = () => w.computers.forAgent(agent.id, async () => w.computers.pc.session());
+  try {
+    assert.throws(() => w.setFileComputer(agent, guest), /paired computer/);
+    assert.throws(() => w.setFileComputer(agent, page), /paired computer/);
+    w.agents.say(agent.id, "owner", "Keep my downloads folder tidy");
+    assert.equal(w.mayUseComputer(agent, "list").allow, true);
+    const old = w.agents.ask(agent.id, "computer-move", "Move?", []);
+    assert.equal((await call(path, { method: "PATCH", body: { fileComputer: vm }, h: owner })).code, 200);
+    const { body } = await call(path, { h: owner });
+    assert.equal(body.fileComputer, vm);
+    assert.ok(body.computers.some((d: any) => d.id === vm));
+    assert.ok(!body.computers.some((d: any) => d.id === guest || d.id === page));
+    assert.equal(w.agents.answer(old.id, true), null);
+    assert.equal(w.mayUseComputer(agent, "list").allow, false);
+
+    await assert.rejects(current(), /offline/);
+    virtual = await program(machine.key, { list: () => ({ files: FILES }) }, "windows");
+    await until(() => w.computers.on(vm));
+    await w.computers.forAgent(agent.id, () => w.computers.ask("list"));
+    assert.equal(virtual.last()?.[0], "list");
+    assert.equal(personal.did.length, 0);
+    assert.equal(await w.computers.meant("on my Mac", current), vm);
+    assert.equal(await current(), vm);
+    w.doors.close(0, vm);
+    await assert.rejects(current(), /offline/);
+    assert.equal(w.fileChoices(agent).fileComputer, vm);
+    virtual.ws.close(); await until(() => !w.computers.on(vm));
+    w.setFileComputer(agent, 0);
+    assert.equal(await current(), pc);
+  } finally {
+    personal.ws.close(); virtual?.ws.close(); w.doors.close(0,pc); w.doors.close(0,page); w.doors.close(1,guest);
+  }
+});

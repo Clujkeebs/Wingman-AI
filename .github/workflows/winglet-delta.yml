@@ -1,0 +1,31 @@
+name: winglet-update
+on:
+  push:
+    branches: [main, claude/determined-maxwell-bofife]
+    paths: ["tools/mini/delta.py", ".github/workflows/winglet-delta.yml"]
+  workflow_dispatch:
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency: winglet
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct Beta 2 and compare every byte
+        run: |
+          set -eu
+          gh release download winglet-1 -p winglet.gguf -O old.gguf
+          gh release download winglet-2 -p winglet.gguf -O new.gguf
+          echo '03a679fa2cb75a231ffd59ba56f7b4d8f857af619af3abc63fbf8b69a8c0aae9  old.gguf' | sha256sum -c
+          echo 'f0c4ccd789147ccabd80917c081402ec2484fc56e3879a6f231b23f0a6501d56  new.gguf' | sha256sum -c
+          python3 tools/mini/delta.py old.gguf new.gguf winglet-1-2.delta
+          echo 'fa834764b3de1038001b2aad3d8cd636ca4b2b7b783efade38ec46eb0258e877  winglet-1-2.delta' | sha256sum -c
+          if gh release download winglet-2 -p winglet-1-2.delta -O remote.delta; then
+            cmp remote.delta winglet-1-2.delta
+          else
+            gh release upload winglet-2 winglet-1-2.delta
+          fi

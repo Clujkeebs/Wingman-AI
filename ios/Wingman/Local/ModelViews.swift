@@ -7,7 +7,7 @@ enum ModelWords {
     static func coming(_ name: String, _ state: LocalModels.State?, _ wait: LocalModels.Wait?) -> String {
         switch state {
         case .loading(let part):
-            let far = part < 0.01 ? "" : ", \(Int(part * 100))%"
+            let far = part < 0.01 ? "" : ", \(Int((min(1, max(0, part)) * 100).rounded()))%"
             switch wait {
             case .wifi: return "\(name) waits for Wi-Fi\(far)"
             case .internet: return "\(name) waits for the internet\(far)"
@@ -86,10 +86,11 @@ struct ModelRow: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.name).foregroundStyle(able ? Palette.ink : Palette.ink2)
+                Text(model.id == MiniRules.model && state == .ready ? (models.betaOne.map { $0 ? "Winglet Beta 1" : "Winglet Beta 2" } ?? "Winglet") : model.name).foregroundStyle(able ? Palette.ink : Palette.ink2)
                 Text(model.about.replacingOccurrences(of: "{device}", with: UIDevice.word)).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 Text(able ? facts : "This \(UIDevice.word) has too little memory for it.").font(.footnote).foregroundStyle(Palette.ink2)
                 progress
+                if model.id == MiniRules.model && state == .ready { update }
             }
             Spacer(minLength: 8)
             if able { side }
@@ -98,6 +99,16 @@ struct ModelRow: View {
         .swipeActions(allowsFullSwipe: false) {
             if state != .none || models.added.contains(model) { Button("Delete", role: .destructive) { models.remove(model) } }
         }
+    }
+    private var update: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if models.betaOne == true && !models.updating {
+                Button("Update to Beta 2 · 140 MB") { Task { await models.updateWinglet() } }
+                    .buttonStyle(.bordered).disabled(models.thinking)
+            }
+            if !models.updateMessage.isEmpty { Text(models.updateMessage).font(.footnote) }
+        }
+        .task { await models.inspectVersion() }
     }
     private var able: Bool { models.fits(model) || state == .ready }
     /// Winglet's size stands on its button.
@@ -115,7 +126,7 @@ struct ModelRow: View {
         }
     }
     private func far(_ part: Double) -> String {
-        let done = "\(Int(part * 100))%"
+        let done = "\(Int((min(1, max(0, part)) * 100).rounded()))%"
         switch models.waits(model) {
         case .wifi: return done + ", waits for Wi-Fi"
         case .internet: return done + ", waits for the internet"

@@ -131,3 +131,15 @@ test("cancelling a running job interrupts its provider and leaves other jobs alo
     assert.equal(w.queueList()[0].status, "queued");
   } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
 });
+
+test("health includes connected answer providers without treating a speech key as a thinking model", () => {
+  const w = fresh();
+  w.db.prepare("delete from ais").run();
+  assert.equal(w.brainHealth().thinking, false);
+  w.db.prepare("insert into ais(preset,name,url,model,key,ok) values(?,?,?,?,?,?)").run("elevenlabs","voice","https://example.com","read","",1);
+  assert.equal(w.brainHealth().thinking, false);
+  w.db.prepare("update ais set preset='openai', model='text'").run();
+  assert.equal(w.brainHealth().thinking, true);
+  w.db.prepare("update ais set ok=0").run();
+  assert.equal(w.brainHealth().thinking, false);
+});

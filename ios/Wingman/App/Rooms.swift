@@ -429,7 +429,7 @@ struct AgentTalk: View {
     }
     private var dock: some View {
         let name = agent?.name ?? "", code = agent?.code == true
-        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? nil : "Message \(name)", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
+        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
                     talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {}, send: send) { EmptyView() }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
@@ -517,11 +517,15 @@ struct AgentTop: View {
     var body: some View {
         HStack(spacing: 12) {
             if alone { BackKey() }
-            AgentFace(agent: agent, size: 34, behind: Palette.page)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(agent.name).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
-                Text(line).font(.subheadline).foregroundStyle(agent.waiting ? Palette.holdText : Palette.ink2).lineLimit(1).contentTransition(.opacity)
-            }
+            Button(action: more) {
+                HStack(spacing: 12) {
+                    AgentFace(agent: agent, size: 34, behind: Palette.page)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(agent.name).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
+                        Text(line).font(.subheadline).foregroundStyle(agent.waiting ? Palette.holdText : Palette.ink2).lineLimit(1).contentTransition(.opacity)
+                    }
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint("Details, routines and AI")
             Spacer(minLength: 8)
             if agent.working { Button(action: stop) { QuietLabel(text: "Stop") }.buttonStyle(Pressed()).disabled(stopping).accessibilityLabel("Stop \(agent.name)") }
             Button(action: more) { RoundKey(icon: "ellipsis", size: 44) }.buttonStyle(Pressed()).accessibilityLabel("More about \(agent.name)")

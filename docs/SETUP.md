@@ -130,3 +130,21 @@ Live acceptance runs (`src/evals/live.ts`) are labelled, never reach your device
 - The iPad hands in Claude Code:
   `claude mcp add --transport http wingman-hands <brain>/mcp/hands --header "Authorization: Bearer <token>"`
 - Extra MCP servers for the brain go in `WINGMAN_EXTRA_MCP` (JSON, in the SDK's `mcpServers` shape).
+
+## Update the app and keep your models
+
+Update the existing entry in SideStore with the same Apple account and bundle identifier. Leave Wingman installed. Deleting it can delete its local files. The app and its downloaded models are separate. An update to the app can include new skills and local rules without changing the weights.
+
+In **Settings → Your AIs**, let Wingman check the installed version. If it says **Winglet Beta 2**, you already have the current task model. Quick Beta 1 is current too. If it says **Winglet Beta 1**, use **Update to Beta 2 · 140 MB** on Wi-Fi. Keep the app open and allow about 1.8 GB of temporary space. Wingman verifies the changes and the resulting file before replacing the old one. If an update fails you can retry. Leave an unrecognized model in place. This patch only applies to the original Winglet Beta 1 download.
+
+## Choose who answers
+
+Tap the AI name by the message field. Device choices stay on the device. The computer option uses your configured model server. Server choices change the default for Wingman and agents using that default. To keep a different AI on an agent, open its name and choose its AI. Background agents need a server model. Check the label on an individual reply to see which source actually answered. A usage percentage is the provider's allowance for the period.
+
+Use **Skills** beside the attachment controls to preview a template and put it in a draft for editing. Press ⌘K for actions, ⌘L to write, ⌘[ to return to an agent or group and ⇧⌘S to start the screen sharing prompt. Closing a question leaves it unanswered. Open it again to respond before it expires.
+
+## Give an agent files on a virtual machine
+
+On an existing Windows VM, open your server's `/app` in a browser. Tell Wingman on your paired iPad “connect my computer” with the six digits. In the VM's browser open **Settings → Computers** and follow the PC helper setup. On iPad, tap the agent's name, open **Details → Computer files** and select that computer. When it is disconnected, file requests wait for that machine to be available or fail. Automatic selection can use another computer.
+
+This selects where the agent's computer file tools run. Its server process and browser still run on the server. Use a dedicated VM account and limit shared folders to files you want accessible.

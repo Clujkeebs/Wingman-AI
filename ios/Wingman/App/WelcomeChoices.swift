@@ -12,7 +12,7 @@ struct WelcomeChoices: View {
     @State private var saving = false
     @State private var ready = false
     private let questions = [
-        "Hi, I’m Wingman. Should I look ahead for you?",
+        "Hi, I’m Wingman. How much help would you like once we’ve started?",
         "When you ask me to send or delete something, should I check with you again?",
         "When would you like things quiet?"
     ]
@@ -32,7 +32,7 @@ struct WelcomeChoices: View {
         }
     }
     private let detail = [
-        "I can check for useful next steps and offer a morning update. You can turn this off anytime.",
+        "We’re just setting preferences. I’ll wait for your first task. You can change these anytime.",
         "I can open apps and prepare drafts either way. Payments and access changes still need your OK. Your rules apply throughout.",
         "I’ll hold ordinary notifications during these hours. Reminders still come through."
     ]
@@ -139,7 +139,7 @@ struct WelcomeChoices: View {
         if answers[0] == 0 { Text("I’ll look for useful next steps in your connected accounts and ongoing work.") }
         Text("You can change these in Settings under What it may do alone.")
         Button {
-            var settings: [String: Any] = ["proactive": answers[0] == 0, "lookNow": answers[0] == 0, "ask": answers[1] == 0 ? "big" : "everything"]
+            var settings: [String: Any] = ["proactive": answers[0] == 0, "lookNow": false, "ask": answers[1] == 0 ? "big" : "everything"]
             if quietOptions.indices.contains(answers[2]) { settings["quiet"] = quietOptions[answers[2]] }
             saving = true
             Task {

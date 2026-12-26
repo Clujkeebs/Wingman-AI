@@ -58,6 +58,14 @@ export class Computers {
     const kind = this.want.getStore(), fits = (l: Line) => !kind || (kind === "mac" ? l.os === "darwin" : l.os !== "darwin"), pin = this.pin.getStore(); if (pin) { const l = this.lines.get(pin.door); return l && fits(l) ? l : undefined; }
     const sits = this.beside(this.page.getStore() ?? null); if (sits && fits(sits)) return sits; return [...this.lines.values()].filter(fits).sort((a, b) => b.at - a.at)[0];
   }
+  /** A dedicated file destination has priority over recency, OS hints and temporary pins. */
+  async forAgent<T>(id: number, fn: () => Promise<T>): Promise<T> {
+    const door = this.w.fileComputer(id);
+    if (!door) return this.hold(`a${id}`, fn);
+    if (!this.on(door) || !this.w.doors.list().some(d => d.kind === "helper" && d.id === door))
+      throw new Error("The assigned computer is offline or disconnected. No other computer was used.");
+    return this.want.run(undefined, () => this.pin.run({ door }, fn));
+  }
   /** One piece of work stays on one computer, also when another of theirs wakes up in the middle of it. */
   private pin = new AsyncLocalStorage<{ door: number }>();
   private pins = new Map<string, { door: number; at: number }>();

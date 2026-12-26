@@ -65,7 +65,7 @@ struct UsageBars: View {
     var short = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let day = info.day { bar("Today’s window", day) }
+            if let day = info.day { bar("5-hour limit", day) }
             if let week = info.week { bar("This week", week) }
             if let l = info.limited { line("\(l.ai) is used up" + (l.until.map { " until " + AgentItem.said($0, now: Fixture.now ?? Date()) } ?? "") + ".", strong: true) }
             if !short {

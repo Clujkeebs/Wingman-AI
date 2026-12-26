@@ -62,6 +62,8 @@ final class HomeFeed: ObservableObject {
         lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
         MiniApps.shared.list = []; Board.shared.forget(); Logins.shared.forget(); Usage.shared.forget(); Online.shared.take([]); Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
         Stage.shared.drafts = [:]; Stage.shared.photo = nil
+        Stage.shared.previous = nil; Stage.shared.quickActions = false
+        FoldedQuestions.shared.clear()
     }
 
     func load() async {

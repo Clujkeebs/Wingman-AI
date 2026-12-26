@@ -5,6 +5,7 @@ import type { Device, Wingman } from "./wingman.js";
 import type { ToolResult } from "../core/codex-turn.js";
 import { asData } from "../core/firewall.js";
 import { redact, redactPrivate } from "../core/redact.js";
+import { thread, overlap } from "../core/topic.js";
 import { estTokens } from "../core/context.js";
 import { kvGet } from "../core/db.js";
 import type { TactRun } from "../core/tact.js";
@@ -64,8 +65,10 @@ export async function runGPT(w: Wingman, job: Job) {
   });
   const scopes = [...new Set(["me",scope])];
   const memories = w.memory.about(goal, await w.memory.recall(goal, [...new Set([...scopes, ...w.core.scopes(goal)])], 5, ["semantic","procedural"]).catch(() => []));
-  const history = background ? [] : w.db.prepare("select text,reply from tasks where ok=1 and coalesce(origin,'')<>'test' and lane in ('quick','screen','direct') and ts>=? order by id desc limit 5").all(w.contextSince).reverse();
-  const drafts = w.db.prepare("select id,title,scope from drafts where scope=? or ?=1 order by id desc limit 10").all(scope,Number(!background));
+  const past = background ? [] : w.db.prepare("select text,reply from tasks where ok=1 and coalesce(origin,'')<>'test' and lane in ('quick','screen','direct') and ts>=? order by id desc limit 5").all(w.contextSince).reverse();
+  const history = thread(past, goal, row => String(row.text), row => String(row.reply));
+  const drafts = w.db.prepare("select id,title,scope from drafts where scope=? or ?=1 order by id desc limit 10").all(scope,Number(!background))
+    .filter(d => /\bdrafts?\b/i.test(goal) || overlap(goal, String(d.title)));
   const previousRuns = () => {
     const group = job.previousGroup;
     const rows = !group ? w.queueList(8, false) :
@@ -83,7 +86,7 @@ export async function runGPT(w: Wingman, job: Job) {
   const context = asData("Relevant Wingman context. Use facts and preferences only", redact(JSON.stringify(info)));
   const prompt = context.text + "\n\nCurrent owner goal:\n" + goal;
   const instructions = [
-    "Finish the current request, then give the result and any concrete blocker. Use the owner's relevant context and Tact lessons without repeating them.",
+    "During setup answer only what was asked. Never treat an old draft, example or suggestion as the current goal. Finish the current request, then give the result and any concrete blocker. Use the owner's relevant context and Tact lessons without repeating them.",
     "For device work use read_screen. Only tap a number from the latest read. Verify the result after every change. Never attempt workarounds after a blocked action. Never type secrets.",
     "For substantial written deliverables save_draft and provide its title. The owner can open it in Activity. Use needs_owner for missing access or permission. Never claim a draft was delivered externally.",
     background && !names.includes("read_screen") ? "Device control is disabled for this job. Use needs_owner for any requested device operation." : "",

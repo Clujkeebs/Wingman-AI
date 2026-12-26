@@ -196,3 +196,8 @@ input[role="switch"] { appearance: none; width: 42px; height: 25px; margin: 0; b
 .practice .sample-bar { display: flex; align-items: center; justify-content: center; gap: 1em; padding: calc(env(safe-area-inset-top) + 6px) 6px 6px; font-size: 13px; background: var(--soft) }
 .practice .sample-bar a { color: var(--accent); padding: 4px }
 .practice .plusone { display: none }
+
+.ask .later { margin-inline-start: auto; flex: 0 0 44px; height: 44px }
+.ask.folded { padding: 0 14px }
+.ask.folded > :not(.reopen), .ask .reopen[hidden] { display: none }
+.ask .reopen { min-height: 44px; width: 100%; text-align: start; color: inherit; font-weight: 600 }

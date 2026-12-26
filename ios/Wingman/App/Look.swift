@@ -148,7 +148,7 @@ struct Page: Equatable {
     /// A small window, or the keyboard is up.
     var short: Bool { height < 560 }
     /// How tall the words of a question may grow before they scroll, so both its buttons are always in sight.
-    var decision: CGFloat { max(72, min(height * 0.34, height - 300)) }
+    var decision: CGFloat { max(72, min(height * 0.34, height - 360)) }
     /// The room for the map of the screen.
     var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(400, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
 }

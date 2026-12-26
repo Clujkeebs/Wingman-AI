@@ -99,7 +99,9 @@ test("what he teaches is followed on every run and comes out as a training file"
   const { w } = rig(service([])), a = w.agents.create({ name: "Scout", role: "watch prices" }), l = w.lessons;
   l.add(a.id, "Only show ones under 30 dollars"); l.add(a.id, "Short, price first.", "find me a mouse"); l.add(a.id, "GMK Olivia, 95 dollars.", "find me keycaps for my keyboard"); l.add(a.id, "GMK Olivia, 90 dollars.", "find me keycaps for my keyboard"); l.add(0, "Never say certainly");
   assert.match(persona(w, { ...a, schedule: "daily 18:00" }), /You run by yourself every day at 6 PM\. That is set, so never ask/); assert.match(persona(w, { ...a, schedule: null }), /Nothing runs you by itself/);
-  const p = persona(w, a, "any new keycaps today?"); assert.match(p, /always follow these\):\n- Only show ones under 30/); assert.ok(p.indexOf("GMK Olivia, 90") < p.indexOf("Short, price first"), "the closest first"); assert.doesNotMatch(p, /95 dollars/, "corrected once more");
+  const p = persona(w, a, "any new keycaps today?"); assert.match(p, /always follow these\):\n- Only show ones under 30/); assert.match(p, /GMK Olivia, 90/); assert.doesNotMatch(p, /Short, price first/, "leave unrelated examples out");
+  const both = persona(w, a, "find a mouse with matching keyboard keycaps");
+  assert.ok(both.indexOf("GMK Olivia, 90") >= 0 && both.indexOf("GMK Olivia, 90") < both.indexOf("Short, price first"), "the closest first"); assert.doesNotMatch(p, /95 dollars/, "corrected once more");
   assert.match(w.aboutMe(), /Never say certainly/); const rows = l.jsonl(a.id, "You are Scout.").trim().split("\n").map(x => JSON.parse(x)); assert.equal(rows.length, 2); assert.deepEqual(rows[0].messages.map((m: any) => m.role), ["system", "user", "assistant"]); assert.match(rows[0].messages[0].content, /under 30/);
   assert.equal(new Lessons(openDb(":memory:")).jsonl(1, "x"), ""); assert.throws(() => l.add(0, "  "), /nothing to learn/);
 });
@@ -126,4 +128,28 @@ test("mail, notes and what an agent is told are read by nobody who keeps them; w
   // One that keeps nothing is used for it, also when it was added later.
   await w.ais.add({ preset: "openai", key: KEY }); await think(w, "Read it.", "Dr. Weber: your diagnosis is X"); assert.match(sent().at(-1)!, /^https:\/\/api\.openai\.com.*diagnosis/);
   { const last = w.ais.all().at(-1)!, a = w.agents.create({ name: "Scout", role: "looks things up" }); w.agents.set(a.id, { session_id: "s", session_by: last.id }); w.ais.remove(last.id); assert.notEqual(w.agents.byId(a.id)!.session_by, last.id, "whoever gets that number next doesn't get its conversations"); assert.equal(w.agents.byId(a.id)!.session_id, "s", "what was said still goes along"); await w.ais.add({ preset: "openai", key: KEY }); } assert.equal(w.ownAi("screen")!.name, "OpenAI");
+});
+
+test("a model selection turns off Auto and preserves explicit agent assignments", async () => {
+  const { w } = rig(service([]));
+  const primary = await w.ais.add({ preset: "openai", key: KEY });
+  const backup = await w.ais.add({ preset: "deepseek", key: KEY });
+  const a = w.agents.create({ name: "Build", role: "Make apps" });
+  w.agentAi(a, backup.id);
+  const worker = w.agents.byId(a.id)!;
+  w.chooseReply("auto");
+  assert.equal(w.auto.on, true);
+  assert.equal(w.onAi(worker), w.ais.get(backup.id)?.name);
+  const chosen = w.chooseReply(primary.id);
+  assert.match(chosen.reply, /OpenAI.*gpt-5.2-mini/);
+  assert.equal(w.auto.on, false);
+  assert.equal(w.ais.role("answers")?.id, primary.id);
+  assert.equal(w.onAi(worker), w.ais.get(backup.id)?.name);
+  assert.throws(() => w.chooseReply(999), /connection/);
+  assert.throws(() => w.chooseReply("chatgpt"), /Sign in/);
+  assert.equal(w.ais.role("answers")?.id, primary.id);
+  w.auto.heard({ rateLimitType: "five_hour", utilization: 0.99 });
+  assert.equal(w.auto.now()?.day?.used, 99);
+  w.auto.heard({ rateLimitType: "five_hour", status: "rejected", utilization: 0.99 });
+  assert.equal(w.auto.now()?.day?.used, 100);
 });

@@ -130,10 +130,10 @@ jobs:
         include:
           - part: phone
             device: iPhone 16 Pro
-            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais calls notifications choices things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew board goal table tips vault pay small alonesetup alonehome findapp
+            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais calls notifications quick skills choices things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew board goal table tips vault pay small alonesetup alonehome findapp
           - part: ipad   # 820x1180
             device: iPad Air 11-inch (M3)
-            scenes: home asks empty agent quiet code new making full listen lock locked settings use computers ais calls notifications things today strip hud door mail mini cards written photos looksroom eyes noting notes group newgroup agentdetails crew board goal table tips vault pay small alonesetup alonehome findapp
+            scenes: home asks empty agent quiet code new making full listen lock locked settings use computers ais calls notifications quick skills things today strip hud door mail mini cards written photos looksroom eyes noting notes group newgroup agentdetails crew board goal table tips vault pay small alonesetup alonehome findapp
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820

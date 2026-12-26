@@ -300,6 +300,7 @@ struct GiveKey: View {
             Button("File", systemImage: "folder") { files = true }
             Button("Scan a page", systemImage: "doc.viewfinder") { do { try Paper.shared.open(for: place) } catch { Brain.shared.notice = error.localizedDescription } }
             if place == .wingman {
+                Button("Skill market", systemImage: "square.grid.2x2") { Stage.shared.skills = true }
                 Button("Camera", systemImage: "camera") { Stage.shared.show(.eyes) }
                 Button("Take notes", systemImage: "waveform") { NotesKey.start() }
             }

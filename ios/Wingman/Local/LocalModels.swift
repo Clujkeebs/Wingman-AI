@@ -81,7 +81,64 @@ final class LocalModels: NSObject, ObservableObject {
     /// The one that is on its way, Winglet before any other.
     var coming: LocalModel? { all.first { if case .loading = states[$0.id] { return true }; return states[$0.id] == .checking } }
 
+    @Published private(set) var betaOne: Bool?
+    @Published private(set) var updating = false
+    @Published private(set) var updateMessage = ""
     private let engine = LocalEngine()
+
+    func inspectVersion() async {
+        let m = Self.mini
+        guard !Fixture.on, states[m.id] == .ready, betaOne == nil else { return }
+        let identity = await Task.detached(priority: .utility) {
+            try? LocalModels.digest(of: m.file)
+        }.value
+        guard states[m.id] == .ready, betaOne == nil else { return }
+        guard identity == WingletUpdate.oldHash || identity == m.sha256 else {
+            updateMessage = "Couldn’t verify this version. Your model hasn’t been changed."
+            return
+        }
+        betaOne = identity == WingletUpdate.oldHash
+        updateMessage = ""
+    }
+
+    func updateWinglet() async {
+        let m = Self.mini
+        guard !updating, !thinking, betaOne == true, states[m.id] == .ready else { return }
+        let free = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max
+        guard free > m.bytes + WingletUpdate.size + 100_000_000 else {
+            updateMessage = "Free up 1.8 GB to build the update safely. Your current model stays available."
+            return
+        }
+        updating = true
+        defer { updating = false }
+        let output = LocalModel.folder.appendingPathComponent("winglet.updating")
+        try? FileManager.default.removeItem(at: output)
+        defer { try? FileManager.default.removeItem(at: output) }
+        do {
+            updateMessage = "Downloading changes over Wi-Fi…"
+            let config = URLSessionConfiguration.ephemeral
+            config.allowsCellularAccess = false
+            config.timeoutIntervalForResource = 1800
+            let session = URLSession(configuration: config)
+            defer { session.invalidateAndCancel() }
+            let (file, response) = try await session.download(from: WingletUpdate.url)
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw WingletUpdate.Failure.corrupt }
+            updateMessage = "Applying and verifying updates…"
+            try await Task.detached(priority: .utility) {
+                guard try LocalModels.whole(file, bytes: WingletUpdate.size, sha256: WingletUpdate.digest) else { throw WingletUpdate.Failure.corrupt }
+                try WingletUpdate.restore(base: m.file, patch: file, output: output, bytes: m.bytes, expected: m.sha256)
+            }.value
+            try Task.checkCancellation()
+            guard !thinking else { throw Problem.busy }
+            await engine.unload()
+            guard rename(output.path, m.file.path) == 0 else { throw WingletUpdate.Failure.corrupt }
+            betaOne = false
+            updateMessage = "Updated to Beta 2."
+        } catch {
+            updateMessage = "Update paused. Your previous model is still installed. Try again on Wi-Fi with Wingman open."
+        }
+    }
     private var job: Task<String, Error>?
     /// Why the answer in hand was ended by the device, not by you.
     private var ended: Problem?
@@ -175,8 +232,12 @@ final class LocalModels: NSObject, ObservableObject {
         LocalModels.move(LocalModels.once, to: LocalModels.mini.id, in: LocalModel.folder)
         wifi = open(LocalModels.sessionName); mobile = open(LocalModels.mobileName)
         for m in all {
-            // A newer Wingman can bring another file for the same model. The old one is no use then.
-            if has(m.file), size(m.file) != m.bytes { try? FileManager.default.removeItem(at: m.file) }
+            // Never discard a previous download just because the catalogue changed.
+            if has(m.file), size(m.file) != m.bytes {
+                let previous = m.file.appendingPathExtension("previous")
+                do { try FileManager.default.moveItem(at: m.file, to: previous) }
+                catch { states[m.id] = .failed("A different version is already saved here."); continue }
+            }
             if has(m.file) { states[m.id] = .ready } else if has(m.part) { check(m) }
         }
         // Keep an explicit choice when another model finishes downloading later.
@@ -212,7 +273,7 @@ final class LocalModels: NSObject, ObservableObject {
         guard let m = current else { throw Problem.nothing }
         // One you just stopped ends within a moment.
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
-        guard !thinking else { throw Problem.busy }
+        guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
         guard UIApplication.shared.applicationState != .background else { throw Problem.away }
         thinking = true; ended = nil
         defer { thinking = false; job = nil }
@@ -235,7 +296,7 @@ final class LocalModels: NSObject, ObservableObject {
     func act(_ turns: [LocalTurn], grammar: String, onText: @escaping @MainActor (String) -> Void) async throws -> LocalEngine.Written {
         guard let m = current else { throw Problem.nothing }
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
-        guard !thinking else { throw Problem.busy }
+        guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
         guard UIApplication.shared.applicationState != .background else { throw Problem.away }
         thinking = true; ended = nil
         defer { thinking = false; job = nil }
@@ -401,6 +462,10 @@ final class LocalModels: NSObject, ObservableObject {
     private func line(_ mobile: Bool) -> URLSession { mobile ? self.mobile : wifi }
 
     func remove(_ m: LocalModel) {
+        if m.id == Self.mini.id {
+            guard !updating else { return }
+            betaOne = nil; updateMessage = ""
+        }
         if let ride = active.removeValue(forKey: m.id) {
             let line = line(ride.mobile)
             Task { for t in await line.allTasks where t.taskIdentifier == ride.id { t.cancel() } }
@@ -449,6 +514,7 @@ final class LocalModels: NSObject, ObservableObject {
             guard !Task.isCancelled else { return }
             checks[m.id] = nil
             if good == true, (try? FileManager.default.moveItem(at: part, to: m.file)) != nil {
+                if m.id == Self.mini.id { betaOne = false; updateMessage = "" }
                 states[m.id] = .ready
             } else {
                 try? FileManager.default.removeItem(at: part)
@@ -463,7 +529,12 @@ final class LocalModels: NSObject, ObservableObject {
         defer { try? input.close() }
         guard try input.seekToEnd() == UInt64(bytes) else { return false }
         guard !sha256.isEmpty else { return true }
-        try input.seek(toOffset: 0)
+        return try digest(of: file) == sha256.lowercased()
+    }
+
+    nonisolated private static func digest(of file: URL) throws -> String {
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
         var hash = SHA256()
         var more = true
         while more {
@@ -474,7 +545,7 @@ final class LocalModels: NSObject, ObservableObject {
                 return true
             }
         }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined() == sha256.lowercased()
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 

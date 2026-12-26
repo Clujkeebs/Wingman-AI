@@ -34,7 +34,10 @@ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, asyn
   // What lies on the web opens in a tab here.
   await ctx.route("https://www.youtube.com/**", r => r.fulfill({ contentType: "text/html", body: "<title>tube</title>" })); const [tab] = await Promise.all([ctx.waitForEvent("page"), (async () => { await p.fill("textarea", "open YouTube"); await p.keyboard.press("Enter"); })()]); await tab.waitForLoadState(); assert.equal(tab.url(), "https://www.youtube.com/"); assert.equal(await tab.evaluate(() => window.opener), null); await tab.close(); await sees(".said", /^Here is YouTube\.$/);
   // A question, with a button that says what it does.
-  void w.askConfirm("Send “Running ten minutes late” to Matt?", ["You haven't texted Matt before."], false, undefined, ["send"]).then((r: string) => answers.push(r === "approved")); await p.click('.ask .pill.main:has-text("Send it")'); await p.waitForFunction(() => !document.querySelector(".ask")); await p.waitForTimeout(100); assert.deepEqual(answers, [true]);
+  void w.askConfirm("Send “Running ten minutes late” to Matt?", ["You haven't texted Matt before."], false, undefined, ["send"]).then((r: string) => answers.push(r === "approved")); await p.click(".ask .later");
+  assert.equal(await p.isVisible(".ask h2"), false);
+  assert.equal(w.pendingApprovals().length, 1); assert.deepEqual(answers, []);
+  await p.click(".ask .reopen"); await p.click('.ask .pill.main:has-text("Send it")'); await p.waitForFunction(() => !document.querySelector(".ask")); await p.waitForTimeout(100); assert.deepEqual(answers, [true]);
   // The name of whoever asks is no verb.
   const oh = w.agents.create({ name: "Order Helper", role: "Lists cards" }); w.askForAgent(oh, { action: "delete", text: "x", effects: ["delete"], source: "agent" }, { text: "Delete all 14 listings in your shop", doing: "deleting" }); w.emit({ type: "agents" }); await sees(".ask h2", /^Delete all 14 listings in your shop\?$/); assert.equal((await p.textContent(".ask .pill.main"))!.trim(), "Delete it"); await p.click(".ask .pill:not(.main)"); await p.waitForFunction(() => !document.querySelector(".ask"));
   // An agent: talk to it, stop it, pause it.
@@ -98,11 +101,11 @@ test("practice desk runs locally even without a session", { skip, timeout: 45_00
     await p.keyboard.press("Enter");
     await p.getByText("polish the bike", {exact:true}).first().waitFor();
     await p.click(".who:has-text('Posy')");
-    await p.click("button:has-text('Not yet')");
+    await p.getByRole("button", { name: "No", exact: true }).click();
     await p.getByText(/kept the sample draft/).first().waitFor();
     assert.match(p.url(), /sample=1/);
     await p.reload();
-    await p.getByText("Not yet").first().waitFor();
+    await p.getByRole("button", { name: "No", exact: true }).waitFor();
     await p.setViewportSize({width:375, height:720});
     assert.equal(await p.evaluate(() => document.body.scrollWidth <= innerWidth), true);
     assert.deepEqual(wrong, []);

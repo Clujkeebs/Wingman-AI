@@ -124,3 +124,24 @@ test("voice and meeting routes require owner bearer auth and never cache status 
   assert.equal((await post("calls/meeting")).status, 409);
   assert.equal((await post("calls/answer")).status, 400);
 });
+
+test("in-app voice uses the explicitly selected subscription for answers only and respects logout", async t => {
+  const w = fixture(), server = startServer(w,0);
+  await once(server,"listening");
+  t.after(() => { server.close(); w.chatgpt.close(); });
+  const base = "http://127.0.0.1:" + (server.address() as any).port + "/v1/";
+  const headers = { authorization:"Bearer test-token", "content-type":"application/json" };
+  const post = (path:string, data:object={}) => fetch(base+path,{headers,method:"POST",body:JSON.stringify(data)});
+  await post("codex/login");
+  await new Promise(r => setTimeout(r,350));
+  await fetch(base+"codex/status",{headers});
+  assert.equal(w.meter.subscription,false);
+  await post("assistant",{use:true});
+  assert.equal(w.meter.subscription,true);
+  assert.equal((await (await fetch(base+"calls/status",{headers})).json() as any).voice,true);
+  const result = await post("calls/answer",{text:"open safari",prior:""});
+  assert.deepEqual(await result.json(),{answer:"advice"});
+  assert.equal(w.queueList().length,0);
+  await post("codex/logout");
+  assert.equal(w.meter.subscription,false);
+});

@@ -128,6 +128,7 @@ final class Brain: ObservableObject {
         var showing: [UIImage] = []
         /// The model at home that answers this one. Empty when your server does.
         var here = ""
+        var answeredBy = ""
         /// Asked while private mode was on: nothing about it goes out later either.
         var kept = false
         var reply = ""
@@ -554,6 +555,7 @@ final class Brain: ObservableObject {
         guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }), let ok = e["ok"] as? Bool else { return }
         let say = e["say"] as? String ?? ""
         requests[i].task = e["task"] as? Int ?? requests[i].task
+        requests[i].answeredBy = ReplyName.label(e["model"] as? String ?? "")
         requests[i].finished = true
         requests[i].ended = Date()
         requests[i].failed = !ok
@@ -584,7 +586,7 @@ final class Brain: ObservableObject {
             guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
                   let ok = row["ok"] as? Int else { continue }
             if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int) }
-            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "say": row["reply"] as? String ?? "The answer is in Settings, More, Everything it did."], speak: false)
+            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "model": row["model"] as? String ?? "", "say": row["reply"] as? String ?? "The answer is in Settings, More, Everything it did."], speak: false)
         }
     }
 
@@ -608,7 +610,7 @@ final class Brain: ObservableObject {
             if let id = row["id"] as? Int, tasks.contains(id) { continue }
             known.insert(ref)
             if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int) }
-            older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: "Done",
+            older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: "Done", answeredBy: ReplyName.label(row["model"] as? String ?? ""),
                                  reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)))
         }
         requests += older
@@ -700,19 +702,26 @@ final class Brain: ObservableObject {
     }
     private var hereTask: Task<Void, Never>?
     private func answerHere(_ id: String, _ text: String) {
-        let before = requests.filter { $0.finished && !$0.failed && $0.id != id }.map { (asked: $0.text, answer: $0.reply) }
-        let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
+        let recent = requests.filter { $0.finished && !$0.failed && $0.id != id && Date().timeIntervalSince($0.ended ?? $0.started) < 1800 }
         if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.ready ? LocalAnswer.name : UIDevice.current.model; requests[i].kept = LocalAnswer.on; requests[i].progress = "Thinking on this device" }
         hereTask?.cancel()
         hereTask = Task {
             do {
-                if let out = await MiniAnswer.known(text) { settle(id, out); return }
+                if let out = await MiniAnswer.known(text) {
+                    if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = "Device tools" }
+                    settle(id, out); return
+                }
                 guard LocalAnswer.ready else {
                     let models = LocalModels.shared
                     complete(id, ["ok": false, "say": ModelWords.missing(coming: models.coming?.short, fits: models.fits(models.suggested), device: UIDevice.word)])
                     return
                 }
                 let source = await LocalAnswer.source()
+                try Task.checkCancellation()
+                // Switching to a computer never forwards the earlier on-device conversation.
+                let history = recent.prefix { source == .device || $0.here == LocalAnswer.name(.computer) }
+                let before = LocalAnswer.related(history.map { (asked: $0.text, answer: $0.reply) }, to: text)
+                let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
                 if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name(source) }
                 if source == .device, MiniAnswer.here {
                     let out = try await MiniAnswer.ask(text, before: before) { [weak self] words in

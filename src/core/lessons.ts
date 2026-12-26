@@ -4,7 +4,7 @@ import { DB } from "./db.js";
 import { redactPrivate } from "./redact.js";
 
 export interface Lesson { id: number; ts: number; agent: number; ask: string; good: string }
-const words = (s: string) => new Set(s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
+import { subject as words } from "./topic.js";
 
 export class Lessons {
   /** `agent` 0 is Wingman itself. A lesson without a question is a rule. */
@@ -28,7 +28,7 @@ export class Lessons {
   /** The few examples that are most like what was asked now. */
   examples(agent: number, now = "", max = 4): string {
     const all = this.list(agent), want = words(now);
-    const near = all.filter(l => l.ask).map(l => ({ l, n: [...words(l.ask)].filter(w => want.has(w)).length })).sort((a, b) => b.n - a.n || b.l.id - a.l.id).slice(0, max).map(x => x.l);
+    const near = all.filter(l => l.ask).map(l => ({ l, n: [...words(l.ask)].filter(w => want.has(w)).length })).filter(x => x.n > 0).sort((a, b) => b.n - a.n || b.l.id - a.l.id).slice(0, max).map(x => x.l);
     return near.length ? `Answers the owner corrected or approved. Match how they are written, not what they say:\n${near.map(e => `Asked: ${e.ask.slice(0, 400)}\nRight answer: ${e.good.slice(0, 900)}`).join("\n\n")}` : "";
   }
   /** One line for each example, in the chat format that fine-tuning services take. */

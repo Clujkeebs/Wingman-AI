@@ -139,3 +139,24 @@ const SITES: Record<string, string> = { maxfusion: "maxfusion.ai", tact: "tactmc
 const GOOGLE: Record<string, string> = { gmail: "gmail_2020q4", calendar: "calendar_2020q4", drive: "drive_2020q4", docs: "docs_2020q4", sheets: "sheets_2020q4" };
 /** Its picture. The app loads it through the brain, so nobody learns which device looked. */
 export const logo = (id: string) => GOOGLE[id] ? `https://ssl.gstatic.com/images/branding/product/2x/${GOOGLE[id]}_96dp.png` : /^[a-z0-9]+$/.test(id) ? `https://www.google.com/s2/favicons?domain=${SITES[id] ?? `${id}.com`}&sz=128` : "";
+
+/** Only service hosts. A lookalike domain, query parameter or a user's GitHub Pages site is unrelated. */
+const serviceHosts: Record<string, string[]> = {
+  gmail: ["mail.google.com", "gmail.com"], calendar: ["calendar.google.com"], drive: ["drive.google.com"],
+  sheets: ["sheets.google.com"], docs: ["docs.google.com"], googleslides: ["slides.google.com"],
+  googlemeet: ["meet.google.com"], twitter: ["twitter.com", "x.com"], x: ["twitter.com", "x.com"],
+  outlook: ["outlook.live.com", "outlook.office.com", "outlook.office365.com"],
+  notion: ["notion.so", "notion.com"], jira: ["atlassian.net", "atlassian.com"], youtube: ["youtube.com", "youtu.be"],
+  github: ["github.com", "github.dev"], stripe: ["dashboard.stripe.com", "stripe.com"],
+};
+export function serviceSite(id: string, url: URL): boolean {
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const key = id.toLowerCase().replace(/[-_]mcp$/, "");
+  const app = CATALOG.find(e => e.app === key)?.id ?? key;
+  if (host === "docs.google.com") {
+    const area = url.pathname.split("/")[1];
+    return app === (area === "spreadsheets" ? "sheets" : area === "presentation" ? "googleslides" : area === "forms" ? "googleforms" : "docs");
+  }
+  const domains = serviceHosts[app] ?? [SITES[app] ?? `${app}.com`];
+  return Array.isArray(domains) && domains.some(d => host === d || host.endsWith("." + d));
+}

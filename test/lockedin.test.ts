@@ -132,3 +132,19 @@ test("launch review overrides standing grants and milestones cannot disappear", 
   assert.equal(send.allow, false);
   assert.equal(w.agents.openAsks().length, 1);
 });
+
+test("choosing a chat subscription cannot starve a teammate with an available agent runtime", async t => {
+  const providers: string[] = [];
+  const { w, heard, idle } = rig(t, (_name,run) => {
+    providers.push(run.provider);
+    return "Checked the schedule.";
+  });
+  w.meter.subscription = true;
+  assert.deepEqual(w.meter.choose("reason"),["codex"]);
+  const a = w.makeAgent({ name:"Calendar", role:"Reviews project schedules" });
+  w.tellAgent(a,"Review our timeline");
+  await idle();
+  assert.equal(heard.length,1);
+  assert.deepEqual(providers,["claude-plan"]);
+  assert.deepEqual(w.meter.choose("reason"),["codex"]);
+});

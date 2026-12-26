@@ -149,7 +149,7 @@ struct ShareScreenSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text(share.on ? "You’re sharing your screen" : "Share your screen").headline2().accessibilityAddTraits(.isHeader)
-                Text("Wingman sees your screen while you share it. You stop it with the red sign at the top.").font(.title3).foregroundStyle(Palette.ink2)
+                Text("Open the app you need help with and ask “What should I tap next?” Wingman can send a picture of your screen to your server to answer. Keep private information out of view. Tap the red indicator at the top to stop sharing.").font(.title3).foregroundStyle(Palette.ink2)
                 if share.on {
                     Button(action: close) { QuietLabel(text: "Done", filled: true) }.buttonStyle(Pressed())
                 } else {

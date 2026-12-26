@@ -25,8 +25,8 @@ export class Auto {
   // ---------- what is used up ----------
   usage(): PlanUsage | null { try { return JSON.parse(kvGet(this.w.db, "plan:usage") ?? "null"); } catch { return null; } }
   /** From what the plan says along the way. */
-  heard(i: { rateLimitType?: string; utilization?: number; resetsAt?: number } | undefined) {
-    if (!i || i.utilization == null || !/^(?:five_hour|seven_day)$/.test(i.rateLimitType ?? "")) return; const u = this.usage() ?? { name: "Claude", day: null, week: null, at: 0 }, used = Math.round(i.utilization <= 1 ? i.utilization * 100 : i.utilization), x: Window = { used: Math.min(100, Math.max(0, used)), resets: i.resetsAt ? i.resetsAt * 1000 : null };
+  heard(i: { rateLimitType?: string; status?: string; utilization?: number; resetsAt?: number } | undefined) {
+    if (!i || (i.utilization == null && i.status !== "rejected") || !/^(?:five_hour|seven_day)$/.test(i.rateLimitType ?? "")) return; const u = this.usage() ?? { name: "Claude", day: null, week: null, at: 0 }, used = i.status === "rejected" ? 100 : Math.round(i.utilization! <= 1 ? i.utilization! * 100 : i.utilization!), x: Window = { used: Math.min(100, Math.max(0, used)), resets: i.resetsAt ? i.resetsAt * 1000 : null };
     kvSet(this.w.db, "plan:usage", JSON.stringify({ ...u, ...(i.rateLimitType === "five_hour" ? { day: x } : { week: x }), at: Date.now() }));
   }
   /** From the plan's own page, when it can be asked. */

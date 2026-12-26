@@ -175,6 +175,7 @@ struct AgentDetails: View {
             if !chat.tables.isEmpty { TablesPart(chat: chat) { open = .table($0) } }
             if let notes = chat.notes { list(notes) }
             if !chat.apps.isEmpty { apps }
+            if !chat.computers.isEmpty || chat.fileComputer != 0 { computerFiles }
             if let how = chat.how { Text(how.line).font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
             if chat.routines == nil, chat.notes == nil { Text("Tell \(agent.name) in the talk when it should work and what to keep in mind.").font(.callout).foregroundStyle(Palette.ink2).multilineTextAlignment(.center) }
         }
@@ -210,6 +211,24 @@ struct AgentDetails: View {
         }
     }
     private func forget(_ n: AgentNote) { Task { await chat.tell(chat.remove(n)) } }
+    private var computerFiles: some View {
+        PanelCard(title: "Computer files") {
+            Picker("Use", selection: Binding(get: { chat.fileComputer }, set: { id in
+                Task { await chat.assignComputer(id) }
+            })) {
+                Text("Automatic").tag(0)
+                ForEach(chat.computers) { c in
+                    Text(c.name + (c.on ? "" : " · Offline")).tag(c.id)
+                }
+                if chat.fileComputer != 0 && !chat.computers.contains(where: { $0.id == chat.fileComputer }) {
+                    Text("Disconnected").tag(chat.fileComputer)
+                }
+            }
+            .pickerStyle(.menu).disabled(chat.assigning)
+            Text(chat.fileComputer == 0 ? "Automatic can use a recently active computer. Choose a paired computer or VM to limit file access to it." : "Only this computer for file requests, even if it goes offline. Code still runs on your server. Changing computers resets file permissions.")
+                .font(.footnote).foregroundStyle(Palette.ink2)
+        }
+    }
     private var apps: some View {
         PanelCard(title: "Apps it may use") {
             ForEach(chat.apps) { app in
@@ -307,7 +326,7 @@ struct AgentMore: View {
     var body: some View {
         VStack(spacing: 20) {
             PanelCard {
-                if !agent.own, !able.isEmpty { thinks; RowLine() }
+                if !agent.own { thinks; RowLine() }
                 may
             }
             PanelCard {
@@ -330,11 +349,18 @@ struct AgentMore: View {
     private func change(_ what: [String: Any]) { Task { if !(await chat.change(what)) { chat.trouble = chat.problem } } }
     private func copy() { copying = true; Task { await chat.tell(chat.copy()); copying = false } }
 
+    private var agentChoice: String {
+        if let id = agent.aiId { return id == 0 ? "Server provider" : able.first(where: { $0.id == id })?.displayModel ?? agent.ai }
+        if !agent.ai.isEmpty { return agent.ai }
+        if ais.auto?.on == true { return "Auto" }
+        return able.first(where: { $0.id == ais.roles["agents"] })?.displayModel ?? "Server default"
+    }
     private var thinks: some View {
         Menu {
-            Toggle("Wingman’s own", isOn: Binding(get: { agent.ai.isEmpty }, set: { _ in runOn(nil) }))
-            ForEach(able) { ai in Toggle(ai.name, isOn: Binding(get: { agent.ai == ai.name }, set: { _ in runOn(ai.id) })) }
-        } label: { label("Which AI it uses", agent.ai.isEmpty ? "Wingman’s own" : agent.ai, "cpu", end: "chevron.up.chevron.down") }
+            Button("Follow agent default") { runOn(nil) }
+            Button("Server provider") { runOn(0) }
+            ForEach(able) { ai in Button(ai.displayModel) { runOn(ai.id) } }
+        } label: { label("AI for the next run", agentChoice, "cpu", end: "chevron.up.chevron.down") }
         .buttonStyle(.plain)
     }
     private func runOn(_ id: Int?) { change(["ai": id.map { $0 as Any } ?? NSNull()]) }

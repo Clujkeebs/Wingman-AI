@@ -81,7 +81,13 @@ test("hands: a slow app gets one more look, and only after something was opened"
   const { hands, pad, sent } = await rig(t);
   await hands.read();
   const launch = pad.dispatch.bind(pad);
-  pad.dispatch = (m, p) => { if (m !== "launch_app") return launch(m, p); setTimeout(() => { pad.foreground = p.bundle_id; }, 150); return { foreground_app: "com.apple.springboard" }; };
+  let pending = "";
+  pad.dispatch = (m, p) => {
+    if (m === "launch_app") { pending = p.bundle_id; return { foreground_app: "com.apple.springboard" }; }
+    const reply = launch(m, p);
+    if (m === "page_source" && pending) { pad.foreground = pending; pending = ""; }
+    return reply;
+  };
   assert.match(await hands.openApp("Notes"), /but com\.apple\.springboard is in front/);
   const before = sent("page_source").length;
   assert.equal((await hands.read()).screen.app, "com.apple.mobilenotes");

@@ -43,7 +43,14 @@ test("buying asks first and happens once after the yes; a password is his alone,
   const box = (name: string) => { const e = w.web.seen("agent-scout")!.elements.find(x => x.text.startsWith(name))!; return [e.x / 1180, e.y / 820] as [number, number]; }, pass = box("Password"), button = box("Sign in");
   await w.web.hand("agent-scout", { tap: pass }); await w.web.hand("agent-scout", { text: "his own secret" }); await w.web.hand("agent-scout", { tap: button }); assert.match(await go({ do: "read" }), /Welcome back/); assert.doesNotMatch(JSON.stringify(w.db.prepare("select * from audit").all()), /his own secret/);
   const jpg = (await w.web.shot("agent-scout"))!; assert.equal(jpg.readUInt16BE(0), 0xffd8);
-  await go({ do: "close" }); assert.equal(w.agentList()[0]!.browser, null); assert.ok(existsSync(join(dir, "browser", "agent-scout.json"))); assert.match(await go({ do: "open", url: at("/me") }), /Welcome back/, "still signed in"); w.removeAgent(a); await new Promise(r => setTimeout(r, 500)); assert.ok(!existsSync(join(dir, "browser", "agent-scout.json")), "gone with the agent");
+  await go({ do: "close" }); assert.equal(w.agentList()[0]!.browser, null); assert.ok(existsSync(join(dir, "browser", "agent-scout.json"))); assert.match(await go({ do: "open", url: at("/me") }), /Welcome back/, "still signed in");
+  const forget = w.web.forget.bind(w.web);
+  let removed: Promise<void> | undefined;
+  w.web.forget = scope => (removed = forget(scope));
+  w.removeAgent(a);
+  assert.ok(removed, "removal must start cleanup");
+  await removed;
+  assert.ok(!existsSync(join(dir, "browser", "agent-scout.json")), "gone with the agent");
 });
 
 test("it never reaches the server's own network, and orders on a page are only text", { skip }, async () => {

@@ -2,6 +2,7 @@
 // jobs their other AIs left. This is the wire to it: the owner's account at tactmcp.com, over MCP. brain/core.ts decides
 // what goes through it. Runs and lessons are also kept in the brain's own database, so an outage never stops work that
 // is under way. Everything is redacted first.
+import { overlap as sharedTerms } from "./topic.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { scan } from "./firewall.js";
@@ -67,7 +68,9 @@ export class Tact {
     const rows = this.db.prepare("select project, request, problems, worked from tact_runs where done_ts is not null and kind!='lesson' and (project=? or project='wingman') order by id desc limit 400").all(project) as any[];
     const out: { s: string; score: number }[] = [];
     for (const r of rows) {
-      const overlap = (String(r.request).toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter(w => words.has(w)).length + (r.project === project ? 1 : 0);
+      const hits = sharedTerms(request, String(r.request));
+      if (!hits) continue;
+      const overlap = hits + (r.project === project ? 1 : 0);
       for (const p of safe(r.problems)) if (p.fix) out.push({ s: `When ${p.what}: ${p.fix}`, score: overlap + 2 });
       else if (p.what) out.push({ s: `Watch out: ${p.what}`, score: overlap });
       for (const w of safe(r.worked)) out.push({ s: `Worked before: ${w}`, score: overlap });

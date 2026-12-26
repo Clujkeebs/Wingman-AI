@@ -4,7 +4,7 @@ Open **Settings → Calls and meetings**. The app can talk with you while open. 
 
 ## Talk from the app
 
-Choose a conversational model such as Qwen in **Your AIs** and tap **Use here**, or connect a server with a provider for private answers. Winglet is for short commands. The server uses the same text providers as its private briefs, independently of your default chat assistant. A ChatGPT subscription alone does not enable server calls.
+Choose a conversational model such as Qwen in **Your AIs** and tap **Use here**, or connect a server with a provider for private answers. Winglet is for short commands. In the app, if you select ChatGPT as the default assistant, online voice turns use that sign-in. Otherwise they use the server’s private brief provider. A Twilio call only uses the separate brief provider and never inherits your ChatGPT sign-in.
 
 Tap **Talk to Wingman**, allow microphone and on-device speech recognition, and wait for **Listening**. Speech becomes text on the device. Your selected model receives the text with up to four recent turns. The device reads answers aloud. The call has no tools or access to your chat history. Say “hang up” or tap **End call**. Leaving the page or putting Wingman in the background ends the session.
 

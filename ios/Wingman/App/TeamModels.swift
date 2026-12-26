@@ -17,6 +17,7 @@ struct AgentItem: Identifiable, Equatable {
     var free: Bool { !permissions.isEmpty }
     /// The AI of yours it runs on. Empty is Wingman's usual one.
     let ai: String
+    let aiId: Int?
     /// The page its own browser is on. Nil while it is closed.
     let browserURL: String?, browserTitle: String
     /// It was closed to save memory while the helper waits. Looking at it opens it again.
@@ -58,7 +59,7 @@ struct AgentItem: Identifiable, Equatable {
         code = row["kind"] as? String == "code"
         failed = row["failed"] as? Bool ?? false
         permissions = row["may"] as? [String] ?? []
-        paused = status == "paused"; own = row["own"] as? Bool ?? false; ai = words(row["ai"])
+        paused = status == "paused"; own = row["own"] as? Bool ?? false; ai = words(row["ai"]); aiId = row["aiId"] as? Int
         let web = row["browser"] as? [String: Any]
         browserURL = web?["url"] as? String; browserTitle = words(web?["title"]); browserClosed = web?["closed"] as? Bool ?? false
         onPad = web?["pad"] as? Bool ?? false

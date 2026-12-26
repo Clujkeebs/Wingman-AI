@@ -42,6 +42,10 @@ final class OwnAis: ObservableObject {
     @Published private(set) var presets: [AiPreset] = []
     @Published private(set) var roles: [String: Int] = [:]
     /// Nil: this server can't pick by itself.
+    @Published private(set) var reply = ""
+    func selectReply(_ choice: Any) async -> Bool {
+        await run { try await SharedConfig.post("/v1/ais/reply", ["choice": choice]) }
+    }
     @Published private(set) var auto: AutoPick?
     @Published private(set) var problem = ""
     @Published private(set) var busy = false
@@ -53,6 +57,7 @@ final class OwnAis: ObservableObject {
         list = (r["list"] as? [[String: Any]] ?? []).compactMap(OwnAi.init)
         presets = (r["presets"] as? [[String: Any]] ?? []).compactMap(AiPreset.init)
         roles = (r["roles"] as? [String: Any] ?? [:]).compactMapValues { $0 as? Int }
+        if let name = r["reply"] as? String { reply = name }
         if r["auto"] != nil { auto = AutoPick(r["auto"] as? [String: Any]) } // not every answer has it
     }
     func pick(_ on: Bool) {
@@ -99,7 +104,7 @@ struct AisView: View {
     var body: some View {
         Listing {
             Section {
-                LabeledContent("Answering now", value: LocalAnswer.on ? (LocalAnswer.ready ? LocalAnswer.name : "Device tools") : (assistant.active ? "ChatGPT" : "Server"))
+                LabeledContent("Answering now", value: LocalAnswer.on ? (LocalAnswer.ready ? LocalAnswer.name : "Device tools") : (assistant.active ? "ChatGPT" : (ais.reply.isEmpty ? "Server" : ais.reply)))
                 if Alone.on {
                     NavigationLink("Connect a server for ChatGPT and agents") { ServerPage() }
                     Text("No sign-in is needed for offline tools. A server hosts your accounts and keeps agents working when you leave.").font(.footnote)
@@ -139,16 +144,16 @@ struct AisView: View {
     @ViewBuilder private var there: some View {
         if let auto = ais.auto { picks(auto) }
         if let gift = ais.gift { free(gift) }
-        if let now = usage.now, !now.empty { Section { UsageBars(info: now).padding(.vertical, 6) } header: { Text(now.plan.isEmpty ? "Used" : "Used of \(now.plan)") } }
+        if let now = usage.now, !now.empty { Section { UsageBars(info: now).padding(.vertical, 6) } header: { Text(now.plan.isEmpty ? "Usage" : "\(now.plan) plan usage") } }
         Section {
             role("Answers questions", "answers", ais.list.filter { $0.preset != "elevenlabs" })
             role("Runs my agents", "agents", ais.list.filter(\.agents))
-        } header: { Text("Who does what") } footer: { Footnote("Or say it: “use Gemini for questions”, “run Scout on DeepSeek”. If one of yours fails, Wingman’s own model answers and tells you.") }
+        } header: { Text("Who does what") } footer: { Footnote("Winglet and Quick answer on this device. Background agents use a server AI so they can keep working when you leave. A model you choose for an individual agent takes priority over Auto.") }
         Section {
             ForEach(ais.list) { ai in
                 NavigationLink { AiPage(ai: ai) } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(ai.name)
+                        Text(ai.preset == "kilo" ? "Kilo · free" : ai.name)
                         Text(ai.ok ? ai.model : ai.why).font(.footnote).foregroundStyle(ai.ok ? Palette.ink2 : Palette.bad).lineLimit(2)
                     }
                 }
@@ -180,9 +185,14 @@ struct AisView: View {
         }
     }
     private func role(_ title: String, _ id: String, _ list: [OwnAi]) -> some View {
-        Picker(title, selection: Binding(get: { ais.roles[id] ?? 0 }, set: { ais.use(id, $0 == 0 ? nil : $0) })) {
-            Text("Wingman’s own").tag(0)
-            ForEach(list) { Text($0.name).tag($0.id) }
+        Picker(title, selection: Binding(get: { ais.roles[id] ?? 0 }, set: { value in
+            if id == "answers" {
+                let choice: Any = value == 0 ? "server" as Any : value as Any
+                Task { if await ais.selectReply(choice) { kept = false; SharedConfig.useChatGPT = false; await assistant.refresh() } }
+            } else { ais.use(id, value == 0 ? nil : value) }
+        })) {
+            Text("Server default").tag(0)
+            ForEach(list) { Text($0.displayModel).tag($0.id) }
         }
         .disabled(list.isEmpty)
     }

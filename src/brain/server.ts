@@ -124,9 +124,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const cookie = (req: IncomingMessage, key: string, age = 90 * 86_400) => `${COOKIE}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${/^(?:localhost|127\.0\.0\.1)(?::|$)/.test(String(req.headers.host)) ? "" : "; Secure"}`;
   /** Someone the owner invited: their key opens their own Wingman and nothing here. */
   const guest = (req: IncomingMessage, url: URL) => { const d = door(req); return d?.person ? people?.byId(d.person) ?? null : people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null; };
-  const callAnswer = (question: string, prior: string) => think(w,
-    "You are Wingman on a voice call. Be warm and conversational. Give one short, useful spoken answer. You have no tools or account access. Never claim you acted.",
-    prior + "\nCaller: " + question, 9000, undefined, 160);
+  const callRules = "You are Wingman on a voice call. Be warm and conversational. Give one short, useful spoken answer. You have no tools or account access. Never claim you acted.";
+  const callAnswer = (question: string, prior: string) => think(w, callRules, prior + "\nCaller: " + question, 9000, undefined, 160);
+  // Only authenticated in-app turns can use the owner's selected subscription.
+  // A phone webhook never inherits the app's sign-in.
+  const appAnswer = (question: string, prior: string) => w.meter.subscription
+    ? w.chatgpt.ask(callRules + "\n" + prior + "\nCaller: " + question, AbortSignal.timeout(10_000), () => {})
+    : callAnswer(question, prior);
   const phone = new Phone(inner ? null : lineConfig(), callAnswer);
   const meeting = new Meeting(w.db);
   const started = Date.now(), site = new Site(w, people, inner);
@@ -270,7 +274,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, { error: "Owner access required." });
         if (req.method === "GET" && p === "/v1/calls/status") {
           const state = await meeting.status().catch(() => ({ enabled: meeting.enabled, active: true, status: "status_unavailable" }));
-          return json(res, 200, { ...state, number: phone.number, voice: discreet(w) });
+          return json(res, 200, { ...state, number: phone.number, voice: w.meter.subscription || discreet(w) });
         }
         if (req.method !== "POST") return json(res, 405, {});
         const input = JSON.parse(await body(req, 16000));
@@ -281,7 +285,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (p === "/v1/calls/answer") {
           const turn = z.object({ text: z.string().trim().min(1).max(800), prior: z.string().max(2200) }).strict().safeParse(input);
           if (!turn.success) return json(res, 400, { error: "Please ask a shorter question." });
-          try { return json(res, 200, { answer: (await callAnswer(turn.data.text, turn.data.prior)).slice(0, 650) }); }
+          try { return json(res, 200, { answer: (await appAnswer(turn.data.text, turn.data.prior)).slice(0, 650) }); }
           catch { return json(res, 503, { error: "Couldn’t answer in time. Check the server’s AI connection." }); }
         }
         return json(res, 404, {});
@@ -519,13 +523,19 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         try { return json(res, 200, await w.shared(b.data)); } catch (e: any) { return json(res, 409, { error: e.message }); }
       }
       // The owner's own AIs. A key goes in here and never comes out again.
+      if (p === "/v1/ais/reply" && req.method === "POST") {
+        const b = z.object({ choice: z.union([z.enum(["auto", "server", "chatgpt"]), z.number().int().positive()]) }).strict().safeParse(JSON.parse(await body(req)));
+        if (!b.success) return json(res, 400, { error: "Pick an AI for replies." });
+        try { return json(res, 200, w.chooseReply(b.data.choice)); }
+        catch (e: any) { return json(res, 400, { error: e.message }); }
+      }
       if (p === "/v1/ais") {
         if (req.method === "POST") {
           const b = z.object({ preset: z.string().max(40), key: z.string().max(400), url: z.string().max(300).optional(), name: z.string().max(40).optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Pick a service and paste its key." });
           try { const r = await w.ais.add(b.data); w.audit.log("owner", "ai.add", b.data.preset); w.emit({ type: "ais" }); return json(res, 200, { ...w.ais.view(), added: r.id, models: r.models }); } catch (e: any) { return json(res, 400, { error: e.message }); }
         }
-        return json(res, 200, { ...w.ais.view(), auto: w.auto.view() });
+        return json(res, 200, w.replyView());
       }
       if (p === "/v1/ais/roles" && req.method === "POST") {
         const b = z.object({ role: z.enum(["answers", "screen", "agents"]), id: z.number().int().nullable() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Pick what it is for." });
@@ -643,13 +653,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null; if (o && which) { w.agents.read(w.agents.say(a.id, "owner", t)); w.agents.say(a.id, "agent", w.tips.keep(o.id, which)); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); } if (!await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), ...w.fileChoices(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
         if (!m[2] && (req.method === "POST" || req.method === "PATCH")) {
-          const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
+          const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), fileComputer: z.number().int().nonnegative().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Check what you changed." });
-          const { paused, schedule, ai, bird, apps, ...rest } = b.data;
-          try { if (bird) w.setBird(a, bird); if (apps) w.setApps(a, apps); if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
+          const { paused, schedule, ai, bird, apps, fileComputer, ...rest } = b.data;
+          try { if (fileComputer !== undefined) w.setFileComputer(a, fileComputer); if (bird) w.setBird(a, bird); if (apps) w.setApps(a, apps); if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
           if (rest.may) w.agents.setFree(a.id, []); w.agents.set(a.id, rest); if (paused !== undefined) w.pauseAgent(a, paused); w.emit({ type: "agents" });
           w.audit.log("owner", "agent.change", a.slug, Object.keys(b.data).join(", "));
           return json(res, 200, w.agentView(w.agents.byId(a.id)!));
