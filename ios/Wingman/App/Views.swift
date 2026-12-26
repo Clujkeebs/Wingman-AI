@@ -387,7 +387,7 @@ struct VoicePage: View {
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @ObservedObject private var voice = Voice.shared
     @ObservedObject private var words = Vocabulary.shared
-    @AppStorage("speechVoice") private var source = "puck"
+    @AppStorage("speechVoice") private var source: String?
     @AppStorage("serverVoice") private var server = VoiceNames.usual
     @AppStorage(Speech.paceKey) private var pace = 100
     @AppStorage("airpodsControl") private var airpods = false
@@ -397,7 +397,7 @@ struct VoicePage: View {
     var body: some View {
         Listing {
             Section {
-                NavigationLink(value: "voices") { LabeledContent("Voice", value: Alone.on || source == "device" ? Speech.voice()?.name ?? "" : VoiceNames.title(server)) }
+                NavigationLink(value: "voices") { LabeledContent("Voice", value: ServerVoice.usesDevice(alone: Alone.on, selection: source) ? Speech.voice()?.name ?? "" : VoiceNames.title(server)) }
                 Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.preview() }
                 if pace != 100 { Button("Talk at the usual speed again") { pace = 100 } }
                 if LocalAnswer.on && !Alone.on && source != "device" {

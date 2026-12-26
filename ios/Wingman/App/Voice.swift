@@ -77,6 +77,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         var fetch: Task<Data?, Never>?
         init(_ text: String, kept: Bool = false) { self.text = text; self.kept = kept }
     }
+    // Hold the most recent answer until a cancelled or empty turn ends. Never
+    // fetch it while recording, and never lose the privacy of the original turn.
+    private var heldAnswer: (text: String, kept: Bool)?
     private var lines: [Line] = []
     private var line: Line?
     private var player: AVAudioPlayer?
@@ -266,6 +269,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     func stopListening() {
+        heldAnswer = nil
         choice = nil
         recognitionID += 1
         wantsMic = false
@@ -579,7 +583,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     func cancelCommand() {
         guard mode == .command else { return }
-        stopSpeaking()
+        if speaking { stopSpeaking() }
         raw = ""
         transcript = ""
         deliver()
@@ -863,11 +867,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
                          "patience": Int(Endpointer.patience(t) * 1000), "words": t.split(separator: " ").count, "guesses": others.count,
                          "floor": Int(ending.floor * 1000), "headphones": headphones]
         }
+        let pending = heldAnswer
+        heldAnswer = nil
         lingerUntil = Date().addingTimeInterval(10) // until the job it starts takes over
         mode = .wake
         onListening?(false)
         if alwaysOn && recognizer?.supportsOnDeviceRecognition == true { beginTask() }
         else { rest() }
+        if t.isEmpty, let pending, !talkMode, reply == nil {
+            say(pending.text, kept: pending.kept)
+            return
+        }
         if let reply {
             if !t.isEmpty { reply(t) }
             return
@@ -901,7 +911,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     func say(_ text: String, kept: Bool = false) {
         guard !text.isEmpty else { return }
         if noting, !inYourEar { return } // a class hears it too, and so would the notes
-        guard mode != .command else { return } // A turn already in progress takes priority.
+        if mode == .command {
+            heldAnswer = (text, kept || LocalAnswer.on || Alone.on)
+            return
+        }
         let new = SpeechText.chunks(text, limit: ServerVoice.longest).map { Line($0, kept: kept) }
         guard !new.isEmpty else { return }
         lines += new
@@ -918,13 +931,14 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     /// No private answer is sent to a voice server.
-    private var serverVoice: Bool { ServerVoice.chosen && !LocalAnswer.on && SharedConfig.configured }
+    private var serverVoice: Bool { !Alone.on && ServerVoice.chosen && !LocalAnswer.on && SharedConfig.configured }
 
     private func nextLine() {
         if noting, !inYourEar { lines = [] } // the headphones came off
         guard !lines.isEmpty else { endSpeaking(); return }
         let now = lines.removeFirst()
-        let route = ServerVoice.route(selected: ServerVoice.chosen && !Alone.on, privateReply: now.kept || (LocalAnswer.on && !now.sample), connected: SharedConfig.configured)
+        let device = ServerVoice.usesDevice(alone: Alone.on, selection: UserDefaults.standard.string(forKey: "speechVoice"))
+        let route = ServerVoice.route(selected: !device, privateReply: now.kept || (LocalAnswer.on && !now.sample), connected: !Alone.on && SharedConfig.configured)
         if route == .text {
             speechProblem = now.kept || LocalAnswer.on ? "This reply stays private. Choose a device voice in Settings → Voice to hear it." : "Connect your server to hear the selected voice."
             endSpeaking()
@@ -1072,6 +1086,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     /// Stops what is being said and drops everything waiting to be said.
     func stopSpeaking() {
+        heldAnswer = nil
         invited = 0
         hushes += 1
         guard speaking else { return }

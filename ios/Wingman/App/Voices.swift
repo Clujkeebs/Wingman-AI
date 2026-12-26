@@ -34,7 +34,7 @@ struct VoicePicker: View {
     struct Choice: Identifiable, Equatable { let id: String, name: String, about: String }
     struct Shelf: Identifiable, Equatable { let id: Int, name: String, voices: [Choice] }
     @AppStorage("voiceId") private var device = ""
-    @AppStorage("speechVoice") private var source = "puck"
+    @AppStorage("speechVoice") private var source: String?
     @AppStorage("serverVoice") private var chosen = VoiceNames.usual
     @State private var server: [Choice] = []
     @State private var own: [Shelf] = []
@@ -69,7 +69,7 @@ struct VoicePicker: View {
         Section("More voices") { ForEach(server.filter { $0.id != VoiceNames.usual && matches($0.name + " " + $0.about) }) { v in row(v.name, detail: v.about, on: speaks(v.id)) { use(v.id) } } }
     }
     private func speaks(_ id: String) -> Bool { source != "device" && chosen == id }
-    private var local: Bool { Alone.on || source == "device" }
+    private var local: Bool { ServerVoice.usesDevice(alone: Alone.on, selection: source) }
     private var mixed: Bool { source != "device" && chosen.hasPrefix("mix:") }
 
     private var usual: some View {

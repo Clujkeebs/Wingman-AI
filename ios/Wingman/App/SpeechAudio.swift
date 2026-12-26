@@ -16,6 +16,12 @@ enum ServerVoice {
     /// "puck" (the default) is the brain's voice. "device" is the Apple voice.
     static var chosen: Bool { (UserDefaults.standard.string(forKey: "speechVoice") ?? "puck") != "device" }
 
+    /// An unpaired first launch can use a device voice. Keep an explicit server choice
+    /// even when the user disconnects, so it cannot silently change speakers.
+    static func usesDevice(alone: Bool, selection: String?) -> Bool {
+        selection == "device" || (alone && selection == nil)
+    }
+
     static var voice: String { UserDefaults.standard.string(forKey: "serverVoice") ?? VoiceNames.usual }
     /// One of your own service comes at its own speed, so the player makes it faster or slower.
     static var stretch: Float { voice.hasPrefix("own:") ? Float(Speech.pace) / 100 : 1 }

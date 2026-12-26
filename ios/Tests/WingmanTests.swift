@@ -24,8 +24,48 @@ final class SpeechTests: XCTestCase {
         XCTAssertTrue(done(), what)
     }
 
+    /// Select an installed voice explicitly. A disconnected server voice must stay silent.
+    private func selectVoice(_ source: String) -> () -> Void {
+        let d = UserDefaults.standard
+        let old = d.object(forKey: "speechVoice"), id = d.object(forKey: "voiceId")
+        d.set(source, forKey: "speechVoice")
+        d.removeObject(forKey: "voiceId")
+        return {
+            Voice.shared.stopSpeaking()
+            d.set(old, forKey: "speechVoice")
+            d.set(id, forKey: "voiceId")
+        }
+    }
+
+    func testServerVoiceIsNeverReplacedWhenDisconnected() {
+        XCTAssertTrue(ServerVoice.usesDevice(alone: true, selection: nil))
+        XCTAssertFalse(ServerVoice.usesDevice(alone: true, selection: "puck"))
+        XCTAssertTrue(ServerVoice.usesDevice(alone: false, selection: "device"))
+        let restore = selectVoice("puck")
+        defer { restore() }
+        let v = Voice.shared
+        v.mode = .command
+        v.say("This must stay private.", kept: true)
+        v.cancelCommand()
+        XCTAssertFalse(v.speaking)
+        XCTAssertTrue(v.speechProblem.contains("stays private"), v.speechProblem)
+    }
+
+    func testStopDropsAHeldAnswer() {
+        let restore = selectVoice("device")
+        defer { restore() }
+        let v = Voice.shared
+        v.mode = .command
+        v.say("Do not read this after stop.")
+        v.stopSpeaking()
+        v.cancelCommand()
+        XCTAssertFalse(v.speaking)
+    }
+
     /// Plays for real through the simulator's audio.
     func testTypedAnswerPlaysWithNoMicrophone() async {
+        let restore = selectVoice("device")
+        defer { restore() }
         let v = Voice.shared
         v.say("Testing.")
         XCTAssertTrue(v.speaking)
@@ -35,6 +75,8 @@ final class SpeechTests: XCTestCase {
     }
 
     func testAnswerWaitsWhileYouTalkThenPlays() async {
+        let restore = selectVoice("device")
+        defer { restore() }
         let v = Voice.shared
         v.mode = .command
         v.say("Later.")
@@ -47,6 +89,8 @@ final class SpeechTests: XCTestCase {
     }
 
     func testANewAnswerIsNotCutOffByTheOldOneEnding() async {
+        let restore = selectVoice("device")
+        defer { restore() }
         let v = Voice.shared
         v.say("One.")
         v.stopSpeaking()
