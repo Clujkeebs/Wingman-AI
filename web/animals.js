@@ -31,7 +31,7 @@ const mirror = ([type, path, ...rest]) => type === "c" ? [type, 100-path, ...res
 const pair = (...parts) => [...parts, ...parts.map(mirror)];
 function draw(group, name, i) {
   const back = [], front = [], face = [], eyes = [];
-  const side = 17 + i%4, top = 5 + i%5*2, radius = 32 + i%3;
+  const side = 17 + i%4, top = 5 + i%5*2, radius = group === "Dogs" || group === "Primates" || name === "elephant" ? 36 + i%3 : 32 + i%3;
   let y = 49, spread = 15, body = [c(50,56,radius)], nose = true;
   const ears = () => pair(p('M20 46L'+side+' '+top+'Q35 12 45 30Z'), p('M24 36L23 '+(top+11)+'L35 29Z',"l"));
   switch (group) {

@@ -132,7 +132,7 @@ enum BirdShape: String, CaseIterable, Codable {
             return [
                 .circle(21, 46, 21, .shade),
                 .circle(79, 46, 21, .shade),
-                .circle(50, 56, 33, .body),
+                .circle(50, 56, 37, .body),
                 .path("M41 27L50 42L59 27Z", .tint),
                 .line("M50 63Q44 95 65 84", 14, .shade),
                 .line("M50 61Q46 88 65 82", 9, .tint),
@@ -596,7 +596,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .dog:
             return [
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .path("M33 26Q5 18 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 18 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -609,7 +609,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .spaniel:
             return [
-                .circle(50, 56, 33, .body),
+                .circle(50, 56, 37, .body),
                 .path("M33 26Q5 19 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 19 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -622,7 +622,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .labrador:
             return [
-                .circle(50, 56, 34, .body),
+                .circle(50, 56, 38, .body),
                 .path("M33 26Q5 20 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 20 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -634,7 +634,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .beagle:
             return [
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .path("M33 26Q5 21 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 21 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -649,7 +649,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .dalmatian:
             return [
-                .circle(50, 56, 33, .body),
+                .circle(50, 56, 37, .body),
                 .path("M33 26Q5 22 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 22 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -661,7 +661,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .dachshund:
             return [
-                .circle(50, 56, 34, .body),
+                .circle(50, 56, 38, .body),
                 .path("M33 26Q5 23 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 23 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -673,7 +673,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .retriever:
             return [
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .path("M33 26Q5 24 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 24 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -686,7 +686,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .basset:
             return [
-                .circle(50, 56, 33, .body),
+                .circle(50, 56, 37, .body),
                 .path("M33 26Q5 25 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 25 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -698,7 +698,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .pug:
             return [
-                .circle(50, 56, 34, .body),
+                .circle(50, 56, 38, .body),
                 .path("M33 26Q5 26 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 26 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -710,7 +710,7 @@ enum BirdShape: String, CaseIterable, Codable {
             ]
         case .poodle:
             return [
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .path("M33 26Q5 27 6 65Q11 83 24 72L30 51Z", .shade),
                 .path("M67 26Q95 27 94 65Q89 83 76 72L70 51Z", .shade),
                 .circle(50, 74, 7, .beak),
@@ -1312,7 +1312,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(17, 50, 9, .tint),
                 .circle(83, 50, 14, .shade),
                 .circle(83, 50, 9, .tint),
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1328,7 +1328,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(18, 50, 9, .tint),
                 .circle(82, 50, 15, .shade),
                 .circle(82, 50, 9, .tint),
-                .circle(50, 56, 33, .body),
+                .circle(50, 56, 37, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1345,7 +1345,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(19, 50, 9, .tint),
                 .circle(81, 50, 16, .shade),
                 .circle(81, 50, 9, .tint),
-                .circle(50, 56, 34, .body),
+                .circle(50, 56, 38, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1361,7 +1361,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(20, 50, 9, .tint),
                 .circle(80, 50, 14, .shade),
                 .circle(80, 50, 9, .tint),
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1377,7 +1377,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(17, 50, 9, .tint),
                 .circle(83, 50, 15, .shade),
                 .circle(83, 50, 9, .tint),
-                .circle(50, 56, 33, .body),
+                .circle(50, 56, 37, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1393,7 +1393,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(18, 50, 9, .tint),
                 .circle(82, 50, 16, .shade),
                 .circle(82, 50, 9, .tint),
-                .circle(50, 56, 34, .body),
+                .circle(50, 56, 38, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1410,7 +1410,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(19, 50, 9, .tint),
                 .circle(81, 50, 14, .shade),
                 .circle(81, 50, 9, .tint),
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1427,7 +1427,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(20, 50, 9, .tint),
                 .circle(80, 50, 15, .shade),
                 .circle(80, 50, 9, .tint),
-                .circle(50, 56, 33, .body),
+                .circle(50, 56, 37, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1443,7 +1443,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(17, 50, 9, .tint),
                 .circle(83, 50, 16, .shade),
                 .circle(83, 50, 9, .tint),
-                .circle(50, 56, 34, .body),
+                .circle(50, 56, 38, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),
@@ -1462,7 +1462,7 @@ enum BirdShape: String, CaseIterable, Codable {
                 .circle(18, 50, 9, .tint),
                 .circle(82, 50, 14, .shade),
                 .circle(82, 50, 9, .tint),
-                .circle(50, 56, 32, .body),
+                .circle(50, 56, 36, .body),
                 .circle(36, 51, 17, .tint),
                 .circle(64, 51, 17, .tint),
                 .circle(50, 66, 18, .tint),

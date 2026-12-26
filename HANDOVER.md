@@ -121,3 +121,5 @@ The public site now includes /demo, /features, /winglet, /animals and /how-it-wo
 - There is no App Store version: that needs a paid developer account and the owner's yes.
 
 Winglet publication retry. The first packaging run had weights but no config.json. The workflow now downloads all pinned files through snapshot_download and checks the inputs before merging. No model was published by the failed run.
+
+Build 84 held. The simulator found 21 undersized animal silhouettes. The same 21 reproduced in Chromium. Enlarged the heads in the shared source, regenerated Swift and added a web check for all 220. Review the next run for release.

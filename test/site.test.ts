@@ -127,6 +127,19 @@ test("a phone can try sample work and design an animal without a session", { ski
   await page.click("text=Board · 1 of 3");
   await page.waitForSelector("text=No ticket purchased", { timeout: 5000 });
   await page.goto(at + "/animals");
+  // Check the shared drawing before it goes to the simulator. A 100-unit view box needs a visible silhouette.
+  const { SHAPES, bird } = await import("../web/flock.js");
+  const small = await page.evaluate(animals => {
+    const stage = document.createElement("div");
+    document.body.append(stage);
+    const short = animals.filter(([, svg]) => {
+      stage.innerHTML = svg;
+      return stage.querySelector("svg")!.getBBox().height <= 70;
+    }).map(([name]) => name);
+    stage.remove();
+    return short;
+  }, SHAPES.map((name: string) => [name, bird(name, "leaf", { rest: true })]));
+  assert.deepEqual(small, []);
   await page.selectOption("#studio select", "Safari");
   await page.click("button:text-is('Elephant')");
   await page.click('[aria-label="Violet"]');
