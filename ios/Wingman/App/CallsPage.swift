@@ -4,6 +4,7 @@ import SwiftUI
 /// Only the buttons below can send a participant or publish a message.
 struct CallsPage: View {
     @ObservedObject private var voice = Voice.shared
+    @ObservedObject private var sky = SkyLive.shared
     @Environment(\.scenePhase) private var phase
     @State private var enabled = false
     @State private var active = false
@@ -26,7 +27,10 @@ struct CallsPage: View {
 
     var body: some View {
         Listing {
-            conversationSection
+            if conversation == nil {
+                Section { SkyLiveButton() } footer: { Footnote("Stay on a call while you work. Share your screen for guidance, or use connected apps by voice.") }
+            }
+            if !sky.active { conversationSection }
             if remote && conversation == nil {
                 if !number.isEmpty, let phone = URL(string: "tel:" + number) {
                     Section("Phone") {
@@ -74,7 +78,7 @@ struct CallsPage: View {
     }
 
     private func start() {
-        guard available, conversation == nil, !voice.noting, !voice.choosing, !voice.talkMode else { return }
+        guard !sky.active, available, conversation == nil, !voice.noting, !voice.choosing, !voice.talkMode else { return }
         let local = LocalAnswer.on
         heard = ""; said = ""
         voice.talkMode = true
@@ -109,8 +113,9 @@ struct CallsPage: View {
                     guard !answer.isEmpty else { hangUp("I couldn’t get an answer."); return }
                     history = Array((history + [(asked: text, answer: answer)]).suffix(4))
                     said = answer; state = "Speaking…"
-                    voice.say(answer, kept: true)
-                    repeat { try await Task.sleep(for: .milliseconds(400)) } while voice.speaking
+                    voice.say(answer, kept: local)
+                    repeat { try await Task.sleep(for: .milliseconds(120)) } while voice.speaking
+                    if !voice.speechProblem.isEmpty { hangUp(voice.speechProblem); return }
                 }
                 if !Task.isCancelled { hangUp() }
             } catch { if !Task.isCancelled { hangUp(error.localizedDescription) } }

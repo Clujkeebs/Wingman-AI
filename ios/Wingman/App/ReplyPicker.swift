@@ -46,6 +46,9 @@ struct ReplyPicker: View {
                 if HomeComputer.shared.ready {
                     Button("My computer · " + HomeComputer.shared.model) { computer = true; advice = false; here = true }
                 }
+                ForEach(models.all.filter { models.states[$0.id] != .ready }) { model in
+                    Button(model.short + " · " + availability(models.states[model.id])) { Stage.shared.settings("ais") }
+                }
                 Button("Get or import a model…") { Stage.shared.settings("ais") }
             }
             if !Alone.on {
@@ -53,11 +56,17 @@ struct ReplyPicker: View {
                     Button("Auto") { select("auto") }
                     Button("Server default") { select("server") }
                     if assistant.connected { Button("ChatGPT") { select("chatgpt") } }
+                    else { Button("Connect ChatGPT…") { Stage.shared.settings("ais") } }
                     ForEach(ais.list.filter { $0.ok && $0.preset != "elevenlabs" }) { ai in
                         Button(ai.displayModel) { select(ai.id) }
                     }
                 }
             }
+            if !ais.problem.isEmpty && !Alone.on {
+                Button("Retry loading server models") { Task { await ais.load(); await assistant.refresh() } }
+            }
+            if !Alone.on { Button("Apps and accounts…") { Stage.shared.settings("connections") } }
+            Button("Voice and microphone…") { Stage.shared.settings("voice") }
             Button("Your AIs and sign-in…") { Stage.shared.settings("ais") }
         } label: {
             HStack(spacing: 6) {
@@ -68,7 +77,15 @@ struct ReplyPicker: View {
             .font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).frame(minHeight: 40).contentShape(Rectangle())
         }
         .accessibilityLabel("Choose AI. " + current).hoverEffect(.highlight).disabled(saving)
-        .task { if !Alone.on && !Fixture.on { await ais.load() } }
+        .task { if !Alone.on && !Fixture.on { await ais.load(); await assistant.refresh() } }
+    }
+    private func availability(_ state: LocalModels.State?) -> String {
+        switch state {
+        case .loading(let part): return "Downloading " + String(min(99, Int(part * 100))) + "%"
+        case .checking: return "Checking"
+        case .failed: return "Retry"
+        default: return "Get"
+        }
     }
     private func select(_ choice: Any) {
         guard !saving else { return }

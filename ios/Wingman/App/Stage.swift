@@ -141,7 +141,7 @@ final class Stage: ObservableObject {
         hearing = nil
         if slug.hasPrefix(Self.ear("")) { Task { await GroupChat.open(String(slug.dropFirst(Self.ear("").count))).say(text) }; return true }
         if Hand.shared.give(text, on: .agent(slug)) { return true }
-        Task { await AgentChat.open(slug).say(text) }
+        Task { await AgentChat.open(slug).say(text, spoken: true) }
         return true
     }
     /// What belongs in front of the words you just said to Wingman, once.
@@ -237,13 +237,14 @@ struct ShellView: View {
     }
     private func asked() {
         if !Fixture.on { stage.acts(nil, running: false) }
-        if stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() }
+        if !SkyLive.shared.active, stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() }
     }
 
     private var offering: Binding<Bool> { Binding(get: { apps.offered != nil }, set: { if !$0 { apps.offered = nil } }) }
     private var coding: Binding<Bool> { Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } }) }
     private var sheets: some View {
         layout
+        .overlay { SkyLiveCorner() }
         .connectPrompt(links) { Wiring.start() }
         .alert("Add \(apps.offered?.title ?? "")?", isPresented: offering, presenting: apps.offered) { o in
             Button("Add it") { apps.add(o) }

@@ -26,7 +26,8 @@ final class AgentChat: ObservableObject {
     @Published var agent: AgentItem?
     @Published var messages: [AgentMessage] = []
     @Published var problem = ""
-    @Published var sending = false
+    @Published private(set) var pending = 0
+    private var loadVersion = 0
     /// What it does by itself, what it keeps in mind, and what it may use. Nil: this server doesn't say.
     @Published var routines: [Routine]?
     @Published var notes: [AgentNote]?
@@ -69,7 +70,10 @@ final class AgentChat: ObservableObject {
     func load() async {
         guard !Fixture.on else { return }
         do {
+            loadVersion += 1
+            let version = loadVersion
             guard let row = try await SharedConfig.get(path + "?n=80") as? [String: Any] else { throw SharedConfig.APIError.invalid }
+            guard version == loadVersion else { return }
             agent = AgentItem(row)
             let now = (row["messages"] as? [[String: Any]] ?? []).compactMap(AgentMessage.init)
             if now != messages { messages = now }
@@ -99,15 +103,42 @@ final class AgentChat: ObservableObject {
     }
 
     /// Your words, typed or said out loud. What does not arrive goes back into its field, and you are told why wherever you are.
-    func say(_ text: String) async {
+    @Published var screenReply = ""
+    private var screenTask: Task<Void, Never>?
+    func closeGuide() { screenTask?.cancel(); screenReply = "" }
+
+    func say(_ text: String, spoken: Bool = false) async {
         guard !Fixture.on else { return }
+        Brain.shared.ownerSpeaking()
+        closeGuide()
+        if ScreenShare.shared.available, ScreenGuide.stops(text) {
+            ScreenShare.shared.disconnect()
+            Brain.shared.notice = "Screen access is off. Tap the red indicator to stop the iPadOS broadcast."
+            return
+        }
+        if ScreenGuide.requested(text, sharing: ScreenShare.shared.available) {
+            screenReply = "Checking the shared screen…"
+            let hush = Voice.shared.hushes
+            screenTask = Task {
+                do {
+                    let result = try await ScreenShare.shared.guide(text, privateOnly: LocalAnswer.on, advice: false, agent: slug)
+                    try Task.checkCancellation()
+                    screenReply = result.text
+                    if spoken && Speech.When.current.allows(spoken: true) && hush == Voice.shared.hushes {
+                        if let receipt = result.receipt, ServerVoice.chosen, !LocalAnswer.on { Voice.shared.say(receipt) }
+                        else { Voice.shared.say(result.text, kept: result.local) }
+                    }
+                } catch { if !Task.isCancelled { screenReply = error.localizedDescription } }
+            }
+            return
+        }
         let name = agent?.name ?? HomeFeed.shared.agents.first { $0.slug == slug }?.name
         guard !LocalAnswer.on else {
             back(text, "Private is on, so I didn’t send that. \(name ?? "It") works on your server. To talk to it, turn private off in Settings, Your AIs.")
             return
         }
-        sending = true
-        defer { sending = false }
+        pending += 1
+        defer { pending -= 1 }
         do {
             _ = try await SharedConfig.post(path + "/say", ["text": text])
             await load()

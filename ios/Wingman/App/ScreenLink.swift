@@ -23,7 +23,13 @@ enum ScreenLink {
     /// Lies there for as long as you share.
     private static var mark: URL? { folder?.appendingPathComponent("on") }
 
-    static var marked: Bool { mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    private static var blocked: URL? { folder?.appendingPathComponent("closed") }
+    static var disconnected: Bool { blocked.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    static func disconnect() {
+        if let blocked { try? Data().write(to: blocked, options: .atomic) }
+        if let picture { try? FileManager.default.removeItem(at: picture) }
+    }
+    static var marked: Bool { !disconnected && mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
     static func begin() -> Bool {
         guard let folder, let mark else { return false }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -34,7 +40,7 @@ enum ScreenLink {
 
     /// The newest picture and when it was taken.
     static func read() -> (jpeg: Data, at: Date)? {
-        guard let picture, let about = try? FileManager.default.attributesOfItem(atPath: picture.path),
+        guard marked, let picture, let about = try? FileManager.default.attributesOfItem(atPath: picture.path),
               let at = about[.modificationDate] as? Date, let jpeg = try? Data(contentsOf: picture), !jpeg.isEmpty else { return nil }
         return (jpeg, at)
     }

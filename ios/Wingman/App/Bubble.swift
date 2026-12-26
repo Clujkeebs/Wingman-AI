@@ -262,12 +262,12 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
 
     /// Floating right now.
     @Published var active = false
-    /// Your setting: show it by itself when you leave Wingman.
-    @Published var bubbleEnabled = UserDefaults.standard.object(forKey: "bubbleEnabled") as? Bool ?? true {
+    /// Session only. Ignore old auto-start preferences, even on upgrades.
+    @Published private(set) var bubbleEnabled = false {
         didSet {
             guard oldValue != bubbleEnabled else { return }
-            UserDefaults.standard.set(bubbleEnabled, forKey: "bubbleEnabled")
             if bubbleEnabled { setup(); return }
+            pip?.canStartPictureInPictureAutomaticallyFromInline = false
             problem = ""
             if active { pip?.stopPictureInPicture() } else { takeDown() } // floating(false) does the rest
             Voice.shared.keepAlive(false)
@@ -415,30 +415,12 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
 
     // MARK: Opening and closing
 
-    /// Turn it on and show it now.
-    func start() {
-        problem = ""
+    /// In front the call has its own corner. Prepare PiP only for this call's trip outside.
+    func prepareCall() {
         hidden = false
-        misses = 0
+        closing = false
+        problem = ""
         bubbleEnabled = true
-        setup()
-        Task {
-            if await open() { return }
-            misses = 2
-            setup()
-            if await open() { return }
-            problem = "iPadOS won’t open the bubble right now. Go back to Wingman and try again."
-        }
-    }
-
-    private func open() async -> Bool {
-        for _ in 0..<20 where !possible { try? await Task.sleep(for: .milliseconds(100)) }
-        guard bubbleEnabled, !active else { return true }
-        guard possible, let pip else { return false }
-        opener = "asked"
-        pip.startPictureInPicture()
-        for _ in 0..<20 where !active { try? await Task.sleep(for: .milliseconds(100)) }
-        return active || !bubbleEnabled
     }
 
     /// Turn it off.
@@ -456,6 +438,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
 
     /// The brain moves it out of the way when it covers what Wingman has to tap, and gives it back afterwards.
     func show(_ on: Bool) {
+        guard bubbleEnabled else { return }
         hidden = !on
         closing = !on
         pip?.canStartPictureInPictureAutomaticallyFromInline = on
@@ -478,7 +461,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
 
     private func cameToFront() {
         // A tap says so itself, a moment later. Only then is it closed from here.
-        if active { Task { try? await Task.sleep(for: .milliseconds(400)); if active { closing = true; pip?.stopPictureInPicture() } } }
+        if active { Task { try? await Task.sleep(for: .milliseconds(400)); if active, UIApplication.shared.applicationState == .active { closing = true; pip?.stopPictureInPicture() } } }
         // The brain gives it back when its job ends. If that word was lost, no job is running any more.
         if hidden, !Brain.shared.requests.contains(where: { !$0.finished }) { show(true) }
         anchor()
@@ -493,8 +476,9 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
             try? await Task.sleep(for: .seconds(14))
             guard trip == trips, !active, UIApplication.shared.applicationState == .background else { return }
             // A locked screen shows no bubble either. That is not a miss.
-            if expected, !floated, UIApplication.shared.isProtectedDataAvailable {
+            if expected, bubbleEnabled, !floated, UIApplication.shared.isProtectedDataAvailable {
                 misses = min(misses + 1, 2)
+                problem = "Picture in Picture didn’t open. Check Settings → General → Picture in Picture."
                 Diary.note("bubble", "did not open")
             }
             Voice.shared.keepAlive(false)
@@ -502,6 +486,8 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     }
 
     private func floating(_ on: Bool) {
+        if on && !bubbleEnabled { pip?.stopPictureInPicture(); return }
+        let closedOutside = active && !on && !closing && bubbleEnabled && UIApplication.shared.applicationState == .background
         active = on
         closing = false
         if on {
@@ -511,6 +497,15 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
             Diary.note("bubble", "open " + (opener.isEmpty ? "by itself" : opener))
         } else {
             Diary.note("bubble", "closed")
+            if closedOutside, let call = SkyLive.shared.started {
+                // The system may stop PiP just before bringing Wingman to the front.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(750))
+                    if !active, !hidden, SkyLive.shared.started == call, UIApplication.shared.applicationState == .background {
+                        SkyLive.shared.end()
+                    }
+                }
+            }
             if !bubbleEnabled { takeDown() }
             // Closed over another app: nothing left to stay awake for on its account.
             if UIApplication.shared.applicationState == .background { Voice.shared.keepAlive(false) }
@@ -571,10 +566,14 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
         let brain = Brain.shared, voice = Voice.shared, now = Date()
         let map = follow(now), state = acting && brain.pressing.isEmpty && self.state != "listening" ? "working" : self.state
         let request = brain.requests.first { !$0.finished && !$0.uncertain } ?? (state == "done" || voice.speaking ? brain.requests.first { $0.finished } : nil)
-        let face = BubbleFace.make(.init(
-            state: state, live: brain.liveLine, request: request?.text ?? "", confirm: brain.pressing.first?.text, heard: text,
+        var face = BubbleFace.make(.init(
+            state: state, live: brain.liveLine, request: request?.here.hasPrefix("Screen") == true ? "Shared screen" : request?.text ?? "", confirm: brain.pressing.first?.text, heard: text,
             answer: brain.lastSay, status: brain.statusText, speaking: voice.speaking,
             micOff: !voice.canTalkFromBackground, level: voice.level, age: now.timeIntervalSince(changed), map: map, acting: acting, beat: beat))
+        if face.mood == .idle || face.mood == .paused {
+            face.title = voice.canTalkFromBackground ? "SkyLive · Listening" : "SkyLive · Mic off"
+            face.detail = ScreenShare.shared.on ? "Screen sharing on" : "Screen sharing off"
+        }
         if face != drawn, let new = face.image(drawSize) {
             picture = new
             drawn = face
@@ -644,7 +643,7 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
     }
     /// Tapped to come back. What waits for your yes is there; what was running stops.
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        Task { @MainActor in self.tapped() }
+        Task { @MainActor in self.tapped(); self.closing = true }
         completionHandler(true)
     }
 }

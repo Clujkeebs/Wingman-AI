@@ -17,6 +17,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     private var spare: CVPixelBuffer?
     private var way = CGImagePropertyOrientation.up
     private var waits = false
+    private var paused = false
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
@@ -28,6 +29,20 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         }
         work.sync { ear = ScreenLink.Ear([.fresh]) { [weak self] _ in self?.hurry() } }
         ScreenLink.send(.began)
+    }
+
+    override func broadcastPaused() {
+        work.sync {
+            paused = true
+            spare = nil
+            waits = false
+            if let picture = ScreenLink.picture { try? FileManager.default.removeItem(at: picture) }
+        }
+    }
+
+    override func broadcastResumed() {
+        work.sync { last = -10; paused = false }
+        if ScreenLink.marked { ScreenLink.send(.began) }
     }
 
     override func broadcastFinished() {
@@ -44,6 +59,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     }
 
     private func take(_ frame: CVPixelBuffer, _ way: CGImagePropertyOrientation) {
+        guard !paused, !ScreenLink.disconnected else { spare = nil; waits = false; return }
         let gone = now - last
         if gone >= Self.pause { waits = false; keep(frame, way); return }
         guard copy(frame) else { return }
@@ -60,14 +76,14 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     /// Wingman was asked about the screen.
     private func hurry() {
         work.async {
-            guard self.ear != nil else { return }
+            guard self.ear != nil, !self.paused, ScreenLink.marked else { return }
             self.late(asked: true)
             ScreenLink.send(.here)
         }
     }
 
     private func keep(_ frame: CVPixelBuffer, _ way: CGImagePropertyOrientation) {
-        guard let picture = ScreenLink.picture else { return }
+        guard !ScreenLink.disconnected, let picture = ScreenLink.picture else { return }
         last = now
         autoreleasepool {
             let whole = CIImage(cvPixelBuffer: frame).oriented(way), size = whole.extent.size
@@ -79,6 +95,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             if !ScreenLink.marked, ScreenLink.begin() { ScreenLink.send(.began) }
             // A new one takes the place of the old one in one step. Nobody can read it while the device is locked.
             try? jpeg.write(to: picture, options: [.atomic, .completeFileProtection])
+            if ScreenLink.disconnected { try? FileManager.default.removeItem(at: picture) }
         }
     }
 

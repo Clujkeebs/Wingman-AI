@@ -128,7 +128,7 @@ enum Speech {
 
     /// Your pick, else the most natural voice on this device.
     static func voice() -> AVSpeechSynthesisVoice? {
-        if let id = UserDefaults.standard.string(forKey: "voiceId"), let chosen = AVSpeechSynthesisVoice(identifier: id) { return chosen }
+        if let id = UserDefaults.standard.string(forKey: "voiceId"), !id.isEmpty { return AVSpeechSynthesisVoice(identifier: id) }
         let best = voices.first { $0.language == "en-US" && $0.quality != .default }
         return best ?? AVSpeechSynthesisVoice(language: "en-US")
     }

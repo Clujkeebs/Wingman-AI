@@ -9,6 +9,8 @@ import UIKit
 final class ScreenShare: ObservableObject {
     static let shared = ScreenShare()
     @Published private(set) var on = false
+    @Published private(set) var lastFrame: Date?
+    var available: Bool { on || ScreenLink.marked }
     private var ear: ScreenLink.Ear?
     private var front: NSObjectProtocol?
     /// How often the sharing part said that it is there.
@@ -38,10 +40,16 @@ final class ScreenShare: ObservableObject {
         Task { await check() }
     }
 
+    func disconnect() {
+        askBy = .distantPast
+        ScreenLink.disconnect()
+        set(false)
+    }
+
     private func opened() async {
         let wanted = Date() < askBy
         askBy = .distantPast
-        if await !check(), wanted { _ = try? await ask() }
+        if await !check(), wanted, !ScreenLink.disconnected { _ = try? await ask() }
     }
     private func hear(_ s: ScreenLink.Signal) {
         switch s {
@@ -54,23 +62,29 @@ final class ScreenShare: ObservableObject {
     private func set(_ now: Bool) {
         guard now != on else { return }
         on = now
+        if !now { lastFrame = nil }
+        else {
+            // Verify locally once. This does not send a picture and does not grant a model any access.
+            Task { if on && lastFrame == nil { _ = try? await frame() } }
+        }
         // While you share, your questions come from other apps. Asleep, Wingman could not answer them.
         Voice.shared.keepAlive(now)
         Brain.shared.tellSharing()
     }
-    /// What is true right now. A part that iPadOS ended says nothing, and what it left goes.
+    /// Wait for the extension without deleting its state on a lost signal.
     @discardableResult func check() async -> Bool {
         guard ScreenLink.marked else { set(false); return false }
         let there = await answers()
-        if !there { ScreenLink.clear() }
-        set(there)
-        return there
+        // A delayed extension must not lose its shared folder. It clears the mark on broadcastFinished.
+        if !there, let shot = ScreenLink.read(), Date().timeIntervalSince(shot.at) < 3 { set(true); return true }
+        set(there && ScreenLink.marked)
+        return on
     }
     /// Asks the sharing part for its newest picture. False: it isn't there any more.
     private func answers() async -> Bool {
         let before = heard
         ScreenLink.send(.fresh)
-        for _ in 0..<50 where heard == before { try? await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<50 where heard == before { if Task.isCancelled { return false }; try? await Task.sleep(for: .milliseconds(50)) }
         return heard != before
     }
 
@@ -97,13 +111,31 @@ final class ScreenShare: ObservableObject {
 
     private func look() async throws -> [String: Any] {
         guard !LocalAnswer.on else { throw DeviceTools.Problem("Private is on, so no picture of your screen leaves this device.") }
+        let shot = try await frame()
+        let labels = await ScreenGuide.labels(shot.jpeg)
+        guard !labels.isEmpty, !ScreenGuide.sensitive(labels.map(\.text).joined(separator: " ")) else {
+            throw DeviceTools.Problem("I couldn’t safely share this view. Ask about the screen in Wingman for on-device guidance.")
+        }
+        let packed = try await Self.pack(shot.jpeg, at: shot.at)
+        guard !LocalAnswer.on, ScreenLink.marked else { throw off }
+        return packed
+    }
+
+    func frame() async throws -> (jpeg: Data, at: Date) {
+        guard Self.can else { throw DeviceTools.Problem("This install has no working screen extension. Update in place and keep the screen extension.") }
         guard ScreenLink.marked else { set(false); throw off }
-        var answered: Bool?
+        // Flush the pending last movement before reading, even when the previous JPEG is young.
+        let before = heard
+        ScreenLink.send(.fresh)
+        for _ in 0..<6 where heard == before { try await Task.sleep(for: .milliseconds(20)) }
+        var answered: Bool? = heard == before ? nil : true
         for _ in 0..<12 {
+            try Task.checkCancellation()
+            guard ScreenLink.marked else { set(false); throw off }
             let shot = ScreenLink.read()
             switch Self.next(age: shot.map { Date().timeIntervalSince($0.at) }, answered: answered) {
-            case .take: if let shot { set(true); return try await Self.pack(shot.jpeg, at: shot.at) }
-            case .over: set(false); ScreenLink.clear(); throw off
+            case .take: if let shot { set(true); lastFrame = Date(); return shot }
+            case .over: set(false); throw DeviceTools.Problem("The broadcast didn’t respond. Stop it in Control Center, then start Wingman again.")
             case .wait: if answered == nil { answered = await answers() } else { try? await Task.sleep(for: .milliseconds(300)) } // the first one is on its way
             }
         }
@@ -125,6 +157,7 @@ final class ScreenShare: ObservableObject {
 
     /// Puts Apple's button in front of you. Only you can start it.
     func ask() async throws -> String {
+        guard Self.can else { throw DeviceTools.Problem("Keep Wingman’s screen extension when you install it to share your screen.") }
         for _ in 0..<15 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
         guard UIApplication.shared.applicationState == .active, let top = Handing.front else {
             askBy = Date().addingTimeInterval(120)
@@ -149,12 +182,12 @@ struct ShareScreenSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text(share.on ? "You’re sharing your screen" : "Share your screen").headline2().accessibilityAddTraits(.isHeader)
-                Text("Open the app you need help with and ask “What should I tap next?” Wingman can send a picture of your screen to your server to answer. Keep private information out of view. Tap the red indicator at the top to stop sharing.").font(.title3).foregroundStyle(Palette.ink2)
+                Text((SkyLive.shared.active ? "Switch to the app you want help with and ask “What should I tap next?”" : "For hands-free help in another app, start a SkyLive call. You can also use Split View.") + (LocalAnswer.on ? " Screen reading stays on this device." : " A screen question can send an image to your server and its AI.") + " Hide private information. Tap the red indicator to stop.").font(.title3).foregroundStyle(Palette.ink2)
                 if share.on {
                     Button(action: close) { QuietLabel(text: "Done", filled: true) }.buttonStyle(Pressed())
                 } else {
                     QuietLabel(text: "Share my screen", filled: true).accessibilityHidden(true).overlay { ShareButton() }
-                    Text("Then tap Start Broadcast. If nothing comes up, open Control Center, touch and hold the record button and choose Wingman.").font(.footnote).foregroundStyle(Palette.ink2)
+                    Text(ScreenLink.disconnected ? "Use the red indicator to stop the previous broadcast first, then start a new one." : "Then tap Start Broadcast. If nothing comes up, open Control Center, touch and hold the record button and choose Wingman.").font(.footnote).foregroundStyle(Palette.ink2)
                 }
             }
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(28)

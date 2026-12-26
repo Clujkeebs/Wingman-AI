@@ -2,11 +2,23 @@
 
 Open **Settings → Calls and meetings**. The app can talk with you while open. A phone number and a meeting participant are separate, optional services for the owner of a paired server. Both providers can charge for use. Nothing calls out or joins automatically.
 
+## SkyLive
+
+Tap **SkyLive** above the message field or press **Shift–Command–B**, then choose **Start call**. Allow the microphone and speech recognition. People nearby can be heard while the mic is on. Use the mic button to mute. Tap the call name to collapse the panel or drag it to another corner.
+
+The call stays in Wingman as you switch pages. During a call, iPadOS can show Picture in Picture over another app. Check **Settings → General → Picture in Picture** if the window does not appear. Returning to Wingman keeps the call in the app. Leaving Wingman on its own never starts a call.
+
+- To share, tap **Share screen** and confirm **Start Broadcast** in the iPadOS sheet. Keep the Wingman screen extension when signing with SideStore. The panel distinguishes a running broadcast from receipt of a frame. Tap **Sharing · check screen** for a new check. The check runs locally.
+- Open the other app and ask “What should I tap next?” The extension keeps one recent frame while sharing. With server answers enabled, a screen question can send a frame to your server and its AI. ChatGPT needs its separate screen permission. Private mode uses on-device text recognition. Recognized sensitive screens get local guidance. Detection can miss things, so keep secrets off screen. Some apps hide content during recording.
+- Sharing lets Wingman see what is visible now. Switching back to Wingman changes that view. Use Split View or ask by voice over the other app. A screenshot cannot authorize actions or give Wingman the ability to tap other apps. Use a separate command for actions available through connected services. Review and sign any transaction yourself.
+- **Stop sharing** cuts off Wingman’s access. **End** or “hang up” also ends SkyLive and closes its floating window. Tap the red iPadOS indicator to stop any remaining broadcast. Ending a call leaves already submitted work alone. Use **Stop** for a request or **Stop everything** for all work.
+- If the selected voice cannot play, the answer stays on screen. Private answers require an installed device voice for audio. Pick one in **Settings → Voice**. Wake listening outside calls has a separate switch and defaults to off.
+
 ## Talk from the app
 
 Choose a conversational model such as Qwen in **Your AIs** and tap **Use here**, or connect a server with a provider for private answers. Winglet is for short commands. In the app, if you select ChatGPT as the default assistant, online voice turns use that sign-in. Otherwise they use the server’s private brief provider. A Twilio call only uses the separate brief provider and never inherits your ChatGPT sign-in.
 
-Tap **Talk to Wingman**, allow microphone and on-device speech recognition, and wait for **Listening**. Speech becomes text on the device. Your selected model receives the text with up to four recent turns. The device reads answers aloud. The call has no tools or access to your chat history. Say “hang up” or tap **End call**. Leaving the page or putting Wingman in the background ends the session.
+Tap **Talk to Wingman**, allow microphone and on-device speech recognition, and wait for **Listening**. Speech becomes text on the device. Your selected model receives the text with up to four recent turns. Replies use the selected voice when available. The call has no tools or access to your chat history. Say “hang up” or tap **End call**. Leaving the page or putting Wingman in the background ends the session.
 
 ## Receive a call from your phone
 

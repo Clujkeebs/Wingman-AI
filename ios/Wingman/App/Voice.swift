@@ -1,15 +1,8 @@
-// Always-listening voice: background audio session, on-device streaming speech recognition with a
-// "Hey Wingman" wake phrase, endpointing, partial transcripts streamed to the brain for speculative
-// prefetch, and spoken replies. Replies never go through the microphone's echo-cancelling path: it plays
-// other sound on a separate, ducked channel, which made answers silent. Instead Wingman stops listening
-// while it talks out loud, so it never hears itself. With headphones it keeps listening, and talking over
-// it stops it.
-// Answers are read sentence by sentence with the brain's voice, or with the Apple voice when that one is
-// late, broken or not chosen. A separate silent sound keeps Wingman awake behind other apps, because iOS
-// will not let an app start the microphone from there.
-// Wake detection runs fully on device (requiresOnDeviceRecognition); nothing leaves the iPad until
-// the wake phrase is heard. The recognizer is told the names you use, and one recognition task runs from
-// "Hey Wingman" to the end of the command, so nothing you say in one breath is lost.
+// Tap to talk, optional wake phrase, and an explicit hands-free SkyLive session.
+// While speaking over the speaker, only an interruption or wake phrase can cut in.
+// Server voice failures leave text on screen. Private answers stay on device.
+// Recognition after a wake phrase can prepare a request as you speak. A shared screen
+// or private mode suppresses those partial transcripts.
 import Foundation
 import AVFoundation
 import Speech
@@ -24,7 +17,25 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     @Published var mode: Mode = .off
     @Published var problem = ""
     private var recognitionID = 0
-    private var alwaysOn: Bool { noting || (UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true) }
+    static var wakeEnabled: Bool { UserDefaults.standard.bool(forKey: "alwaysListen") }
+    private var live = false
+    private var mutedCall = false
+    private var alwaysOn: Bool { !mutedCall && (noting || live || Self.wakeEnabled) }
+
+    func enterLive() {
+        guard !noting, !talkMode else { return }
+        live = true
+        mutedCall = false
+        startListening(mixWithOthers: !useAirPods)
+    }
+    func leaveLive(muted: Bool) {
+        live = false
+        mutedCall = muted
+        carryOnUntil = .distantPast
+        talkAsked = .distantPast
+        stopListening()
+        if !muted && Self.wakeEnabled { resumeListening() }
+    }
     private var useAirPods: Bool { UserDefaults.standard.bool(forKey: "airpodsControl") }
     @Published var transcript = ""
     @Published var speaking = false
@@ -36,8 +47,6 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var started = false
     private var retried = false
     private var watch: Task<Void, Never>?
-    /// Answers that arrived while you were talking.
-    private var held: [String] = []
     /// Goes up each time speech is stopped, so an answer that is still arriving knows to stay quiet.
     private(set) var hushes = 0
     /// True when talking can start from another app: the microphone is already running.
@@ -64,6 +73,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         let text: String
         /// Asked in private mode: only the voice of this device may read it.
         let kept: Bool
+        var sample = false
         var fetch: Task<Data?, Never>?
         init(_ text: String, kept: Bool = false) { self.text = text; self.kept = kept }
     }
@@ -71,8 +81,6 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var line: Line?
     private var player: AVAudioPlayer?
     private var turn: Task<Void, Never>?
-    /// The brain's voice failed: use the Apple voice until then.
-    private var serverRest = Date.distantPast
 
     private var engine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -117,9 +125,14 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var talkAsked = Date.distantPast
     /// Seconds to listen without the wake phrase once the answer has been read out. 0: not invited.
     private var invited: Double = 0
-    private var staysOpen: Bool { UserDefaults.standard.object(forKey: "followUp") as? Bool ?? true }
+    private var staysOpen: Bool { !live && !mutedCall && Self.wakeEnabled && UserDefaults.standard.bool(forKey: "followUp") }
     /// Words right after a command was sent belong to it: you only stopped to think.
     private var carryOnUntil = Date.distantPast
+    static func canTakeTurn(live: Bool, followUp: Bool, text: String) -> Bool {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        return live ? !words.isEmpty : followUp && words.count >= 2
+    }
+
     static func followUpDeadline(setup: Bool, heard: String, at: Date) -> Date {
         setup || heard.isEmpty ? .distantPast : at.addingTimeInterval(1.8)
     }
@@ -185,6 +198,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     /// Starts or ends writing along. Gives back why it can't, in words. The words are made on this device or not at all.
     func note(_ on: Bool) async -> String? {
+        if on && (live || mutedCall) { return "End SkyLive before taking voice notes." }
         guard on != noting else { return nil }
         guard on else {
             onRoomRoll?()
@@ -565,6 +579,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     func cancelCommand() {
         guard mode == .command else { return }
+        stopSpeaking()
         raw = ""
         transcript = ""
         deliver()
@@ -575,6 +590,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     var choosing: Bool { choice != nil }
 
     func answerChoice(_ reply: @escaping (String) -> Void) async {
+        guard !live, !mutedCall else { return }
         readPermission()
         if undecided { await requestAuth() }
         guard !Task.isCancelled, mode != .command, !noting,
@@ -597,7 +613,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     func talk() {
-        guard !talkMode else { return }
+        guard !talkMode, !mutedCall else { return }
         if mode == .command { finishCommand(); return }
         readPermission()
         // Your contacts are asked for once, the first time you talk, so names are right from the start. On this device alone you find that in Settings.
@@ -726,7 +742,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         // A call may only collect a conversational turn. Ignore wake phrases between turns.
         guard !talkMode || choosing else { if final { beginTask() }; return }
         spoken.take(text, ended: ended || final)
+        if live, speaking, player == nil, lastUtterance == nil, !text.isEmpty, !ownWords.lowercased().contains(text.lowercased()) {
+            // The remote voice is still loading. There is no audio to confuse with the caller.
+            stopSpeaking()
+        }
         if speaking, !headphones {
+            if live, SkyLive.endsCall(text), !SkyLive.endsCall(ownWords) { SkyLive.shared.end(); return }
             // Over the speaker it hears itself too, so only "stop" and "Hey Wingman" cut in.
             switch Interruption.heard(text, over: ownWords) {
             case .none: if final { beginTask() }; return
@@ -739,16 +760,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             guard let after = spoken.woken() else {
                 heardAt = Date()
                 if noting { onRoom?(spoken.text, ended || final) } // others talk here: only the wake phrase makes words a command
-                else if Date() < carryOnUntil, spoken.text.split(separator: " ").count >= 2 {
+                else if Self.canTakeTurn(live: live, followUp: staysOpen && Date() < carryOnUntil, text: spoken.text) {
                     carryOnUntil = .distantPast
                     restart?.cancel()
                     mode = .command
-                    commandAt = Date(); commandVia = "carry-on"
+                    commandAt = Date(); commandVia = live ? "live" : "carry-on"
                     show(spoken.text, others)
                     ending.begin(spoken.text)
                     onListening?(true)
                     scheduleEndpoint(delay: 1600)
                     onPartial?(spoken.text)
+                    if final { deliver() }
                     return
                 }
                 if final { beginTask() }
@@ -845,14 +867,11 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         onListening?(false)
         if alwaysOn && recognizer?.supportsOnDeviceRecognition == true { beginTask() }
         else { rest() }
-        let answers = held
-        held = []
         if let reply {
             if !t.isEmpty { reply(t) }
-            answers.forEach { say($0) }
             return
         }
-        if !talkMode && !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach { say($0) } }
+        if !talkMode && !t.isEmpty { onCommand?(t, others); if !live { askForNames() } }
     }
 
     /// An answer or a question is on its way: once it has been read out, listen a little while without "Hey Wingman".
@@ -865,7 +884,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private func openFloor() {
         let seconds = invited
         invited = 0
-        guard seconds > 0, authorized, engine.isRunning, !paused, mode != .command else { return }
+        guard staysOpen, seconds > 0, authorized, engine.isRunning, !paused, mode != .command else { return }
         mode = .command
         raw = ""; transcript = ""; guesses = []
         commandAt = Date(); commandVia = "follow-up"
@@ -881,31 +900,57 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     func say(_ text: String, kept: Bool = false) {
         guard !text.isEmpty else { return }
         if noting, !inYourEar { return } // a class hears it too, and so would the notes
-        if mode == .command { held.append(text); return }
+        guard mode != .command else { return } // A turn already in progress takes priority.
         let new = SpeechText.chunks(text, limit: ServerVoice.longest).map { Line($0, kept: kept) }
         guard !new.isEmpty else { return }
         lines += new
         if line == nil { nextLine() } else { fetchAhead() }
     }
 
-    /// In private mode an answer is not sent anywhere to be read out: the voice of this device does it.
-    private var serverVoice: Bool { ServerVoice.chosen && !LocalAnswer.on && SharedConfig.configured && Date() >= serverRest }
+    /// A fixed sample is safe to preview even with private answers turned on.
+    func preview() {
+        stopSpeaking()
+        let sample = Line("Hi, I’m Wingman. What do you need?")
+        sample.sample = true
+        lines = [sample]
+        nextLine()
+    }
+
+    /// No private answer is sent to a voice server.
+    private var serverVoice: Bool { ServerVoice.chosen && !LocalAnswer.on && SharedConfig.configured }
 
     private func nextLine() {
         if noting, !inYourEar { lines = [] } // the headphones came off
         guard !lines.isEmpty else { endSpeaking(); return }
+        let now = lines.removeFirst()
+        let route = ServerVoice.route(selected: ServerVoice.chosen && !Alone.on, privateReply: now.kept || (LocalAnswer.on && !now.sample), connected: SharedConfig.configured)
+        if route == .text {
+            speechProblem = now.kept || LocalAnswer.on ? "This reply stays private. Choose a device voice in Settings → Voice to hear it." : "Connect your server to hear the selected voice."
+            endSpeaking()
+            return
+        }
         do { try openForSpeech() } catch {
             speechProblem = "Another app is using the sound, so the answer is only on screen."
             endSpeaking()
             return
         }
         speechProblem = AVAudioSession.sharedInstance().outputVolume < 0.02 ? "Your volume is all the way down. Turn it up to hear Wingman." : ""
-        let now = lines.removeFirst()
         line = now
         if engine.isRunning && !headphones { listenOver(now.text) }
         retried = false
         speaking = true
-        guard serverVoice, !now.kept else { speak(now.text); return }
+        switch route {
+        case .device:
+            guard let voice = Speech.voice() else {
+                speechProblem = "Your selected voice is missing. Choose an installed voice in Settings → Voice."
+                endSpeaking()
+                return
+            }
+            speak(now.text, voice: voice)
+            return
+        case .text: return
+        case .server: break
+        }
         ask(now)
         turn = Task { [weak self] in await self?.playFromServer(now) }
     }
@@ -947,10 +992,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             }
             player = nil
         }
-        // Late or broken: never silent, and leave the brain's voice alone for a minute.
-        serverRest = Date().addingTimeInterval(60)
-        for waiting in lines { waiting.fetch?.cancel(); waiting.fetch = nil }
-        speak(now.text)
+        speechProblem = "Couldn’t play " + VoiceNames.title(ServerVoice.voice) + ". Your reply is on screen. Check Settings → Voice."
+        endSpeaking()
     }
 
     private func lineEnded() {
@@ -961,7 +1004,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         nextLine()
     }
 
-    private func speak(_ text: String, voice: AVSpeechSynthesisVoice? = Speech.voice()) {
+    private func speak(_ text: String, voice: AVSpeechSynthesisVoice) {
         let u = AVSpeechUtterance(string: text)
         u.rate = 0.52 * Float(Speech.pace) / 100
         u.voice = voice
@@ -988,7 +1031,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             if self.retried {
                 self.speechProblem = "The voice didn’t start. Pick another one in Settings, Voice."
                 self.endSpeaking()
-            } else { self.retried = true; self.speak(text, voice: AVSpeechSynthesisVoice(language: "en-US")) }
+            } else { self.retried = true; self.speak(text, voice: voice) }
         }
     }
 
@@ -1028,7 +1071,6 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     /// Stops what is being said and drops everything waiting to be said.
     func stopSpeaking() {
-        held = []
         invited = 0
         hushes += 1
         guard speaking else { return }

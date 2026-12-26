@@ -110,10 +110,12 @@ test("a voice can be a mix of two, or his own service's, and Wingman's own takes
   assert.deepEqual(mixOf("mix:am_puck+af_heart:40:105"), { a: "am_puck", b: "af_heart", share: 0.4, speed: 1.05 }); for (const v of ["mix:am_puck+../../etc:40:100", "mix:am_puck+af_heart:140:100", "mix:am_puck+af_nobody:10:100", "mix:am_puck+af_heart:40:300"]) assert.equal(mixOf(v), null, v);
   assert.deepEqual([...blend(new Float32Array([0, 1]), new Float32Array([1, 0]), 0.25)], [0.25, 0.75]);
   const made: string[] = []; useSpeech(new Speech({ load: async () => {}, make: async (_t, v) => { made.push(v); return new Float32Array(2400).fill(0.2); } }));
-  const go = async (voice: string, own: any) => { const out: any = { code: 0 }; const res: any = { on() {}, destroyed: false, socket: {}, writeHead: (c: number) => { out.code = c; }, end: (b: any) => { out.body = b; } }; await speak(res, JSON.stringify({ text: "Hello there.", voice }), () => {}, own); return out; };
+  const go = async (voice: string, own: any, exact = false) => { const out: any = { code: 0 }; const res: any = { on() {}, destroyed: false, socket: {}, writeHead: (c: number) => { out.code = c; }, end: (b: any) => { out.body = b; } }; await speak(res, JSON.stringify({ text: "Hello there.", voice, exact }), () => {}, own); return out; };
   await go("am_puck", null); await new Promise(r => setTimeout(r, 30)); made.length = 0;
   assert.equal((await go("mix:am_puck+af_heart:40:105", null)).code, 200); assert.equal(made.at(-1), "mix:am_puck+af_heart:40:105");
   const s = service([]), { w } = rig(s); await w.ais.add({ preset: "openai", key: KEY }); const n = made.length, r = await go("own:1:coral", (_v: string, t: string, sig: AbortSignal) => w.ais.speak(w.ais.get(1)!, "coral", t, sig)); assert.equal(r.code, 200); assert.equal(r.body.toString("latin1", 0, 4), "RIFF"); assert.equal(made.length, n);
+  assert.equal((await go("own:1:coral", async () => { throw new Error("no credit"); }, true)).code, 503);
+  assert.equal(made.length, n, "exact voice cannot be silently replaced");
   assert.equal((await go("own:1:coral", async () => { throw new Error("no credit"); })).code, 200); assert.equal(made.length, n + 1, "Wingman's own voice said it"); useSpeech(undefined);
 });
 

@@ -772,7 +772,7 @@ struct Dock<Above: View>: View {
             .strokeBorder(focused ? Palette.accent : Palette.line, lineWidth: focused ? 1.6 : 1).allowsHitTesting(false) }
         .shadow(color: Palette.accent.opacity(focused ? 0.12 : 0), radius: 10, y: 3)
         .animation(reduced ? nil : .easeOut(duration: 0.18), value: focused)
-        if running { Button(action: stop) { Image(systemName: "stop.fill").font(.title3).foregroundStyle(Palette.ink).frame(width: 48, height: 48).background(Palette.you, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Stop") }
+        if running { Button(action: stop) { Image(systemName: "stop.fill").font(.title3).foregroundStyle(Palette.ink).frame(width: 48, height: 48).background(Palette.you, in: Circle()) }.buttonStyle(Pressed()).keyboardShortcut(.escape, modifiers: []).accessibilityLabel("Stop") }
     }
 }
 
@@ -825,7 +825,7 @@ struct WingmanDock: View {
     }
 
     var body: some View {
-        Dock(place: before.isEmpty && !Alone.on ? .wingman : nil, prompt: dictates ? "Dictate" : asksGPT ? "Ask ChatGPT" : prompt, hint: dictates || asksGPT || !before.isEmpty ? nil : "Message Wingman", listening: listening, running: brain.requests.contains(where: \.running), typed: $typed, typing: $typing, level: voice.level,
+        Dock(place: before.isEmpty && !Alone.on ? .wingman : nil, prompt: dictates ? "Dictate" : asksGPT ? "Ask ChatGPT" : prompt, hint: dictates || asksGPT || !before.isEmpty ? nil : "Message Wingman", listening: listening, running: voice.speaking || brain.requests.contains(where: { !$0.finished }), typed: $typed, typing: $typing, level: voice.level,
              talk: { typing = false; stage.listen(for: nil, before: listening ? stage.before : before) }, cancel: { voice.cancelCommand() }, stop: { Haptics.tick(); voice.stopSpeaking(); brain.stop() }, send: send) { modes }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
@@ -847,11 +847,13 @@ struct WingmanDock: View {
         if before.isEmpty && !listening && !dictates {
             HStack {
                 ReplyPicker()
-                Spacer()
+                Spacer(minLength: 0)
+                SkyLiveButton()
                 Button { stage.skills = true } label: { Label("Skills", systemImage: "square.grid.2x2").font(.subheadline.weight(.medium)).frame(minHeight: 40) }
                     .buttonStyle(.plain).hoverEffect(.highlight).foregroundStyle(Palette.ink2)
             }
             .padding(.horizontal, 6)
+            ShareStatus()
         }
         if asksGPT || dictates {
             HStack(spacing: 8) {

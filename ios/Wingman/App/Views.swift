@@ -16,7 +16,7 @@ struct RootView: View {
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
             .background(Color.gray)
-        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in inside = false; reviewed = false } }
+        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in SkyLive.shared.end(); inside = false; reviewed = false } }
     }
     @ViewBuilder private var content: some View {
         if Fixture.scene == "bubble" { BubbleGallery() }
@@ -226,8 +226,8 @@ struct MorePage: View {
             LightSettings()
             Section { ForEach(SettingsEntry.more, id: \.id) { row($0.id, $0.title, $0.detail) } }
             Section {
-                Toggle("Small window over other apps", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
-            } footer: { Footnote(bubble.problem.isEmpty ? "Shows what Wingman is doing while you are in another app. Tap it to come back." : bubble.problem) }
+                SkyLiveButton()
+            } footer: { Footnote(bubble.problem.isEmpty ? "Start a call to keep Wingman in the corner over other apps. End the call to turn it off." : bubble.problem) }
             Section {
                 if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }
             } header: { Text("Second screen") } footer: { Footnote("On iPad, drag it to your monitor. On iPhone, plug into a display and it appears there.") }
@@ -376,8 +376,8 @@ struct ServerPage: View {
 
 /// How it sounds, and the names it has learned to hear.
 struct VoicePage: View {
-    @AppStorage("alwaysListen") private var alwaysListen = true
-    @AppStorage("followUp") private var followUp = true
+    @AppStorage("alwaysListen") private var alwaysListen = false
+    @AppStorage("followUp") private var followUp = false
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
     @ObservedObject private var voice = Voice.shared
     @ObservedObject private var words = Vocabulary.shared
@@ -392,8 +392,11 @@ struct VoicePage: View {
         Listing {
             Section {
                 NavigationLink(value: "voices") { LabeledContent("Voice", value: Alone.on || source == "device" ? Speech.voice()?.name ?? "" : VoiceNames.title(server)) }
-                Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.say("Hi, I’m Wingman. If you can hear this, spoken answers work.") }
+                Button(voice.speaking ? "Stop" : "Hear it now") { voice.speaking ? voice.stopSpeaking() : voice.preview() }
                 if pace != 100 { Button("Talk at the usual speed again") { pace = 100 } }
+                if LocalAnswer.on && !Alone.on && source != "device" {
+                    Text("Private answers stay on this device. Choose an installed voice to hear them.").font(.callout)
+                }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
             }
             Section {

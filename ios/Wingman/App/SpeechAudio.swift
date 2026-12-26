@@ -4,8 +4,12 @@ import Foundation
 import AVFoundation
 
 enum ServerVoice {
-    /// How long to wait for a sentence before saying it with the Apple voice instead.
-    static let patience: TimeInterval = 4
+    enum Route { case server, device, text }
+    static func route(selected: Bool, privateReply: Bool, connected: Bool) -> Route {
+        guard selected else { return .device }
+        return !privateReply && connected ? .server : .text
+    }
+    static let patience: TimeInterval = 15
     /// The most characters to ask for at once. A longer piece takes the brain more time than `patience` allows.
     static let longest = 160
 
@@ -19,7 +23,7 @@ enum ServerVoice {
     /// One sentence as a WAV, or nil when the brain cannot give one.
     static func fetch(_ text: String) async -> Data? {
         guard SharedConfig.configured, let url = URL(string: SharedConfig.brainURL + "/v1/speech"),
-              let body = try? JSONSerialization.data(withJSONObject: ["text": text, "voice": VoiceMix.paced(voice, Speech.pace)]) else { return nil }
+              let body = try? JSONSerialization.data(withJSONObject: ["text": text, "voice": VoiceMix.paced(voice, Speech.pace), "exact": true] as [String: Any]) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("Bearer \(SharedConfig.token)", forHTTPHeaderField: "Authorization")

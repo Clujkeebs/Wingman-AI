@@ -3,6 +3,10 @@
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
 
+SkyLive candidate awaiting Apple checks. Calls are session-only. The old auto-PiP preference no longer starts a window. Start from chat, Calls or Shift–Command–B. Test drag, mute, background, return and hang-up on hardware. After End the extension drops the picture and ignores samples. Stop any remaining broadcast with the iPadOS indicator. Keep the extension installed. See docs/CALLS.md.
+
+Screen questions read a real ReplayKit frame and use Vision labels locally. A separate tool-free screen endpoint handles eligible images. Sensitive detection is best effort. No cross-app taps. Wake listening and follow-ups default off. Server speech can request the exact voice. Stop retires outstanding rows locally and targets client references on the server. Busy agents can answer status and short explanations while their existing worker runs. No new provider credentials or weight changes.
+
 Build 89 (run 51980298169, 5d0204a) selected after the device build, 230 simulator tests and nine screenshot jobs passed. Reviewed the layouts, including small windows and accessibility text. Update in place through SideStore. Keep the bundle ID and account. ChatGPT sign-in, the GitHub timeout fix, Qwen import, calls, notification checks, a Day and Dusk welcome, the AI picker, keyboard actions, skills, quieter setup, question collapse and per-agent computer file selection are included. Check connected tools before a browser fallback.
 
 The 139,740,067 byte Winglet 1 to 2 update is live and verified. Both public models also matched byte for byte in 32 MiB ranges. The cause of a failed iPad download is still unknown. See docs/SETUP.md for resume and Files. Check on hardware with a real connection and a newly scheduled lock screen alert. No live test of paid providers. See docs/CALLS.md. The weights are unchanged since 86. Local list operations and narrower conversation context are included. See tools/mini/RESULTS.md.

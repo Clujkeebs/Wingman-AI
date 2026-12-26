@@ -295,6 +295,7 @@ export async function speak(res: ServerResponse, body: string, log: (s: string) 
       if (res.destroyed) return;
       if (pcm?.length) { const clip = wav([Float32Array.from({ length: pcm.length >> 1 }, (_, i) => pcm.readInt16LE(i * 2) / 32768)]); res.writeHead(200, { "content-type": "audio/wav", "content-length": clip.length, "cache-control": "no-store" }); return void res.end(clip); }
     } catch (e: any) { log(`own voice failed (${e?.name ?? "Error"})`); }
+    if (b.exact === true) return fail(503, "The selected voice is unavailable.");
     b.voice = DEFAULT_VOICE;
   }
   if (!speechEnabled()) return fail(503, "The server voice is off (WINGMAN_TTS=off).");

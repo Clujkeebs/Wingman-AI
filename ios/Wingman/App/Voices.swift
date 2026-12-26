@@ -66,7 +66,7 @@ struct VoicePicker: View {
                 HStack { Text("Make your own"); Spacer(); if mixed { Image(systemName: "checkmark").foregroundStyle(Palette.signal) } }
             }
             .disabled(server.isEmpty)
-        } footer: { Footnote("Made by your Wingman server, at no cost. If it is slow or away, the voice of this device speaks instead.") }
+        } footer: { Footnote("Made by your Wingman server, at no cost. If unavailable, replies stay on screen.") }
     }
     private func service(_ shelf: Shelf) -> some View {
         Section {
@@ -106,7 +106,7 @@ struct VoicePicker: View {
         if id.isEmpty { UserDefaults.standard.removeObject(forKey: "voiceId") }
         Self.hear()
     }
-    @MainActor static func hear() { Voice.shared.stopSpeaking(); Voice.shared.say("Hi, I’m Wingman. What do you need?") }
+    @MainActor static func hear() { Voice.shared.preview() }
     private func row(_ name: String, detail: String, on: Bool, pick: @escaping () -> Void) -> some View {
         Button(action: pick) {
             HStack {

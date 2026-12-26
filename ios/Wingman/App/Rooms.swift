@@ -206,6 +206,7 @@ struct WorkRow: View {
 struct AgentScreen: View {
     let slug: String, page: Page
     @ObservedObject private var feed = HomeFeed.shared
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var privateAnswers = false
     @ObservedObject private var chat: AgentChat
     init(slug: String, page: Page) { self.slug = slug; self.page = page; chat = AgentChat.open(slug) }
     var body: some View {
@@ -429,14 +430,35 @@ struct AgentTalk: View {
     }
     private var dock: some View {
         let name = agent?.name ?? "", code = agent?.code == true
-        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
-                    talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {}, send: send) { EmptyView() }
+        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: agent?.working == true || agent?.run != nil || voice.speaking, typed: $typed, typing: $typing, level: voice.level,
+                    talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {
+                        if voice.speaking { voice.stopSpeaking() }
+                        else { Task { await chat.say("stop") } }
+                    }, send: send) {
+                        HStack {
+                            SkyLiveButton()
+                            ShareStatus()
+                            Spacer()
+                            if chat.pending > 0 { ProgressView().accessibilityLabel("Sending") }
+                        }
+                        if privateAnswers && !Alone.on {
+                            NoteLine(text: "This agent runs on your server. Private mode is on.", button: "Use server") { privateAnswers = false }
+                        }
+                        if !chat.screenReply.isEmpty {
+                            HStack(alignment: .top) {
+                                ScrollView {
+                                    Text(chat.screenReply).font(.callout).textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }.frame(maxHeight: 108)
+                                Button("Close") { chat.closeGuide(); voice.stopSpeaking() }.buttonStyle(.plain)
+                            }.padding(12).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card))
+                        }
+                    }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
     }
     private func send() {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !chat.sending else { return }
         if Hand.shared.give(text, on: .agent(slug)) { typed = ""; typing = false; stage.drafts[.agent(slug)] = ""; Haptics.tick(); return }
         guard !text.isEmpty else { return }
         typed = ""; typing = false
@@ -536,7 +558,13 @@ struct AgentTop: View {
     private func stop() {
         guard let run = agent.run, !Fixture.on else { return }
         stopping = true; Haptics.tick()
-        Task { _ = try? await SharedConfig.post("/v1/queue/\(run)/cancel"); await HomeFeed.shared.load(); await AgentChat.open(agent.slug).load(); stopping = false }
+        Task {
+            do { _ = try await SharedConfig.post("/v1/queue/\(run)/cancel") }
+            catch { Brain.shared.notice = "Couldn’t confirm the stop. " + error.localizedDescription }
+            await HomeFeed.shared.load()
+            await AgentChat.open(agent.slug).load()
+            stopping = false
+        }
     }
 }
 

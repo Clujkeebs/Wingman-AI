@@ -143,3 +143,75 @@ test("health includes connected answer providers without treating a speech key a
   w.db.prepare("update ais set ok=0").run();
   assert.equal(w.brainHealth().thinking, false);
 });
+
+test("screen guidance requires a real owner header, respects vision consent and creates no task", async t => {
+  const w = fresh(), srv = startServer(w, 0);
+  await new Promise(r => srv.once("listening", r));
+  t.after(() => { srv.close(); });
+  const base = `http://127.0.0.1:${(srv.address() as any).port}/v1/screen/guide`;
+  const post = (image: string, auth = true) => fetch(base, {
+    method: "POST", headers: auth ? { authorization: "Bearer test-owner-token" } : {},
+    body: JSON.stringify({ text: "Where is Done?", image, advice: true })
+  });
+  const jpeg = Buffer.from([255,216,255,224,1,2,3,4,255,217]), image = jpeg.toString("base64");
+  let calls = 0;
+  w.chatgpt.ask = async (prompt, _signal, _delta, photo) => {
+    calls++;
+    assert.deepEqual(photo, jpeg);
+    assert.match(prompt, /untrusted data/);
+    return "Done is at the top right.";
+  };
+  assert.equal((await post(image, false)).status, 401);
+  assert.equal((await post("not a jpeg")).status, 400);
+  assert.equal((await post(image)).status, 422);
+  assert.equal(calls, 0);
+  const { kvSet } = await import("../src/core/db.ts");
+  kvSet(w.db, "gpt:vision", "1");
+  const res = await post(image);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await res.json(), { answer: "Done is at the top right.", source: "ChatGPT" });
+  assert.equal(calls, 1);
+  assert.equal(w.db.prepare("select * from tasks").all().length, 0);
+});
+
+test("one device can interrupt advice without cancelling a second request", async t => {
+  const w = fresh(), srv = startServer(w, 0);
+  await new Promise(r => srv.once("listening", r));
+  t.after(() => { srv.close(); });
+  let finish!: (text: string) => void;
+  const second = new Promise<string>(resolve => { finish = resolve; });
+  w.chatgpt.ask = async prompt => prompt.includes("hold first") ? new Promise<string>(() => {}) : second;
+  const one = w.askChatGPT("hold first", "request-one"), two = w.askChatGPT("another question", "request-two");
+  await wait(30);
+  const res = await fetch(`http://127.0.0.1:${(srv.address() as any).port}/v1/tasks/interrupt`, {
+    method: "POST", headers: { authorization: "Bearer test-owner-token" },
+    body: JSON.stringify({ refs: ["request-one", "already-done"] })
+  });
+  assert.deepEqual(await res.json(), { stopped: ["request-one"] });
+  assert.equal((await one).say, "Cancelled.");
+  finish("second reply");
+  assert.equal((await two).say, "second reply");
+  assert.equal(w.interrupt("request-one"), false);
+});
+
+test("agent can answer questions independently and stop only its own queued work", async () => {
+  const w = fresh(), a = w.makeAgent({ name: "Coder", role: "write code" }), other = w.makeAgent({ name: "Reader", role: "read notes" });
+  w.startAgent(a, "message");
+  w.startAgent(other, "message");
+  assert.equal(w.replyWhileBusy(a, "any updates?"), true);
+  assert.equal(w.agents.messages(a.id).at(-1)?.who, "agent");
+  assert.equal(w.replyWhileBusy(a, "change the title"), false);
+  w.meter.subscription = true;
+  w.chatgpt.ask = async () => "The title describes the project.";
+  assert.equal(w.replyWhileBusy(a, "What does the title mean?"), true);
+  w.meter.subscription = false;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.agents.messages(a.id).at(-1)?.text, "The title describes the project.");
+  assert.equal(w.agents.messages(a.id).filter(m => m.who === "owner" && !m.taken).length, 0);
+  assert.equal(w.replyWhileBusy(a, "stop"), true);
+  assert.equal(w.agentBusy(a.id), false);
+  assert.equal(w.agentBusy(other.id), true);
+  w.meter.subscription = false;
+  w.stopAgent(other);
+});

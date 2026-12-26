@@ -38,6 +38,7 @@ import { board } from "./board.js";
 import { MANIFEST, webFile } from "./web.js";
 import { Site } from "./site.js";
 import { lineConfig, Meeting, Phone } from "./calls.js";
+import { screenGuide, screenQuestion } from "./screen-guide.js";
 import { think, discreet } from "./think.js";
 import { nightRoutes } from "./night.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
@@ -269,6 +270,22 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
       }
       if (!authed(req, url)) { if (site.lost(req, res, url)) return; return json(res, 401, { error: "owner token required" }); }
+      if (p === "/v1/screen/guide" || p === "/v1/tasks/interrupt") {
+        res.setHeader("cache-control", "no-store");
+        if (!eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, {});
+        if (req.method !== "POST") return json(res, 405, {});
+        if (p === "/v1/tasks/interrupt") {
+          const b = z.object({ refs: z.array(z.string().min(1).max(120)).min(1).max(40) }).strict().safeParse(JSON.parse(await body(req, 8000)));
+          if (!b.success) return json(res, 400, {});
+          return json(res, 200, { stopped: b.data.refs.filter(ref => w.interrupt(ref)) });
+        }
+        const b = screenQuestion.safeParse(JSON.parse(await body(req, 830_000)));
+        if (!b.success) return json(res, 400, {});
+        const ac = new AbortController();
+        res.once("close", () => ac.abort());
+        const guide = await screenGuide(w, b.data, AbortSignal.any([ac.signal, AbortSignal.timeout(9500)])).catch(() => null);
+        return json(res, guide ? 200 : 422, guide ?? { error: "Use on-device screen reading." });
+      }
       if (p.startsWith("/v1/calls/")) {
         res.setHeader("cache-control", "no-store");
         if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, { error: "Owner access required." });
@@ -651,7 +668,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       } }
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen))?$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
-        if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null; if (o && which) { w.agents.read(w.agents.say(a.id, "owner", t)); w.agents.say(a.id, "agent", w.tips.keep(o.id, which)); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); } if (!await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
+        if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null; if (o && which) { w.agents.read(w.agents.say(a.id, "owner", t)); w.agents.say(a.id, "agent", w.tips.keep(o.id, which)); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); } if (!w.replyWhileBusy(a, t) && !await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
         if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), ...w.fileChoices(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }

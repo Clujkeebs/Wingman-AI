@@ -79,7 +79,7 @@ struct WingmanApp: App {
                 Button("Talk") { Voice.shared.talk() }.keyboardShortcut(.space, modifiers: [.command, .shift])
                 Button("Flow mode on/off") { SharedConfig.flowMode.toggle() }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Stop everything") { Brain.shared.kill() }.keyboardShortcut(".", modifiers: [.command, .shift])
-                Button("Toggle floating window") { QuickChoice.bubble.open() }.keyboardShortcut("b", modifiers: [.command, .shift])
+                Button("Toggle SkyLive call") { QuickChoice.bubble.open() }.keyboardShortcut("b", modifiers: [.command, .shift])
             }
         }
         // A second window for another screen: drag it to an external monitor (Stage Manager) or keep it beside your work.
@@ -162,7 +162,7 @@ enum Wiring {
         brain.onSpeak = { line, spoken in if Speech.When.current.allows(spoken: spoken) { voice.say(line) } }
         brain.onState = { _, _ in refresh() }
         voice.onListening = { on in
-            if on { Stage.shared.starts(voice.commandVia) } else { Stage.shared.quiet() }
+            if on { brain.ownerSpeaking(); Stage.shared.starts(voice.commandVia) } else { Stage.shared.quiet() }
             refresh()
         }
         voice.onPartial = { t in
@@ -175,8 +175,16 @@ enum Wiring {
         }
         voice.onCommand = { t, others in
             let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-            if Notes.shared.takes(phrase) { return } // about the notes it is taking, and nothing else
             if phrase == "stop everything" { brain.kill(); return }
+            if SkyLive.shared.active {
+                if SkyLive.endsCall(phrase) { SkyLive.shared.end(); return }
+                if ["mute", "mute my mic", "mute microphone"].contains(phrase) { SkyLive.shared.mute(); return }
+                if voice.commandVia == "live" {
+                    brain.say(Vocabulary.shared.fix(t, others: others).text, codex: SharedConfig.useChatGPT, spoken: true)
+                    return
+                }
+            }
+            if Notes.shared.takes(phrase) { return } // about the notes it is taking, and nothing else
             let fixed = Vocabulary.shared.fix(t, others: others)
             if Stage.shared.heard(fixed.text) { return } // it was said to an agent
             let before = Stage.shared.takeBefore()
@@ -221,10 +229,11 @@ enum Wiring {
         Bubble.shared.anchor()
         // Asked only once Wingman is connected, so the first thing you see is the welcome screen.
         Task {
-            await Voice.shared.requestAuth()
             await Vocabulary.shared.refresh()
             Notify.shared.ask()
-            if UserDefaults.standard.object(forKey: "alwaysListen") as? Bool ?? true, Voice.shared.mode == .off {
+            guard Voice.wakeEnabled else { return }
+            await Voice.shared.requestAuth()
+            if Voice.wakeEnabled, Voice.shared.mode == .off {
                 Voice.shared.startListening(mixWithOthers: !(UserDefaults.standard.bool(forKey: "airpodsControl")))
             }
         }
@@ -296,7 +305,7 @@ enum Wiring {
 
     static func onLeave() {
         // Nobody could answer behind another app, so it doesn’t listen there either.
-        if Alone.on { Voice.shared.stopListening(); return }
+        if Alone.on && !SkyLive.shared.active { Voice.shared.stopListening(); return }
         refresh()
         lookAgain()
         Bubble.shared.leftFront()

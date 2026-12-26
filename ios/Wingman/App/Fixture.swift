@@ -69,6 +69,7 @@ enum Fixture {
     @MainActor static func ready() async {
         #if DEBUG
         while UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
+        if scene == "skylive" { SkyLive.shared.showExample() }
         if scene == "pay" { Wallet.shared.pretend(paying: Payment(shop: "Northgate", host: "northgate.example", amount: "479.00 USD", what: "iPad Air 11-inch, 128 GB, blue. Pick up tomorrow.", card: "1", until: Date().addingTimeInterval(300))) }
         try? await Task.sleep(for: .seconds(3))
         try? (scene ?? "").write(to: URL.documentsDirectory.appending(path: "scene-ready"), atomically: true, encoding: .utf8)
@@ -182,7 +183,7 @@ enum Fixture {
         let ready = PendingConfirm(["id": "a5", "text": "Shop page: Put the new product page live", "agent": "shop-page", "from": "Shop page"])
         let buy = PendingConfirm(["id": "a6", "text": "Scout: Buy the iPad Air for $479 at Northgate", "agent": "scout", "from": "Scout"])
         switch scene {
-        case "home", "hud":
+        case "home", "hud", "skylive":
             brain.requests = [done("w", "Make an agent that watches the price of the iPad Air", "Scout is on it now, and then every day at 8 AM.", 240, task: 93), dentist]
             Cards.shared.take(["id": 11, "task": 93, "card": ["kind": "agent", "slug": "scout"], "state": [:]])
         case "code": brain.requests = [dentist]; brain.confirms = [ready].compactMap { $0 }

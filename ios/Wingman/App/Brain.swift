@@ -131,6 +131,7 @@ final class Brain: ObservableObject {
         var answeredBy = ""
         /// Asked while private mode was on: nothing about it goes out later either.
         var kept = false
+        var screenReceipt: String?
         var reply = ""
         var finished = false
         var failed = false
@@ -314,8 +315,19 @@ final class Brain: ObservableObject {
         for line in lines where !requests[i].quiet {
             if let mark = requests[i].hush, mark != Voice.shared.hushes { requests[i].quiet = true; return }
             requests[i].hush = Voice.shared.hushes
-            onSpeak?(line, requests[i].spoken)
+            if let receipt = requests[i].screenReceipt, ServerVoice.chosen, !LocalAnswer.on {
+                requests[i].screenReceipt = nil
+                onSpeak?(receipt, requests[i].spoken)
+                return
+            }
+            if requests[i].kept {
+                if Speech.When.current.allows(spoken: requests[i].spoken) { Voice.shared.say(line, kept: true) }
+            } else { onSpeak?(line, requests[i].spoken) }
         }
+    }
+
+    func ownerSpeaking() {
+        quieten(all: true)
     }
 
     /// Stop talking. An answer that was partly read out does not start again; `all` silences every one still coming.
@@ -393,6 +405,7 @@ final class Brain: ObservableObject {
             }
         case "speak":
             if let t = e["text"] as? String {
+                if e["always"] as? Bool != true, requests.first(where: { !$0.finished })?.quiet == true { return }
                 if let i = requests.firstIndex(where: { !$0.finished }) { requests[i].speech.alreadySaid(t) }
                 let mine = talking
                 onSpeak?(t, mine || e["always"] as? Bool == true) // a timer you set is said out loud
@@ -494,8 +507,28 @@ final class Brain: ObservableObject {
             if spoken { onSpeak?("What do you need?", true) } else { notice = "What do you need?" }
             return
         }
+        if ["stop", "cancel", "stop talking", "stop now"].contains(t.lowercased().trimmingCharacters(in: .punctuationCharacters)), requests.contains(where: { !$0.finished }) || Voice.shared.speaking {
+            cancelCurrent()
+            return
+        }
+        if !Fixture.on, SkyLive.shared.active, SkyLive.wantsScreen(t) || (!ScreenShare.shared.available && t.lowercased().contains("my screen") && ScreenGuide.requested(t, sharing: true)) {
+            Task {
+                do { _ = try await ScreenShare.shared.ask() }
+                catch { notice = error.localizedDescription; if spoken { onSpeak?(notice, true) } }
+            }
+            return
+        }
+        if ScreenShare.shared.available, ScreenGuide.stops(t) {
+            ScreenShare.shared.disconnect()
+            notice = "Screen access is off. Tap the red indicator to stop the iPadOS broadcast."
+            return
+        }
         if !spoken, Notes.shared.takes(t) { return } // spoken ones were looked at before
         let was = heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, rest = others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t }
+        if pictures.isEmpty, jpeg == nil, !Fixture.on, ScreenGuide.requested(t, sharing: ScreenShare.shared.available) {
+            guide(t, spoken: spoken, advice: codex)
+            return
+        }
         // The camera is open: what you say is about what it sees.
         if !codex, pictures.isEmpty, Eyes.shared.open, !Fixture.on {
             Task { let now = await Eyes.shared.glance(); deliver(t, spoken: spoken, heard: was, others: rest, pictures: now.map { [$0] } ?? []) }
@@ -504,13 +537,42 @@ final class Brain: ObservableObject {
         deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: was, others: rest, pictures: pictures)
     }
 
+    func endCall() {
+        ownerSpeaking()
+        screenTask?.cancel()
+    }
+
+    private var screenTask: Task<Void, Never>?
+    private func guide(_ text: String, spoken: Bool, advice: Bool) {
+        quieten(all: true)
+        screenTask?.cancel()
+        let id = UUID().uuidString, local = staysHere
+        requests.insert(Request(id: id, text: text, codex: false, spoken: spoken, progress: "Checking the shared screen…", here: "Screen", kept: true), at: 0)
+        if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
+        setState("working", "Checking the shared screen…")
+        screenTask = Task {
+            do {
+                let answer = try await ScreenShare.shared.guide(text, privateOnly: local, advice: advice)
+                try Task.checkCancellation()
+                guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
+                requests[i].here = answer.source
+                // Do not read recognized labels out through an external voice service.
+                requests[i].kept = answer.local || local
+                if !local { requests[i].screenReceipt = answer.receipt }
+                complete(id, ["say": answer.text, "ok": true])
+            } catch {
+                complete(id, ["say": Task.isCancelled ? "Stopped." : error.localizedDescription, "ok": false], speak: !Task.isCancelled)
+            }
+        }
+    }
+
     /// Stopping everything always goes to the server: that is where the work is.
     private static func stops(_ t: String) -> Bool { t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) == "stop everything" }
     /// Answered by a model here: you turned that on, your server is away, or nothing there can answer yet.
     private var staysHere: Bool { LocalAnswer.on || (LocalAnswer.ready && ((offline && !connected) || HomeFeed.shared.needsAi)) }
 
     private func deliver(_ t: String, codex wanted: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = []) {
-        quieten(all: false)
+        quieten(all: true)
         let codex = wanted && !LocalAnswer.on
         let id = UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
@@ -536,6 +598,7 @@ final class Brain: ObservableObject {
         let window = codex ? nil : CommandWindow()
         Task {
             defer { window?.finish() }
+            guard requests.contains(where: { $0.id == id && !$0.finished }) else { return }
             do { complete(id, try await SharedConfig.post(codex ? "/v1/codex/ask" : "/v1/say?json=1", payload)) }
             catch {
                 guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
@@ -563,14 +626,18 @@ final class Brain: ObservableObject {
         requests[i].reply = say.isEmpty ? (ok ? "Done." : "You moved on before this was finished.") : say
         requests[i].progress = ok ? "Done" : "Needs attention"
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
-        lastSay = requests[i].reply
+        // Keep recognized labels out of Lock Screen updates and shared widget defaults.
+        if !requests[i].quiet || i == 0 {
+            lastSay = requests[i].here.hasPrefix("Screen") ? (ok ? "Screen guidance ready." : "Check screen sharing.") : requests[i].reply
+        }
         if speak { readOut(requests[i].speech.finish(say), i) }
         // Go on talking without the wake phrase, unless something newer is still running.
-        if speak, requests[i].spoken, !say.isEmpty, !requests.contains(where: \.running) { Voice.shared.invite() }
-        if speak { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
+        if speak, !requests[i].quiet, requests[i].spoken, !say.isEmpty, !requests.contains(where: \.running) { Voice.shared.invite() }
+        if speak, !requests[i].quiet, !requests[i].here.hasPrefix("Screen") { Notify.shared.finished(requests[i].text, Speech.plain(requests[i].reply)) }
         if let next = requests.first(where: { !$0.finished && !$0.uncertain }) { setState("working", next.progress) }
-        else { setState(ok ? "done" : "needs-you", lastSay) }
-        if Alone.on { SaidHere.keep(requests.compactMap(\.line)) }
+        else if !requests[i].quiet || i == 0 { setState(ok ? "done" : "needs-you", lastSay) }
+        else { setState(requests.first?.failed == true ? "needs-you" : "done", lastSay) }
+        if Alone.on { SaidHere.keep(requests.filter { !$0.here.hasPrefix("Screen") }.compactMap(\.line)) }
     }
 
     /// What was said on this device alone, after a restart and after a server was connected.
@@ -632,6 +699,7 @@ final class Brain: ObservableObject {
 
     /// Clears the conversation here and the brain's recent context. Memory, rules and History stay.
     func startOver() {
+        cancelCurrent()
         clearedAt = Date().timeIntervalSince1970 * 1000
         requests.removeAll(where: \.finished)
         lastSay = ""
@@ -682,7 +750,7 @@ final class Brain: ObservableObject {
         setState("done", inserted ? "Typed" : "Copied")
     }
     /// Words while you are still talking. In private mode they stay here like everything else.
-    func partial(_ text: String) { if !LocalAnswer.on { send(["type": "partial", "text": text]) } }
+    func partial(_ text: String) { if !LocalAnswer.on && !ScreenShare.shared.available { send(["type": "partial", "text": text]) } }
     func answer(_ c: PendingConfirm, _ ok: Bool, always: Bool = false) {
         Task {
             do {
@@ -702,12 +770,16 @@ final class Brain: ObservableObject {
     }
     private var hereTask: Task<Void, Never>?
     private func answerHere(_ id: String, _ text: String) {
-        let recent = requests.filter { $0.finished && !$0.failed && $0.id != id && Date().timeIntervalSince($0.ended ?? $0.started) < 1800 }
+        let recent = requests.filter { !$0.here.hasPrefix("Screen") && $0.finished && !$0.failed && $0.id != id && Date().timeIntervalSince($0.ended ?? $0.started) < 1800 }
         if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.ready ? LocalAnswer.name : UIDevice.current.model; requests[i].kept = LocalAnswer.on; requests[i].progress = "Thinking on this device" }
-        hereTask?.cancel()
+        let previous = hereTask
+        previous?.cancel()
         hereTask = Task {
             do {
+                await previous?.value
+                try Task.checkCancellation()
                 if let out = await MiniAnswer.known(text) {
+                    try Task.checkCancellation()
                     if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = "Device tools" }
                     settle(id, out); return
                 }
@@ -743,7 +815,7 @@ final class Brain: ObservableObject {
                 complete(id, ["ok": true, "say": said])
             } catch {
                 let stopped = error is CancellationError || Task.isCancelled
-                complete(id, ["ok": false, "say": stopped ? "Stopped." : error.localizedDescription])
+                complete(id, ["ok": false, "say": stopped ? "Stopped." : error.localizedDescription], speak: !stopped)
             }
         }
     }
@@ -759,24 +831,41 @@ final class Brain: ObservableObject {
     /// Stop the task in hand. Other work and Autopilot are left alone.
     func stop() { cancelCurrent() }
 
-    /// "cancel" is the brain's stop for one task. The word "stop" would stop everything and pause Autopilot.
+    /// Retire the local rows synchronously. Late HTTP replies, deltas and reconnects cannot restart them.
     func cancelCurrent() {
-        let running = requests.filter { !$0.finished && !$0.uncertain }
         quieten(all: true)
-        // An answer made here is stopped here; the server never heard of it.
-        if running.contains(where: { !$0.here.isEmpty }) { hereTask?.cancel(); if running.allSatisfy({ !$0.here.isEmpty }) { return } }
-        // The brain cannot stop a ChatGPT mode answer by itself, so do not claim it did.
-        if running.contains(where: \.codex) { notice = "ChatGPT mode finishes its answer, but it won’t be read out." }
-        if Alone.on || (!running.isEmpty && running.allSatisfy(\.codex)) { return }
-        Task { do { _ = try await SharedConfig.post("/v1/say?json=1", ["text": "cancel"]) } catch { notice = "Stop didn’t reach Wingman. " + error.localizedDescription } }
+        screenTask?.cancel()
+        hereTask?.cancel()
+        let remote = requests.filter { !$0.finished && $0.here.isEmpty }.map(\.id)
+        for i in requests.indices where !requests[i].finished {
+            requests[i].finished = true
+            requests[i].ended = Date()
+            requests[i].uncertain = false
+            requests[i].failed = true
+            requests[i].progress = "Stopped"
+            requests[i].reply = requests[i].here.isEmpty ? "Stopped waiting." : "Stopped."
+        }
+        setState("idle", "")
+        guard !remote.isEmpty, !Alone.on else { return }
+        Task {
+            do {
+                for start in stride(from: 0, to: remote.count, by: 40) {
+                    let batch = Array(remote.dropFirst(start).prefix(40))
+                    let result = try await SharedConfig.post("/v1/tasks/interrupt", ["refs": batch], timeout: 6)
+                    let stopped = result["stopped"] as? [String] ?? []
+                    for i in requests.indices where stopped.contains(requests[i].id) { requests[i].reply = "Stop requested." }
+                    if stopped.count != batch.count { notice = "Stopped waiting. Check Activity before repeating an action that may already have finished." }
+                }
+            } catch { notice = "Stopped here. I couldn’t confirm the stop on your server." }
+        }
     }
 
     /// Stop everything: every task, waiting approvals and Autopilot.
     func kill() {
+        SkyLive.shared.end()
         Voice.shared.cancelCommand()
         _ = Notes.shared.takes("stop") // what was written so far stays
-        quieten(all: true)
-        hereTask?.cancel()
+        cancelCurrent()
         deliver("stop everything") // not through say(): stopping must never start the helper
     }
 
