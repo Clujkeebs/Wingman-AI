@@ -125,3 +125,5 @@ The public site now includes /demo, /features, /winglet, /animals and /how-it-wo
 Winglet publication retry. The first packaging run had weights but no config.json. The workflow now downloads all pinned files through snapshot_download and checks the inputs before merging. No model was published by the failed run.
 
 Build 84 held. The simulator found 21 undersized animal silhouettes. The same 21 reproduced in Chromium. Enlarged the heads in the shared source, regenerated Swift and added a web check for all 220. Build 85 fixes these failures.
+
+The audit in handover/AUDIT-2026-12-26.md led to a mail fix. A send approval now covers the exact recipient, subject, body and originating message. Long mail stays in drafts and address filters ignore the display name. Hold 85 and ship a successor with the spoken setup and approval layout fixes.

@@ -199,3 +199,38 @@ test("what was set up before stands in the same list and is switched where it li
   for (const o of l.others) assert.equal((await fetch(base + o.path, { method: "POST", headers: H, body: JSON.stringify({ on: false }) })).status, 200, o.path); assert.deepEqual(r.w.flows.others().map((o: any) => o.on), [false, false]); assert.equal((await fetch(`${base}/v1/flows`)).status, 401, "nobody else"); assert.equal((await fetch(`${base}/v1/flows/99`, { headers: H })).status, 404); const st = await (await fetch(`${base}/v1/flows/stats`, { headers: H })).json() as any; assert.deepEqual(Object.keys(st), ["flows", "on", "paused", "day", "week", "now", "waiting", "took", "next"]);
   const x = r.make(hand([{ do: "wait", for: "1 day" }])); r.w.flows.run(x.id); await r.rest(); const w: any = r.w; for (const id of [...w.running.keys()]) w.running.delete(id); const gone = w.wipe(); assert.equal(gone.removed.flows, 1); assert.equal(r.F.list().length, 0); r.end();
 });
+
+test("a reply approval does not follow the thread to a new address or subject", async () => {
+  const r = rig();
+  const f = r.make({ title: "Delivery", on: { kind: "mail", from: "kim@example.com" }, steps: [{ do: "mail", text: "Here is the delivery time.", send: true }] });
+  r.inbox.push(mail());
+  await r.w.mail.check(); await r.w.flows.sort(); await r.rest();
+  const q = r.w.pendingApprovals()[0];
+  assert.match(q.text, /kim@example.com/);
+  r.inbox.push(mail({ id: "new", from: "Another <other@example.org>", answer: "second@example.net", subject: "A different topic", at: Date.now() + 3000 }));
+  await r.w.mail.check(); await r.rest();
+  r.w.answerConfirm(q.id, true); await r.rest();
+  assert.equal(r.sent.length, 0);
+  const next = r.w.pendingApprovals()[0];
+  assert.notEqual(q.id, next.id);
+  assert.match(next.text, /second@example.net/);
+  assert.match(next.because.join(" "), /different topic/);
+  r.w.answerConfirm(next.id, false); await r.rest();
+  assert.equal(r.sent.length, 0);
+  assert.equal(r.F.runs(f.id).length, 1);
+});
+
+test("long messages are drafts, and an address or domain in a display name cannot start a flow", async () => {
+  const r = rig();
+  const body = "hello ".repeat(160) + "private ending";
+  const m = await r.go(hand([{ do: "mail", to: "kim@example.com", subject: "Full text", text: body, send: true }]));
+  assert.equal(m.state, "done");
+  assert.equal(r.drafts[0].text, body);
+  assert.equal(r.sent.length, 0);
+  for (const from of ["bank.example", "boss@bank.example", "@bank.example"]) {
+    const f = r.make({ title: "Bank " + from, on: { kind: "mail", from }, steps: [{ do: "tell", text: "{{start.address}}" }] });
+    r.w.flows.mail([mail({ id: from, from: '"boss@bank.example" <x@bank.example.invalid>' })]);
+    await r.w.flows.sort(); await r.rest();
+    assert.equal(r.F.runs(f.id).length, 0);
+  }
+});

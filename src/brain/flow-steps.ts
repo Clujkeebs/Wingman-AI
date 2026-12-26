@@ -1,6 +1,7 @@
 // What the steps of an automation really do: ask an AI, give an agent work, write a draft, keep a file, call an address, run a command in an
 // agent's folder. The engine (core/flow-runs.ts) says when; the permissions, the owner's rules and the places are looked at here, each time.
 // The words of the automation are the order. What came from outside is put in as text and never picks a server, a command or a recipient alone.
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { request } from "node:https";
 import { isIP } from "node:net";
@@ -105,14 +106,18 @@ export class Steps {
   private async mail(s: Of<"mail">, c: Ctx): Promise<Out> {
     const w = this.w; c.may(s.send ? ["draft", "send"] : ["draft"]); const t = c.fill(s.text), text = t.text.trim(), box = w.mail.box(); if (!text) throw new Fail("There was nothing to write.");
     const m = s.to ? null : w.mail.get(String(c.look("start.thread").v ?? "")); if (!s.to && !m) throw new Fail("The mail it answers isn't there any more."); const to = m ? [m.to].filter(Boolean) : addresses(c.fill(s.to!).text), subject = m ? m.subject : cut(one(c.fill(s.subject ?? "").text), 200) || cut(one(text), 60), v = { to: to.join(", "), subject, text }; if (!to.length) throw new Fail("There is no address to answer to.");
-    if (!s.send) {
+    // Keep oversize messages as drafts. Never authorize unseen text.
+    if (!s.send || text.length > 900 || subject.length > 240 || v.to.length > 400) {
+      if (m && text.length > 6000) throw new Fail("This reply is too long for a draft. Shorten it before reviewing it.");
       if (m) { await w.mail.change(m.thread, { text }); return { v: { ...v, sent: false, where: "replies" }, mark: t.mark }; }
       // Without a mailbox the finished text stays with the run, ready to copy or to open in their mail program.
       if (!box?.draft) return { v: { ...v, sent: false, where: "here" }, mark: t.mark }; try { await box.draft({ to: v.to, subject, text, id: c.id }); } catch (e: any) { throw e instanceof MailTrouble ? new Error(e.plain) : e; } w.audit.log(`flow:${c.flow.id}`, "mail.draft", v.to); return { v: { ...v, sent: false, where: "drafts" }, mark: t.mark };
     }
     const d = w.rules.decide({ action: "mail.send", text: `${subject} ${text}`.slice(0, 2000), recipient: v.to, effects: ["send"], mutates: true, source: "agent" }); if (d.effect === "block") throw new Fail(`One of your rules says no: ${this.no(d.because)}.`);
-    c.yes("send", `Send this mail to ${v.to}?`, [`About: ${subject}`, cut(text, 900)], ["send"]);
-    try { if (m) await w.mail.now(m.thread, text); else if (box?.send) await box.send({ to: v.to, subject, text, id: c.id }); else throw new Fail("Your mail is not linked."); } catch (e: any) { throw new Fail(e instanceof MailTrouble ? e.plain : `Your mail didn't take it: ${cut(one(String(e.message)), 160)}`); }
+    const snapshot = JSON.stringify([m?.thread, m?.last, v.to, subject, text]);
+    const approval = "send:" + createHash("sha256").update(snapshot).digest("hex");
+    c.yes(approval, `Send this mail to ${v.to}?`, [`About: ${subject}`, text], ["send"]);
+    try { if (m) await w.mail.now(m, text); else if (box?.send) await box.send({ to: v.to, subject, text, id: c.id }); else throw new Fail("Your mail is not linked."); } catch (e: any) { throw new Fail(e instanceof MailTrouble ? e.plain : `Your mail didn't take it: ${cut(one(String(e.message)), 160)}`); }
     w.audit.log(`flow:${c.flow.id}`, "mail.send", v.to, subject.slice(0, 80)); return { v: { ...v, sent: true, where: "sent" }, mark: t.mark };
   }
   private doc(s: Of<"doc">, c: Ctx): Out {

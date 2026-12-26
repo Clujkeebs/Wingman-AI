@@ -4,7 +4,7 @@ Winglet interprets short requests. The app checks the proposed action against th
 
 ## First local measurement
 
-The 105 held requests were kept out of training. We used the pinned MiniCPM5-2B base, the 523-step adapter, Q4_K_M, llama.cpp b10373 and train/setup.json. The action threshold was 0.85 and the answer threshold was −0.45.
+The 105 held requests were kept out of training. Some had already informed app rules during the base measurement in FIRST.md, so this is a regression benchmark, not a blind estimate of performance. We used the pinned MiniCPM5-2B base, the 523-step adapter, Q4_K_M, llama.cpp b10373 and train/setup.json. The action threshold was 0.85 and the answer threshold was −0.45.
 
 | Decision | Right | Asked or handed on when more was possible | Wrong |
 |---|---:|---:|---:|

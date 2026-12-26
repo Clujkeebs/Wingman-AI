@@ -15,6 +15,7 @@ import { noteContent, type Taint } from "./agent.js";
 import { ownerOf, runAs } from "./apart.js";
 import { fromTemplate, TEMPLATES } from "./flow-templates.js";
 import { Steps } from "./flow-steps.js";
+import { mailboxOf, matchesSender } from "./sender.js";
 import type { Msg } from "./mail.js";
 import { jsonOf, think } from "./think.js";
 import { PICK } from "./whens.js";
@@ -66,8 +67,8 @@ export class Automations {
     try {
       this.w.db.prepare("delete from flow_inbox where at<? or tries>40").run(Date.now() - 2 * DAY);
       for (;;) {
-        const rows = (this.w.db.prepare("select id, mail from flow_inbox order by id limit 12").all() as any[]).map(r => ({ id: Number(r.id), m: JSON.parse(r.mail) as Msg })), rules = this.on("mail"); if (!rows.length) return; const has = (t: string, part?: string) => !part || t.toLowerCase().includes(part.toLowerCase()), hard = (f: Flow, m: Msg) => { const o = f.spec.on as Extract<FlowSpec["on"], { kind: "mail" }>; return m.at > f.made && has(m.from, o.from) && has(m.subject, o.subject); }, what = (f: Flow) => (f.spec.on as { what?: string }).what;
-        const fire = (f: Flow, m: Msg) => { const address = m.from.match(/<\s*([^<>\s]+)\s*>/)?.[1] ?? m.from.trim(); this.flows.begin(f.id, { why: cut(`Mail from ${m.from.replace(/<[^>]*>/, "").replace(/["']/g, "").trim() || address}: ${m.subject}`, 150), key: `mail:${m.id}`, mark: 1, start: { from: m.from, name: m.from.replace(/<[^>]*>/, "").replace(/["']/g, "").trim() || address, address, subject: m.subject, text: m.text, thread: m.thread, id: m.id, at: new Date(m.at).toISOString() } }); };
+        const rows = (this.w.db.prepare("select id, mail from flow_inbox order by id limit 12").all() as any[]).map(r => ({ id: Number(r.id), m: JSON.parse(r.mail) as Msg })), rules = this.on("mail"); if (!rows.length) return; const has = (t: string, part?: string) => !part || t.toLowerCase().includes(part.toLowerCase()), hard = (f: Flow, m: Msg) => { const o = f.spec.on as Extract<FlowSpec["on"], { kind: "mail" }>; return m.at > f.made && matchesSender(m.from, o.from) && has(m.subject, o.subject); }, what = (f: Flow) => (f.spec.on as { what?: string }).what;
+        const fire = (f: Flow, m: Msg) => { const address = mailboxOf(m.from); this.flows.begin(f.id, { why: cut(`Mail from ${m.from.replace(/<[^>]*>/, "").replace(/["']/g, "").trim() || address}: ${m.subject}`, 150), key: `mail:${m.id}`, mark: 1, start: { from: m.from, name: m.from.replace(/<[^>]*>/, "").replace(/["']/g, "").trim() || address, address, subject: m.subject, text: m.text, thread: m.thread, id: m.id, at: new Date(m.at).toISOString() } }); };
         for (const f of rules) if (!what(f)) for (const r of rows) if (hard(f, r.m)) fire(f, r.m);
         const ask = rules.filter(what), some = rows.filter(r => ask.some(f => hard(f, r.m)));
         if (some.length) {

@@ -7,6 +7,7 @@ import { formula } from "../core/minis.js";
 import type { DB } from "../core/db.js";
 import { events } from "./brief.js";
 import { jsonOf, think } from "./think.js";
+import { matchesSender } from "./sender.js";
 import type { Msg } from "./mail.js";
 import type { Wingman } from "./wingman.js";
 
@@ -88,8 +89,7 @@ export class Whens {
       const sender = what.match(/^(?:(?:new |any )?e?mails? )?from ([^\s<>@]+@[^\s<>@]+)$/)?.[1];
       if (!sender && !/^(?:(?:all|any|every|each) )?(?:new )?e?mails?$/.test(what)) { rules.push(r); continue; }
       for (const m of fresh) {
-        const from = (m.from.match(/<([^<>]+)>\s*$/)?.[1] ?? m.from).trim().toLowerCase();
-        if (!sender || from === sender) deliver(r, m);
+        if (matchesSender(m.from, sender)) deliver(r, m);
       }
     }
     const all = fresh.filter(m => rules.some(r => m.at > r.at)).slice(0, 20); if (!rules.length || !all.length) return;

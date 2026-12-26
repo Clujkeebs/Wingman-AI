@@ -32,7 +32,7 @@
     "proof": [["docs/SETUP.md", "No paid Apple Developer account is needed"], ["docs/SETUP.md", "Apps last 7 days"], ["TODO.md", "Refresh All"], ["tools/ios_source.py", "source"]] },
   { "id": "automation-running", "q": "Why does my iPad say “Automation Running”?", "a": [
     "Older builds could use a separate app to tap inside other apps. Apple shows this notice during automation.",
-    "The new app works on its own. You can remove the old runner. Wingman can open apps, use Shortcuts and work through its browser or a connected account."],
+    "After the next update you can remove the old runner. Wingman can open apps, use Shortcuts and work through its browser or a connected account."],
     "proof": [["HANDOVER.md", "Never hide, cover or defeat it"], ["test/taps.test.ts", "test("], ["docs/AGENTS.md", "without the screen"]] },
   { "id": "offline", "q": "Does it work without internet?", "a": [
     "Partly: a small model on the iPad can still talk, explain and write.",
@@ -53,9 +53,9 @@
     "They come by way of Kilo. That’s why Wingman never gives this AI your mail, notes, contacts, calendar or what it knows about you, and tells you when a job needs another one. About 200 questions an hour are the limit."],
     "proof": [["src/core/ais.ts", "may keep what is written there and train with it"], ["src/core/ais.ts", "about 200 questions an hour are the limit"], ["src/core/ais.ts", "never gives it your mail, notes, contacts, calendar"]] },
   { "id": "winglet", "q": "What is Winglet?", "a": [
-    "Winglet is Wingman’s own small AI for the iPad and iPhone, and it isn’t in a version you can install yet.",
-    "It’s a small open model, two gigabytes at most, that runs on the device: free, private and without internet. It is made for small things like reminders, alarms and short answers, and it says so when something is too much for it. It isn’t as strong as a large AI in the cloud, and we won’t tell you it is. When it’s ready, it will stand under [What’s new](/changelog)."],
-    "proof": [["handover/contract-mini.md", "It is not as strong as a large cloud model and nothing may say it is"], ["handover/contract-mini.md", "2 GB at most"], ["release/ipad-run", "51804326921"]] }
+    "Winglet is Wingman’s small offline assistant. In the next iPad and iPhone update, look under Your AIs. The optional download is 1.56 GB and needs a device with at least 5 GB of memory.",
+    "Try a reminder or an alarm. The model can miss details, so check important requests. [See Winglet’s results](/winglet)."],
+    "proof": [["tools/mini/RESULTS.md", "105 held requests"], ["ios/Wingman/Local/LocalModels.swift", "needs(1561314880)"]] }
  ] },
  { "id": "agents", "name": "Agents and automations", "list": [
   { "id": "agents", "q": "What is an agent, and does it work while I sleep?", "a": [

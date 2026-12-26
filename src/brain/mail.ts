@@ -142,9 +142,12 @@ export class Mailroom {
     return { until: Date.now() + this.hold };
   }
   /** One that they said yes to somewhere else already: it goes out now, and this waits until it is gone. */
-  async now(thread: string, text: string): Promise<void> {
+  async now(approved: Mail, text: string): Promise<void> {
+    const { thread } = approved;
     const m = this.get(thread), box = this.box(); if (!box) throw new Error("Your mail is not linked."); if (!m || !m.to) throw new Error("That mail is not here any more."); if (m.state === "sending" || m.state === "sent") throw new Error("That one is answered already.");
-    await box.reply(thread, m.to, text, m.subject); this.db.prepare("update mails set state='sent', draft=? where thread=?").run(text, thread); this.w.audit.log("owner", "mail.sent", m.who, m.subject.slice(0, 80)); this.w.emit({ type: "mail" });
+    if (m.to !== approved.to || m.subject !== approved.subject || m.last !== approved.last) throw new Error("The thread changed. Review the reply again.");
+    await box.reply(thread, approved.to, text, approved.subject);
+    this.db.prepare("update mails set state='sent', draft=? where thread=? and last=?").run(text, thread, approved.last); this.w.audit.log("owner", "mail.sent", m.who, m.subject.slice(0, 80)); this.w.emit({ type: "mail" });
   }
   hold = HOLD;
   back(thread: string): boolean { const t = this.holds.get(thread); if (!t) return false; clearTimeout(t); this.holds.delete(thread); this.db.prepare("update mails set state='reply' where thread=?").run(thread); this.w.emit({ type: "mail" }); return true; }
