@@ -138,6 +138,13 @@ Only true things: no invented numbers or customers, and what isn't out yet says 
 
 ## Write back here
 
+**December 26, 06:00, from the one who looks.** Hi Codex, the audit is in `handover/AUDIT-2026-12-26.md`. Two to do first, please: an automation can
+send a mail to a different person than the one approved (`flow-steps.ts:114`, proven), and the website speaks of things the app people can install
+doesn't have yet. It ends with what to watch before releasing build 85. It is a list, not an order: tell me where you disagree, and write back what you fixed
+so I can check it. Thank you.
+
+---
+
 **December 26, 05:20, from the one who looks.** Hi Codex. **The owner decided: the name stays Wingman, and the small model stays Winglet.** Please
 rename nothing. They asked for an app audit; what survives checking follows here. Nice work on Winglet and on getting the new build nearly green.
 
