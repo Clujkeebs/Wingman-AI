@@ -44,6 +44,7 @@ enum SignInReturn: Equatable {
 final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     static let shared = Services()
     @Published var list: [Service] = []
+    private var revision = 0
     @Published var loading = false
     @Published var problem = ""
     @Published var busy = ""
@@ -64,12 +65,17 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
 
     func load() async {
         guard !Fixture.on, SharedConfig.configured else { return }
+        revision += 1
+        let mine = revision
         loading = true
-        defer { loading = false }
+        defer { if mine == revision { loading = false } }
         do {
-            list = (try await SharedConfig.get("/v1/services?v=2") as? [[String: Any]] ?? []).compactMap(Service.init)
+            let response = try await SharedConfig.get("/v1/services?v=2")
+            guard mine == revision, !Task.isCancelled else { return }
+            guard let rows = response as? [[String: Any]] else { throw SharedConfig.APIError.invalid }
+            list = rows.compactMap(Service.init)
             problem = ""
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        } catch { if mine == revision && !Task.isCancelled { problem = error.localizedDescription } }
     }
 
     /// From two letters on. A moment after the last key, so that not every letter is a question.
@@ -116,14 +122,16 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         defer { busy = "" }
         do {
             let r = try await SharedConfig.post("/v1/oauth/\(id)/start", ["app": true], timeout: 60)
-            if let c = r["code"] as? String { await github(c); return }
-            if let text = r["url"] as? String, let url = URL(string: text), url.scheme == "https" {
+            if let c = r["code"] as? String { await github(c) }
+            else if let text = r["url"] as? String, let url = URL(string: text), url.scheme == "https" {
                 let eye = Task { await self.watch(id) }
                 defer { eye.cancel() }
                 if case .failed(let why) = try await open(url) { problem = why }
             }
         } catch { problem = error.localizedDescription }
+        let failure = problem
         await load()
+        if problem.isEmpty { problem = failure }
         await HomeFeed.shared.load()
         // Closed by you a moment too early, or by itself: what counts is what the server sees.
         if list.first(where: { $0.id == id })?.state == "connected" { problem = ""; Haptics.tick() }
@@ -156,13 +164,16 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     private func github(_ c: String) async {
         code = c
         defer { code = "" }
-        for _ in 0..<300 {
+        let deadline = Date().addingTimeInterval(900)
+        while Date() < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3))
-            guard !code.isEmpty else { return } // closed by you; the code still works until it expires
-            guard let r = try? await SharedConfig.get("/v1/oauth/github/status") as? [String: Any] else { continue }
-            if r["connected"] as? Bool == true { await load(); return }
+            guard code == c, !Task.isCancelled else { return } // closed by you; the code still works until it expires
+            guard let r = try? await SharedConfig.get("/v1/oauth/github/status", timeout: 8) as? [String: Any] else { continue }
+            guard code == c else { return }
+            if r["connected"] as? Bool == true { return }
             if let why = r["error"] as? String, !why.isEmpty { problem = why; return }
         }
+        if code == c { problem = "GitHub sign-in timed out. Tap Connect to get a new code." }
     }
 
     /// Nil when you closed the page yourself.
@@ -211,6 +222,7 @@ enum ServiceGroup {
 }
 
 struct ServicesView: View {
+    @Environment(\.scenePhase) private var phase
     @ObservedObject private var services = Services.shared
     @State private var leaving: Service?
     @State private var q = Fixture.scene == "findapp" ? "max" : ""
@@ -235,7 +247,7 @@ struct ServicesView: View {
         }
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
         .titled("Apps and accounts")
-        .task { await services.load() }.refreshable { await services.load() }
+        .task(id: phase) { if phase == .active { await services.load() } }.refreshable { await services.load() }
         .task(id: q) { await services.seek(q) }
         .confirmationDialog("Disconnect \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { if let s = leaving { services.disconnect(s) } }
@@ -337,7 +349,7 @@ struct CodeSheet: View {
         VStack(spacing: 24) {
             Text("Type this code on GitHub").headline3()
             Text(services.code).font(.system(size: 44, weight: .bold, design: .monospaced)).minimumScaleFactor(0.6).lineLimit(1).textSelection(.enabled).privacySensitive()
-            Button { UIPasteboard.general.string = services.code; copied = true; openURL(URL(string: "https://github.com/login/device")!) } label: { QuietLabel(text: "Copy code and open GitHub", filled: true) }.buttonStyle(Pressed())
+            Button { UIPasteboard.general.setItems([["public.utf8-plain-text": services.code]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(900)]); copied = true; openURL(URL(string: "https://github.com/login/device")!) } label: { QuietLabel(text: "Copy code and open GitHub", filled: true) }.buttonStyle(Pressed())
             Text(copied ? "Copied. Come back here when GitHub says you’re done." : "Only type it on github.com. This closes by itself when GitHub accepts it.")
                 .font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)
         }

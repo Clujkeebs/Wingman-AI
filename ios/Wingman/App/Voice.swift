@@ -597,6 +597,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     func talk() {
+        guard !talkMode else { return }
         if mode == .command { finishCommand(); return }
         readPermission()
         // Your contacts are asked for once, the first time you talk, so names are right from the start. On this device alone you find that in Settings.
@@ -628,6 +629,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     private func beginTalk() {
+        guard !talkMode || choosing else { return }
         stopSpeaking()
         if authorized, !engine.isRunning, UIApplication.shared.applicationState != .active {
             // The microphone can only start in front. Wait a few seconds for Wingman to get there, then forget it.
@@ -721,6 +723,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     /// The words so far of the running task. `ended` when the recognizer closed a stretch of speech.
     func hear(_ text: String, ended: Bool = false, final: Bool = false, others: [String] = []) {
         guard mode != .off else { return }
+        // A call may only collect a conversational turn. Ignore wake phrases between turns.
+        guard !talkMode || choosing else { if final { beginTask() }; return }
         spoken.take(text, ended: ended || final)
         if speaking, !headphones {
             // Over the speaker it hears itself too, so only "stop" and "Hey Wingman" cut in.
@@ -848,7 +852,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             answers.forEach { say($0) }
             return
         }
-        if !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach { say($0) } }
+        if !talkMode && !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach { say($0) } }
     }
 
     /// An answer or a question is on its way: once it has been read out, listen a little while without "Hey Wingman".

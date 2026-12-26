@@ -37,6 +37,8 @@ import { whichOnes } from "./tips.js";
 import { board } from "./board.js";
 import { MANIFEST, webFile } from "./web.js";
 import { Site } from "./site.js";
+import { lineConfig, Meeting, Phone } from "./calls.js";
+import { think, discreet } from "./think.js";
 import { nightRoutes } from "./night.js";
 import { ICON, ICON_180, ICON_512 } from "./icons.js";
 import { siteFile, readSite, SITE_CSP } from "./sites.js";
@@ -122,6 +124,11 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const cookie = (req: IncomingMessage, key: string, age = 90 * 86_400) => `${COOKIE}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${/^(?:localhost|127\.0\.0\.1)(?::|$)/.test(String(req.headers.host)) ? "" : "; Secure"}`;
   /** Someone the owner invited: their key opens their own Wingman and nothing here. */
   const guest = (req: IncomingMessage, url: URL) => { const d = door(req); return d?.person ? people?.byId(d.person) ?? null : people?.who(req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "") ?? null; };
+  const callAnswer = (question: string, prior: string) => think(w,
+    "You are Wingman on a voice call. Be warm and conversational. Give one short, useful spoken answer. You have no tools or account access. Never claim you acted.",
+    prior + "\nCaller: " + question, 9000, undefined, 160);
+  const phone = new Phone(inner ? null : lineConfig(), callAnswer);
+  const meeting = new Meeting(w.db);
   const started = Date.now(), site = new Site(w, people, inner);
   if (people) { people.hears = (id, m) => w.learning.from(id, m); people.left = id => w.learning.gone(id); }
   const connector = connectorPath(w);
@@ -155,6 +162,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
   const route = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> => {
     const p = url.pathname;
     try {
+      if (p.startsWith("/voice/incoming") && !inner && req.method === "POST" && !url.search) {
+        if (!req.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")) return json(res, 415, {});
+        const xml = await phone.receive(p, await body(req, 16384), String(req.headers["x-twilio-signature"] ?? ""));
+        if (!xml) return json(res, 403, {});
+        res.writeHead(200, { "content-type": "text/xml", "cache-control": "no-store" }); return res.end(xml);
+      }
       if (p === "/health") { const h = w.brainHealth(); return json(res, h.db ? 200 : 503, { ok: h.db, ...h, uptime_s: Math.round((Date.now() - started) / 1000), ipad: w.relay.connected ? "relay" : "away", paused: w.paused }); }
       if (p.startsWith("/s/") && p.includes("/api/") && await w.online.serve(req, res, url, place(req), tries, most => body(req, most))) return;
       if (p.startsWith("/s/") && req.method === "GET") {
@@ -252,6 +265,27 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
       }
       if (!authed(req, url)) { if (site.lost(req, res, url)) return; return json(res, 401, { error: "owner token required" }); }
+      if (p.startsWith("/v1/calls/")) {
+        res.setHeader("cache-control", "no-store");
+        if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, { error: "Owner access required." });
+        if (req.method === "GET" && p === "/v1/calls/status") {
+          const state = await meeting.status().catch(() => ({ enabled: meeting.enabled, active: true, status: "status_unavailable" }));
+          return json(res, 200, { ...state, number: phone.number, voice: discreet(w) });
+        }
+        if (req.method !== "POST") return json(res, 405, {});
+        const input = JSON.parse(await body(req, 16000));
+        if (p === "/v1/calls/meeting") {
+          try { await meeting.perform(input); return json(res, 200, { ok: true }); }
+          catch { return json(res, 409, { error: "Couldn’t confirm the meeting request. Check the link and Recall dashboard before retrying." }); }
+        }
+        if (p === "/v1/calls/answer") {
+          const turn = z.object({ text: z.string().trim().min(1).max(800), prior: z.string().max(2200) }).strict().safeParse(input);
+          if (!turn.success) return json(res, 400, { error: "Please ask a shorter question." });
+          try { return json(res, 200, { answer: (await callAnswer(turn.data.text, turn.data.prior)).slice(0, 650) }); }
+          catch { return json(res, 503, { error: "Couldn’t answer in time. Check the server’s AI connection." }); }
+        }
+        return json(res, 404, {});
+      }
       if (await site.mine(req, res, url, 0)) return;
       if (p === "/v1/doors" || p.startsWith("/v1/doors/")) return doors(req, res, p, 0);
       if (await learnRoutes(w, people, req, res, url, { body, json, inner })) return;
@@ -333,6 +367,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         return json(res, 404, { error: "Unknown action" });
       }
       if (p.startsWith("/v1/codex/")) {
+        if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, { error: "Owner access required." });
         res.setHeader("Cache-Control", "no-store");
         if (!req.headers.authorization) return json(res, 401, { error: "Bearer authorization required" });
         const action = p.slice("/v1/codex/".length);
@@ -358,6 +393,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
         return json(res, 404, { error: "Unknown Codex action" });
       }
+      if (p.startsWith("/v1/oauth/") || p.startsWith("/v1/services")) res.setHeader("cache-control", "no-store");
       // Cheap to poll while the owner types the GitHub code.
       if (p === "/v1/oauth/github/status" && req.method === "GET") return json(res, 200, { connected: !!w.github.token, code: w.github.pending, error: w.github.error });
       const om = p.match(/^\/v1\/oauth\/([a-z0-9_-]+)\/(start|signout)$/);

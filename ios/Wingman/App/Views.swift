@@ -44,6 +44,8 @@ struct SettingsEntry: Identifiable, Hashable {
          SettingsEntry(id: "vault", title: "Logins and cards", icon: "key"),
          SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
+        SettingsEntry(id: "calls", title: "Calls and meetings", icon: "phone"),
+        SettingsEntry(id: "notifications", title: "Notifications", icon: "bell"),
          SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
          SettingsEntry(id: "use", title: "What Wingman can use", icon: "checklist"),
          guest ? SettingsEntry(id: "me", title: "My account", icon: "person.crop.circle") : SettingsEntry(id: "people", title: "People", icon: "person.2"),
@@ -53,6 +55,8 @@ struct SettingsEntry: Identifiable, Hashable {
     private static let here = [
         SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
         SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
+        SettingsEntry(id: "calls", title: "Calls and meetings", icon: "phone"),
+        SettingsEntry(id: "notifications", title: "Notifications", icon: "bell"),
         SettingsEntry(id: "use", title: "What Wingman can use", icon: "checklist"),
         SettingsEntry(id: "appearance", title: "Appearance", icon: "moon.stars"),
         SettingsEntry(id: "updates", title: "Updates", icon: "arrow.down.circle"),
@@ -114,8 +118,8 @@ struct SettingsStack: View {
         NavigationStack(path: $path) {
             Listing {
                 if feed.muted {
-                    Button { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) } } label: {
-                        Label { VStack(alignment: .leading, spacing: 2) { Text("Notifications are off").font(.body.weight(.medium)).foregroundStyle(Palette.ink); Text("Nothing can reach you while you’re in another app. Turn them on.").font(.subheadline).foregroundStyle(Palette.ink2) } } icon: { Image(systemName: "bell.slash.fill").foregroundStyle(Palette.signal) }
+                    NavigationLink(value: "notifications") {
+                        Label { VStack(alignment: .leading, spacing: 2) { Text("Notifications are off").font(.body.weight(.medium)).foregroundStyle(Palette.ink); Text("Set up alerts for requests and reminders.").font(.subheadline).foregroundStyle(Palette.ink2) } } icon: { Image(systemName: "bell.slash.fill").foregroundStyle(Palette.signal) }
                     }
                 }
                 ForEach(SettingsEntry.all(guest: feed.guest, alone: Alone.on)) { e in
@@ -143,6 +147,8 @@ struct SettingsPage: View {
         case "connections": ServicesView()
         case "vault": VaultPage()
         case "use": UsesPage()
+        case "notifications": NotificationSetup()
+        case "calls": CallsPage()
         case "voice": VoicePage()
         case "voices": VoicePicker()
         case "ais": AisView()
@@ -200,9 +206,9 @@ private struct LightSettings: View {
                 Picker("Light", selection: $light) {
                     Text("System").tag("system")
                     Text("Day").tag("day")
-                    Text("Dim").tag("dim")
+                    Text("Dusk").tag("dim")
                 }.pickerStyle(.segmented)
-            } header: { Text("Appearance") } footer: { Footnote("Dim brings out the night landscape and softer colors.") }
+            } header: { Text("Appearance") } footer: { Footnote("Dusk brings out the night landscape and softer colors.") }
     }
 }
 
@@ -227,9 +233,9 @@ struct MorePage: View {
             } header: { Text("Second screen") } footer: { Footnote("On iPad, drag it to your monitor. On iPhone, plug into a display and it appears there.") }
             Section { UpdateSwitch() } footer: { Footnote("When a new version is out, Wingman opens SideStore for you. Tap Install there.") }
             Section {
-                row("brain", "Brain", assistant.active ? "ChatGPT" : "Claude Code")
+                if !HomeFeed.shared.guest { row("brain", "Default assistant", assistant.active ? "ChatGPT" : "Server") }
                 row("server", "Server", URL(string: SharedConfig.brainURL)?.host ?? "Not connected")
-                row("review", "Not started by you", "See what Wingman did on its own and clear it")
+                row("review", "Automatic activity", "Review what Wingman did in the background")
             }
             Section {
                 Button("Start fresh", role: .destructive) { wiping = true }
@@ -303,6 +309,11 @@ struct ServerPage: View {
     @State private var copied = false
     var body: some View {
         Listing {
+            Section {
+                LabeledContent("Mode", value: Alone.on ? "On this device" : "Server paired")
+                Text("Your server is the computer that runs agents, stores sign-ins and handles tasks while the app is closed. Only connect one you trust.").font(.callout)
+                if !Alone.on { Text("You’re already paired. To sign in with ChatGPT, open Your AIs. For GitHub, open Apps and accounts.").font(.callout) }
+            }
             if Alone.on { link }
             Section(Alone.on ? "By hand" : "Connection") {
                 TextField("https://wingman-brain-production.up.railway.app", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)

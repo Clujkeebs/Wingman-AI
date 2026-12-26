@@ -26,17 +26,20 @@ final class AssistantState: ObservableObject {
 
     func value(_ key: String) -> Binding<Bool> {
         Binding(get: { self.data[key] as? Bool ?? false }, set: { enabled in
-            Task {
-                self.saving = true
-                defer { self.saving = false }
-                do {
-                    let result = try await SharedConfig.post("/v1/assistant", [key: enabled])
-                    self.revision += 1
-                    self.data = result
-                    self.error = ""
-                } catch { self.error = error.localizedDescription }
-            }
+            Task { await self.set(key, enabled: enabled) }
         })
+    }
+
+    func set(_ key: String, enabled: Bool) async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let result = try await SharedConfig.post("/v1/assistant", [key: enabled], timeout: 20)
+            revision += 1
+            data = result
+            error = ""
+        } catch { self.error = error.localizedDescription }
     }
 }
 
@@ -48,27 +51,18 @@ struct BrainPage: View {
 
     var body: some View {
         Listing {
-            Section {
-                if assistant.connected {
-                    Picker("Brain", selection: assistant.value("use")) {
-                        Text("Claude Code").tag(false)
-                        Text("ChatGPT").tag(true)
-                    }.pickerStyle(.inline).labelsHidden()
-                } else { LabeledContent("Claude Code", value: "In use") }
-                if !assistant.error.isEmpty { Text(assistant.error).foregroundStyle(Palette.bad) }
-            } header: { Text("Does the work") } footer: { Footnote("Uses your own plan. Sensitive actions need your OK either way.") }
+            ChatGPTSection()
             if assistant.active {
                 Section {
                     Toggle("Allow screen images", isOn: assistant.value("vision"))
                     Toggle("Use paired devices in the background", isOn: assistant.value("unattended"))
                 } footer: { Footnote("Both are off unless you turn them on. Without images, ChatGPT works from the text on the screen.") }
             }
-            ChatGPTSection()
             if assistant.connected {
                 Section { Toggle("Ask ChatGPT about photos", isOn: $photos) } footer: { Footnote("Adds a photo button to the ask field. Answers only: Wingman does no work while this is on.") }
             }
         }
-        .disabled(assistant.saving).titled("Brain")
+        .disabled(assistant.saving).titled("Default assistant")
         .task(id: phase) { if phase == .active { await assistant.refresh() } }
     }
 }

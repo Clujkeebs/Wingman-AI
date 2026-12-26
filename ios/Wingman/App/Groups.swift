@@ -37,7 +37,7 @@ struct GroupItem: Identifiable, Equatable {
     }
     /// One plain line: what is going on, else what was said last.
     func line(_ agents: [AgentItem]) -> String {
-        if waiting { return "Waits for your answer" }
+        if waiting { return step.hasPrefix("Paused: ") ? step : "Waits for your answer" }
         if working, !step.isEmpty { return Doing.flat(Speech.plain(step)) }
         guard let last, !last.text.isEmpty else { return "Nothing said yet" }
         let who = last.who == .owner ? "You: " : last.who == .agent ? agents.first { $0.slug == last.agent }.map { $0.name + ": " } ?? "" : ""

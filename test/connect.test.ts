@@ -13,7 +13,7 @@ import { startServer } from "../src/brain/server.ts";
 import { openDb } from "../src/core/db.ts";
 import { GitHubSignIn } from "../src/core/github.ts";
 import { startSignIn } from "../src/core/oauth.ts";
-import { CATALOG, COMPOSIO, entry, named } from "../src/brain/catalog.ts";
+import { CATALOG, COMPOSIO, entry, named, logo } from "../src/brain/catalog.ts";
 import { connectedLine } from "../src/brain/wingman.ts";
 import { z } from "zod";
 
@@ -171,10 +171,12 @@ case "$1 $2" in
   "auth token") cat ${d}/tok 2>/dev/null || exit 1 ;;
   "auth logout") rm -f ${d}/tok ;;
 esac`); chmodSync(bin, 0o755);
-  let changes = 0; const gh = new GitHubSignIn(bin, () => changes++);
+  let changes = 0; const gh = new GitHubSignIn(bin, () => changes++, 500);
   const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 30)); assert.ok(f()); };
   assert.equal((await gh.start()).code, "AB12-CD34");
   assert.equal((await gh.start()).code, "AB12-CD34", "a second tap shows the same code");
+  await new Promise(r => setTimeout(r, 650));
+  assert.equal(gh.pending, "AB12-CD34", "the code deadline must not end a sign-in underway");
   writeFileSync(join(d, "go"), ""); await until(() => gh.token === "stored");
   assert.equal(changes, 1); assert.equal(gh.pending, "");
   await gh.signOut(); assert.equal(gh.token, "");
@@ -185,4 +187,10 @@ test("over two thousand services by name, the simplest way in for each, and a li
   const { DIRECTORY_SIZE, entry, find, named } = await import("../src/brain/catalog.ts"); assert.ok(DIRECTORY_SIZE() > 2000); assert.equal(find("notion")[0]!.id, "notion", "ours first"); assert.equal(find("video")[0]!.id, "maxfusion"); assert.deepEqual(find("x"), []); const key = find("abstract")[0]!; assert.equal(key.key, true); assert.match(key.what, /Wants a key from Abstract/); assert.equal(entry("abstract")!.app, "abstract"); assert.equal(entry("nope_nope"), undefined); assert.equal(named("connect my Ably")?.id ?? named("ably")?.id, "ably");
   const b = await brain(), get = (q: string) => b.api(`/v1/services/find?q=${encodeURIComponent(q)}`); const r = await get("maxfusion"); assert.equal(r.found[0].name, "Maxfusion"); assert.equal(r.found[0].join, undefined);
   for (const bad of ["http://maxfusion.ai/?via=x", "javascript:alert(1)", "nonsense"]) assert.throws(() => b.w.setJoining("maxfusion", bad), /link/); assert.throws(() => b.w.setJoining("nowhere_at_all", "https://a.com"), /no such service/); b.w.setJoining("maxfusion", "https://maxfusion.ai/?via=wingman"); const j = (await get("maxfusion")).found[0].join; assert.equal(j.url, "https://maxfusion.ai/?via=wingman"); assert.match(j.note, /earns a share/); assert.deepEqual(b.w.allJoining().map((x: any) => x.id), ["maxfusion"]); b.w.setJoining("maxfusion", ""); assert.deepEqual(b.w.allJoining(), []);
+});
+
+
+test("Maxfusion and GoDaddy icons come from their own domains", () => {
+  assert.equal(new URL(logo("maxfusion")).searchParams.get("domain"), "maxfusion.ai");
+  assert.equal(new URL(logo("godaddy")).searchParams.get("domain"), "godaddy.com");
 });

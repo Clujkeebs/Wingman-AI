@@ -301,3 +301,14 @@ final class LocalTests: XCTestCase {
         XCTAssertEqual(ChatFormat(template: "chatml").quiet, "")
     }
 }
+
+final class FileModelTests: XCTestCase {
+    func testSingleLanguageModelOnly() throws {
+        let header = Data([71, 71, 85, 70, 3, 0, 0, 0])
+        try FileModel.validate(name: "Qwen-Q4.gguf", header: header, bytes: 420_000_000)
+        for bad in ["vision-mmproj.gguf", "Qwen-00001-of-00002.gguf", "model.zip"] {
+            XCTAssertThrowsError(try FileModel.validate(name: bad, header: header, bytes: 420_000_000))
+        }
+        XCTAssertThrowsError(try FileModel.validate(name: "fake.gguf", header: Data(repeating: 0, count: 8), bytes: 420_000_000))
+    }
+}

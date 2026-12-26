@@ -9,7 +9,7 @@ function apply(){
   const dim = choice ? choice === "dim" : system.matches;
   root.dataset.light = dim ? "dim" : "day";
   toggle.textContent = dim ? "☀" : "☾";
-  toggle.title = dim ? "Switch to day" : "Switch to dim";
+  toggle.title = dim ? "Switch to day" : "Switch to dusk";
   toggle.setAttribute("aria-label",toggle.title);
   dispatchEvent(new Event("lightchange"));
 }

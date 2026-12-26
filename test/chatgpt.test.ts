@@ -104,3 +104,23 @@ test("missing Codex installation is reported without exposing server paths", asy
   await assert.rejects(c.account(), {message:"Codex is unavailable. Check the Wingman server and try again."});
   c.close();
 });
+
+test("voice and meeting routes require owner bearer auth and never cache status or accept empty commands", async t => {
+  const w = fixture(), server = startServer(w, 0);
+  await once(server, "listening");
+  t.after(() => { server.close(); w.chatgpt.close(); });
+  const base = "http://127.0.0.1:" + (server.address() as any).port + "/v1/";
+  const headers = { authorization: "Bearer test-token", "content-type": "application/json" };
+  assert.equal((await fetch(base + "calls/status")).status, 401);
+  for (const path of ["calls/status", "codex/status"]) {
+    assert.equal((await fetch(base + path + "?token=test-token")).status, 403);
+  }
+  for (const path of ["calls/status", "oauth/github/status"]) {
+    const resp = await fetch(base + path, { headers });
+    assert.equal(resp.status, 200);
+    assert.equal(resp.headers.get("cache-control"), "no-store");
+  }
+  const post = (path: string) => fetch(base + path, { method:"POST", headers, body:"{}" });
+  assert.equal((await post("calls/meeting")).status, 409);
+  assert.equal((await post("calls/answer")).status, 400);
+});

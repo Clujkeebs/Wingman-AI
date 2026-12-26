@@ -1,5 +1,6 @@
 // The other models on this device, and those on your own computer: get one, pick one, add one. Winglet stands on the page before.
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LocalModelsView: View {
     @ObservedObject private var models = LocalModels.shared
@@ -8,12 +9,22 @@ struct LocalModelsView: View {
     @State private var link = ""
     @State private var adding = false
     @State private var problem = ""
+    @State private var importing = false
+    @State private var copying = false
+    @State private var status = ""
 
     var body: some View {
         Listing {
             Section {
                 ForEach(models.all.filter { !MiniRules.supports($0.id) }) { ModelRow(model: $0) }
             } header: { Text("On this \(UIDevice.word)") } footer: { Footnote("They answer without the internet, and what you ask stays here. They work while Wingman is on the screen.") }
+            Section {
+                Button("Import GGUF from Files") { importing = true }.disabled(copying)
+                if copying { ProgressView("Copying model…") }
+                if !status.isEmpty { Text(status).font(.callout) }
+            } header: { Text("Already have a model?") } footer: {
+                Footnote("In your other app, export the model to Files first. If it can’t export, download a Qwen model above. Only import trusted GGUF files. Other formats and some architectures won’t run.")
+            }
             Section {
                 HStack {
                     TextField("Link from huggingface.co", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(add)
@@ -23,7 +34,15 @@ struct LocalModelsView: View {
             } header: { Text("Add a model") } footer: { Footnote("On Hugging Face, open the model’s files and copy the link of one that ends in .gguf.") }
             computer
         }
-        .titled("Other models")
+        .titled("Models and computers")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data]) { result in
+            Task {
+                copying = true; status = ""
+                defer { copying = false }
+                do { status = try await models.importFile(result.get()) }
+                catch { status = error.localizedDescription }
+            }
+        }
         .task { if home.models.isEmpty { await home.check() } }
     }
 

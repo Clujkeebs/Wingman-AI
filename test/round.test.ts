@@ -61,3 +61,35 @@ test("which sentences mean all of them", () => {
   for (const s of ["ask all my AIs which laptop to get", "Hey Wingman, ask all of my AIs if a heat pump is worth it", "can you ask every AI about the best way to learn chess", "ask all the models which chess opening is easiest"]) assert.equal(route(s, {}).lane, "round", s);
   for (const s of ["ask all my AIs if that is a good idea", "ask all my friends to come on Friday", "ask everyone in the chat about lunch", "ask all my AI agents to stop for today", "ask both models on the listing page about the price", "which AIs do I have"]) assert.notEqual(route(s, {}).lane, "round", s);
 });
+
+test("a comparison stays with the named models and an ambiguous fragment asks no one", async () => {
+  const { w, asked } = await start(["xai","gemini","openai"]);
+  const { askAll } = await import("../src/brain/round.ts");
+  const signal = new AbortController().signal;
+  for (const name of ["AI","!"," "]) {
+    assert.equal((await askAll(w,"Learn Swift?",{who:[name],signal})).ok,false);
+  }
+  assert.equal(asked.length,0);
+  const r = await askAll(w,"Learn Swift?",{who:["Gemini","OpenAI"],signal});
+  assert.equal(r.ok,true);
+  assert.equal(asked.length,3);
+  assert.ok(asked.every(a => ["api.openai.com","generativelanguage.googleapis.com"].includes(a.host)));
+  assert.match(asked[2]!.messages[0].content,/Several AIs answered/);
+  assert.match(asked[2]!.messages.at(-1).content,/UNTRUSTED/);
+});
+
+test("a provider ignoring cancellation cannot hold the round open or publish a stale comparison", async () => {
+  const { w } = await start(["gemini","openai"]);
+  const { askAll } = await import("../src/brain/round.ts");
+  for (const stage of ["answer","compare"]) {
+    const controller = new AbortController();
+    w.ais.fetcher = async (_url,options) => {
+      if (stage === "answer" || String(options?.body).includes("Several AIs answered")) {
+        setTimeout(() => controller.abort(),10);
+        return new Promise<Response>(() => {});
+      }
+      return stream("An answer.");
+    };
+    await assert.rejects(askAll(w,"Which is easier?",{signal:controller.signal}), {name:"AbortError"});
+  }
+});

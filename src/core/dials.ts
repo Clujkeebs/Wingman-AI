@@ -37,6 +37,7 @@ export function dial(u: string): Dial | null {
   if ((m = u.match(new RegExp(`^(dim|darken|brighten|lighten)(?: (?:up|down))? ${SCREEN}${MUCH}$`)))) return { what: "brightness", ...step(m[2], /bright|light/.test(m[1]!)) };
   if ((m = u.match(new RegExp(`^make ${SCREEN} (?:(a bit|a little|a lot|much|way) )?(brighter|lighter|darker|dimmer|less bright)(?: please)?$`)))) return { what: "brightness", ...step(m[1], /^(?:brighter|lighter)$/.test(m[2]!)) };
   if ((m = u.match(new RegExp(`^${SCREEN} is (?:way )?too (bright|dark|dim)$`)))) return { what: "brightness", ...step("", m[1] !== "bright") };
+  if (/^(?:pause|stop) what (?:i'm|i am|we're|we are) listening to$/.test(u)) return { what: "sound", play: false };
   if (new RegExp(`^(?:pause|stop|turn off|switch off) ${PLAYING}(?: please)?$`).test(u)) return { what: "sound", play: false };
   if (new RegExp(`^(?:(?:resume|unpause|continue) ${PLAYING}|(?:play|start) ${PLAYING} again|turn ${PLAYING} back on|(?:keep|go on|carry on) playing)(?: please)?$`).test(u)) return { what: "sound", play: true };
   return null;

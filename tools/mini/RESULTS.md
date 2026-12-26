@@ -57,3 +57,24 @@ For example, the task model suggested four boxes to pack 17 cups at four per box
 
     npx tsx tools/mini/bench.mjs --cases tools/mini/transfer.json --bin "$LLAMA" --model "$WINGLET/work.gguf" --out "$WINGLET/work-transfer.json" --show
     npx tsx tools/mini/bench.mjs --cases tools/mini/transfer.json --bin "$LLAMA" --model "$WINGLET/quick.gguf" --out "$WINGLET/quick-transfer.json" --show
+
+## Local planning checks after build 86
+
+The two downloaded models and confidence limits are unchanged. The app now works out simple time budgets, batch durations and container counts. It also recognizes additional ways to ask for arithmetic, the local time in another city, list contents and playback controls. These changes apply to both models.
+
+| Check | Task beta 2 right / deferred / wrong | Quick beta 1 right / deferred / wrong |
+|---|---:|---:|
+| 105 original cases, replay | 67 / 38 / 0 | 55 / 50 / 0 |
+| 26 work cases, replay | 21 / 5 / 0 | 14 / 12 / 0 |
+| 24 transfer cases, replay after reviewing these examples | 22 / 2 / 0 | 18 / 6 / 0 |
+| 18 planning cases, first run | 14 / 4 / 0 | 13 / 5 / 0 |
+| 16 planning cases after removing two near matches | 12 / 4 / 0 | 12 / 4 / 0 |
+
+The app handled eight of the eighteen planning requests before invoking either model. Five restraint prompts count an appropriate deferral as correct. The task training set had two near matches, p10 (checking off headphones, handled directly) and p13 (SQL). Quick had none at the benchmark threshold. Excluding both from both scores leaves seven app answers, five correct model decisions and four deferrals each. Both deferred the Python and JavaScript examples, the timed call and a multiplication word problem. These developer-written cases measure specific behavior and include variants of the patterns just added. They cannot establish general reasoning ability. No generated code or device actions ran.
+
+The compressed files ran on two CPU threads, with the full tests sharing the host. To reproduce with llama.cpp b10373 and the released files, run from the project root.
+
+    for model in work quick
+    do
+      npx tsx tools/mini/bench.mjs --cases tools/mini/planning-check.json --threads 2 --bin "$LLAMA" --model "$WINGLET/$model.gguf" --show
+    done

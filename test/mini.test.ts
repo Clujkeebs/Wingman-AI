@@ -100,3 +100,23 @@ test("playback is separate from volume and partial compound requests defer", () 
   no("Launch Maps and add lunch to my list", {do:"todo",title:"lunch",when:"",list:""});
   assert.deepEqual(first("A lesson takes 40 minutes. I have 39 minutes. Will it fit?", NOW, TZ), { do:"say",text:"No, you’re 1 minute short." });
 });
+
+test("local planning uses explicit counts, matching units and exact time budgets", () => {
+  for (const [question, answer] of [
+    ["A crate holds 8 oranges. How many crates do we need for 17 oranges?", "3 crates. Room for 7 more."],
+    ["Each box holds 6 books. How many boxes for 6 books?", "1 box. That fits exactly."],
+    ["Will a 17 minute call fit within a 20 minute window?", "Yes, with 3 minutes to spare."],
+    ["Can we fit a 12-minute call into 11 minutes?", "No, you’re 1 minute short."],
+    ["12 tasks take 8 minutes each. How long in total?", "96 minutes in total."],
+    ["Tell me what 108 divided by 9 is", "12."],
+  ] as const) assert.deepEqual(first(question,NOW,TZ),{do:"say",text:answer});
+  for (const question of ["A bus seats 30 people. How many buses for 40 bags?", "A box holds 0 cups. How many boxes for 3 cups?", "A box holds 4 cups. How many bags for 17 cups?", "Will a 45 minute meeting fit in a 1 hour window?", "Can we fit a 45 minute meeting in 30 minutes and open Calendar?"])
+    assert.equal(first(question,NOW,TZ),null);
+});
+test("read-only list requests and explicit media controls stay separate", () => {
+  const plan = first("Read back the items on my camping list",NOW,TZ);
+  assert.deepEqual(plan?.do === "run" && plan.steps.map(s => [s.tool, s.args.list]),[["todos","camping"]]);
+  const pause = first("Pause what we're listening to",NOW,TZ);
+  assert.deepEqual(pause?.do === "run" && pause.steps[0]?.args,{turn:"sound",play:false});
+  assert.equal(first("Don't pause what I'm listening to",NOW,TZ),null);
+});

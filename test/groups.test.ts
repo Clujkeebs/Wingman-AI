@@ -103,3 +103,28 @@ test("a restart while one is getting started for a group: it is still its turn, 
   const two: any = new Wingman({ dataDir: w.dataDir, db: openDb(join(w.dataDir, "w.db")) }), heard: string[] = []; t.after(() => two.kill.abort()); two.runAgent = async (_w: any, a: any, run: any) => { heard.push(`${a.name}: ${run.first}`); run.onAnswer("The post is out."); return { text: "", sessionId: "s", tokensIn: 1, tokensOut: 1, costUsd: 0, ms: 1, ok: true, rateLimited: false, model: "m", acted: true }; };
   await two.tick(); await until(() => heard.length); assert.match(heard[0]!, /^Echo: [\s\S]*write the post about the size guide/); await until(() => two.groups.full(two.groups.get("launch")).messages.length === 2);
 });
+
+test("a handoff to a paused agent survives, coalesces and resumes once without another owner message", async t => {
+  const { w, heard, idle, make, rang } = rig(t, {
+    Echo: (_f,on) => on.answer("The copy is ready. @Juno review the dates."),
+    Juno: (_f,on) => on.answer("Dates checked.")
+  });
+  const g = make(), juno = w.agents.get("juno");
+  w.pauseAgent(juno,true);
+  w.groups.say(g,"@Echo check the page"); await idle();
+  assert.equal(heard.length, 1);
+  assert.equal(w.groups.view(g).status,"waiting");
+  assert.match(w.groups.view(g).step, /Paused: Juno/);
+  assert.equal(rang.filter((r:any) => r.kind === "done").length,0);
+  w.groups.post(g,w.agents.get("echo"),"@Juno check prices too.");
+  assert.deepEqual(w.groups.store.waiting(juno.id), [g.id]);
+  w.pauseAgent(w.agents.byId(juno.id),false); await idle();
+  const turns = heard.filter(h => h[0] === "Juno");
+  assert.equal(turns.length,1);
+  assert.match(turns[0]![1], /review the dates[\s\S]*check prices too/);
+  assert.equal(w.groups.view(g).status,"idle");
+  w.pauseAgent(w.agents.byId(juno.id),true);
+  w.groups.post(g,w.agents.get("echo"),"@Juno check prices again.");
+  w.groups.stop(g); w.pauseAgent(w.agents.byId(juno.id),false); await idle();
+  assert.equal(heard.filter(h => h[0] === "Juno").length,1);
+});

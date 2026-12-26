@@ -13,14 +13,17 @@ export class GitHubSignIn {
   private code = "";
   private cached = "";
   error = "";
-  constructor(private bin = process.env.GH_BIN || "gh", private onChange: () => void = () => {}) {}
+  constructor(private bin = process.env.GH_BIN || "gh", private onChange: () => void = () => {}, private codeTimeout = 20_000) {}
 
   /** The CLI refuses to sign in while these are set, and they would shadow the account it stores. */
-  private get env() { const { GITHUB_TOKEN, GH_TOKEN, ...env } = process.env; return { ...env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" }; }
+  private get env() {
+    const { HOME, PATH, LANG, GH_CONFIG_DIR, XDG_CONFIG_HOME, HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE, SSL_CERT_DIR, TMPDIR } = process.env;
+    return { HOME, PATH, LANG, GH_CONFIG_DIR, XDG_CONFIG_HOME, HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE, SSL_CERT_DIR, TMPDIR, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
+  }
   get token() { return this.cached; }
   get pending() { return this.code; }
 
-  async available(): Promise<boolean> { try { await run(this.bin, ["--version"], { timeout: 8000 }); return true; } catch { return false; } }
+  async available(): Promise<boolean> { try { await run(this.bin, ["--version"], { env: this.env, timeout: 8000 }); return true; } catch { return false; } }
 
   /** Read the stored sign-in, if any. */
   async refresh(): Promise<boolean> {
@@ -43,18 +46,25 @@ export class GitHubSignIn {
       const read = (d: Buffer) => {
         text += d.toString();
         const m = text.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/);
-        if (m && this.child === child && !this.code) { this.code = m[1]; resolve({ code: m[1], url: GITHUB_CODE_PAGE }); }
+        if (m && this.child === child && !this.code) { clearTimeout(slow); this.code = m[1]; resolve({ code: m[1], url: GITHUB_CODE_PAGE }); }
       };
       child.stdout!.on("data", read); child.stderr!.on("data", read);
-      const slow = setTimeout(() => { child.kill(); reject(new Error("GitHub didn't send a code. Try again.")); }, 20_000);
-      child.on("error", () => { clearTimeout(slow); reject(new Error("GitHub sign-in isn't available on this brain.")); });
+      const slow = setTimeout(() => { child.kill(); reject(new Error("GitHub didn't send a code. Try again.")); }, this.codeTimeout);
+      child.on("error", () => {
+        clearTimeout(alarm); clearTimeout(slow);
+        if (this.child === child) { this.child = undefined; this.code = ""; }
+        reject(new Error("GitHub sign-in isn’t available on this server."));
+      });
       child.on("exit", async code => {
         clearTimeout(alarm); clearTimeout(slow);
-        if (this.child !== child) return;
+        if (this.child !== child) { reject(new Error("GitHub sign-in was cancelled.")); return; }
         const shown = !!this.code;
         this.child = undefined; this.code = "";
-        if (code === 0) await this.refresh();
-        else { this.error = shown ? "The GitHub code expired or was declined. Start again." : "GitHub didn't send a code. Try again."; reject(new Error(this.error)); }
+        if (!shown) { this.error = "GitHub didn't send a code. Try again."; reject(new Error(this.error)); return; }
+        if (code === 0) {
+          if (!await this.refresh()) this.error = "GitHub finished, but the server couldn't read the sign-in. Try again.";
+        }
+        else { this.error = "The GitHub code expired or was declined. Start again."; reject(new Error(this.error)); }
       });
     });
   }

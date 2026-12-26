@@ -113,7 +113,7 @@ struct WelcomeView: View {
     }
     private func turn(_ to: Bool) { withAnimation(Spring.room) { alone = to } }
     private var connecting: some View {
-        FirstPage(title: "Connect Wingman", text: "Open the Wingman page you were sent and tap Connect Wingman. Or copy its link and paste it here.", busy: checking) {
+        FirstPage(title: "Sign in to Wingman", text: "Your personal link signs you in to the server that runs your agents. Open the invitation or paste it here. Connect ChatGPT and GitHub after setup.", busy: checking) {
             if !note.isEmpty || !links.note.isEmpty { Text(note.isEmpty ? links.note : note).font(.callout.weight(.medium)).foregroundStyle(Palette.holdText).fixedSize(horizontal: false, vertical: true) }
             key("Paste my Wingman link", action: paste)
             if byHand { fields } else {
@@ -126,7 +126,7 @@ struct WelcomeView: View {
     private var without: some View {
         VStack(alignment: .leading, spacing: 12) {
             Palette.line.frame(height: 1)
-            Text("No server? Small things work without one.").font(.subheadline).foregroundStyle(Palette.ink2).padding(.top, 8)
+            Text("No invitation? Use this device without signing in.").font(.subheadline).foregroundStyle(Palette.ink2).padding(.top, 8)
             Button { Haptics.tick(); turn(true) } label: { Text("Use it on this \(UIDevice.word) alone").font(.body.weight(.medium)).padding(.horizontal, 24).frame(minHeight: 44).background(Palette.you, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
         }
     }

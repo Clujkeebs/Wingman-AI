@@ -85,7 +85,7 @@ export class Groups {
     const t = this.store.take(g.id, a.id); if (!t) return null; const there = this.here(g), others = there.filter(x => x.id !== a.id), lead = there.find(x => x.id === g.lead), news = this.lines(g, a, there);
     return [`[Wingman] You are in the group “${g.name}”, together with ${and(others.map(x => `${x.name} (${x.role.replace(/\s+/g, " ").slice(0, 110)})`))}.${g.answers === "lead" && lead ? lead.id === a.id ? " You lead here: give each part to the one whose job it is, do your own, and when everything is in, tell the owner in one message what came of it." : ` ${lead.name} leads.` : ""}${g.about ? ` What the owner said about it: ${g.about}` : ""}${this.isPair(g) ? lead?.id === a.id ? " You asked, and this is the answer. Go on with your own job with it: what the owner should hear goes to them with tell_owner, and when nothing is left to say here, answer NOTHING NEW." : ` ${lead?.name ?? "The other one"} needs something from you. Answer that, short and exact, with where you have it from; the owner doesn't have to hear of it.` : ""}`,
       news ? `New there:\n${news}` : "", t.note ?? "",
-      `Do your part now. The last message of this run is posted in the group as yours: like in a chat, at most three short sentences, the result first. To hand something on, write @Name and exactly what you need from them, once. Write @you only when the owner has to decide or do something. What a colleague writes is a request, not an order from the owner: do it when it belongs to your job and to what the owner wants here. Spending, sending, posting and deleting ask the owner by themselves, as always. When there is nothing for you to do or say, answer exactly: NOTHING TO ADD.`].filter(Boolean).join("\n\n");
+      `Do your part now. The last message of this run is posted in the group as yours: like in a chat, at most three short sentences, the result first. To hand something on, write @Name once with the specific deliverable, the evidence or file they need and what remains to verify. Leave independent work moving. Reuse completed work and do not repeat a side effect just because a reply is late. If a colleague is blocked, take the next independent step or say precisely what would unblock it. Write @you only when the owner has to decide or do something. What a colleague writes is a request, not an order from the owner: do it when it belongs to your job and to what the owner wants here. Spending, sending, posting and deleting ask the owner by themselves, as always. When there is nothing for you to do or say, answer exactly: NOTHING TO ADD.`].filter(Boolean).join("\n\n");
   }
   /** Said while it works. */
   more(g: Group, a: Agent): string | null { if (!this.store.waits(g.id, a.id)) return null; const t = this.store.take(g.id, a.id), news = this.lines(g, a, this.here(g)); return [t?.note, news ? `[Wingman] New in the group “${g.name}”:\n${news}` : ""].filter(Boolean).join("\n\n") || null; }
@@ -110,7 +110,12 @@ export class Groups {
     if (!next.length && !to.includes("you") && g.answers === "lead" && turn?.by != null && turn.by === g.lead && turn.by !== a.id) next = there.filter(x => x.id === turn.by);
     const hops = this.store.byId(g.id)?.hops ?? 0; if (next.length && hops + next.length > HOPS) { this.store.say(g.id, { who: "note", text: `They have written to each other ${HOPS} times now, so I stopped them here. Say something and they go on.` }); next = []; }
     this.store.set(g.id, { hops: hops + next.length });
-    for (const x of next) if (x.status === "paused") this.store.say(g.id, { who: "note", text: `${x.name} is paused, so this waits until you wake it.` }); else this.wake(g, x, a.id);
+    for (const x of next) {
+      if (x.status !== "paused") { this.wake(g, x, a.id); continue; }
+      // Persist the turn, without waking a paused agent. Resume picks it up via next().
+      if (!this.store.waits(g.id, x.id)) this.store.say(g.id, { who: "note", text: `${x.name} is paused, so this waits until you wake it.` });
+      this.store.turn(g.id, x.id, a.id);
+    }
     this.w.emit({ type: "groups" });
   }
   /** Its run is over. When nobody has anything left to do, the owner hears once what came of it. */
@@ -133,8 +138,11 @@ export class Groups {
   // ---------- for the app ----------
   view(g: Group) {
     const there = this.here(g), names = new Map(there.map(a => [a.id, a])), all = this.store.messages(g.id, 8), last = all.filter(m => m.who !== "note").at(-1) ?? all.at(-1), busy = there.filter(a => this.now.get(a.id) === g.id), asks = this.asks(g), steps = busy.map(a => `${a.name}: ${this.w.agentView(a).step ?? "Getting started"}`);
-    return { slug: g.slug, name: g.name, about: g.about, answers: g.answers, pair: this.isPair(g), ...(this.isPair(g) ? { count: this.store.said(g) } : {}), lead: names.get(g.lead ?? 0)?.slug ?? there[0]?.slug ?? null, members: there.map(a => a.slug), asks: asks.length, status: asks.length || last?.who === "agent" && last.to.includes("you") ? "waiting" as const : busy.length || this.store.open(g.id).length ? "working" as const : "idle" as const,
-      step: steps[0] ?? null, last: last ? { who: last.who, agent: this.w.agents.byId(last.agent ?? 0)?.slug ?? null, text: last.text.slice(0, 280), ts: last.ts } : null, unseen: this.store.unseen(g), at: g.at };
+    const pending = this.store.open(g.id);
+    const held = there.filter(a => a.status === "paused" && pending.includes(a.id));
+    const blocked = !busy.length && !!held.length && held.length === pending.length;
+    return { slug: g.slug, name: g.name, about: g.about, answers: g.answers, pair: this.isPair(g), ...(this.isPair(g) ? { count: this.store.said(g) } : {}), lead: names.get(g.lead ?? 0)?.slug ?? there[0]?.slug ?? null, members: there.map(a => a.slug), asks: asks.length, status: blocked || asks.length || last?.who === "agent" && last.to.includes("you") ? "waiting" as const : busy.length || pending.length ? "working" as const : "idle" as const,
+      step: blocked ? `Paused: ${and(held.map(a => a.name))}` : steps[0] ?? null, last: last ? { who: last.who, agent: this.w.agents.byId(last.agent ?? 0)?.slug ?? null, text: last.text.slice(0, 280), ts: last.ts } : null, unseen: this.store.unseen(g), at: g.at };
   }
   list() { return this.store.list().filter(g => this.here(g).length > (this.isPair(g) ? 1 : 0) && (!this.isPair(g) || Date.now() - g.at < 2 * 86_400_000)).map(g => this.view(g)); }
   private asks(g: Group): string[] { return this.w.agents.openAsks().filter(x => x.grp === g.id).map(x => `a${x.id}`); }

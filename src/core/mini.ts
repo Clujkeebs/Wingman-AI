@@ -7,6 +7,7 @@ import { around, far, tellDevice } from "./around.js";
 import { clock, tellDay, tellTime, zoneOf } from "./clock.js";
 import { dial, dialed, type Dial } from "./dials.js";
 import { plainly } from "./plainly.js";
+import { quantityAnswer } from "./quantities.js";
 import { figures, sums } from "./sums.js";
 import { tune, tuned, type Tune } from "./tunes.js";
 import { english, plain, timeIn, type Time } from "./abroad.js";
@@ -70,21 +71,22 @@ export const undoes = (s: string): boolean => new RegExp(`${START}(?:undo(?: (?:
  *  server, right every time and at once. Null: it is something else, or not certain. */
 export function first(said: string, now: number, tz: string): Plan | null {
   const own = plainly(said), t = own.replace(/[.!?]+$/, "").trim(), u = t.toLowerCase().replace(/’/g, "'"), say = (text: string | null): Plan | null => text ? { do: "say", text } : null, run = (...steps: Step[]): Plan => ({ do: "run", steps }), does = (d: string, tool: string, args: Record<string, unknown>, more: Partial<Step> = {}): Step => ({ do: d, tool, args, changes: false, ...more });
-  if (!u || u.length > 200 || textTask(said) || NOT.test(plain(u))) return null;
-  // Subtract explicit minute amounts locally. Only a single activity and budget fit this form.
-  const fit = u.match(/^(?:a |an |the |my )?[a-z ]{1,36} takes (\d{1,4}) minutes?[.,] i have (\d{1,4}) minutes?[.,] (?:will|does|can) (?:it|that) fit$/);
-  if (fit) {
-    const spare = Number(fit[2]) - Number(fit[1]);
-    const amount = Math.abs(spare) + (Math.abs(spare) === 1 ? " minute" : " minutes");
-    return say(spare < 0 ? `No, you’re ${amount} short.` : spare ? `Yes, with ${amount} to spare.` : "Yes, it fits exactly.");
+  if (!u || u.length > 200 || NOT.test(plain(u))) return null;
+  if (textTask(said)) {
+    // Only an entire read-only list request can pass the quotation guard.
+    if (!/^read (?:back )?(?:the )?(?:items|tasks) (?:on|in) (?:my|the|our) [a-z'-]+(?: [a-z'-]+)? list$/.test(u)) return null;
+    const a = agenda(u, t);
+    return a?.what === "list" ? run(does("todos", "todos", { list: a.on }, { ask: a })) : null;
   }
+  const quantity = quantityAnswer(u);
+  if (quantity) return say(quantity);
   const greeting = u.match(/^(hi|hello|hey|good morning|good afternoon|good evening)(?:,? (?:there|wingman|winglet))?$/);
   if (greeting) return say(`${Title(greeting[1]!)}! What would you like to work on?`);
   if (/^(?:thanks|thank you)(?: so much| a lot)?$/.test(u)) return say("You’re welcome!");
   if (/^(?:(?:show|read|list)(?: me)? (?:all )?(?:my |the )?alarms|(?:do i have|are there)(?: any)? alarms(?: set)?|what alarms (?:do i have|are set)|which alarms are (?:on|set|enabled))$/.test(u))
     return run(does("alarms", "alarm", { do: "list" }));
-  const sum = sums(u); if (sum) return say(sum); if (/^what(?:'s| is) the time$|^what time is it$|^time$|^wie spat ist es$|^que hora es$|^quelle heure est il$/.test(plain(u).replace(/[-']/g, m => m === "'" ? m : " "))) return say(`It’s ${new Date(now).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" })}.`);
-  if (/^what(?:'s| is) (?:the |today'?s )?(?:date|day)(?: (?:is it )?today)?$|^what day is (?:it|today)$/.test(u)) return say(`It’s ${new Date(now).toLocaleDateString("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" })}.`); const c = clock(u, figures); if (c) { if (c.what === "time") { const z = zoneOf(c.place); return z ? say(tellTime(c.place, z, tz, now)) : null; } return c.what === "until" || c.what === "weekday" ? say(tellDay(c, tz, now)) : null; }
+  const sum = sums(u.replace(/^tell me (?:what|how much) /, "")); if (sum) return say(sum); if (/^what(?:'s| is) the time$|^what time is it$|^time$|^wie spat ist es$|^que hora es$|^quelle heure est il$/.test(plain(u).replace(/[-']/g, m => m === "'" ? m : " "))) return say(`It’s ${new Date(now).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" })}.`);
+  if (/^what(?:'s| is) (?:the |today'?s )?(?:date|day)(?: (?:is it )?today)?$|^what day is (?:it|today)$/.test(u)) return say(`It’s ${new Date(now).toLocaleDateString("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" })}.`); const c = clock(u.replace(/^how late is it in /, "what time is it in "), figures); if (c) { if (c.what === "time") { const z = zoneOf(c.place); return z ? say(tellTime(c.place, z, tz, now)) : null; } return c.what === "until" || c.what === "weekday" ? say(tellDay(c, tz, now)) : null; }
   if (/\b(?:lights?|lamps?|colou?rs?) (?:in|of) (?:the|my)\b|\b(?:new|email) contact\b|^play (?:twenty questions|a game)\b/.test(u)) return null; const d = dial(u); if (d) return run(does("dial", "dial", d.what === "sound" ? { turn: "sound", play: d.play } : d.what === "light" ? { turn: "light", on: d.on } : { turn: d.what, ...(d.to != null ? { to: d.to } : {}), ...(d.by != null ? { by: d.by } : {}), ...(d.mute != null ? { mute: d.mute } : {}) }, { ask: d })); const m = tune(u, t); if (m) return run(does("music", "music", { ...m }, { ask: m }));
   const o = around(u); if (o) return o.what === "device" ? run(does("device", "around", { do: "device" }, { ask: o })) : o.what === "near" && !o.go ? run(does("find", "around", { do: "near", what: o.of, nearest: o.nearest })) : o.what === "way" && o.to ? run(does("way", "around", { do: "way", to: o.to, walking: o.walk }, { ask: o })) : null;
   const open = u.match(/^(?:open|launch|start|go to) (?:up )?(?:the |my )?(.{2,40}?)(?: app)?$/), urls = open ? appLinks(open[1]!) : []; if (urls.length) return run(does("open", "open", { urls, name: t.slice(-open![1]!.length - (/ app$/i.test(t) ? 4 : 0)).replace(/ app$/i, "") }));

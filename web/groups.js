@@ -15,7 +15,7 @@ const listed = l => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} an
 const doing = g => { const m = String(g.step ?? "").match(/^([^:]{1,40}): (.*)$/s), t = shown(m ? m[2] : g.step ?? ""); return [m ? all().find(a => a.name === m[1]) : members(g).find(a => a.status === "working"), m ? `${m[1]}: ${t ?? "Working on it"}` : t ?? "Working on it"]; };
 /** One line for the list: who does what, or what was said last. */
 export function groupLine(g) {
-  if (g.status === "waiting") return ["asks", "Waits for your answer"]; if (g.status === "working") return ["on", doing(g)[1]]; const l = g.last; if (!l) return ["", g.about || "Nobody has said anything yet"];
+  if (g.status === "waiting") return ["asks", g.step?.startsWith("Paused: ") ? g.step : "Waits for your answer"]; if (g.status === "working") return ["on", doing(g)[1]]; const l = g.last; if (!l) return ["", g.about || "Nobody has said anything yet"];
   return [g.unseen ? "on" : "", l.who === "agent" ? `${agentOf(l.agent)?.name ?? "Someone"}: ${plain(l.text)}` : l.who === "owner" ? `You: ${plain(l.text)}` : plain(l.text)];
 }
 

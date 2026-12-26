@@ -12,6 +12,7 @@ enum LocalAnswer {
     static var on: Bool { Alone.on || SharedConfig.defaults.bool(forKey: onKey) }
     enum Source { case device, computer }
     private static var computer: Bool { HomeComputer.shared.ready && (SharedConfig.defaults.bool(forKey: computerKey) || !LocalModels.shared.ready) }
+    static var conversational: Bool { computer || (LocalModels.shared.ready && !MiniAnswer.here) }
     static var ready: Bool { LocalModels.shared.ready || HomeComputer.shared.ready }
     static var name: String { name(computer ? .computer : .device) }
     static func name(_ s: Source) -> String { s == .computer ? HomeComputer.shared.model : LocalModels.shared.current?.name ?? "" }

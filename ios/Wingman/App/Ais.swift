@@ -91,11 +91,28 @@ final class OwnAis: ObservableObject {
 
 /// Your AIs: the one that comes with Wingman, what does what, and your own services. Without a server only what runs right here.
 struct AisView: View {
+    @ObservedObject private var models = LocalModels.shared
+    @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var ais = OwnAis.shared
     @ObservedObject private var usage = Usage.shared
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var kept = false
     var body: some View {
         Listing {
+            Section {
+                LabeledContent("Answering now", value: LocalAnswer.on ? (LocalAnswer.ready ? LocalAnswer.name : "Device tools") : (assistant.active ? "ChatGPT" : "Server"))
+                if Alone.on {
+                    NavigationLink("Connect a server for ChatGPT and agents") { ServerPage() }
+                    Text("No sign-in is needed for offline tools. A server hosts your accounts and keeps agents working when you leave.").font(.footnote)
+                } else {
+                    Toggle("Use a local model for this chat", isOn: $kept)
+                        .onChange(of: kept) { _, on in if on { SharedConfig.useChatGPT = false } }
+                    if kept { Text("Local answers take priority over ChatGPT and other online services.").font(.footnote) }
+                }
+            }
+            if !Alone.on && !HomeFeed.shared.guest {
+                ChatGPTSection()
+                Section { NavigationLink("Default assistant and photo settings") { BrainPage() } }
+            }
             here(Alone.on)
             if !Alone.on { there }
         }
@@ -113,7 +130,8 @@ struct AisView: View {
         Section {
             ModelRow(model: LocalModels.mini)
             ModelRow(model: LocalModels.quick)
-            NavigationLink("Other models and my computer") { LocalModelsView() }
+            ForEach(models.all.filter { !MiniRules.supports($0.id) && models.states[$0.id] == .ready }) { ModelRow(model: $0) }
+            NavigationLink("Qwen, import a model or use my computer") { LocalModelsView() }
         } header: { Text("On this \(UIDevice.word)") } footer: {
             Footnote(alone ? "Claude, ChatGPT and other large AIs come with a server." : "Once it’s here, it steps in by itself when your server can’t be reached.")
         }
@@ -138,9 +156,6 @@ struct AisView: View {
             }
             NavigationLink("Add an AI") { AddAi() }
         } header: { Text("Connected") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does. With two or more, say “ask all my AIs” and a question.") }
-        Section {
-            Toggle("Keep everything private", isOn: $kept).onChange(of: kept) { _, on in if on { SharedConfig.useChatGPT = false } }
-        } header: { Text("At home") } footer: { Footnote("Then nothing you ask goes to your server or to an AI outside; only songs and places are looked up, by Apple. Wingman does small things and answers, but it can’t work in your apps.") }
         if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
     }
     private func picks(_ auto: AutoPick) -> some View {

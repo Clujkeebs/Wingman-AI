@@ -2,6 +2,8 @@
 
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
+The candidate after 86 moves ChatGPT sign-in to Your AIs, fixes the GitHub device-code timeout, adds Files import for single GGUF models, Dusk, notification checks, voice calls and optional meeting access. See docs/CALLS.md before connecting providers. No credentials or live tests for paid services. Group assignments now wait for resume. Named comparisons stay with the requested models. Updated local planning rules and measured both existing downloads in tools/mini/RESULTS.md. Release still requires the full Apple run and screenshot review.
+
 Build 86 (run 51918104254) includes two local model pins, the setup speech fix, full approvals, appearance, routines and launch controls. Both model digests, simulator and screenshots checked. Release selected via release/ipad-run. See tools/mini/RESULTS.md.
 The practice desk at /app?sample=1 runs locally with sample conversations, editable tasks, a team board and draft approval. No session, WebSocket or live actions. A partial night share holds paid key jobs if usage is unknown.
 The public site now includes /demo, /features, /winglet, /animals and /how-it-works. The demo runs locally with sample data. Winglet Beta 2 and Quick Beta 1 are the local downloads. See tools/mini/RESULTS.md. Build 85 was held for the audit fixes. The owner is keeping Wingman and Winglet.

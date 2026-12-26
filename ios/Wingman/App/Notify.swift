@@ -42,9 +42,17 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         UNNotificationCategory(identifier: "news", actions: [], intentIdentifiers: [], options: .customDismissAction)]
     }
 
-    func ask() { center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in } }
-    /// False once you turned notifications off for Wingman: approvals then show only in the app.
-    func allowed() async -> Bool { await center.notificationSettings().authorizationStatus != .denied }
+    func ask() {
+        Task { @MainActor in
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+            await Brain.shared.hello()
+            HomeFeed.shared.muted = !(await allowed())
+        }
+    }
+    static func canDeliver(_ authorization: UNAuthorizationStatus) -> Bool {
+        authorization == .authorized || authorization == .provisional || authorization == .ephemeral
+    }
+    func allowed() async -> Bool { Self.canDeliver(await center.notificationSettings().authorizationStatus) }
 
     /// What shows while Wingman is in front too.
     static func shows(category: String, active: Bool) -> Bool { !active || category.hasPrefix("pick-") || ["approval", "idea", "offer", "agent", "remind", "news"].contains(category) }

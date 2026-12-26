@@ -159,7 +159,9 @@ final class LocalModels: NSObject, ObservableObject {
     override init() {
         let store = SharedConfig.defaults
         chosen = LocalModels.named(store.string(forKey: "localModel")) ?? ""
-        added = store.data(forKey: "localAdded").flatMap { try? JSONDecoder().decode([LocalModel].self, from: $0) } ?? []
+        added = (store.data(forKey: "localAdded").flatMap { try? JSONDecoder().decode([LocalModel].self, from: $0) } ?? []).filter {
+            !$0.url.isFileURL || FileManager.default.fileExists(atPath: $0.file.path)
+        }
         super.init()
         guard !Fixture.on else { return }
         func open(_ name: String) -> URLSession {
@@ -177,8 +179,8 @@ final class LocalModels: NSObject, ObservableObject {
             if has(m.file), size(m.file) != m.bytes { try? FileManager.default.removeItem(at: m.file) }
             if has(m.file) { states[m.id] = .ready } else if has(m.part) { check(m) }
         }
-        // Builds before Winglet wrote down the first model as your choice. With only one here you never chose.
-        if !chosen.isEmpty, states.values.filter({ $0 == .ready }).count < 2 { chosen = ""; store.removeObject(forKey: "localModel") }
+        // Keep an explicit choice when another model finishes downloading later.
+        if !chosen.isEmpty, !all.contains(where: { $0.id == chosen }) { chosen = ""; store.removeObject(forKey: "localModel") }
         path.pathUpdateHandler = { [weak self] p in MainActor.assumeIsolated { self?.saw(cut: p.status != .satisfied, costly: p.isExpensive) } }
         path.start(queue: .main)
         Task {
@@ -283,6 +285,26 @@ final class LocalModels: NSObject, ObservableObject {
 
     // MARK: Adding one
 
+    func importFile(_ source: URL) async throws -> String {
+        LocalModel.makeFolder()
+        let temp = LocalModel.folder.appendingPathComponent(UUID().uuidString + ".importing")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let worker = Task.detached(priority: .utility) {
+            try FileModel.copy(source, to: temp, memory: ProcessInfo.processInfo.physicalMemory)
+        }
+        let model = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+        try Task.checkCancellation()
+        if let ready = all.first(where: { states[$0.id] == .ready && $0.sha256 == model.sha256 }) {
+            return ready.name + " is already here."
+        }
+        try FileManager.default.moveItem(at: temp, to: model.file)
+        added.removeAll { $0.id == model.id }
+        added.append(model)
+        keep()
+        states[model.id] = .ready
+        return model.name + " is ready. Tap Use here to start."
+    }
+
     func add(link: String) async throws {
         guard let file = HubFile(link) else { throw Problem.link }
         guard !file.name.lowercased().contains("mmproj") else { throw Problem.eyes }
@@ -322,7 +344,7 @@ final class LocalModels: NSObject, ObservableObject {
 
     /// Waits for Wi-Fi when there is none, unless you said yes to mobile data for this one.
     func get(_ m: LocalModel, mobile: Bool = false) {
-        guard !Fixture.on, active[m.id] == nil, states[m.id] != .ready, states[m.id] != .checking else { return }
+        guard !m.url.isFileURL, !Fixture.on, active[m.id] == nil, states[m.id] != .ready, states[m.id] != .checking else { return }
         if mobile { allowed.insert(m.id) } else { allowed.remove(m.id) }
         if has(m.part) { check(m); return }
         let free = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max

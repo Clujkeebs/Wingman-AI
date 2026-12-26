@@ -22,13 +22,17 @@ siboot is a separate open-source project. Never use a copy from another site: it
 
 1. In SideStore, open **Sources**, tap **+** and add `https://github.com/Clujkeebs/Wingman-AI/releases/download/ios-latest/source.json`. Install **Wingman**.
 2. Open your Wingman key page and tap **Open in the Wingman app**, then confirm. Or tap **Paste my Wingman link** on the welcome screen. The green dot under the greeting means it is connected.
-3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Settings → Brain → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
-4. Just talk or type on the home screen. **Settings → Brain → Ask ChatGPT about photos** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → Brain → Disconnect ChatGPT** signs the server out.
+3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Settings → Your AIs → Sign in with ChatGPT**. Paste the temporary code only at auth.openai.com. Return to Wingman and choose **Use ChatGPT as default assistant**. If you use local answers, choose **Switch from local answers to ChatGPT** instead.
+4. Just talk or type on the home screen. **Settings → Your AIs → Default assistant and photo settings → Ask ChatGPT about photos** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → Your AIs → Disconnect ChatGPT** signs the server out.
 5. Talk through your choices. Change them later in **Settings → What it may do alone**. You can delete an old iCTRL Runner. Wingman opens apps, runs Shortcuts and uses its browser and connected accounts. iPadOS does not allow it to tap inside other apps.
+
+You can also start without a sign-in. **Settings → Your AIs** lets you pair a server later or choose Qwen. To reuse a model from another app, export a supported single GGUF file to Files, then choose **Import GGUF from Files** and **Use here**. If export is unavailable, download a listed model. iOS keeps other apps’ downloads private.
+
+**Settings → Notifications** shows delivery settings. Schedule a test and lock the device. iOS can delay alerts in Focus or Scheduled Summary. See [Calls and meetings](CALLS.md) for voice setup.
 
 The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
 
-**Command** can use ChatGPT for reasoning, web tasks and dictation polish when connected. Simple commands such as opening Notes take a direct path. Ask uses up to five earlier exchanges and can accept a photo. Temporary photos are removed after processing. The server keeps History. ChatGPT usage is subject to Codex plan limits. **Settings → Brain** controls model choice, screenshots and unattended device access. Both device options default off. The normal numbered display text is sent to Codex for device tasks.
+**Command** can use ChatGPT for reasoning, web tasks and dictation polish when connected. Simple commands such as opening Notes take a direct path. Ask uses up to five earlier exchanges and can accept a photo. Temporary photos are removed after processing. The server keeps History. ChatGPT usage is subject to Codex plan limits. **Settings → Your AIs → Default assistant and photo settings** controls model choice, screenshots and unattended device access. Both device options default off. The normal numbered display text is sent to Codex for device tasks.
 
 **Context and Tact** shows personal facts and lessons. Swipe a row to forget it locally. Start fresh clears the recent conversation across devices. Tact learns locally without a login. Connecting Tact MCP also sends redacted requests, corrections and summaries to Tact. Return to Wingman after browser authorization.
 

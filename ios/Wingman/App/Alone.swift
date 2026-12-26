@@ -34,7 +34,7 @@ final class Alone: ObservableObject {
     nonisolated static func has(_ place: Place) -> Bool { place == .wingman || place == .settings }
     nonisolated static func has(_ corner: Corner) -> Bool { corner == .day || corner == .today }
     /// The pages of Settings, with those behind them.
-    nonisolated static func has(page: String) -> Bool { ["ais", "voice", "voices", "use", "appearance", "updates", "server"].contains(page) }
+    nonisolated static func has(page: String) -> Bool { ["ais", "voice", "calls", "notifications", "voices", "use", "appearance", "updates", "server"].contains(page) }
 }
 
 /// When a server is cleared, this device forgets the same things, once. The server's own number says whether that has happened.

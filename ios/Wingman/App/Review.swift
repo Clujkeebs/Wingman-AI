@@ -65,7 +65,7 @@ struct ReviewView: View {
                 } footer: { if !group.note.isEmpty { Footnote(group.note) } }
             }
         }
-        .titled("Not started by you")
+        .titled("Automatic activity")
         .safeAreaInset(edge: .bottom) {
             if !picked.isEmpty {
                 Button { asking = true } label: { Text(working ? "Clearing" : "Clear \(picked.count) ticked").frame(maxWidth: .infinity) }

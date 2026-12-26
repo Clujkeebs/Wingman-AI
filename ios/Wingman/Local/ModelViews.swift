@@ -79,6 +79,8 @@ struct ModelRow: View {
     let model: LocalModel
     @ObservedObject private var models = LocalModels.shared
     private var state: LocalModels.State { models.states[model.id] ?? LocalModels.State.none }
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var local = false
+    @AppStorage(LocalAnswer.computerKey, store: SharedConfig.defaults) private var computer = false
     private var own: Bool { MiniRules.supports(model.id) }
 
     var body: some View {
@@ -125,7 +127,16 @@ struct ModelRow: View {
         case .none, .failed: GetKey(model: model) { Text(own ? "Get, \(model.size)" : "Get") }.modifier(SmallKey()).accessibilityLabel("Get \(model.name), \(model.size)")
         case .loading: Button("Stop") { models.stop(model) }.modifier(SmallKey()).accessibilityLabel("Stop getting \(model.name)")
         case .checking: ProgressView().accessibilityLabel("Checking the file")
-        case .ready: if models.current == model { used } else { Button("Use") { models.chosen = model.id }.modifier(SmallKey()).accessibilityLabel("Use \(model.name)") }
+        case .ready:
+            if models.current == model && (local || Alone.on) && !computer { used }
+            else {
+                Button("Use here") {
+                    models.chosen = model.id
+                    computer = false
+                    local = true
+                    SharedConfig.useChatGPT = false
+                }.modifier(SmallKey()).accessibilityLabel("Use \(model.name) for local answers")
+            }
         }
     }
     private var used: some View {

@@ -1,5 +1,6 @@
 // Redaction before anything is logged or sent to Tact: passwords, one-time codes, keys, seed phrases.
 const PATTERNS: [RegExp, string][] = [
+  [/\b(WINGMAN_(?:PHONE_(?:PIN|TOKEN|OWNER|NUMBER)|RECALL_KEY))["']?\s*[:=]\s*["']?[^"'\s,}]+/gi, "$1 [redacted]"],
   [/\b(sk|pk|rk)-[A-Za-z0-9_\-]{16,}\b/g, "[key]"],
   [/\bsk-ant-[A-Za-z0-9_\-]{10,}\b/g, "[key]"],
   [/\bsk-or-[A-Za-z0-9_\-]{10,}\b/g, "[key]"],
