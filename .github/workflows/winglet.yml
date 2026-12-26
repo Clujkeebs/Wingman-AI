@@ -34,7 +34,15 @@ jobs:
           pip install -q torch --index-url https://download.pytorch.org/whl/cpu
           pip install -q safetensors transformers sentencepiece protobuf ../llama.cpp/gguf-py
           pip install -q huggingface_hub
-          hf download "$BASE" --revision "$COMMIT" --local-dir ../base --include "*.json" "*.safetensors" "*.jinja" "*.model"
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download(os.environ["BASE"], revision=os.environ["COMMIT"], local_dir="../base",
+                            allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.model"])
+          PY
+          for f in config.json tokenizer.json tokenizer_config.json chat_template.jinja model.safetensors.index.json; do
+            test -s "../base/$f" || { echo "::error::Missing base file $f"; exit 1; }
+          done
           curl -fsSL -o ../engine.tgz "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz"
           mkdir -p ../engine && tar xzf ../engine.tgz -C ../engine --strip-components 1
       - name: Put it together and make it small

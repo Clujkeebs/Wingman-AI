@@ -119,3 +119,5 @@ The public site now includes /demo, /features, /winglet, /animals and /how-it-wo
 - The Mac program is tried on Intel Macs; the build for Apple chips is made but not tried on one.
 - What counts as private for the free AI is a word list (`src/core/gauge.ts`) and can miss something.
 - There is no App Store version: that needs a paid developer account and the owner's yes.
+
+Winglet publication retry. The first packaging run had weights but no config.json. The workflow now downloads all pinned files through snapshot_download and checks the inputs before merging. No model was published by the failed run.
