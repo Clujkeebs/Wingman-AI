@@ -96,3 +96,39 @@ test("let it go ends the goal, and what they wrote meanwhile is still read", asy
   const wait_ = async () => { const n = heard.length; w.goals.start(now(a), "Look at every flat"); await until(() => heard.length === n + 1); w.agents.say(a.id, "owner", "What did the last one cost?"); assert.equal(w.waitingFor(now(a)).length, 1); }, over = async (n: number) => { await until(() => heard.length === n); await idle(); assert.match(heard.at(-1)![1], /What did the last one cost\?/); assert.doesNotMatch(heard.at(-1)![1], /LOCKED IN/); assert.equal(w.agents.messages(a.id).at(-1).text, "It was 41 dollars."); assert.equal(w.goals.view(a), null); };
   await wait_(); assert.equal((await fetch(`http://127.0.0.1:${srv.address().port}/v1/agents/scout/goal`, { method: "DELETE", headers: { authorization: `Bearer ${KEY}` } })).status, 200); await over(2); await wait_(); assert.match(await tool("me", "agent_goal", { agent: "Scout", do: "end" }), /let it go/); await over(4);
 });
+
+test("launch work survives multiple rounds and wakes a teammate only on completion", async t => {
+  const r = rig(t, (name, run, n) => {
+    if (name !== "Builder") return "Recorded the launch.";
+    if (n === 1) { run.onAnswer("Brief ready."); return "Build under way."; }
+    for (const item of r.w.runs.items(a.id)) r.w.runs.close(item.id, a.id, "done", "Evidence in the test project");
+    r.w.goals.end(a, "done", "Preview and drafts are ready");
+    run.onAnswer("Tests passed.");
+    return "Preview and drafts are ready.";
+  });
+  const a = r.w.makeAgent({ name: "Builder", role: "Build apps" });
+  r.w.makeAgent({ name: "Tracker", role: "Check outcomes" });
+  r.w.whens.add({ title: "Review the launch", on: { kind: "agent", agent: "Builder" }, then: "Review the build", agent: "Tracker", once: false });
+  await r.tool("me", "agent_goal", { agent: "Builder", do: "start", launch: true, what: "Build and launch a habit tracker" });
+  await r.idle();
+  assert.equal(r.w.runs.items(a.id, true).length, 8);
+  assert.equal(r.w.goals.get(a.id).state, "done");
+  assert.deepEqual(r.heard.map(([name]) => name), ["Builder", "Builder", "Tracker"]);
+  assert.match(r.heard[2]![1], /Preview and drafts are ready/);
+  assert.equal(r.w.whens.list()[0].fired, 1);
+});
+
+test("launch review overrides standing grants and milestones cannot disappear", async t => {
+  const { w } = rig(t, () => {});
+  const a = w.makeAgent({ name: "Builder", role: "Prepare a launch", may: ["send"] });
+  const options = { launch: true, review: true, now: false };
+  const g = w.goals.start(a, "Launch this app", options);
+  assert.equal(w.goals.start(a, g.what, options).since, g.since);
+  assert.equal(w.runs.items(a.id).length, 8);
+  assert.throws(() => w.goals.start(a, "Replace the plan"), /current goal/);
+  for (const id of g.launch) w.runs.close(id, a.id, "dropped", "skipped this step");
+  assert.throws(() => w.goals.end(a, "done", "The app is ready"), /missing proof/);
+  const send = await w.gateTool("mcp__ebay__send_message", { a: 1 }, "agent-builder", { on: false });
+  assert.equal(send.allow, false);
+  assert.equal(w.agents.openAsks().length, 1);
+});

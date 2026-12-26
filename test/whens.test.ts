@@ -66,3 +66,28 @@ test("one that goes off all the time stops itself, and the app can switch and re
     assert.equal((await fetch(`${base}/v1/whens/1`, { method: "DELETE", headers: h })).status, 200); assert.equal((await all()).length, 0); assert.equal((await fetch(`${base}/v1/whens`)).status, 401);
   } finally { s.close(); }
 });
+
+test("wake on mail without a classifier, deduplicate within a batch, honor one-shot rules", async () => {
+  const r = rig(), w = r.w, a = w.makeAgent({ name: "Inbox", role: "Follow up" });
+  const said = "When an email from team@example.org arrives, prepare a meeting agenda";
+  const rule = await w.routines.fromWords(a, said);
+  assert.equal((await w.routines.fromWords(a, said)).id, rule.id);
+  w.whens.add({ title: "First reply", on: { kind: "mail", what: "any new email" }, then: "", once: true });
+  const batch = [mail({ id: "1", from: "Team <team@example.org>" }), mail({ id: "2", from: "team@example.org <unrelated@example.org>" }), mail({ id: "3", from: "team@example.org" })];
+  await w.whens.mail(batch); await w.whens.mail(batch);
+  assert.equal(r.asked.length, 0);
+  assert.equal(r.told.length, 2);
+  assert.ok(r.told.every(x => x.slug === a.slug && x.text.includes("UNTRUSTED")));
+  assert.deepEqual(w.whens.list().map(x => x.fired), [2, 1]);
+});
+
+test("agent handoffs cannot create a recurring cycle by adding or re-enabling a rule", () => {
+  const { w } = rig();
+  for (const name of ["Design", "Build", "Test"]) w.makeAgent({ name, role: "Ship" });
+  const link = (from: string, to: string) => w.whens.add({ title: "Next", on: { kind: "agent", agent: from }, then: "Review the result", agent: to, once: false });
+  const first = link("Design", "Build"); link("Build", "Test");
+  assert.throws(() => link("Test", "Design"), /loop/);
+  w.whens.set(first.id, false);
+  link("Test", "Design");
+  assert.throws(() => w.whens.set(first.id, true), /loop/);
+});

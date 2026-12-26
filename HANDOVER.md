@@ -2,7 +2,7 @@
 
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
-The public site now includes /demo, /features, /winglet, /animals and /how-it-works. The demo runs locally with sample data. Winglet Beta 1 shipped as winglet-1. See tools/mini/RESULTS.md. The one-app iPad build is next. The owner is discussing the name separately.
+The public site now includes /demo, /features, /winglet, /animals and /how-it-works. The demo runs locally with sample data. Winglet Beta 1 shipped as winglet-1. See tools/mini/RESULTS.md. Build 85 passed all 222 simulator tests. Check the remaining screenshots before publication. The owner is keeping Wingman and Winglet.
 
 
 ## What the owner wants (in their words, newest first)
@@ -47,11 +47,13 @@ The public site now includes /demo, /features, /winglet, /animals and /how-it-wo
 
 ## Live now
 
+- App launch plans, optional review over standing grants, direct mail wake-ups and completion handoffs. See docs/AGENTS.md. The new controls are on the web, with goal tools and routines available in chat. The launch plan creates tracked work, with no new ad account or outreach privileges.
+
 - Agents, coding sessions, notes, small apps, looks, camera lists, mail, reminders, groups of people with accounts of their own.
 - The computer: `helper/` (Go) on a Mac or PC opens, finds, moves (with undo), clicks and types; hold the right Command or right Ctrl key to talk.
-- Tapping in other iPad apps is off unless turned on (`Wingman.taps`, `test/taps.test.ts`).
+- Build 85 uses one app and never requests a runner. Earlier clients can still opt into tapping (`Wingman.taps`, `test/taps.test.ts`).
 - Groups: several agents in one thread (`src/core/groups.ts`, `src/brain/groups.ts`, `/v1/groups`).
-- Per agent: routines with switches (`src/brain/routines.ts`), notes with where they are from (`src/core/known.ts`), a bird (`src/core/birds.ts`,
+- Per agent: routines with switches (`src/brain/routines.ts`), notes with where they are from (`src/core/known.ts`), one of 220 animal portraits (`src/core/birds.ts`,
   drawn in `web/flock.js`), which linked apps it may use, a copy of itself.
 
 - Agents that know themselves (`src/core/runs.ts`, `src/brain/self.ts`, `test/self.test.ts`): each run is written down by code with how it
@@ -122,4 +124,4 @@ The public site now includes /demo, /features, /winglet, /animals and /how-it-wo
 
 Winglet publication retry. The first packaging run had weights but no config.json. The workflow now downloads all pinned files through snapshot_download and checks the inputs before merging. No model was published by the failed run.
 
-Build 84 held. The simulator found 21 undersized animal silhouettes. The same 21 reproduced in Chromium. Enlarged the heads in the shared source, regenerated Swift and added a web check for all 220. Review the next run for release.
+Build 84 held. The simulator found 21 undersized animal silhouettes. The same 21 reproduced in Chromium. Enlarged the heads in the shared source, regenerated Swift and added a web check for all 220. Build 85 fixes these failures.

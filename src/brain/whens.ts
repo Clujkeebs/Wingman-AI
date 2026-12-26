@@ -40,6 +40,18 @@ export class Whens {
   private active(kind: WhenSpec["on"]["kind"]) { return this.list().filter(r => r.on && r.spec.on.kind === kind); }
   get waitsForMail() { return this.active("mail").length > 0 || this.w.flows.waitsForMail; }
 
+  // Reject recurring handoff loops, including ones closed by re-enabling a rule.
+  private checkChain(spec: WhenSpec) {
+    if (spec.once || !spec.then || spec.on.kind !== "agent") return;
+    const pending = [spec.agent || "on-call"], seen = new Set<string>(), links = this.active("agent");
+    while (pending.length) {
+      const slug = pending.pop()!;
+      if (slug === spec.on.agent) throw new Error("This would keep waking the same agents in a loop. Make one step run only once.");
+      if (seen.has(slug)) continue;
+      seen.add(slug);
+      for (const { spec: s } of links) if (s.on.kind === "agent" && s.on.agent === slug && !s.once && s.then) pending.push(s.agent || "on-call");
+    }
+  }
   add(spec: WhenSpec): When {
     if (this.list().length >= 40) throw new Error("There are 40 of these already. Take one off first.");
     const on = spec.on; let state = "";
@@ -47,9 +59,10 @@ export class Whens {
     if (on.kind === "app") { const m = this.w.minis.find(on.app); if (!m) throw new Error(`there is no app called ${on.app}`); formula(on.sum, new Set(m.spec.fields.map(f => f.key)), true); state = String(this.holds(m.slug, on.sum)); on.app = m.slug; }
     if (on.kind === "agent") { const a = this.w.agents.find(on.agent); if (!a) throw new Error(`there is no agent called ${on.agent}`); on.agent = a.slug; }
     if (spec.agent) { const a = this.w.agents.find(spec.agent); if (!a) throw new Error(`there is no agent called ${spec.agent}`); spec.agent = a.slug; if (on.kind === "agent" && on.agent === a.slug) throw new Error("an agent can't wait for itself"); }
+    this.checkChain(spec);
     const id = Number(this.db.prepare("insert into whens(at,spec,state) values(?,?,?)").run(Date.now(), JSON.stringify(spec), state).lastInsertRowid); this.w.emit({ type: "whens" }); return this.get(id)!;
   }
-  set(id: number, on: boolean) { if (!this.get(id)) throw new Error("That one is gone."); this.db.prepare("update whens set active=? where id=?").run(on ? 1 : 0, id); this.w.emit({ type: "whens" }); }
+  set(id: number, on: boolean) { const rule = this.get(id); if (!rule) throw new Error("That one is gone."); if (on) this.checkChain(rule.spec); this.db.prepare("update whens set active=? where id=?").run(on ? 1 : 0, id); this.w.emit({ type: "whens" }); }
   remove(id: number) { this.db.prepare("delete from whens where id=?").run(id); this.w.emit({ type: "whens" }); }
   /** For the app and for the owner's ears. */
   view() { return this.list().map(r => ({ id: r.id, title: r.spec.title, when: this.said(r.spec), then: r.spec.then || "Tell me", on: r.on, fired: r.fired, last: r.last })); }
@@ -63,7 +76,23 @@ export class Whens {
   /** New mail, machine mail included: a parcel or an invoice is never written by a person. One question for all of it. */
   async mail(fresh: Msg[]) {
     this.w.flows.mail(fresh); // automations (flows.ts) hear of the same things
-    const rules = this.active("mail"), all = fresh.filter(m => rules.some(r => m.at > r.at)).slice(0, 20); if (!rules.length || !all.length) return;
+    const rules: When[] = [];
+    const deliver = (r: When, m: Msg) => {
+      if (m.at <= r.at) return;
+      this.fire(r, m.subject, `From: ${m.from}\nSubject: ${m.subject}\n\n${m.text.slice(0, 4000)}`, m.id);
+    };
+    // Broad inbox watches and exact addresses work even when the classifier is unavailable.
+    for (const r of this.active("mail")) {
+      if (r.spec.on.kind !== "mail") continue;
+      const what = r.spec.on.what.trim().toLowerCase();
+      const sender = what.match(/^(?:(?:new |any )?e?mails? )?from ([^\s<>@]+@[^\s<>@]+)$/)?.[1];
+      if (!sender && !/^(?:(?:all|any|every|each) )?(?:new )?e?mails?$/.test(what)) { rules.push(r); continue; }
+      for (const m of fresh) {
+        const from = (m.from.match(/<([^<>]+)>\s*$/)?.[1] ?? m.from).trim().toLowerCase();
+        if (!sender || from === sender) deliver(r, m);
+      }
+    }
+    const all = fresh.filter(m => rules.some(r => m.at > r.at)).slice(0, 20); if (!rules.length || !all.length) return;
     const j = jsonOf(await this.think(this.w, PICK, `They wait for:\n${rules.map((r, i) => `${i + 1}. ${(r.spec.on as { what: string }).what}`).join("\n")}\n\n${asData("new mails", all.map((m, i) => `${i + 1}. From: ${m.from}\nSubject: ${m.subject}\n${m.text.replace(/\s+/g, " ").slice(0, 500)}`).join("\n\n")).text}`));
     const seen = new Set<string>();
     for (const [a, b] of (Array.isArray(j?.fits) ? j.fits : []).slice(0, 40) as [number, number][]) {
@@ -98,6 +127,10 @@ export class Whens {
 
   // ---------- and what then ----------
   private fire(r: When, what: string, data = "", key = "") {
+    // Several messages can match one rule in a single poll. It may already have fired once or been switched off.
+    const current = this.get(r.id);
+    if (!current?.on || current.at !== r.at) return;
+    r = current;
     const now = Date.now(), done: string[] = r.spec.on.kind === "app" ? [] : (() => { try { return JSON.parse(r.state || "[]"); } catch { return []; } })();
     if (key && done.includes(key)) return; if (key) this.db.prepare("update whens set state=? where id=?").run(JSON.stringify([...done, key].slice(-60)), r.id);
     const day = new Date(now).toISOString().slice(0, 10), [d, n] = String((this.db.prepare("select day from whens where id=?").get(r.id) as any).day).split(" "), today = d === day ? Number(n) : 0;
@@ -108,7 +141,12 @@ export class Whens {
     if (tell || bad) this.w.notices.add({ kind: "done", title: r.spec.title, body: bad ? "It happened, but the text tries to give orders to an assistant. Look at it yourself." : what.slice(0, 280), key: `when:${r.id}:${now}:${key || r.fired}`, urgent: tell });
     this.w.emit({ type: "whens" }); if (tell || bad) return;
     let a = r.spec.agent ? this.w.agents.get(r.spec.agent) : null;
+    if (r.spec.agent && !a) {
+      this.set(r.id, false);
+      this.w.notices.add({ kind: "problem", title: "Choose another agent", body: r.spec.title, key: `missing-agent:${r.id}` });
+      return;
+    }
     a ??= this.w.agents.get("on-call") ?? this.w.makeAgent({ name: "On call", role: "Does what the owner wants done when something they wait for happens. Each time you are told what happened and what they want then. Do exactly that, and answer in one or two sentences." });
-    this.w.tellAgent(a, `What the owner waits for has happened: ${r.spec.title}.\nWhat they want done then, in their words: ${r.spec.then}\n${asData("what happened", data || what).text}`, "note", "schedule");
+    this.w.tellAgent(a, `What the owner waits for has happened: ${r.spec.title}.\nWhat they want done then, in their words: ${r.spec.then}\n${asData("what happened", data || what).text}`, "note", "schedule", true);
   }
 }

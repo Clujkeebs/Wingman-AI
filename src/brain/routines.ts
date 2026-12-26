@@ -55,6 +55,27 @@ export class Routines {
   private soonest(schedule: string): number { return nextOf(schedule, Date.now(), this.w.ownerZone() ?? undefined); }
   /** One sentence is enough. What has no hours in it but a "when" waits for that. */
   async fromWords(a: Agent, said: string): Promise<Routine> {
+    const inbox = said.trim().match(/^when(?:ever)? (?:any |a |an |each )?(?:new )?(?:e-?mail|mail)(?: from ([^\s,<>@]+@[^\s,<>@]+))? (?:arrives|comes(?: in)?|is received)[,:]?\s+(.{3,1000})$/i);
+    const handoff = said.trim().match(/^when(?:ever)? (.{1,60}?) (?:is done|finishes)[,:]?\s+(.{3,1000})$/i);
+    if (inbox || handoff) {
+      const task = (inbox ?? handoff)![2]!.trim();
+      const on: WhenSpec["on"] = inbox
+        ? { kind: "mail", what: inbox[1] ? "from " + inbox[1].toLowerCase() : "any new email" }
+        : { kind: "agent", agent: handoff![1]!.trim() };
+      if (on.kind === "agent") {
+        const key = on.agent.toLowerCase();
+        const matches = this.w.agents.list().filter(x => x.slug === key || x.name.toLowerCase() === key);
+        if (matches.length !== 1) throw new Error("Use the exact name of one teammate.");
+        on.agent = matches[0]!.slug;
+      }
+      const existing = this.w.whens.list().find(r => r.spec.agent === a.slug && r.spec.then === task && !r.spec.once &&
+        (on.kind === "mail" ? r.spec.on.kind === "mail" && r.spec.on.what === on.what : r.spec.on.kind === "agent" && r.spec.on.agent === on.agent));
+      if (existing) return this.get(a, `w${existing.id}`);
+      if (this.list(a).length >= 20) throw new Error("It has 20 of these already. Take one off first.");
+      const rule = this.w.whens.add({ title: titleOf(task), agent: a.slug, on, then: task, once: false });
+      this.changed(a);
+      return this.get(a, `w${rule.id}`);
+    }
     const s = split(said); if (s) return this.add(a, s);
     if (/\b(?:when(?:ever)?|as soon as|if|each time|every time|before|once)\b/i.test(said)) {
       const open = !discreet(this.w) && !gauge(said).personal; // only the free AI is there: it gets the sentence and no names of theirs

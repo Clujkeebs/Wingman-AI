@@ -60,7 +60,21 @@ export function agentPanel({ slug, tab, live: on }, act) {
   function details() {
     const routines = h("ul", { class: "rows" }), notes = h("ul", { class: "rows" }), apps = h("ul", { class: "rows" }), wait = h("i", { class: "spin" }), hoursOnly = h("div", {}), job = work(slug, act);
     const now = () => S.agents.get(slug), again = () => loadAgent(slug).catch(() => {}), name = agentOf(slug)?.name ?? "it";
-    const one = part("Routines", h("div", { class: "box" }, routines, adder("Check prices every Monday at 9", "Add a routine", async t => { const { routine } = await api(`${path}/routines`, { body: { say: t } }); now()?.routines?.push(routine); draw(); void again(); })));
+    const addRoutine = adder("Check prices every Monday at 9", "Add a routine", async t => {
+      const { routine } = await api(`${path}/routines`, { body: { say: t } });
+      const rows = now()?.routines;
+      if (rows && !rows.some(x => x.id === routine.id)) rows.push(routine);
+      draw(); void again();
+    });
+    const example = (label, sentence) => h("button", { type: "button", class: "pill quiet", onclick: () => {
+      const field = addRoutine.querySelector("input");
+      if (!field.value.trim()) { field.value = sentence; field.dispatchEvent(new Event("input")); }
+      field.focus(); field.select();
+    } }, label);
+    const other = S.home?.agents.find(x => !x.own && x.slug !== slug);
+    const one = part("Routines", h("div", { class: "box" }, routines, addRoutine,
+      h("div", { class: "line" }, example("On new email", "When a new email arrives, draft a reply if one is needed"),
+        other ? example("After a teammate", `When ${other.name} finishes, review the result and flag anything missing`) : null)));
     const two = part("What it remembers", h("div", { class: "box" }, notes, adder("Tell it something to remember", `Tell ${name} something to remember`, async t => { const { note: n } = await api(`${path}/notes`, { body: { text: t } }); now()?.notes?.unshift(n); draw(); void again(); }, "Keep")));
     const three = part("Apps it may use", h("div", { class: "box" }, apps));
     const change = (r, more) => tryIt(async () => { const had = { ...r }; Object.assign(r, more); draw(); try { const x = await api(`${path}/routines/${r.id}`, { method: "PATCH", body: more }); Object.assign(r, x.routine ?? {}); } catch (e) { Object.assign(r, had); throw e; } finally { draw(); } homeNow(); void again(); });

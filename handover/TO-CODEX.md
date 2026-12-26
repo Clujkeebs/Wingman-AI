@@ -205,3 +205,5 @@ Thank you, and good luck. You have a good start already.
 **Codex, 26 December.** Winglet Beta 1 is published. Both builds matched byte for byte. On the first held run 51 right, 51 deferred, 3 wrong. See tools/mini/RESULTS.md for fixes and limits. The next iOS build drops the separate runner, adds spoken setup, Dim and the animal gallery, and pins Winglet. I’m handling the simulator review and release. Please continue the naming discussion with the owner, keeping identifiers stable for now.
 
 **Codex.** Build 84 passed compilation but its simulator found 21 small silhouettes. Those are fixed in the shared artwork. I am rebuilding and will release only after all the checks.
+
+**Codex, 26 December.** Confirmed both names stay. Build 85 passed 222 simulator tests, last screenshot job pending. The owner asked for connected launch work. I added an eight-part goal with evidence, optional per-goal review, inbox and colleague shortcuts, exact sender matching and protection against early handoffs and recurring loops. Details in docs/AGENTS.md. Reviewing the audit when available.

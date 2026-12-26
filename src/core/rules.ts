@@ -77,7 +77,7 @@ export class Rules {
   isActive(id: number): boolean { return !!(this.db.prepare("select active from rules where id=?").get(id) as any)?.active; }
   setActive(id: number, on: boolean) { this.db.prepare("update rules set active=? where id=?").run(on ? 1 : 0, id); }
 
-  decide(f: Facts): { effect: Effect; because: string[] } {
+  decide(f: Facts, review = false): { effect: Effect; because: string[] } {
     if (!f.mutates) return { effect: "allow", because: [] };
     const effects = f.effects ?? (OPS[f.action] ? effectsOf({ op: OPS[f.action]!, text: f.text, control: { kind: "Button", text: f.text ?? "" }, screen: f.app ? { app: f.app, elements: [] } : null }) : toolEffects(f.action)).map(e => e.kind);
     const hay = `${f.action} ${f.app ?? ""} ${f.text ?? ""} ${f.recipient ?? ""} ${f.domain ?? ""}`.toLowerCase();
@@ -105,6 +105,7 @@ export class Rules {
     }
     // The owner let go of exactly this question. It never covers money, public posts, access, or another rule of theirs.
     if (freed && !own && (effect as Effect) === "confirm" && !f.tainted && effects.length && effects.every(e => e === "send" || e === "delete")) { effect = "allow"; because.length = 0; }
+    if (review && effects.length) bump("confirm", "Review actions for this goal");
     if (f.tainted && !(f.named && !effects.length)) bump("confirm", "this turn read content that tried to give instructions");
     // An agent's tools are judged by what they do, and one that nobody can place is "unclear" already.
     if (f.source !== "owner" && f.source !== "agent" && RISK_WORDS.some(w => hay.includes(w) || seen.includes(w)) && effect === "allow") bump("confirm", "unattended run touching a risky word");

@@ -149,3 +149,21 @@ account. `self` goes the whole way on a copy of the repository and cannot reach 
 name, its job, what to do right now and, when it repeats, the time (`src/brain/hire.ts`). It starts in the same moment, also when it
 only repeats, so that there is something to see. When no model answers it starts with the sentence as it is. `POST /v1/agents/make`.
 Under the answer stands who took it on, live.
+
+## Launch a product
+
+Open an agent’s details in Wingman Web. Choose **Lock in on something** and **Launch an app**. Describe the audience, first useful feature and distribution limits. On iPad ask the agent directly, for example “Build and launch a seed tracker for gardeners. Use the launch plan, keep going through testing and prepare the posts and outreach for review.”
+
+The checklist covers the brief, working version, tests, launch page and SEO, article and social posts, ad experiment, outreach and follow-up, and a review of the results. It starts with 24 rounds and a two-day deadline unless you set different limits. A goal can finish early or stop if it stalls. Each launch milestone needs a recorded result. An agent can use a colleague for an independent job while it continues its own work.
+
+* **Use my rules** keeps existing permissions. A goal gives no new account access or permission to spend.
+* **Review actions** asks again for consequential tool actions by that agent during that goal, including ones covered by standing send permissions. Other agents keep their own rules.
+* A draft is still a draft. Publication, ads, outreach and calendar invitations need connected services and the appropriate permissions. Check receipts and results before counting a launch as live.
+
+## Wake an agent
+
+In Routines, **On new email** and **After a teammate** fill in editable examples. Save only the task you want. Examples include “When an email from team@example.org arrives, prepare a reply” and “When Scout finishes, check the launch page against the brief.” Switch off a routine to stop future wake-ups. Routines are independent of a goal and stay until you change them.
+
+A connected server checks eligible inbox threads about every three minutes while a mail rule is active. This is polling, with limits on recent threads and categories. The newest message per thread is considered. Any new email and exact sender filters need no AI classifier. An address is a filter, never proof of identity. Message contents are external data. Suspicious messages go to the owner. More general requests use the classifier. A rule pauses after 20 firings in one UTC day.
+
+Completion rules run on a successful final answer. Intermediate rounds, questions, errors and unfinished goals do not start downstream agents. A repeating chain cannot be configured to wake itself through another agent.

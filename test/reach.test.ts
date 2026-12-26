@@ -16,7 +16,12 @@ async function rig(t: TestContext) {
   const hands = new Hands(link, null);
   await hands.client.pair("test");
   const sent = (m: string) => runner.log.filter(c => c.method === m).map(c => c.params);
-  const learn = async () => { await hands.read(); for (let i = 0; i < 50 && !sent("device_info").length; i++) await wait(5); await wait(20); };
+  const learn = async () => {
+    await hands.read();
+    // Each connection learns its own capabilities asynchronously, after device_info responds.
+    for (let i = 0; i < 500 && !hands["tags"]; i++) await wait(5);
+    assert.ok(hands["tags"], "the current connection learned its capabilities");
+  };
   return { runner, pad: runner.ipad, hands, link, sent, learn };
 }
 const text = (r: any) => r.content[0].text as string;

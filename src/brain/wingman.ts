@@ -599,13 +599,15 @@ export class Wingman {
     const job = opts.device && scope === "me" ? this.jobId : null, before = job == null ? undefined : this.refused.get(job);
     if (before) return { allow: false, reason: before };
     const all = f.many && !f.tainted && scope === "me" ? this.jobId : null, sort = opts.device ? "screen" : f.action;
-    const d = this.rules.decide(f);
+    const agent = scope.startsWith("agent-") ? this.agents.get(scope.slice(6)) : null;
+    const goal = agent && this.goals.get(agent.id);
+    const review = !!goal?.review && (goal.state === "on" || !goal.told);
+    const d = this.rules.decide(f, review);
     if (all != null && d.effect === "confirm" && !opts.needsReview && this.forAll.get(all)?.has(sort)) return { allow: true };
     if (d.effect === "allow" && !opts.needsReview) return { allow: true };
     if (opts.needsReview) d.because.push("Review this sensitive or unverified action.");
     if (d.effect === "block") { this.audit.log("rules", `block ${f.action}`, d.because.join("; "), f.text?.slice(0, 120)); return { allow: false, reason: `blocked by rule: ${d.because[0]}` }; }
-    const agent = scope.startsWith("agent-") ? this.agents.get(scope.slice(6)) : null;
-    if (agent) return this.askForAgent(agent, f, card);
+    if (agent) return this.askForAgent(agent, f, card, review);
     const answer = await this.askConfirm(all != null ? `${card.text.replace(/[?.]$/, "")}, and the others the same way?` : card.text, card.detail ? [...d.because, card.detail] : d.because, f.source !== "owner", scope === "me" ? undefined : scope, f.effects);
     this.audit.log("rules", `confirm ${f.action}`, d.because.join("; "), answer);
     if (answer === "approved") {
@@ -2697,9 +2699,9 @@ export class Wingman {
   agentList() { return this.agents.list().filter(a => a.slug !== LOOKOUT && (this.testing || a.origin !== "test")).map(a => this.agentView(a)); }
 
   /** Something an agent wants to do needs him. It is asked once, waits as long as it takes, and the agent goes on meanwhile. */
-  private askForAgent(a: Agent, f: Facts & { key?: string; leaves?: boolean; place?: string }, card: Card): Decision {
+  private askForAgent(a: Agent, f: Facts & { key?: string; leaves?: boolean; place?: string }, card: Card, review = false): Decision {
     const does = f.effects ?? [], place = f.place || (f.app ? `app:${f.app}` : `tool:${f.action.match(/^[a-z0-9-]+?__/i)?.[0] ?? f.action}`), free = this.agents.free(a.id);
-    if (!f.tainted && does.length && !does.includes("buy") && does.every(k => a.may.includes(k) || free.some(x => x.kind === k && x.place === place))) return { allow: true };
+    if (!review && !f.tainted && does.length && !does.includes("buy") && does.every(k => a.may.includes(k) || free.some(x => x.kind === k && x.place === place))) return { allow: true };
     // Something it read looks like orders from a stranger: one question about going on, not one for every step.
     const doubt = !!f.tainted && !does.length && !f.leaves && !this.trusts(`agent-${a.slug}`); if (doubt) card = { text: this.agentTaint(a).seen ? "Go on with this job? It looked at a picture from elsewhere, and I can't check pictures for hidden orders." : "Go on with this job? Something it read tried to give it orders.", doing: "going on" };
     const key = doubt ? "trust" : f.key ?? createHash("sha256").update(`${f.action} ${f.text ?? ""}`).digest("hex").slice(0, 32);
@@ -3059,7 +3061,6 @@ export class Wingman {
         // Its own change is reported once it is live. A question about it cannot wait for that.
         if (me && q) this.notices.add({ kind: "needs", title: "A question about your complaint", body: q, agent: a!.slug, key: `agent:${a!.slug}:${it.id}:q` });
         if (!me && !quiet && (q || !this.goals.on(a!.id) && !this.goals.fresh(a!.id))) this.notices.add({ kind: q ? "needs" : "done", title: q ? `${a!.name} has a question` : fellShort(plain) ? `${a!.name} didn't get it all done` : `${a!.name} is done`, body: q ?? plain.slice(0, 280), agent: a!.slug, key: `agent:${a!.slug}:${it.id}:${q ? "q" : "a"}`, options });
-        if (!me && !quiet && !q) this.whens.agent(a!.slug, plain);
         this.emit({ type: "agents" });
       } }).catch((e: any): AgentResult => ({ text: "", error: String(e.message ?? e).slice(0, 300), sessionId: "", tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, ok: false, rateLimited: false, model: provider }));
     a = this.agents.byId(a.id)!; spent = r.tokensIn + r.tokensOut;
@@ -3086,6 +3087,11 @@ export class Wingman {
     end(ok ? "done" : "failed", answer || r.text || r.error || "");
     this.liveRun(it.id, "result", ok ? answer || "Nothing new." : r.error ?? "It stopped.");
     this.log(`agent ${a.slug} #${it.id} ${ok ? "ok" : `FAILED: ${r.error ?? "no result"}`} in ${Math.round(r.ms / 1000)}s`);
+    // A preview, pending approval or intermediate round must not wake downstream workers.
+    const goal = this.goals.get(a.id);
+    if (!grp && !me && !quiet && came === "done" && answer && (!goal || goal.told || goal.state === "done")) {
+      this.whens.agent(a.slug, answer);
+    }
     if (grp) this.groups.ended(grp, a, ok ? "" : r.error ?? "no result");
     else if (!ok) { this.agents.say(a.id, "agent", `I stopped: ${r.error ?? "no result"}.`); const o = quiet ? this.offered(true) : null; if (!quiet || o) this.notices.add({ kind: "problem", title: o ? `Not done: ${o.title}` : `${a.name} stopped`, body: (r.error ?? "It could not finish.").slice(0, 200), agent: a.slug, key: `agent:${a.slug}:stopped` }); }
     this.emit({ type: "agents" });
