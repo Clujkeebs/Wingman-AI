@@ -25,6 +25,16 @@ final class AgentChat: ObservableObject {
     let slug: String
     @Published var agent: AgentItem?
     @Published var messages: [AgentMessage] = []
+    @Published private(set) var target: AgentTarget?
+    private var fade: Task<Void, Never>?
+    func point(_ mark: AgentTarget) {
+        fade?.cancel()
+        target = mark
+        fade = Task {
+            do { try await Task.sleep(for: .milliseconds(1750)) } catch { return }
+            target = nil
+        }
+    }
     @Published var problem = ""
     @Published private(set) var pending = 0
     private var loadVersion = 0
@@ -53,6 +63,7 @@ final class AgentChat: ObservableObject {
 
     /// One talk per agent, kept while you look elsewhere.
     private static var all: [String: AgentChat] = [:]
+    static func cancelPictures() { for chat in all.values { chat.closeGuide() } }
     static func open(_ slug: String) -> AgentChat {
         if let there = all[slug] { return there }
         let new = AgentChat(slug); all[slug] = new
@@ -109,6 +120,11 @@ final class AgentChat: ObservableObject {
 
     func say(_ text: String, spoken: Bool = false) async {
         guard !Fixture.on else { return }
+        if VisualPrivacy.shared.handle(text) { return }
+        if ScreenLink.covered && ScreenGuide.requested(text, sharing: true) {
+            Brain.shared.notice = "Eyes closed. Tap Open eyes to allow screen access."
+            return
+        }
         Brain.shared.ownerSpeaking()
         closeGuide()
         if ScreenShare.shared.available, ScreenGuide.stops(text) {
@@ -137,11 +153,13 @@ final class AgentChat: ObservableObject {
             back(text, "Private is on, so I didn’t send that. \(name ?? "It") works on your server. To talk to it, turn private off in Settings, Your AIs.")
             return
         }
+        let last = messages.last?.id ?? 0, hush = Voice.shared.hushes
         pending += 1
         defer { pending -= 1 }
         do {
             _ = try await SharedConfig.post(path + "/say", ["text": text])
             await load()
+            if spoken { LiveCall.shared.listenForReply(self, slug: slug, after: last, question: text, hush: hush) }
         } catch { back(text, "That didn’t reach \(name ?? "your agent"), so your words are back in the field. " + error.localizedDescription) }
     }
     private func back(_ text: String, _ why: String) {
@@ -327,11 +345,33 @@ struct NoticesView: View {
 /// What changed in Wingman, by itself or because you asked.
 struct ChangesView: View {
     @State private var changes: [ChangeItem] = []
+    @State private var issue = ""
+    @State private var result = ""
+    @State private var loadingError = ""
+    @State private var sending = false
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var privateAnswers = false
+    private var clean: String { issue.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var loaded = false
     var body: some View {
         Listing {
-            if loaded, changes.isEmpty {
-                ContentUnavailableView("Nothing yet", systemImage: "wand.and.stars", description: Text("Tell Wingman what isn’t working well. It changes itself and the result shows here."))
+            if !HomeFeed.shared.guest && !Alone.on {
+                Section {
+                    if privateAnswers { Text("Switch off Private to ask the server to investigate.") }
+                    else {
+                        TextField("What happened? What did you expect?", text: $issue, axis: .vertical)
+                            .lineLimit(2...6).disabled(sending)
+                        Button(sending ? "Sending…" : "Start a coding task") { Task { await improve() } }
+                            .disabled(sending || clean.isEmpty || clean.count > 2000 || Fixture.on)
+                        if clean.count > 2000 { Text("Keep the report under 2,000 characters.") }
+                        if !result.isEmpty { Text(result).font(.callout) }
+                    }
+                } header: { Text("Report a problem") } footer: {
+                    Footnote("Starts work on the configured source repository. The coding agent uses your report and recent diagnostics. Changes follow the server’s test and release settings. Leave out passwords and personal details.")
+                }
+            }
+            if !loadingError.isEmpty { Text(loadingError) }
+            if loaded, changes.isEmpty && loadingError.isEmpty {
+                ContentUnavailableView("Nothing yet", systemImage: "wand.and.stars", description: Text("Changes made by your coding agent appear here."))
             }
             ForEach(changes) { c in
                 VStack(alignment: .leading, spacing: 4) {
@@ -347,8 +387,23 @@ struct ChangesView: View {
         .titled("Improvements")
         .task { await load() }.refreshable { await load() }
     }
+    private func improve() async {
+        guard !sending, !LocalAnswer.on, !HomeFeed.shared.guest, !clean.isEmpty, clean.count <= 2000 else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            let r = try await SharedConfig.post("/v1/improve", ["text": clean], timeout: 20)
+            result = r["say"] as? String ?? "Check the coding agent for progress."
+            if result.hasPrefix("I'm on it") { issue = ""; result = "Sent to the coding agent. You can follow its progress in the team." }
+            await HomeFeed.shared.load()
+        } catch { result = "I couldn’t verify delivery. Check the team before sending again." }
+    }
     private func load() async {
-        changes = ((try? await SharedConfig.get("/v1/changelog")) as? [[String: Any]] ?? []).compactMap(ChangeItem.init)
+        do {
+            guard let rows = try await SharedConfig.get("/v1/changelog") as? [[String: Any]] else { throw SharedConfig.APIError.invalid }
+            changes = rows.compactMap(ChangeItem.init)
+            loadingError = ""
+        } catch { loadingError = "Couldn’t load improvements. Pull down to retry." }
         loaded = true
     }
 }

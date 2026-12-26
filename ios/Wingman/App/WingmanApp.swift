@@ -79,7 +79,7 @@ struct WingmanApp: App {
                 Button("Talk") { Voice.shared.talk() }.keyboardShortcut(.space, modifiers: [.command, .shift])
                 Button("Flow mode on/off") { SharedConfig.flowMode.toggle() }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Stop everything") { Brain.shared.kill() }.keyboardShortcut(".", modifiers: [.command, .shift])
-                Button("Toggle SkyLive call") { QuickChoice.bubble.open() }.keyboardShortcut("b", modifiers: [.command, .shift])
+                Button("Start or end call") { QuickChoice.bubble.open() }.keyboardShortcut("b", modifiers: [.command, .shift])
             }
         }
         // A second window for another screen: drag it to an external monitor (Stage Manager) or keep it beside your work.
@@ -175,12 +175,13 @@ enum Wiring {
         }
         voice.onCommand = { t, others in
             let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            if VisualPrivacy.shared.handle(t) { return }
             if phrase == "stop everything" { brain.kill(); return }
-            if SkyLive.shared.active {
-                if SkyLive.endsCall(phrase) { SkyLive.shared.end(); return }
-                if ["mute", "mute my mic", "mute microphone"].contains(phrase) { SkyLive.shared.mute(); return }
-                if voice.commandVia == "live" {
-                    brain.say(Vocabulary.shared.fix(t, others: others).text, codex: SharedConfig.useChatGPT, spoken: true)
+            if LiveCall.shared.active {
+                if LiveCall.endsCall(phrase) { LiveCall.shared.end(); return }
+                if ["mute", "mute my mic", "mute microphone"].contains(phrase) { LiveCall.shared.mute(); return }
+                if voice.commandVia == "live" || voice.commandVia == "wake" {
+                    LiveCall.shared.send(Vocabulary.shared.fix(t, others: others).text)
                     return
                 }
             }
@@ -305,7 +306,7 @@ enum Wiring {
 
     static func onLeave() {
         // Nobody could answer behind another app, so it doesn’t listen there either.
-        if Alone.on && !SkyLive.shared.active { Voice.shared.stopListening(); return }
+        if Alone.on && !LiveCall.shared.active { Voice.shared.stopListening(); return }
         refresh()
         lookAgain()
         Bubble.shared.leftFront()

@@ -497,12 +497,12 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
             Diary.note("bubble", "open " + (opener.isEmpty ? "by itself" : opener))
         } else {
             Diary.note("bubble", "closed")
-            if closedOutside, let call = SkyLive.shared.started {
+            if closedOutside, let call = LiveCall.shared.started {
                 // The system may stop PiP just before bringing Wingman to the front.
                 Task {
                     try? await Task.sleep(for: .milliseconds(750))
-                    if !active, !hidden, SkyLive.shared.started == call, UIApplication.shared.applicationState == .background {
-                        SkyLive.shared.end()
+                    if !active, !hidden, LiveCall.shared.started == call, UIApplication.shared.applicationState == .background {
+                        LiveCall.shared.end()
                     }
                 }
             }
@@ -571,8 +571,8 @@ final class Bubble: NSObject, ObservableObject, AVPictureInPictureControllerDele
             answer: brain.lastSay, status: brain.statusText, speaking: voice.speaking,
             micOff: !voice.canTalkFromBackground, level: voice.level, age: now.timeIntervalSince(changed), map: map, acting: acting, beat: beat))
         if face.mood == .idle || face.mood == .paused {
-            face.title = voice.canTalkFromBackground ? "SkyLive · Listening" : "SkyLive · Mic off"
-            face.detail = ScreenShare.shared.on ? "Screen sharing on" : "Screen sharing off"
+            face.title = LiveCall.shared.name + (voice.canTalkFromBackground ? " · Listening" : " · Mic off")
+            face.detail = ScreenLink.covered ? "Eyes closed" : ScreenShare.shared.on ? "Screen sharing on" : "Screen sharing off"
         }
         if face != drawn, let new = face.image(drawSize) {
             picture = new

@@ -38,7 +38,7 @@ enum QuickChoice: Hashable {
                 catch { Brain.shared.notice = error.localizedDescription }
             }
         case .bubble:
-            SkyLive.shared.toggle()
+            LiveCall.shared.toggle()
         case .draft(let seed):
             stage.show(.day)
             let kept = stage.drafts[.wingman] ?? ""
@@ -97,7 +97,7 @@ struct QuickActions: View {
                 .init(.newAgent, "Create an agent", "bird", "⌘N"),
                 .init(.board, "Team board", "rectangle.3.group", "⌘3"),
                 .init(.share, "Share my screen", "rectangle.on.rectangle", "⇧⌘S"),
-                .init(.bubble, bubble.bubbleEnabled ? "End SkyLive call" : "Start SkyLive call", "phone.fill", "⇧⌘B")
+                .init(.bubble, bubble.bubbleEnabled ? "End call" : "Call Wingman", "phone.fill", "⇧⌘B")
             ]
             if feed.agents.count > 1 { rows.append(.init(.newGroup,"Create a group","person.2")) }
             let resume = Stage.shared.resumeChoice(feed)

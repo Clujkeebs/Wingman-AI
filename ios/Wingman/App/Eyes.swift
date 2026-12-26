@@ -46,6 +46,17 @@ final class Eyes: ObservableObject {
 
     // MARK: Open and closed
 
+    func closeNow() {
+        asking = ""
+        guarding?.cancel()
+        if watching != nil { stopWatching() }
+        if let l = list { list = nil; tidy(); Task { await end(l) } }
+        on = false
+        lens.stop()
+        UIApplication.shared.isIdleTimerDisabled = false
+        if Stage.shared.corner == .eyes { Stage.shared.show(.day) }
+    }
+
     func appear() { rooms += 1; Task { await run() } }
     func vanish() {
         rooms -= 1
@@ -68,13 +79,15 @@ final class Eyes: ObservableObject {
 
     func run(again: Bool = false) async {
         guard !Fixture.on, rooms > 0, again || !on else { return }
+        guard !ScreenLink.covered else { trouble = "Eyes closed. Tap Open eyes before using the camera."; return }
+        let generation = VisualPrivacy.shared.generation
         trouble = ""; settings = false
         guard !LocalAnswer.on else { trouble = "Private is on, and the model on this device can’t see. Turn it off in Settings to use the camera."; on = false; return }
         do { try await lens.start(front: front) } catch {
             trouble = error.localizedDescription; settings = (error as? Lens.Problem)?.settings == true
             return
         }
-        guard rooms > 0 else { lens.stop(); return }
+        guard generation == VisualPrivacy.shared.generation, !ScreenLink.covered, rooms > 0 else { lens.stop(); return }
         lens.onStill = { Task { @MainActor in Eyes.shared.stands() } }
         lens.watch(list != nil)
         on = true; round += 1
@@ -90,7 +103,12 @@ final class Eyes: ObservableObject {
         Brain.shared.say(words, spoken: true, pictures: [now])
     }
     /// What you see right now, to go with your words. Nil when the camera isn't open.
-    func glance() async -> Data? { open && list == nil ? await lens.picture() : nil }
+    func glance() async -> Data? {
+        let generation = VisualPrivacy.shared.generation
+        guard open, list == nil, !ScreenLink.covered, let image = await lens.picture(),
+              generation == VisualPrivacy.shared.generation, open else { return nil }
+        return image
+    }
 
     // MARK: Asked for by voice
 
@@ -99,8 +117,10 @@ final class Eyes: ObservableObject {
             if watching != nil { stopWatching() } else if let l = list { list = nil; tidy(); leave(l) } else if Stage.shared.corner == .eyes { Stage.shared.show(.day) }
             return
         }
+        let generation = VisualPrivacy.shared.generation
         for _ in 0..<15 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
         guard UIApplication.shared.applicationState == .active else { throw Lens.Problem("iOS only gives me the camera while Wingman is in front. Open Wingman and say it again.") }
+        guard generation == VisualPrivacy.shared.generation, !ScreenLink.covered else { throw Lens.Problem("Eyes closed.") }
         if what == "paper" { try Paper.shared.open(); return }
         if what == "list", let l = a["list"] as? [String: Any], let id = l["id"] as? String { begin(Listing(id: id, slug: l["slug"] as? String ?? "", title: l["title"] as? String ?? "")) }
         if what == "watch", let e = a["watch"] as? [String: Any], let id = e["id"] as? String { guardOver(id, e["what"] as? String ?? "") }
@@ -121,14 +141,14 @@ final class Eyes: ObservableObject {
 
     /// From the button. Without words the first thing you hold up says what kind of list it is.
     func write(_ about: String = "", app: String = "") {
-        guard list == nil, !starting else { return }
+        guard !ScreenLink.covered, list == nil, !starting else { return }
         starting = true
         Haptics.tick()
         Task {
             defer { starting = false }
             do {
                 let r = try await SharedConfig.post("/v1/eyes", ["about": about, "app": app], timeout: 20)
-                if let id = r["id"] as? String { begin(Listing(id: id, slug: r["slug"] as? String ?? "", title: r["title"] as? String ?? "")) }
+                if !ScreenLink.covered, let id = r["id"] as? String { begin(Listing(id: id, slug: r["slug"] as? String ?? "", title: r["title"] as? String ?? "")) }
             } catch { Brain.shared.notice = error.localizedDescription }
         }
     }
@@ -159,6 +179,7 @@ final class Eyes: ObservableObject {
         Task {
             guard let data = await lens.picture() else { return }
             let small = await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 160, height: 90)) }.value
+            guard !ScreenLink.covered, list?.id == l.id else { return }
             let shot = Shot(data: data, small: small)
             withAnimation(Spring.answer) { shots.insert(shot, at: 0); hint = ""; same = nil }
             await read(shot, l)
@@ -172,6 +193,7 @@ final class Eyes: ObservableObject {
     func forget(_ shot: Shot) { withAnimation(Spring.answer) { shots.removeAll { $0.id == shot.id } } }
 
     private func read(_ shot: Shot, _ l: Listing) async {
+        guard !ScreenLink.covered, list?.id == l.id else { return }
         do {
             let r = try await SharedConfig.upload("/v1/eyes/\(l.id)/show", shot.data, name: "picture")
             guard list?.id == l.id else { return }
@@ -247,6 +269,7 @@ final class Eyes: ObservableObject {
         }
     }
     private func look(_ id: String, _ data: Data) async {
+        guard !Task.isCancelled, !ScreenLink.covered, watching?.id == id else { return }
         do {
             let r = try await SharedConfig.upload("/v1/eyes/\(id)/check", data, name: "picture")
             guard watching?.id == id else { return }

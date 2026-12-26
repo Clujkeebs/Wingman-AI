@@ -1,4 +1,4 @@
-// Tap to talk, optional wake phrase, and an explicit hands-free SkyLive session.
+// Tap to talk, optional wake phrase, and an explicit hands-free LiveCall session.
 // While speaking over the speaker, only an interruption or wake phrase can cut in.
 // Server voice failures leave text on screen. Private answers stay on device.
 // Recognition after a wake phrase can prepare a request as you speak. A shared screen
@@ -198,7 +198,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     /// Starts or ends writing along. Gives back why it can't, in words. The words are made on this device or not at all.
     func note(_ on: Bool) async -> String? {
-        if on && (live || mutedCall) { return "End SkyLive before taking voice notes." }
+        if on && (live || mutedCall) { return "End your call before taking voice notes." }
         guard on != noting else { return nil }
         guard on else {
             onRoomRoll?()
@@ -747,7 +747,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             stopSpeaking()
         }
         if speaking, !headphones {
-            if live, SkyLive.endsCall(text), !SkyLive.endsCall(ownWords) { SkyLive.shared.end(); return }
+            if live, VisualPrivacy.command(text) == true { VisualPrivacy.shared.set(true); return }
+            if live, LiveCall.endsCall(text), !LiveCall.endsCall(ownWords) { LiveCall.shared.end(); return }
             // Over the speaker it hears itself too, so only "stop" and "Hey Wingman" cut in.
             switch Interruption.heard(text, over: ownWords) {
             case .none: if final { beginTask() }; return

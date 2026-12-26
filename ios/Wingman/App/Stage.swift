@@ -237,14 +237,14 @@ struct ShellView: View {
     }
     private func asked() {
         if !Fixture.on { stage.acts(nil, running: false) }
-        if !SkyLive.shared.active, stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() }
+        if !LiveCall.shared.active, stage.at != .lock, stage.at != .wingman, brain.requests.first?.running == true { toTalk() }
     }
 
     private var offering: Binding<Bool> { Binding(get: { apps.offered != nil }, set: { if !$0 { apps.offered = nil } }) }
     private var coding: Binding<Bool> { Binding(get: { !services.code.isEmpty }, set: { if !$0 { services.code = "" } }) }
     private var sheets: some View {
         layout
-        .overlay { SkyLiveCorner() }
+        .overlay { LiveCallCorner() }
         .connectPrompt(links) { Wiring.start() }
         .alert("Add \(apps.offered?.title ?? "")?", isPresented: offering, presenting: apps.offered) { o in
             Button("Add it") { apps.add(o) }

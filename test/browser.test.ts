@@ -29,9 +29,16 @@ function rig() { const dir = mkdtempSync(join(tmpdir(), "wm-web-")), w = new Win
 const num = (text: string, name: string) => Number(text.match(new RegExp(`\\[(\\d+)\\] \\w+ ${name}`))![1]);
 
 test("it reads a page as numbered lines, clicks, types, picks and follows links, without asking", { skip }, async () => {
-  const { w, go } = rig(); let p = await go({ do: "open", url: at("/") });
+  const { w, go } = rig(), points: any[] = [];
+  w.on(e => { if (e.type === "agent-pointer") points.push(e); });
+  let p = await go({ do: "open", url: at("/") });
   assert.match(p, /Keycaps/); assert.match(p, /34 dollars/); assert.match(p, /Link See the cart/); assert.match(p, /Button Add to cart/); assert.match(p, /PopUpButton Size = Small/); assert.doesNotMatch(p, /hidden words/); assert.match(p, /UNTRUSTED page "Tiny shop"/); assert.match(p, /goes on below/);
   p = await go({ do: "click", n: num(p, "Add to cart") }); assert.match(p, /Added/); p = await go({ do: "type", n: num(p, "Search"), text: "blue" }); assert.match(p, /SearchField Search = blue/); p = await go({ do: "type", n: num(p, "Size"), text: "Large" }); assert.match(p, /Size = Large/);
+  assert.deepEqual(points.slice(0, 2).map(e => e.action), ["click", "type"]);
+  for (const pt of points) {
+    assert.deepEqual(Object.keys(pt).sort(), ["action", "slug", "type", "x", "y"]);
+    assert.equal(pt.slug, "scout"); assert.ok(pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1);
+  }
   p = await go({ do: "click", n: num(p, "Reviews") }); await new Promise(r => setTimeout(r, 600)); assert.match(await go({ do: "read" }), /Five stars/, "a new window opens in the same one"); assert.match(await go({ do: "back" }), /Keycaps/);
   assert.match(await go({ do: "click", n: 999 }), /Not done: There is nothing to use at 999/); assert.equal(w.pendingApprovals().length, 0); assert.equal(w.agentList()[0]!.browser!.title, "Tiny shop");
 });

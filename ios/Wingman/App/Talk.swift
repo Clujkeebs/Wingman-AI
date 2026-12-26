@@ -848,7 +848,7 @@ struct WingmanDock: View {
             HStack {
                 ReplyPicker()
                 Spacer(minLength: 0)
-                SkyLiveButton()
+                LiveCallButton()
                 Button { stage.skills = true } label: { Label("Skills", systemImage: "square.grid.2x2").font(.subheadline.weight(.medium)).frame(minHeight: 40) }
                     .buttonStyle(.plain).hoverEffect(.highlight).foregroundStyle(Palette.ink2)
             }

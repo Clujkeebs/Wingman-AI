@@ -8,7 +8,7 @@ import { CHANGED, COLLECT, cut, done, filled, FOCUS, LATE, run, type Attached, t
 
 /** One step in the app, on the device that has the page. `value` is what a script gave back, as JSON. `late`: another page is on its way and not there yet. */
 export type OnPad = (args: { op: "open" | "run" | "back" | "shot" | "close" | "ask"; page: string; [more: string]: unknown }, ms: number, device?: string) => Promise<any>;
-interface Leaf { device?: string; url: string; title: string; seen: Seen | null; spots: { i: number; kind: string; names: string[] }[]; field?: string; /** The next page is on its way. */ late?: boolean; at: number }
+interface Leaf { width?: number; height?: number; device?: string; url: string; title: string; seen: Seen | null; spots: { i: number; kind: string; names: string[] }[]; field?: string; /** The next page is on its way. */ late?: boolean; at: number }
 
 /** Stands in every page from its first moment: what the owner types there themselves is marked, and never read. The app has the same words, in Pages.swift. */
 export const EAR = `(() => { if (window.__wmTyped) return; const his = (window.__wmHis ??= new WeakSet()), typed = (window.__wmTyped = new Map()); document.addEventListener("input", e => { if (!e.isTrusted || window.__wmMine) return; const t = e.composedPath()[0] || e.target; his.add(t); typed.set(t, String(t.value ?? t.innerText ?? "").trim()); }, true); })()`;
@@ -40,6 +40,7 @@ export const SCROLL = (down: boolean) => run(`const d = ${down ? 1 : -1} * 0.85 
 
 export class PadPages {
   private pages = new Map<string, Leaf>();
+  point?: (scope: string, x: number, y: number, action: "click" | "type") => void;
   onChange: (scope: string) => void = () => {};
   /** Is the app open on that device? Its pages stay while it is away for a moment. */
   there: (device: string) => boolean = () => true;
@@ -82,6 +83,7 @@ export class PadPages {
       elements.push({ n, kind: x.k, text: x.guessed ? "" : text, x: Math.round(x.b[0] + x.b[2] / 2), y: Math.round(x.b[1] + x.b[3] / 2), w: x.b[2], h: x.b[3] }); p.spots.push({ i: x.i ?? -1, kind: x.k, names: x.names ?? [] });
       lines.push(x.k === "StaticText" ? text : `[${n}] ${x.k} ${x.guessed ? `(an icon, probably ${words})` : text || "(no name)"}${x.off ? " (off)" : ""}`);
     }
+    p.width = g.width; p.height = g.height;
     return p.seen = { url: p.url, title: p.title, elements, text: lines.join("\n"), more, filled: filled(g.items ?? []) };
   }
   spot(scope: string, n: number): { element: Element; seen: Seen } { const p = this.pages.get(scope), e = p?.seen?.elements[n - 1]; if (!p?.seen || !e || !(p.spots[n - 1]!.i >= 0)) throw new Error(`There is nothing to use at ${n}. Read the page again.`); return { element: e, seen: p.seen }; }
@@ -90,8 +92,8 @@ export class PadPages {
     if (!now && this.page(scope).late) throw new Error(WAIT); if (!now || now.kind !== s.kind || flat(now.names) !== flat(s.names)) throw new Error(CHANGED); return now;
   }
   async focus(scope: string): Promise<Focus> { const f = await this.script(scope, FOCUS); if (!f && this.page(scope).late) throw new Error(WAIT); if (f?.on === "frame") throw new Error(FRAME); return f ?? { on: "nothing", button: null }; }
-  async click(scope: string, n: number): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); p.field = /Field|TextView/.test(e.kind) ? e.text.split(" = ")[0] : undefined; return this.does(scope, CLICK(p.spots[n - 1]!.i), { off: "That is switched off right now." }); }
-  async type(scope: string, n: number, text: string): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); p.field = e.text.split(" = ")[0]; return this.does(scope, TYPE(p.spots[n - 1]!.i, e.kind === "TextView" ? text : text.replace(/[\r\n]+/g, " ").trimEnd()), { none: `"${text}" is not one of the choices.`, off: "Nothing can be typed there." }); }
+  async click(scope: string, n: number): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); if (p.width && p.height) this.point?.(scope, e.x / p.width, e.y / p.height, "click"); p.field = /Field|TextView/.test(e.kind) ? e.text.split(" = ")[0] : undefined; return this.does(scope, CLICK(p.spots[n - 1]!.i), { off: "That is switched off right now." }); }
+  async type(scope: string, n: number, text: string): Promise<Seen> { const e = this.spot(scope, n).element, p = this.page(scope); await this.look(scope, n); if (p.width && p.height) this.point?.(scope, e.x / p.width, e.y / p.height, "type"); p.field = e.text.split(" = ")[0]; return this.does(scope, TYPE(p.spots[n - 1]!.i, e.kind === "TextView" ? text : text.replace(/[\r\n]+/g, " ").trimEnd()), { none: `"${text}" is not one of the choices.`, off: "Nothing can be typed there." }); }
   async attach(scope: string, n: number, files: Attached[]): Promise<Seen> {
     await this.look(scope, n); await this.script(scope, run(`window.__wmFile = {}; return "ok";`));
     for (const [k, f] of files.entries()) { const all = f.data.toString("base64"); for (let i = 0; i < all.length; i += 480_000) if (await this.script(scope, PIECE(k, all.slice(i, i + 480_000))) !== "ok") throw new Error(CHANGED); }

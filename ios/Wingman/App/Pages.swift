@@ -446,6 +446,7 @@ struct PageRoom: View {
             }
             .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 40).background(Paperwhite.bar)
             PageWindow(page: "agent-" + agent.slug).frame(minHeight: 260, idealHeight: 520)
+                .overlay { AgentCursor(chat: AgentChat.open(agent.slug)) }
         }
         .background(Color.white).clipShape(RoundedRectangle(cornerRadius: Radius.window, style: .continuous)).shadow(color: .black.opacity(0.18), radius: 24, y: 10)
     }

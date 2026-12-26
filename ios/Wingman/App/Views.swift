@@ -16,7 +16,7 @@ struct RootView: View {
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
             .background(Color.gray)
-        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in SkyLive.shared.end(); inside = false; reviewed = false } }
+        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in LiveCall.shared.end(); inside = false; reviewed = false } }
     }
     @ViewBuilder private var content: some View {
         if Fixture.scene == "bubble" { BubbleGallery() }
@@ -224,9 +224,15 @@ struct MorePage: View {
     var body: some View {
         Listing {
             LightSettings()
+            if !Alone.on {
+                Section {
+                    NavigationLink("What Wingman learned", value: "learned")
+                    NavigationLink { ChangesView() } label: { Label("Improve Wingman", systemImage: "wrench.and.screwdriver") }
+                }
+            }
             Section { ForEach(SettingsEntry.more, id: \.id) { row($0.id, $0.title, $0.detail) } }
             Section {
-                SkyLiveButton()
+                LiveCallButton()
             } footer: { Footnote(bubble.problem.isEmpty ? "Start a call to keep Wingman in the corner over other apps. End the call to turn it off." : bubble.problem) }
             Section {
                 if multiWindow { Button("Open the second window") { openWindow(id: "hud") } }

@@ -149,7 +149,7 @@ export class Night {
     if (a?.status === "paused" && it.state === "on") return "paused";
     const room = this.room(s);
     if (!room.known && s.share < 100 && this.w.meteredNight(a)) return "unmeasured";
-    return !room.ok && !(a && this.w.onAi(a)) ? "limit" : null;
+    return !room.ok && !(a && this.w.nightAlternative(a, it.what)) ? "limit" : null;
   }
   /** Agents whose next round has to wait: their computer is away, the share is used up, or the last round broke off just now. A word of the owner to them never waits. */
   held(): number[] { const s = this.shift; return s ? this.items("night=? and state='on'", s.id).filter(it => it.agent && /^(?:computer|limit|trouble|unmeasured)$/.test(this.holdOf(it, s) ?? "")).map(it => it.agent!) : []; }

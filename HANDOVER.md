@@ -3,7 +3,9 @@
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
 
-SkyLive candidate awaiting Apple checks. Calls are session-only. The old auto-PiP preference no longer starts a window. Start from chat, Calls or Shift–Command–B. Test drag, mute, background, return and hang-up on hardware. After End the extension drops the picture and ignores samples. Stop any remaining broadcast with the iPadOS indicator. Keep the extension installed. See docs/CALLS.md.
+Build 90 held for a Swift scope error in Rooms. The privacy setting now belongs to the view that reads it. Build 91 awaits Apple checks. Call Wingman or a teammate, switch during a call and use Close eyes to suspend screen and camera input. The browser cursor uses actual interaction coordinates. Automatic routing tries other available providers before Kilo. Voice selection includes search and preview. The two model workflows now report five additional suites for new builds. A local Quick training experiment is separate from the shipped weights.
+
+Calls are session-only. The old auto-PiP preference no longer starts a window. Start from chat, Calls or Shift–Command–B. Test drag, mute, background, return and hang-up on hardware. After End the extension drops the picture and ignores samples. Stop any remaining broadcast with the iPadOS indicator. Keep the extension installed. See docs/CALLS.md.
 
 Screen questions read a real ReplayKit frame and use Vision labels locally. A separate tool-free screen endpoint handles eligible images. Sensitive detection is best effort. No cross-app taps. Wake listening and follow-ups default off. Server speech can request the exact voice. Stop retires outstanding rows locally and targets client references on the server. Busy agents can answer status and short explanations while their existing worker runs. No new provider credentials or weight changes.
 

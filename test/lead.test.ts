@@ -108,3 +108,18 @@ test("while Claude is used up an agent waits quietly, also when a service that c
   // An AI of theirs that can run agents takes it, and so does Claude once it is back.
   w.ais.fetcher = async () => new Response(JSON.stringify({ data: [{ id: "deepseek-chat" }] })); await w.ais.add({ preset: "deepseek", key: "k-1234567890" }); await w.tick(); await idle(); assert.deepEqual(heard.map((h: any) => h.ai), ["deepseek-chat"]);
 });
+
+test("Auto keeps the free shared AI last even if it was added first", async t => {
+  const { w } = rig(t, () => "ok");
+  w.ais.fetcher = async (url: any) => Response.json({ data: String(url).includes("kilo")
+    ? [{ id: "kilo-auto/free", isFree: true, supported_parameters: ["tools"] }] : [{ id: "deepseek-chat" }] });
+  const free = await w.ais.add({ preset: "kilo", key: "" });
+  const other = await w.ais.add({ preset: "deepseek", key: "sk-standin-12345678901234" });
+  w.meter.markLimited("claude-plan", Date.now() + 3600000);
+  w.auto.set(true);
+  assert.equal(w.auto.answers("what is the capital of Peru", false)?.id, other.id);
+  const agent = w.makeAgent({ name: "Guide", role: "find public facts" });
+  assert.equal(w.auto.agent({ ...agent, session_id: "old", session_by: free.id }, "How tall is Everest?")?.id, other.id);
+  w.auto.set(false);
+  assert.equal(w.ownAi("answers")?.id, other.id);
+});

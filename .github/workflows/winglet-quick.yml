@@ -65,9 +65,19 @@ jobs:
           awk -F'|' '/^\| all / { ok = ($3 + 0 >= 50) } END { exit !ok }' out/held.txt
           npx tsx tools/mini/bench.mjs --bin ../engine --model out/winglet-quick.gguf --name quick --setup tools/mini/train/setup.json --cases tools/mini/work-check.json --wrong 0 --out out/work.json | tee out/work.txt
           { echo '```'; cat out/held.txt out/work.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure planning, conversation, transfer and fresh everyday tasks
+        run: |
+          set -euo pipefail
+          bash tools/mini/regression.sh ../engine out/winglet-quick.gguf out/regression
+          for report in out/regression/*.txt; do
+            echo "### $(basename "$report" .txt)"
+            cat "$report"
+          done >> "$GITHUB_STEP_SUMMARY"
+      - name: Require complete scores and no regressions against quick
+        run: bash tools/mini/check-scores.sh quick out
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: quick-measured, path: "out/held.*" }
+        with: { name: quick-measured, path: "out/held.*\nout/work.*\nout/regression/" }
       - name: Publish it
         if: github.event_name == 'push'
         run: |

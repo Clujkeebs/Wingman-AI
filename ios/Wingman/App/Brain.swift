@@ -465,6 +465,8 @@ final class Brain: ObservableObject {
         case "tact": HomeFeed.shared.soon(); if Stage.shared.corner == .tact { Task { await TactDesk.shared.load() } }
         case "rule-proposed":
             rules.append(ProposedRule(id: e["id"] as? Int ?? 0, text: e["text"] as? String ?? "", effect: e["effect"] as? String ?? "confirm"))
+        case "agent-pointer":
+            if let slug = e["slug"] as? String, let target = AgentTarget(e) { AgentChat.open(slug).point(target) }
         case "pointer":
             if let to = Aim(e) { point(to) }
         case "leaving":
@@ -507,11 +509,16 @@ final class Brain: ObservableObject {
             if spoken { onSpeak?("What do you need?", true) } else { notice = "What do you need?" }
             return
         }
+        if VisualPrivacy.shared.handle(t) { return }
         if ["stop", "cancel", "stop talking", "stop now"].contains(t.lowercased().trimmingCharacters(in: .punctuationCharacters)), requests.contains(where: { !$0.finished }) || Voice.shared.speaking {
             cancelCurrent()
             return
         }
-        if !Fixture.on, SkyLive.shared.active, SkyLive.wantsScreen(t) || (!ScreenShare.shared.available && t.lowercased().contains("my screen") && ScreenGuide.requested(t, sharing: true)) {
+        if ScreenLink.covered && (LiveCall.wantsScreen(t) || ScreenGuide.requested(t, sharing: true)) {
+            notice = "Eyes closed. Tap Open eyes to allow screen access."
+            return
+        }
+        if !Fixture.on, LiveCall.shared.active, LiveCall.wantsScreen(t) || (!ScreenShare.shared.available && t.lowercased().contains("my screen") && ScreenGuide.requested(t, sharing: true)) {
             Task {
                 do { _ = try await ScreenShare.shared.ask() }
                 catch { notice = error.localizedDescription; if spoken { onSpeak?(notice, true) } }
@@ -531,10 +538,25 @@ final class Brain: ObservableObject {
         }
         // The camera is open: what you say is about what it sees.
         if !codex, pictures.isEmpty, Eyes.shared.open, !Fixture.on {
-            Task { let now = await Eyes.shared.glance(); deliver(t, spoken: spoken, heard: was, others: rest, pictures: now.map { [$0] } ?? []) }
+            Task {
+                guard let now = await Eyes.shared.glance(), !ScreenLink.covered else { return }
+                deliver(t, spoken: spoken, heard: was, others: rest, pictures: [now])
+            }
             return
         }
         deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: was, others: rest, pictures: pictures)
+    }
+
+    func closeSight() {
+        ownerSpeaking()
+        screenTask?.cancel()
+        for i in requests.indices where !requests[i].finished && requests[i].here.hasPrefix("Screen") {
+            requests[i].quiet = true
+            requests[i].reply = "Eyes closed."
+            requests[i].finished = true
+            requests[i].ended = Date()
+        }
+        if !requests.contains(where: \.running) { setState("idle", "") }
     }
 
     func endCall() {
@@ -750,7 +772,7 @@ final class Brain: ObservableObject {
         setState("done", inserted ? "Typed" : "Copied")
     }
     /// Words while you are still talking. In private mode they stay here like everything else.
-    func partial(_ text: String) { if !LocalAnswer.on && !ScreenShare.shared.available { send(["type": "partial", "text": text]) } }
+    func partial(_ text: String) { if !LocalAnswer.on && !ScreenShare.shared.available && !ScreenLink.covered && !Eyes.shared.open && !LiveCall.shared.active { send(["type": "partial", "text": text]) } }
     func answer(_ c: PendingConfirm, _ ok: Bool, always: Bool = false) {
         Task {
             do {
@@ -862,7 +884,7 @@ final class Brain: ObservableObject {
 
     /// Stop everything: every task, waiting approvals and Autopilot.
     func kill() {
-        SkyLive.shared.end()
+        LiveCall.shared.end()
         Voice.shared.cancelCommand()
         _ = Notes.shared.takes("stop") // what was written so far stays
         cancelCurrent()

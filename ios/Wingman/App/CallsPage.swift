@@ -4,12 +4,15 @@ import SwiftUI
 /// Only the buttons below can send a participant or publish a message.
 struct CallsPage: View {
     @ObservedObject private var voice = Voice.shared
-    @ObservedObject private var sky = SkyLive.shared
+    @ObservedObject private var call = LiveCall.shared
     @Environment(\.scenePhase) private var phase
     @State private var enabled = false
     @State private var active = false
     @State private var status = ""
     @State private var number = ""
+    @State private var dial = ""
+    @State private var phoneProblem = ""
+    @ObservedObject private var feed = HomeFeed.shared
     @State private var link = ""
     @State private var message = ""
     @State private var busy = false
@@ -28,9 +31,21 @@ struct CallsPage: View {
     var body: some View {
         Listing {
             if conversation == nil {
-                Section { SkyLiveButton() } footer: { Footnote("Stay on a call while you work. Share your screen for guidance, or use connected apps by voice.") }
+                Section {
+                    Button { call.toggle() } label: {
+                        Label(call.active ? "End call" : "Call Wingman", systemImage: call.active ? "phone.down.fill" : "phone.fill")
+                    }
+                    if !call.active && !Alone.on {
+                        ForEach(feed.agents) { item in
+                            Button { call.toggle(item) } label: { Label("Call " + item.name, systemImage: "phone") }
+                        }
+                    }
+                } header: { Text("Talk while you work") } footer: {
+                    Footnote("Share your screen for guidance, or use connected apps by voice. Change who you’re talking to from the call panel.")
+                }
+                if !call.active { phoneSection }
             }
-            if !sky.active { conversationSection }
+            if !call.active { conversationSection }
             if remote && conversation == nil {
                 if !number.isEmpty, let phone = URL(string: "tel:" + number) {
                     Section("Phone") {
@@ -57,6 +72,30 @@ struct CallsPage: View {
         .onDisappear { hangUp() }
     }
 
+    nonisolated static func dialURL(_ raw: String) -> URL? {
+        let clean = raw.filter { !" ().-".contains($0) }
+        let digits = clean.hasPrefix("+") ? clean.dropFirst() : clean[...]
+        guard (3...15).contains(digits.count), digits.allSatisfy({ "0123456789".contains($0) }) else { return nil }
+        return URL(string: "tel:" + clean)
+    }
+
+    private var phoneSection: some View {
+        Section {
+            TextField("Phone number", text: $dial).textContentType(.telephoneNumber).keyboardType(.phonePad)
+            Button {
+                guard let url = Self.dialURL(dial) else { return }
+                phoneProblem = ""
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    if !ok { phoneProblem = "Calling is unavailable. Check Phone or Calls from iPhone in Settings." }
+                }
+            } label: { Label("Open phone dialer", systemImage: "phone.arrow.up.right") }
+            .disabled(Self.dialURL(dial) == nil)
+            if !phoneProblem.isEmpty { Text(phoneProblem).font(.callout) }
+        } header: { Text("Regular phone call") } footer: {
+            Footnote("Opens the system phone app. Your agent won’t join or record the call. On iPad, you may need Calls from iPhone.")
+        }
+    }
+
     private var conversationSection: some View {
         Section {
             if conversation != nil {
@@ -78,7 +117,7 @@ struct CallsPage: View {
     }
 
     private func start() {
-        guard !sky.active, available, conversation == nil, !voice.noting, !voice.choosing, !voice.talkMode else { return }
+        guard !call.active, available, conversation == nil, !voice.noting, !voice.choosing, !voice.talkMode else { return }
         let local = LocalAnswer.on
         heard = ""; said = ""
         voice.talkMode = true

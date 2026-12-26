@@ -148,6 +148,7 @@ final class GroupChat: ObservableObject {
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
     func say(_ text: String) async {
+        if VisualPrivacy.shared.handle(text) { return }
         guard !Fixture.on else { return }
         let name = group?.name ?? "the group"
         guard !LocalAnswer.on else { return back(text, "Private is on, so I didn’t send that. Your agents work on your server. To talk to them, turn private off in Settings, Your AIs.") }

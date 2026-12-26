@@ -206,7 +206,6 @@ struct WorkRow: View {
 struct AgentScreen: View {
     let slug: String, page: Page
     @ObservedObject private var feed = HomeFeed.shared
-    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var privateAnswers = false
     @ObservedObject private var chat: AgentChat
     init(slug: String, page: Page) { self.slug = slug; self.page = page; chat = AgentChat.open(slug) }
     var body: some View {
@@ -278,7 +277,10 @@ struct BrowserRoom: View {
             // Watching: as wide as the window and from the top. What does not fit is cut off below, never shrunk.
             let tall = max(1, width) * picture.size.height / max(1, picture.size.width)
             Color.clear.frame(maxWidth: .infinity, idealHeight: tall, maxHeight: tall)
-                .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFill() }.clipped().accessibilityElement().accessibilityLabel("The page it is on")
+                .overlay(alignment: .top) {
+                    Image(uiImage: picture).resizable().scaledToFill()
+                        .overlay { AgentCursor(chat: chat) }
+                }.clipped().accessibilityElement().accessibilityLabel("The page it is on")
         } else if let picture = feed.picture {
             Image(uiImage: picture).resizable().scaledToFit()
                 .overlay { GeometryReader { geo in Color.clear.contentShape(Rectangle()).onTapGesture { at in if mine { tap(at, geo.size) } } } }
@@ -315,6 +317,7 @@ struct BrowserRoom: View {
 // MARK: - The talk with an agent
 
 struct AgentTalk: View {
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var privateAnswers = false
     let slug: String, page: Page
     /// Its details have a place beside the talk. Elsewhere they open over it.
     var panel = false
@@ -436,7 +439,7 @@ struct AgentTalk: View {
                         else { Task { await chat.say("stop") } }
                     }, send: send) {
                         HStack {
-                            SkyLiveButton()
+                            LiveCallButton(target: agent)
                             ShareStatus()
                             Spacer()
                             if chat.pending > 0 { ProgressView().accessibilityLabel("Sending") }

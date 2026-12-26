@@ -1,13 +1,24 @@
-"""Second lesson for the task model. Run with set.json and output path."""
+"""Train on everyday tasks alongside a repeatable sample of earlier commands."""
 import json
 import random
-import sys
+import argparse
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("dataset")
+parser.add_argument("output")
+parser.add_argument("--rehearsal", type=int, default=420,
+                    help="Number of original training examples to retain (default 420)")
+args = parser.parse_args()
 rng = random.Random(42)
-with open(sys.argv[1]) as src:
+with open(args.dataset) as src:
     dataset = json.load(src)
 # Rehearse the first lesson alongside new tasks. Keep its dev partition unchanged.
-rows = rng.sample(dataset["train"], 420)
+if not 0 <= args.rehearsal <= len(dataset["train"]):
+    parser.error("rehearsal must fit in the training partition")
+# Preserve the exact original stream used for the generated exercises.
+rows = rng.sample(dataset["train"], min(len(dataset["train"]), 420))
+if args.rehearsal != 420:
+    rows = random.Random(42).sample(dataset["train"], args.rehearsal)
 
 
 def teach(prompt, action):
@@ -86,6 +97,6 @@ for name, op in (("double", "* 2"), ("square", "* x"), ("increment", "+ 1"), ("h
 for prompt in ("Deploy this project", "Run my tests", "Fix my repo", "Read my Python file", "Build and release the app"):
     teach(prompt, dict(do="pass", why="files"))
 dataset["train"] = rows
-with open(sys.argv[2], "w") as out:
+with open(args.output, "w") as out:
     json.dump(dataset, out)
 print(len(rows), "training rows")

@@ -95,7 +95,7 @@ export const COLLECT = run(`
       out.push({ k, names: x.names, guessed: x.guessed, v: String(v).slice(0, 6000), off: !!n.disabled || n.getAttribute("aria-disabled") === "true", b: b || { x: 0, y: 0, width: 0, height: 0 }, i: kept.push(n) - 1 }); } return; }
     for (const c of (n.shadowRoot ? [...n.shadowRoot.childNodes, ...n.childNodes] : n.childNodes)) walk(c); };
   walk(document.body || document.documentElement); window.__wm = kept;
-  return { title: document.title, items: out.map(({ p, ...x }) => ({ ...x, b: [x.b.x, x.b.y, x.b.width, x.b.height].map(Math.round) })), more: document.documentElement.scrollHeight > scrollY + innerHeight + 40 };`);
+  return { title: document.title, width: innerWidth, height: innerHeight, items: out.map(({ p, ...x }) => ({ ...x, b: [x.b.x, x.b.y, x.b.width, x.b.height].map(Math.round) })), more: document.documentElement.scrollHeight > scrollY + innerHeight + 40 };`);
 const DEEP = `let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;`;
 export const FOCUS = run(`${DEEP}
   if (!a || a === document.body || a === document.documentElement) return { on: "nothing", button: null }; if (/^I?FRAME$/.test(a.tagName)) return { on: "frame" };
@@ -253,8 +253,17 @@ export class Browsers {
     await this.look(scope, n); const t = this.tabs.get(scope)!, s = t.spots[n - 1]!, h = (await within(s.frame.evaluateHandle(`window.__wm && window.__wm[${s.i}]`), 5000, STUCK)).asElement() as any;
     if (!h) throw new Error(CHANGED); return { t, h };
   }
+  /** Only the position of a validated target. Never expose field contents or owner input. */
+  point?: (scope: string, x: number, y: number, action: "click" | "type") => void;
+  private async mark(scope: string, h: import("playwright-core").ElementHandle, action: "click" | "type") {
+    if (!this.point || !scope.startsWith("agent-")) return;
+    // Playwright returns main-frame positions even for elements inside an iframe.
+    const box = await within(h.boundingBox(), 250, STUCK).catch(() => null);
+    if (box) this.point(scope, (box.x + box.width / 2) / SIZE.width, (box.y + box.height / 2) / SIZE.height, action);
+  }
   async click(scope: string, n: number): Promise<Seen> {
     const { t, h } = await this.handle(scope, n), e = this.spot(scope, n).element;
+    await this.mark(scope, h, "click");
     const slow = await this.moving(t, async going => { try { await h.click({ timeout: 6000, noWaitAfter: true }); } catch (x: any) {
       const why = String(x?.message ?? x); if (going() || /click action done/.test(why)) return; // it was clicked, whatever came after
       if (/not enabled/.test(why)) throw new Error("That is switched off right now."); if (!/intercepts pointer|not visible|outside of the viewport|not stable/i.test(why)) throw new Error(/not attached|destroyed|closed/i.test(why) ? CHANGED : "That can't be clicked.");
@@ -264,6 +273,7 @@ export class Browsers {
   }
   async type(scope: string, n: number, text: string): Promise<Seen> {
     const { t, h } = await this.handle(scope, n), e = this.spot(scope, n).element; t.field = e.text.split(" = ")[0]; const many = e.kind === "TextView", say = many ? text : text.replace(/[\r\n]+/g, " ").trimEnd(); // a line break in a single line would be Return
+    await this.mark(scope, h, "type");
     const slow = await this.moving(t, async () => { if (e.kind === "PopUpButton") await h.selectOption({ label: text }, { noWaitAfter: true }).catch(() => { throw new Error(`"${text}" is not one of the choices.`); });
       else await h.fill(say, { noWaitAfter: true }).catch(async () => {
         // Never a click: what looks like a field can be a button.

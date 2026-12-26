@@ -29,7 +29,13 @@ enum ScreenLink {
         if let blocked { try? Data().write(to: blocked, options: .atomic) }
         if let picture { try? FileManager.default.removeItem(at: picture) }
     }
-    static var marked: Bool { !disconnected && mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    static var covered: Bool { SharedConfig.defaults.bool(forKey: "visualPrivacyClosed") }
+    static func cover(_ close: Bool) {
+        SharedConfig.defaults.set(close, forKey: "visualPrivacyClosed")
+        if close, let picture { try? FileManager.default.removeItem(at: picture) }
+    }
+    static var broadcasting: Bool { !disconnected && mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    static var marked: Bool { !covered && broadcasting }
     static func begin() -> Bool {
         guard let folder, let mark else { return false }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

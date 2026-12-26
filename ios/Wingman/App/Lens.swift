@@ -64,9 +64,10 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
     private var turning: [NSKeyValueObservation] = []
 
     func start(front: Bool) async throws {
-        guard await AVCaptureDevice.requestAccess(for: .video) else { throw Problem("Wingman may not use the camera yet.", settings: true) }
+        guard !ScreenLink.covered, await AVCaptureDevice.requestAccess(for: .video) else { throw Problem("Wingman may not use the camera yet.", settings: true) }
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             queue.async {
+                guard !ScreenLink.covered else { c.resume(throwing: Problem("Eyes closed.")); return }
                 do { try self.build(front); if !self.session.isRunning { self.session.startRunning() }; c.resume() }
                 catch { c.resume(throwing: error) }
             }

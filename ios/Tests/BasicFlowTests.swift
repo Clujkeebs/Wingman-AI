@@ -1,15 +1,16 @@
+import UIKit
 import XCTest
 @testable import Wingman
 
 @MainActor
 final class BasicFlowTests: XCTestCase {
     func testCallsStartOffAndOnlyDirectRequestsHangUp() {
-        XCTAssertFalse(SkyLive().active)
+        XCTAssertFalse(LiveCall().active)
         XCTAssertFalse(Bubble.shared.bubbleEnabled)
-        XCTAssertTrue(SkyLive.endsCall("Hang up."))
-        XCTAssertTrue(SkyLive.endsCall("End Sky Live!"))
-        XCTAssertFalse(SkyLive.endsCall("How do I hang up?"))
-        XCTAssertFalse(SkyLive.endsCall("End the calendar meeting"))
+        XCTAssertTrue(LiveCall.endsCall("Hang up."))
+        XCTAssertTrue(LiveCall.endsCall("End this call!"))
+        XCTAssertFalse(LiveCall.endsCall("How do I hang up?"))
+        XCTAssertFalse(LiveCall.endsCall("End the calendar meeting"))
     }
 
     func testOneWordCanInterruptAnActiveCallOnly() {
@@ -31,6 +32,24 @@ final class BasicFlowTests: XCTestCase {
         for other in ["Can you see if I have a meeting?", "Share my screen", "Stop sharing my screen", "Lock my screen", "Open Calendar", "Start the build", "What is this year's revenue?"] {
             XCTAssertFalse(ScreenGuide.requested(other, sharing: true), other)
         }
+    }
+
+    func testPrivacyCommandsAndDialer() {
+        XCTAssertEqual(VisualPrivacy.command("Close your eyes."), true)
+        XCTAssertEqual(VisualPrivacy.command("Open your eyes!"), false)
+        XCTAssertNil(VisualPrivacy.command("What does open your eyes mean?"))
+        XCTAssertNil(VisualPrivacy.command("Do not open your eyes"))
+        XCTAssertEqual(CallsPage.dialURL("+1 (202) 555-0100")?.absoluteString, "tel:+12025550100")
+        XCTAssertNil(CallsPage.dialURL("555-0100,123"))
+        XCTAssertNil(CallsPage.dialURL("555*123#"))
+        XCTAssertNil(CallsPage.dialURL("tel:1234"))
+    }
+
+    func testCursorDoesNotCrossWindowsOrMoveOffscreen() {
+        let point = AgentTarget(["action": "click", "x": 0.34, "y": 0.66])
+        XCTAssertEqual(point?.point, CGPoint(x: 0.34, y: 0.66))
+        XCTAssertNil(AgentTarget(["action": "click", "x": 1.1, "y": 0.66]))
+        XCTAssertNil(AgentTarget(["action": "open", "x": 0.34, "y": 0.66]))
     }
 
     func testWalletGuidanceUsesPositionsAndSuppressesSecrets() {

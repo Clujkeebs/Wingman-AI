@@ -59,7 +59,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     }
 
     private func take(_ frame: CVPixelBuffer, _ way: CGImagePropertyOrientation) {
-        guard !paused, !ScreenLink.disconnected else { spare = nil; waits = false; return }
+        guard !paused, !ScreenLink.covered, !ScreenLink.disconnected else { spare = nil; waits = false; return }
         let gone = now - last
         if gone >= Self.pause { waits = false; keep(frame, way); return }
         guard copy(frame) else { return }
@@ -83,7 +83,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     }
 
     private func keep(_ frame: CVPixelBuffer, _ way: CGImagePropertyOrientation) {
-        guard !ScreenLink.disconnected, let picture = ScreenLink.picture else { return }
+        guard !ScreenLink.disconnected, !ScreenLink.covered, let picture = ScreenLink.picture else { return }
         last = now
         autoreleasepool {
             let whole = CIImage(cvPixelBuffer: frame).oriented(way), size = whole.extent.size
@@ -92,10 +92,10 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
             guard let jpeg = painter.jpegRepresentation(of: small, colorSpace: colours, options: [quality: 0.6]) else { return }
             // Wingman took it for ended, because it didn't answer in time.
-            if !ScreenLink.marked, ScreenLink.begin() { ScreenLink.send(.began) }
+            if !ScreenLink.broadcasting, ScreenLink.begin() { ScreenLink.send(.began) }
             // A new one takes the place of the old one in one step. Nobody can read it while the device is locked.
             try? jpeg.write(to: picture, options: [.atomic, .completeFileProtection])
-            if ScreenLink.disconnected { try? FileManager.default.removeItem(at: picture) }
+            if ScreenLink.disconnected || ScreenLink.covered { try? FileManager.default.removeItem(at: picture) }
         }
     }
 

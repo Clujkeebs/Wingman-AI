@@ -3,31 +3,86 @@ import UIKit
 
 /// One explicit call. Neither a launch, a notification nor leaving Wingman can start it.
 @MainActor
-final class SkyLive: ObservableObject {
-    static let shared = SkyLive()
+final class LiveCall: ObservableObject {
+    static let shared = LiveCall()
     @Published private(set) var started: Date?
     @Published private(set) var muted = false
     @Published var offered = false
+    @Published private(set) var agent: String?
+    @Published private(set) var name = "Wingman"
+    private var reply: Task<Void, Never>?
+    private func pick(_ target: AgentItem?) {
+        reply?.cancel()
+        if let previous = agent { AgentChat.open(previous).closeGuide() }
+        agent = target?.slug
+        name = target?.name ?? "Wingman"
+    }
+    func switchTo(_ target: AgentItem?) {
+        guard active else { return }
+        if target != nil && LocalAnswer.on { Brain.shared.notice = "Your agents use the server. Switch off Private to call one."; return }
+        Brain.shared.endCall()
+        pick(target)
+        Stage.shared.go(target.map { Place.agent($0.slug) } ?? .wingman)
+    }
+
+    func send(_ text: String) {
+        let words = WakeWords.strip(text)
+        if let slug = agent, !Self.wantsScreen(words), !ScreenGuide.stops(words) {
+            let callID = session
+            Task {
+                guard active, session == callID, agent == slug else { return }
+                await AgentChat.open(slug).say(words, spoken: true)
+            }
+        } else {
+            Brain.shared.say(words, codex: SharedConfig.useChatGPT, spoken: true)
+        }
+    }
+
+    /// Only a reply after this turn can be read out. No replay on reconnect or on switching agents.
+    func listenForReply(_ chat: AgentChat, slug: String, after last: Int, question: String, hush: Int) {
+        guard active, agent == slug, Voice.shared.hushes == hush else { return }
+        reply?.cancel()
+        let callID = session
+        reply = Task {
+            for round in 0..<75 {
+                guard !Task.isCancelled, session == callID, agent == slug, Voice.shared.hushes == hush, !LocalAnswer.on else { return }
+                if let turn = chat.messages.last(where: { $0.id > last && $0.mine && $0.text == question }),
+                   let response = chat.messages.first(where: { $0.id > turn.id }) {
+                    if !response.mine && Speech.When.current.allows(spoken: true) {
+                        Voice.shared.say(Speech.short(Speech.plain(response.text)))
+                    }
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(round < 6 ? 450 : 1800)) } catch { return }
+                if Task.isCancelled || Voice.shared.hushes != hush { return }
+                await chat.load()
+            }
+        }
+    }
     private var session = UUID()
     var active: Bool { started != nil }
 
     #if DEBUG
     func showExample() {
-        guard Fixture.scene == "skylive" else { return }
+        guard Fixture.scene == "livecall" else { return }
         started = Date().addingTimeInterval(-25)
         muted = true
     }
     #endif
 
-    func toggle() {
-        if active { end() } else { offered = true }
+    func toggle(_ target: AgentItem? = nil) {
+        if active { end() } else { pick(target); offered = true }
     }
 
     func start() {
         let voice = Voice.shared
         guard !active, !Fixture.on else { return }
         guard !voice.noting, !voice.talkMode, !voice.choosing, voice.mode != .command else {
-            Brain.shared.notice = "Finish the current recording or call before starting SkyLive."
+            Brain.shared.notice = "Finish the current recording or call before starting a call."
+            return
+        }
+        if agent != nil && LocalAnswer.on {
+            Brain.shared.notice = "Your agent runs on the server. Switch off Private first."
             return
         }
         session = UUID()
@@ -63,13 +118,14 @@ final class SkyLive: ObservableObject {
         guard active else { return }
         session = UUID()
         started = nil
+        pick(nil)
         muted = false
         Voice.shared.leaveLive(muted: false)
         Brain.shared.endCall()
         Bubble.shared.stop()
-        if ScreenShare.shared.available {
+        if ScreenShare.shared.available || ScreenLink.broadcasting {
             ScreenShare.shared.disconnect()
-            Brain.shared.notice = "SkyLive ended and screen access is off. Tap the red iPadOS indicator to stop the broadcast."
+            Brain.shared.notice = "Call ended and screen access is off. Tap the red iPadOS indicator to stop the broadcast."
         }
         Haptics.tick()
     }
@@ -81,33 +137,37 @@ final class SkyLive: ObservableObject {
     }
 
     static func endsCall(_ text: String) -> Bool {
-        ["hang up", "end call", "end the call", "end this call", "end skylive", "stop skylive", "stop sky live", "end sky live"].contains(text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
+        ["hang up", "end call", "end the call", "end this call"].contains(text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
     }
 }
 
-struct SkyLiveButton: View {
-    @ObservedObject private var call = SkyLive.shared
+struct LiveCallButton: View {
+    var target: AgentItem? = nil
+    @ObservedObject private var call = LiveCall.shared
     var body: some View {
-        Button(action: call.toggle) {
-            Label(call.active ? "End" : "SkyLive", systemImage: call.active ? "phone.down.fill" : "phone.fill")
+        Button { call.toggle(target) } label: {
+            Label(call.active ? "End" : "Call", systemImage: call.active ? "phone.down.fill" : "phone.fill")
                 .font(.subheadline.weight(.semibold)).lineLimit(1)
                 .foregroundStyle(call.active ? Color.red : Palette.accent)
                 .padding(.horizontal, 9).frame(minHeight: 40).background(Palette.accent.opacity(0.09), in: Capsule())
         }
         .buttonStyle(Pressed()).hoverEffect(.highlight)
-        .accessibilityLabel(call.active ? "End SkyLive call" : "Start SkyLive call")
+        .accessibilityLabel(call.active ? "End call" : "Call " + (target?.name ?? "Wingman"))
     }
 }
 
 struct ShareStatus: View {
     @ObservedObject private var share = ScreenShare.shared
-    @ObservedObject private var call = SkyLive.shared
+    @ObservedObject private var call = LiveCall.shared
+    @ObservedObject private var privacy = VisualPrivacy.shared
     @AppStorage("alwaysListen") private var wake = false
     @State private var checking = false
     var body: some View {
-        if !call.active && (share.on || wake) {
+        if !call.active && (share.on || wake || privacy.closed) {
             HStack {
-                if share.on {
+                if privacy.closed {
+                    Button("Open eyes", systemImage: "eye.slash") { privacy.set(false) }
+                } else if share.on {
                     Button {
                         checking = true
                         Task {
@@ -135,8 +195,8 @@ struct ShareStatus: View {
 }
 
 /// The in-app corner stays with the session. Only iPadOS draws over another app.
-struct SkyLiveCorner: View {
-    @ObservedObject private var call = SkyLive.shared
+struct LiveCallCorner: View {
+    @ObservedObject private var call = LiveCall.shared
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var right = true
     @State private var bottom = false
@@ -145,7 +205,7 @@ struct SkyLiveCorner: View {
     var body: some View {
         GeometryReader { box in
             if let start = call.started {
-                SkyLivePanel(start: start)
+                LiveCallPanel(start: start)
                     .padding(12)
                     .offset(drag)
                     .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: .named("callSpace"))
@@ -163,8 +223,8 @@ struct SkyLiveCorner: View {
         .allowsHitTesting(call.active)
         .coordinateSpace(name: "callSpace")
         .animation(reduced ? nil : Spring.room, value: call.active)
-        .confirmationDialog("Start SkyLive?", isPresented: $call.offered, titleVisibility: .visible) {
-            Button("Start call") { call.start() }
+        .confirmationDialog("Call " + call.name + "?", isPresented: $call.offered, titleVisibility: .visible) {
+            Button("Call " + call.name) { call.start() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The microphone stays on during your call, even over other apps. Mute or end anytime. Screen sharing has its own button.")
@@ -172,12 +232,14 @@ struct SkyLiveCorner: View {
     }
 }
 
-private struct SkyLivePanel: View {
+private struct LiveCallPanel: View {
     let start: Date
-    @ObservedObject private var call = SkyLive.shared
+    @ObservedObject private var call = LiveCall.shared
     @ObservedObject private var voice = Voice.shared
     @ObservedObject private var share = ScreenShare.shared
     @ObservedObject private var bubble = Bubble.shared
+    @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var privacy = VisualPrivacy.shared
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var checked = ""
     @State private var compact = false
@@ -195,7 +257,7 @@ private struct SkyLivePanel: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Circle().fill(call.muted || voice.mode == .off ? Color.orange : Color.mint).frame(width: 8, height: 8)
-                            Text("SkyLive").font(.subheadline.weight(.semibold))
+                            Text(call.name).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.tail)
                         }
                         HStack(spacing: 5) {
                             Text(status)
@@ -220,31 +282,27 @@ private struct SkyLivePanel: View {
                 }.accessibilityLabel("End call")
             }
             if !compact {
-                Button {
-                    Task {
-                        do {
-                            if share.on {
-                                checked = "Checking…"
-                                _ = try await share.frame()
-                                checked = "Frame received"
-                            } else { _ = try await share.ask() }
-                        } catch { checked = error.localizedDescription }
+                HStack(spacing: 10) {
+                    Menu {
+                        Button("Wingman") { call.switchTo(nil) }
+                        ForEach(feed.agents) { item in Button(item.name) { call.switchTo(item) } }
+                        Divider()
+                        Button("Choose voice…") { Stage.shared.settings("voice") }
+                    } label: {
+                        Label("Switch", systemImage: "arrow.triangle.2.circlepath").frame(minHeight: 44)
                     }
-                } label: {
-                    Label(share.on ? "Sharing · check screen" : "Share screen", systemImage: share.on ? "checkmark.rectangle" : "rectangle.on.rectangle")
-                        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 42).background(.white.opacity(0.13), in: Capsule())
-                }
-                if !checked.isEmpty { Text(checked).font(.caption) }
-                else if share.on {
-                    Text(share.lastFrame == nil ? "Waiting for a frame" : "Frame received").font(.caption)
-                }
-                if share.on {
-                    Button("Stop sharing") {
-                        share.disconnect()
-                        Brain.shared.notice = "Screen access is off. Tap the red indicator to stop the iPadOS broadcast."
-                    }.font(.subheadline.weight(.medium)).frame(minHeight: 40)
+                    Spacer(minLength: 0)
+                    Button { privacy.set(!privacy.closed) } label: {
+                        Label(privacy.closed ? "Open eyes" : "Close eyes", systemImage: privacy.closed ? "eye.slash.fill" : "eye").frame(minHeight: 44)
+                    }
+                }.font(.subheadline.weight(.medium))
+                if privacy.closed {
+                    Text("Eyes closed · Audio only").font(.caption.weight(.medium)).foregroundStyle(.mint)
+                } else {
+                    sharing
                 }
                 if !bubble.problem.isEmpty { Text(bubble.problem).font(.caption) }
+                if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.caption) }
             }
         }
         .padding(12).frame(width: compact ? 248 : 278).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -254,9 +312,37 @@ private struct SkyLivePanel: View {
         .shadow(color: .black.opacity(0.23), radius: 16, y: 8)
         .animation(reduced ? nil : Spring.snappy, value: compact)
         .animation(reduced ? nil : Spring.snappy, value: voice.speaking)
+        .animation(reduced ? nil : Spring.snappy, value: privacy.closed)
         .animation(reduced ? nil : Spring.snappy, value: share.on)
         .animation(reduced ? nil : Spring.snappy, value: call.muted)
         .onChange(of: share.on) { _, _ in checked = "" }
         .onChange(of: share.lastFrame) { _, date in if date != nil { checked = "" } }
+    }
+
+    @ViewBuilder private var sharing: some View {
+        Button {
+            Task {
+                do {
+                    if share.on {
+                        checked = "Checking…"
+                        _ = try await share.frame()
+                        checked = "Frame received"
+                    } else { _ = try await share.ask() }
+                } catch { checked = error.localizedDescription }
+            }
+        } label: {
+            Label(share.on ? "Sharing · check screen" : "Share screen", systemImage: share.on ? "checkmark.rectangle" : "rectangle.on.rectangle")
+                .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 42).background(.white.opacity(0.13), in: Capsule())
+        }
+        if !checked.isEmpty { Text(checked).font(.caption) }
+        else if share.on {
+            Text(share.lastFrame == nil ? "Waiting for a frame" : "Frame received").font(.caption)
+        }
+        if share.on {
+            Button("Stop sharing") {
+                share.disconnect()
+                Brain.shared.notice = "Screen access is off. Tap the red indicator to stop the iPadOS broadcast."
+            }.font(.subheadline.weight(.medium)).frame(minHeight: 40)
+        }
     }
 }

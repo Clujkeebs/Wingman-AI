@@ -39,21 +39,34 @@ struct VoicePicker: View {
     @State private var server: [Choice] = []
     @State private var own: [Shelf] = []
     @State private var problem = ""
+    @State private var find = ""
+    @ObservedObject private var playback = Voice.shared
+    private func matches(_ text: String) -> Bool { find.isEmpty || text.localizedCaseInsensitiveContains(find) }
 
     var body: some View {
         Listing {
+            Section {
+                LabeledContent("Selected", value: local ? Speech.voice()?.name ?? "Unavailable" : VoiceNames.title(chosen))
+                Button(playback.speaking ? "Stop preview" : "Hear selected voice") {
+                    if playback.speaking { playback.stopSpeaking() } else { Self.hear() }
+                }
+                if !playback.speechProblem.isEmpty { Text(playback.speechProblem).font(.footnote).foregroundStyle(Palette.bad) }
+            }
             if !Alone.on { made }
             onDevice
             if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(Palette.bad) }
         }
         .titled("Voice")
+        .searchable(text: $find, prompt: "Search voices")
         .task { await load() }
     }
     /// Those that a server speaks with.
     @ViewBuilder private var made: some View {
-        usual
-        ForEach(own) { shelf in service(shelf) }
-        Section("More voices") { ForEach(server.filter { $0.id != VoiceNames.usual }) { v in row(v.name, detail: v.about, on: speaks(v.id)) { use(v.id) } } }
+        if matches("Puck default make your own") { usual }
+        ForEach(own) { shelf in
+            if matches(shelf.name) || shelf.voices.contains(where: { matches($0.name) }) { service(shelf) }
+        }
+        Section("More voices") { ForEach(server.filter { $0.id != VoiceNames.usual && matches($0.name + " " + $0.about) }) { v in row(v.name, detail: v.about, on: speaks(v.id)) { use(v.id) } } }
     }
     private func speaks(_ id: String) -> Bool { source != "device" && chosen == id }
     private var local: Bool { Alone.on || source == "device" }
@@ -70,7 +83,7 @@ struct VoicePicker: View {
     }
     private func service(_ shelf: Shelf) -> some View {
         Section {
-            ForEach(shelf.voices) { v in ownRow(v, shelf) }
+            ForEach(shelf.voices.filter { matches(shelf.name) || matches($0.name) }) { v in ownRow(v, shelf) }
         } header: { Text(shelf.name) } footer: { Footnote("Your voices there, cloned ones too. Every spoken answer uses your \(shelf.name) credits.") }
     }
     private func ownRow(_ v: Choice, _ shelf: Shelf) -> some View {
@@ -79,8 +92,8 @@ struct VoicePicker: View {
     }
     private var onDevice: some View {
         Section {
-            row("Best available", detail: Speech.voice()?.name ?? "", on: local && device.isEmpty) { useDevice("") }
-            ForEach(Speech.voices, id: \.identifier) { voice in deviceRow(voice) }
+            if find.isEmpty { row("Best available", detail: device.isEmpty ? Speech.voice()?.name ?? "" : "", on: local && device.isEmpty) { useDevice("") } }
+            ForEach(Speech.voices.filter { matches($0.name + " " + $0.language) }, id: \.identifier) { voice in deviceRow(voice) }
         } header: { Text("On this device") } footer: {
             Footnote("For a natural voice, download a Premium or Enhanced one in the Settings app: Accessibility, Read & Speak (or Spoken Content), Voices.")
         }

@@ -10,12 +10,14 @@ final class Paper: ObservableObject {
     private var place = Place.wingman
 
     func open(for place: Place = .wingman) throws {
+        guard !ScreenLink.covered else { throw Lens.Problem("Eyes closed. Open eyes before scanning.") }
         guard VNDocumentCameraViewController.isSupported else { throw Lens.Problem("There is no camera here that can scan a page.") }
         self.place = place
         shown = true
     }
     fileprivate func took(_ scan: VNDocumentCameraScan) {
         shown = false
+        guard !ScreenLink.covered else { return }
         let pages = (0..<min(scan.pageCount, 40)).map { scan.imageOfPage(at: $0) }, to = place
         guard !pages.isEmpty else { return }
         Task {

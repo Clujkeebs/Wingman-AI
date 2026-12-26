@@ -174,6 +174,7 @@ export type Event =
   | { type: "confirm"; id: string; text: string; because: string[]; expiresAt: number }
   | { type: "rule-proposed"; id: number; text: string; effect: Effect }
   | { type: "step"; task?: number; qid?: number; kind: StepKind; phase?: Phase; text: string; ts: number }
+  | { type: "agent-pointer"; slug: string; x: number; y: number; action: "click" | "type" }
   | { type: "pointer"; device: string; x: number; y: number; aspect: number; phase: "move" | "press"; /** [left, top, width, height, 0 text 1 control 2 picture], 0..1. Shapes only, never words. */ boxes?: number[][] }
   | { type: "leaving"; device: string }
   | { type: "bubble"; device: string; show: boolean }
@@ -409,7 +410,7 @@ export class Wingman {
    *  screen always, so one that keeps what it reads is passed over for the next. */
   ownAi(r: Role, personal = r === "screen"): Ai | null {
     const may = (a: Ai) => !(personal && this.ais.leaky(a)), his = this.ais.role(r); if (his && may(his)) return his;
-    return (r === "agents" ? this.smallProvider() : this.meter.choose("reason").length) ? null : this.ais.all().find(a => a.ok && a.model && a.preset !== "elevenlabs" && (r !== "agents" || this.ais.canRunAgents(a)) && may(a)) ?? null;
+    return (r === "agents" ? this.smallProvider() : this.meter.choose("reason").length) ? null : this.ais.all().sort((a, b) => Number(a.preset === "kilo") - Number(b.preset === "kilo") || Number(this.ais.leaky(a)) - Number(this.ais.leaky(b))).find(a => a.ok && a.model && a.preset !== "elevenlabs" && (r !== "agents" || this.ais.canRunAgents(a)) && may(a)) ?? null;
   }
   /** "Use GPT for questions", "run Scout on DeepSeek", "use your own model again". */
   useAi(name: string, what: string): string {
@@ -433,8 +434,8 @@ export class Wingman {
     return said && `Your conversation so far, for you to go on from. Do nothing about it now:\n${said}`;
   }
   /** The owner's own AI that this agent runs on: his choice for it, else his choice for all of them. Null for the usual model. */
-  private agentOn(a: Agent, said = ""): Ai | null {
-    if (a.origin !== "wingman") { const x = this.auto.agent(a, said || this.agents.messages(a.id, 6).filter(m => m.who === "owner").at(-1)?.text || ""); if (x !== undefined) return x; }
+  private agentOn(a: Agent, said = "", spent?: boolean): Ai | null {
+    if (a.origin !== "wingman") { const x = this.auto.agent(a, said || this.agents.messages(a.id, 6).filter(m => m.who === "owner").at(-1)?.text || "", spent); if (x !== undefined) return x; }
     if (a.origin === "wingman" || a.ai === 0 && this.smallProvider()) return null;
     const ai = this.ais.get(a.ai ?? null) ?? this.ownAi("agents", this.privateJob(a, said)); return ai && this.ais.canRunAgents(ai) ? ai : null;
   }
@@ -471,6 +472,10 @@ export class Wingman {
     this.ais = new Ais(this.db); this.lessons = new Lessons(this.db);
     this.web = new Browsers(join(this.dataDir, "browser"), undefined, () => this.ownerZone()); this.web.onChange = () => this.emit({ type: "agents" });
     this.pad = new PadPages((args, ms, device) => this.onPad(args, ms, device)); this.pad.there = d => this.has("web", d); this.pad.onChange = () => this.emit({ type: "agents" });
+    this.web.point = this.pad.point = (scope: string, x: number, y: number, action: "click" | "type") => {
+      if (!scope.startsWith("agent-") || !Number.isFinite(x + y) || x < 0 || y < 0 || x > 1 || y > 1) return;
+      this.emit({ type: "agent-pointer", slug: scope.slice(6), x: round(x), y: round(y), action });
+    };
     this.web.busy = scope => /^(?:working|waiting)$/.test(this.agents.get(scope.replace(/^agent-/, ""))?.status ?? "");
     this.web.last = { get: s => safeJson(kvGet(this.db, `browser:${s}`)) ?? null, set: (s, v) => { if (v) kvSet(this.db, `browser:${s}`, JSON.stringify(v)); else this.db.prepare("delete from kv where k=?").run(`browser:${s}`); } };
     this.lock = new LockIn(this.db); this.notices.held = () => this.lock.on || Number(kvGet(this.db, "notify:hush") ?? 0) > Date.now(); this.notices.awake = () => this.awake;
@@ -2678,6 +2683,8 @@ export class Wingman {
     return selected ? !!selected.key && !this.ais.leaky(selected) : this.smallProvider() === "anthropic-api";
   }
   onAi(a: Agent): string | null { return this.agentOn(a)?.name ?? null; }
+  // A queued night job is still "next". Its allowance can be spent before it starts.
+  nightAlternative(a: Agent, what: string): boolean { return !!this.agentOn(a, what, true); }
   private askedPlan = 0;
   /** What is used up, of the plan and of everything else, and who used it. */
   async usageView() {
