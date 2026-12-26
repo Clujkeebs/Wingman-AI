@@ -43,7 +43,7 @@ const inOrder = (s: string, said: string) => { const words = flat(said).split(" 
 
 const START = "^(?:(?:hey|hi|ok|okay|so|um|uh|and|also|please|pls|bitte|wingman|well|yeah)[, ]+)*";
 /** It sounds like an order and is none, or it is the opposite of one. */
-const NOT = new RegExp(`${START}(?:cancel|delete|remove|clear|undo|forget|skip)\\b|\\b(?:don'?t|do not|never|dont|no need to|not going to|didn'?t|instead of)\\b(?! (?:let me )?forget)|\\b(?:nicht|kein(?:e|en|en)?)\\b(?! vergessen)|\\bno (?:me |le )?(?:pongas|crees|recuerdes|anadas|agregues)\\b|\\bne .{1,20} pas\\b`, "i");
+const NOT = new RegExp(`${START}(?:cancel|delete|remove|clear|undo|forget|skip)\\b|\\b(?:don'?t|do not|never|dont|no need to|not going to|didn'?t|instead of)\\b(?! (?:let me )?forget)|\\b(?:nicht|kein(?:e|en|en)?)\\b(?! vergessen)|\\bno (?:me |le )?(?:pongas|crees|recuerdes|anadas|agregues|apuntes|bajes|subas|aumentes|reduzcas)\\b|\\bne .{1,20} pas\\b`, "i");
 const ASKS = new RegExp(`${START}(?:how|why|what|what'?s|which|who|whose|where|when|did|does|is|are|was|were(?! (?:out|low|running|all out|nearly|almost)\\b)|should|may i|can i|could i|do i|do you|have i|wie|warum|wieso|wer|wo|wann|welche\\w*|como|por que|que|quien|cuando|comment|pourquoi|qui|quand|est ce)\\b`, "i");
 const WORDS_WORK = new RegExp(`${START}(?:can you |could you )?(?:summari[sz]e|resume (?:este|esta|el|la|lo|esto)|resumir|traduc[ei]|traduire|traduis|ubersetze|fasse zusammen|translate|rewrite|rephrase|shorten|explain|proofread|correct|fix|reply|answer|read|write|draft|describe|say|spell|define|continue|make (?:this|it) (?:shorter|nicer|better|friendlier))\\b`, "i");
 // Treat text being edited or quoted as data, even when it looks like a list of device commands.
@@ -169,6 +169,10 @@ function step(a: any, heard: Heard, now: number, tz: string, only: boolean): Ste
     case "alarms": return does("alarm", { do: "list" });
     case "music": return a.turn === "play" && what && !/^(?:music|some music|musik|musica|musique|song|the music)$/i.test(plain(what)) ? does("music", { do: "play", what }) : /^(?:play|pause)$/.test(a.turn) ? does("dial", { turn: "sound", play: a.turn === "play" }) : /^(?:next|back|now)$/.test(a.turn) ? does("music", { do: a.turn }, a.turn === "now" ? { ask: { do: "now" } } : {}) : pass("unsure");
     case "dial": {
+      // A relative adjustment cannot silently become the opposite, mute or maximum.
+      const direction = plain(said).match(/\b(baja|reduce|sube|aumenta)(?: un poco)? (el volumen|el brillo|la intensidad de (?:la |mi )?pantalla)\b(?! (?:a|al|hasta|un \d|\d))/);
+      if (direction && (direction[2] === "el volumen" ? "volume" : "brightness") === a.what
+        && a.to !== (/^(?:baja|reduce)$/.test(direction[1]!) ? "down" : "up")) return pass("unsure");
       // A request about playback or pairing does not authorize changing the system volume.
       if (a.what === "volume" && !/\b(?:volume|sound|louder|loud|quieter|softer|mute|unmute|silent|laut(?:er|starke)?|leiser|ton|stumm|volumen|sonido|silencio|son|fort|sourdine)\b/.test(plain(said))) return pass("unsure");
       const to = text(a.to, 10).toLowerCase(), n = /^\d{1,3}$/.test(to) ? Number(to) : null; if (!/^(?:volume|brightness|light)$/.test(a.what) || n !== null && (n > 100 || !theirs(to, said) && !(n === 50 && /\b(?:half|halb|halbe|mitad|moitie)\b/.test(plain(said))))) return pass("unsure");

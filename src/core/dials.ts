@@ -20,6 +20,9 @@ const PLAYING = "(?:the |my |this |that )?(?:music|song|audio|sound|track|podcas
 /** `u`: lower case, without the full stop. Null: it is not only about one of these. */
 export function dial(u: string): Dial | null {
   let m: RegExpMatchArray | null;
+  // Only a full request for the display or sound. Never treat an absolute target as a step.
+  const es = u.match(/^(?:por favor,? )?(sube|aumenta|baja|reduce)( un poco)? (el volumen|el brillo(?: de (?:la |mi )?pantalla)?|la intensidad de (?:la |mi )?pantalla)( un poco)?(?:,? por favor)?$/);
+  if (es) return { what: es[3] === "el volumen" ? "volume" : "brightness", ...step(es[2] || es[4] ? "a little" : "", /^(?:sube|aumenta)$/.test(es[1]!)) };
   for (const [what, r] of NAMES) {
     if ((m = u.match(r.to)) || (m = u.match(r.stepTo))) { const to = level(m[1], m[2]); return to == null ? null : { what, to }; }
     if ((m = u.match(r.after)) || (m = u.match(r.before))) return { what, ...step(m[2], /up|higher/.test(m[1]!)) };

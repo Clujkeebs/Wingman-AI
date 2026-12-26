@@ -147,3 +147,38 @@ test("a short follow-up can reuse only the last comparison or a clearly numbered
   }
   assert.equal(orderFollowUp("Do the first one", "", "1. Open Mail 2. Delete all mail"), null);
 });
+
+test("relative display and sound requests keep both their direction and their size", () => {
+  const direct = (s: string) => {
+    const p = first(s, NOW, TZ);
+    assert.equal(p?.do, "run", s);
+    return p.steps[0]!.args;
+  };
+  assert.deepEqual(direct("Baja un poco el brillo de mi pantalla"), { turn: "brightness", by: -0.08 });
+  assert.deepEqual(direct("Sube el volumen, por favor"), { turn: "volume", by: 0.15 });
+  assert.deepEqual(direct("Reduce la intensidad de la pantalla"), { turn: "brightness", by: -0.15 });
+  assert.equal(first("No bajes el brillo", NOW, TZ), null);
+  assert.equal(first("Sube el volumen al 70%", NOW, TZ), null);
+  for (const to of ["up", "off", "max"]) no("baja el brillo", { do: "dial", what: "brightness", to });
+  no("no subas el volumen", { do: "dial", what: "volume", to: "up" });
+  assert.equal(one("sube el brillo", { do: "dial", what: "brightness", to: "up" }).args.by, 0.15);
+});
+
+test("list-first additions keep the verb, language and named destination", () => {
+  const tasks = (s: string) => {
+    const p = first(s, NOW, TZ);
+    assert.equal(p?.do, "run", s);
+    return p.steps.map(x => x.args);
+  };
+  assert.deepEqual(tasks("My weekend list needs another item: return the ladder"), [{title:"Return the ladder",list:"weekend"}]);
+  assert.deepEqual(tasks("For the kitchen list, add wash the mugs"), [{title:"Wash the mugs",list:"kitchen"}]);
+  assert.deepEqual(tasks("Añade jabón en la lista de limpieza"), [{title:"Jabón",list:"limpieza"}]);
+  assert.deepEqual(tasks("Put lined paper and green markers on my supplies list"), [{title:"Lined paper",list:"supplies"}, {title:"Green markers",list:"supplies"}]);
+  assert.deepEqual(tasks("Put peanut butter and jelly sandwiches on my shopping list"), [{title:"Peanut butter and jelly sandwiches",list:"shopping"}]);
+  for (const s of ["For the guest list, add Maya", "No apuntes pan en mi lista de compras", "Agrega Paco a mi lista de contactos", "My work list needs another item: this", "For the kitchen list, add call Pat tomorrow"]) assert.equal(first(s, NOW, TZ), null, s);
+});
+
+test("trip capacity rounds up only for matching units", () => {
+  assert.deepEqual(first("Our truck holds 8 boxes per trip. How many trips will 17 boxes take?", NOW, TZ), {do:"say",text:"3 trips."});
+  assert.equal(first("Our truck holds 8 boxes per trip. How many trips will 17 people take?", NOW, TZ), null);
+});

@@ -45,7 +45,27 @@ export function named<T extends { title: string }>(which: string, all: T[]): T |
 /** One of their lists by its name: groceries, packing, gifts. Undefined: it is not about one. */
 function lists(said: string): Agenda | null | undefined {
   const t = said.replace(/[.!?]+$/, "").replace(/’/g, "'").replace(/\s+/g, " ").trim().replace(POLITE, "").replace(/,? (?:please|for me)$/i, ""), ON = `(?:${NAMED}|${SHOP})`; let m: RegExpMatchArray | null; const name = (a?: string, b?: string) => (a ?? b)!.toLowerCase().replace(/ list$/, "").replace(/^groceries$/, "grocery");
-  if ((m = t.match(new RegExp(`^(?:add|put|write|throw|stick) (.{2,160}?) (?:to|on|onto|in|down on) ${ON}$`, "i")))) { const l = things(m[1]!); return l && !/\b(?:remind me|when i|tomorrow|tonight)\b/i.test(m[1]!) ? { what: "onlist", on: name(m[2], m[3]), titles: l } : null; }
+  // List first. A singular item keeps its complete title, including its verb.
+  const item = t.match(new RegExp("^" + NAMED + " needs (?:one more|another|a new) item: (.{2,80})$", "i"))
+    ?? t.match(new RegExp("^for " + NAMED + ", (?:please )?add (.{2,80})$", "i"));
+  if (item) {
+    const title = item[2]!;
+    if (vague(title) || /\b(?:and|when|every|today|tomorrow|tonight|at \d|in \d|don't|not|instead)\b|[,;!?]/i.test(title)) return null;
+    return { what: "onlist", on: name(item[1]), titles: [title[0]!.toUpperCase() + title.slice(1)] };
+  }
+  const es = t.match(/^(?:apunta|agrega|añade) ([\p{L}-]{2,30}(?: [\p{L}-]{2,30}){0,2}) (?:en|a|bajo) (?:mi|la) lista (?:de|del) ([\p{L}-]{2,30})$/iu);
+  if (es && !/\b(?:y|no|esto|eso|mañana|luego|hoy|todo)\b/i.test(es[1]!) && !/^(?:invitados|correo|clientes|contactos|amigos|bloqueados|precios)$/i.test(es[2]!)) {
+    const title = es[1]!;
+    return { what: "onlist", on: es[2]!.toLowerCase(), titles: [title[0]!.toUpperCase() + title.slice(1)] };
+  }
+  if ((m = t.match(new RegExp(`^(?:add|put|write|throw|stick) (.{2,160}?) (?:to|on|onto|in|down on) ${ON}$`, "i")))) {
+    const on = name(m[2], m[3]);
+    // Two short product descriptions on a supply list. Keep known single products intact.
+    const pair = /^(?:shopping|grocery|stationery|office supplies|supplies|hardware)$/.test(on)
+      && !PAIR.test(m[1]!) && /^[a-z-]+ [a-z-]+ (?:and|&) [a-z-]+ [a-z-]+$/i.test(m[1]!);
+    const l = things(pair ? m[1]!.replace(/ (?:and|&) /i, ", ") : m[1]!);
+    return l && !/\b(?:remind me|when i|tomorrow|tonight)\b/i.test(m[1]!) ? { what: "onlist", on, titles: l } : null;
+  }
   if ((m = t.match(new RegExp(`^(?:what(?:'?s| is| do i have)(?: still| left)? on|show me|read(?: me)?|(?:read(?: back)?|show me|list) (?:the )?(?:items|tasks) (?:on|in)|tell me|check|go over|go through|open) ${ON}$`, "i")))) return /^open/i.test(t) ? null : { what: "list", on: name(m[1], m[2]) };
   if ((m = t.match(new RegExp(`^(?:(?:take|remove|delete|drop) (?:the )?(.{2,80}?) (?:off|from|off of)|(?:cross|check|tick) off (?:the )?(.{2,80}?) (?:from|on)|(?:cross|check|tick) (?:the )?(.{2,80}?) off(?: of)?(?: on)?) ${ON}$`, "i")))) { const which = (m[1] ?? m[2] ?? m[3])!; return vague(which) || / and |,/.test(which) ? null : { what: "done", which, off: true, on: name(m[4], m[5]) }; }
   return undefined;

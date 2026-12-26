@@ -8,6 +8,11 @@ export function quantityAnswer(s: string): string | null {
     const amount = Math.abs(spare) + (Math.abs(spare) === 1 ? " minute" : " minutes");
     return spare < 0 ? `No, you’re ${amount} short.` : spare ? `Yes, with ${amount} to spare.` : "Yes, it fits exactly.";
   }
+  const trips = s.match(/^(?:a|an|the|our|my) [a-z]{2,24} (?:can carry|carries|holds|fits) ([1-9]\d{0,5}) ([a-z]{2,24}) (?:at a time|per trip)[.,] how many trips (?:will|would) (\d{1,7}) ([a-z]{2,24}) take$/);
+  if (trips && trips[2] === trips[4]) {
+    const count = Math.ceil(Number(trips[3]) / Number(trips[1]));
+    return count === 1 ? "1 trip." : count + " trips.";
+  }
   const per = s.match(/^(?:a|an|each|one) ([a-z]{2,20}) (?:holds|fits|seats|contains|carries) ([1-9]\d{0,5}) ([a-z]{2,20})[.,] how many ([a-z]{2,22}) (?:(?:do (?:i|we) need )?for|to (?:hold|carry|seat)) (\d{1,7}) ([a-z]{2,20})$/);
   if (per) {
     const [, unit, count, items, units, , target] = per;
