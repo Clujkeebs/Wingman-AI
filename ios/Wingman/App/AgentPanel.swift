@@ -61,6 +61,7 @@ struct AgentPanel: View {
         VStack(spacing: 6) {
             Button { if !a.own { open = .bird } } label: { AgentFace(agent: a, size: 92, behind: Palette.room).frame(width: 110, height: 100).contentShape(Rectangle()) }
                 .buttonStyle(Pressed()).disabled(a.own).accessibilityLabel(a.own ? a.name : "Change the look of \(a.name)")
+            if !a.own { Button("Customize animal") { open = .bird }.frame(minHeight: 44) }
             Text(a.name).headline2().lineLimit(2).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
             Button { open = .job } label: { Text(a.job).font(.callout).foregroundStyle(Palette.ink2).lineLimit(a.own ? 6 : 2).multilineTextAlignment(.center).frame(maxWidth: 420).contentShape(Rectangle()) }
                 .buttonStyle(.plain).disabled(a.own).accessibilityHint(a.own ? "" : "Shows its whole job, to change it")
@@ -131,7 +132,7 @@ struct AddField: View {
                 TextField(hint, text: $text, prompt: Text(hint).foregroundStyle(Palette.ink2), axis: .vertical).font(.callout).lineLimit(1...4).submitLabel(.done).onSubmit(send)
                     .padding(.vertical, 11).padding(.leading, 16)
                 Button(action: send) {
-                    Group { if busy { Spinner(color: Palette.buttonText) } else { Image(systemName: "plus").font(.callout.weight(.semibold)) } }
+                    Group { if busy { Spinner(color: Palette.buttonText) } else { Image(systemName: "plus").font(.callout.weight(.medium)) } }
                         .foregroundStyle(clean.isEmpty ? Palette.ink2 : Palette.buttonText).frame(width: 32, height: 32).background(clean.isEmpty ? Palette.line : Palette.button, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(Pressed()).disabled(clean.isEmpty || busy).accessibilityLabel(label)
@@ -246,7 +247,7 @@ private struct AppRow: View {
                 Text(app.use.title).font(.callout).foregroundStyle(Palette.ink2)
                 Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.medium)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
             }
-            .padding(.horizontal, 16).frame(minHeight: 50).contentShape(Rectangle())
+            .padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -284,6 +285,7 @@ struct AgentMore: View {
     @ObservedObject private var ais = OwnAis.shared
     @State private var removing = false
     @State private var copying = false
+    @State private var trustSends = false
     private var able: [OwnAi] { ais.list.filter(\.agents) }
 
     var body: some View {
@@ -321,8 +323,19 @@ struct AgentMore: View {
     }
     private func runOn(_ id: Int?) { change(["ai": id.map { $0 as Any } ?? NSNull()]) }
     @ViewBuilder private var may: some View {
-        if agent.free { row("Ask me before it sends", "You let it send or post without asking", "hand.raised") { change(["may": [String]()]) } }
-        else { label("What it may do alone", "It asks before it buys, sends, posts or deletes", "hand.raised", end: nil) }
+        if agent.free {
+            row("Reset permissions", "Allowed now: " + agent.permissions.joined(separator: ", "), "hand.raised") {
+                change(["may": [String]()])
+            }
+        } else {
+            row("Allow messages without asking", "For just one service, choose Always when I ask there. Payments still need your OK.", "hand.raised") {
+                trustSends = true
+            }
+            .confirmationDialog("Let \(agent.name) send messages without asking?", isPresented: $trustSends, titleVisibility: .visible) {
+                Button("Allow across connected accounts") { change(["may": ["send"]]) }
+                Button("Keep asking", role: .cancel) {}
+            } message: { Text("This includes messages sent while you’re away. Reset permissions here at any time.") }
+        }
     }
     private func row(_ title: String, _ detail: String, _ icon: String, red: Bool = false, _ act: @escaping () -> Void) -> some View {
         Button { Haptics.tick(); act() } label: { label(title, detail, icon, end: nil, red: red) }.buttonStyle(.plain)
@@ -338,16 +351,21 @@ struct AgentMore: View {
             Spacer(minLength: 0)
             if let end { Image(systemName: end).font(.caption.weight(.medium)).foregroundStyle(Palette.ink2).accessibilityHidden(true) }
         }
-        .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52).contentShape(Rectangle())
+        .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
 // MARK: - What opens over it
 
+extension BirdShape {
+    var title: String { self == .pip ? "Songbird" : rawValue.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).capitalized }
+}
+
 /// Another bird, or another colour. It shows at once.
 struct BirdPicker: View {
     @ObservedObject var chat: AgentChat
     let agent: AgentItem, done: () -> Void
+    @State private var query = ""
     @State private var bird: Bird
     init(chat: AgentChat, agent: AgentItem, done: @escaping () -> Void) {
         self.chat = chat; self.agent = agent; self.done = done
@@ -356,14 +374,17 @@ struct BirdPicker: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 28) {
+                VStack(spacing: 16) {
                     BirdView(bird: bird, size: 128, behind: Palette.room).padding(.top, 8)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) { ForEach(BirdShape.allCases, id: \.self) { shape($0) } }
+                    Text(bird.shape.title).headline3()
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 10)], spacing: 10) { ForEach(BirdColour.allCases, id: \.self) { colour($0) } }
+                    TextField("Search \(BirdShape.allCases.count) animals", text: $query).textFieldStyle(.roundedBorder)
+                    if matches.isEmpty { Text("No match. Try fox, whale or tiger.") }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) { ForEach(matches, id: \.self) { shape($0) } }
                 }
                 .padding(20).frame(maxWidth: 520).frame(maxWidth: .infinity)
             }
-            .background(Palette.room).navigationTitle(agent.name).navigationBarTitleDisplayMode(.inline)
+            .background(Palette.room).titled(agent.name)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { let now = bird; done(); Task { await chat.tell(chat.wear(now)) } } }
@@ -371,18 +392,24 @@ struct BirdPicker: View {
         }
         .tint(Palette.signal)
     }
+    private var matches: [BirdShape] {
+        BirdShape.allCases.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+    }
     private func shape(_ s: BirdShape) -> some View {
         let on = bird.shape == s
         return Button { Haptics.tick(); bird.shape = s } label: {
-            BirdView(bird: Bird(s, bird.colour), size: 56, behind: Palette.raised).frame(maxWidth: .infinity, minHeight: 84).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.window, style: .continuous))
+            VStack {
+                BirdView(bird: Bird(s, bird.colour), size: 50, behind: Palette.raised)
+                Text(s.title).font(.caption).multilineTextAlignment(.center)
+            }.frame(maxWidth: .infinity, minHeight: 84).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.window, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: Radius.window, style: .continuous).strokeBorder(Palette.ink, lineWidth: on ? 2 : 0) }
         }
-        .buttonStyle(Pressed()).accessibilityLabel(s.rawValue.capitalized).accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(Pressed()).accessibilityLabel(s.title).accessibilityAddTraits(on ? .isSelected : [])
     }
     private func colour(_ c: BirdColour) -> some View {
         let on = bird.colour == c
         return Button { Haptics.tick(); bird.colour = c } label: {
-            Circle().fill(Color(hex: c.hex.body)).frame(width: 34, height: 34).padding(5).overlay { Circle().strokeBorder(Palette.ink, lineWidth: on ? 2 : 0) }.frame(minWidth: 48, minHeight: 48).contentShape(Rectangle())
+            Circle().fill(Color(hex: c.hex.body)).frame(width: 34, height: 34).padding(5).overlay { Circle().strokeBorder(Palette.ink, lineWidth: on ? 2 : 0) }.frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(Pressed()).accessibilityLabel(c.rawValue.capitalized).accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -423,7 +450,7 @@ struct RoutineSheet: View {
                 } footer: { if let last = routine.last { Footnote("Last run: " + WingmanTalk.moment(last)) } }
                 if !why.isEmpty { Text(why).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle(routine.title).navigationBarTitleDisplayMode(.inline)
+            .titled(routine.title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { let now = change; run { let wrong = await chat.set(routine, now); if wrong == nil { done() }; return wrong } }.disabled(busy || change.isEmpty) }
@@ -479,7 +506,7 @@ struct NoteSheet: View {
                 Section { Button("Forget it", role: .destructive) { done(); Task { await chat.tell(chat.remove(note)) } } }
                 if !why.isEmpty { Text(why).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle("It remembers").navigationBarTitleDisplayMode(.inline)
+            .titled("It remembers")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(busy || clean.isEmpty || clean == note.text) }

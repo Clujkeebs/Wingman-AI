@@ -127,7 +127,7 @@ struct WelcomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             Palette.line.frame(height: 1)
             Text("No server? Small things work without one.").font(.subheadline).foregroundStyle(Palette.ink2).padding(.top, 8)
-            Button { Haptics.tick(); turn(true) } label: { Text("Use it on this \(UIDevice.word) alone").font(.body.weight(.semibold)).padding(.horizontal, 24).frame(minHeight: 50).background(Palette.you, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
+            Button { Haptics.tick(); turn(true) } label: { Text("Use it on this \(UIDevice.word) alone").font(.body.weight(.medium)).padding(.horizontal, 24).frame(minHeight: 44).background(Palette.you, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed())
         }
     }
     private var fields: some View {
@@ -139,7 +139,7 @@ struct WelcomeView: View {
         .transition(.opacity)
     }
     private struct Plate: ViewModifier {
-        func body(content: Content) -> some View { content.font(.body.weight(.medium)).padding(.horizontal, 20).frame(minHeight: 54).background(Palette.you, in: Capsule()) }
+        func body(content: Content) -> some View { content.font(.body.weight(.medium)).padding(.horizontal, 20).frame(minHeight: 46).background(Palette.you, in: Capsule()) }
     }
     private func key(_ title: String, action: @escaping () -> Void) -> some View { Button(action: action) { FirstKey(text: title) }.buttonStyle(Pressed()) }
     private func byKey() { connect(ConnectLink(url: url, token: token)) }
@@ -195,8 +195,8 @@ struct FirstKey: View {
     let text: String
     var busy = false
     var body: some View {
-        HStack(spacing: 12) { if busy { Spinner(color: Palette.buttonText) }; Text(text).font(.title3.weight(.semibold)) }
-            .foregroundStyle(Palette.buttonText).padding(.horizontal, 30).frame(minHeight: 58).background(Palette.button, in: Capsule()).contentShape(Capsule())
+        HStack(spacing: 12) { if busy { Spinner(color: Palette.buttonText) }; Text(text).font(.title3.weight(.medium)) }
+            .foregroundStyle(Palette.buttonText).padding(.horizontal, 30).frame(minHeight: 48).background(Palette.button, in: Capsule()).contentShape(Capsule())
     }
 }
 

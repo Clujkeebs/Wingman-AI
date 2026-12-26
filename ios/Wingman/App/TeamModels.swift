@@ -13,7 +13,8 @@ struct AgentItem: Identifiable, Equatable {
     /// Wingman's own, like the session that improves it: its name and job are fixed.
     let own: Bool
     /// It sends or posts without asking, because you said so.
-    let free: Bool
+    let permissions: [String]
+    var free: Bool { !permissions.isEmpty }
     /// The AI of yours it runs on. Empty is Wingman's usual one.
     let ai: String
     /// The page its own browser is on. Nil while it is closed.
@@ -56,7 +57,7 @@ struct AgentItem: Identifiable, Equatable {
         job = words(row["role"]); repo = words(row["repo"]); branch = words(row["branch"]); step = words(row["step"])
         code = row["kind"] as? String == "code"
         failed = row["failed"] as? Bool ?? false
-        free = !(row["may"] as? [String] ?? []).isEmpty
+        permissions = row["may"] as? [String] ?? []
         paused = status == "paused"; own = row["own"] as? Bool ?? false; ai = words(row["ai"])
         let web = row["browser"] as? [String: Any]
         browserURL = web?["url"] as? String; browserTitle = words(web?["title"]); browserClosed = web?["closed"] as? Bool ?? false

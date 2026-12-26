@@ -21,8 +21,7 @@ It belongs to its owner, who can [invite people](docs/PEOPLE.md): each gets a se
 - **On a computer** (`/app` on the brain, `web/`): the same Wingman in any browser on a Mac or PC, without installing anything.
   It shows six digits; say "connect my computer" and the digits to Wingman on the iPad, and it is in ([docs](docs/EVERYDAY.md#on-your-computer)).
 - **iPad app** (`ios/`, Swift, XcodeGen): the always-listening dot, PiP bubble, Lock Screen Live Activity,
-  Siri / Control Center / widget / keyboard / AirPods triggers, and a relay that lets the brain reach the
-  on-device iCTRL runner (taps, typing, screen reading).
+  Siri / Control Center / widget / keyboard / AirPods triggers and native actions in one app.
 - **Flow** (`src/core/flow.ts`): dictation that types for you (fillers, spoken corrections, dictionary,
   snippets, per-app style), plus a Wingman keyboard on iOS.
 - **Devices**: iPad and iPhone at once ("on my phone"), and a HUD for a second screen.

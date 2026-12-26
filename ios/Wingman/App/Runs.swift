@@ -71,7 +71,7 @@ struct RunsView: View {
                     Section("Scheduled") {
                         ForEach(routines) { routine in
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(routine.goal).font(.headline).lineLimit(4)
+                                Text(routine.goal).font(.body.weight(.medium)).lineLimit(4)
                                 Text("\(routine.schedule) · \(routine.timezone) · \(routine.device)")
                                     .font(.caption).foregroundStyle(Palette.ink2)
                                 Text("Next \(routine.next.formatted(date: .abbreviated, time: .shortened))").font(.callout)
@@ -104,7 +104,7 @@ struct RunsView: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(RunWord.of(item.status)).font(.footnote).foregroundStyle(active || item.status == "done" || RunWord.of(item.status) == "Stopped" ? Palette.ink2 : Palette.bad)
-                                        Text(item.title).font(.headline)
+                                        Text(item.title).font(.body.weight(.medium))
                                         if !item.detail.isEmpty { Text(item.detail).lineLimit(2).foregroundStyle(Palette.ink2) }
                                         if active {
                                             Button(stopping.contains(item.id) ? "Stopping" : "Stop") {
@@ -118,7 +118,7 @@ struct RunsView: View {
                     }
                 }
             }
-            .navigationTitle("Everything it did").titled().refreshable { await load() }
+            .titled("Everything it did").refreshable { await load() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button { adding = true } label: { Label("Schedule", systemImage: "plus") } }
             }
@@ -167,14 +167,14 @@ private struct RunDetail: View {
         let plain = OwnerStep.shown(steps)
         Listing {
             Section {
-                Text(title).font(.headline)
+                Text(title).font(.body.weight(.medium))
                 if !status.isEmpty { LabeledContent("Status", value: RunWord.of(status)) }
                 if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
                 if !result.isEmpty { Formatted(source: result); ShareLink(item: result) }
             }
             if !plain.isEmpty { Section("Steps") { ForEach(plain.indices, id: \.self) { i in Text(plain[i].text) } } }
         }
-        .navigationTitle("Job").titled()
+        .titled("Job")
         .refreshable { await load() }
         .task {
             repeat {
@@ -255,7 +255,7 @@ private struct NewRunView: View {
                 if !note.isEmpty { Text(note).foregroundStyle(Palette.bad) }
             }
             .disabled(sending)
-            .navigationTitle("New job").titled()
+            .titled("New job")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
                 ToolbarItem(placement: .confirmationAction) {

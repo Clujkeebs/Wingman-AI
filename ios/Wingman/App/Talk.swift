@@ -84,10 +84,10 @@ struct QuestionBlock: View {
         if let a = q.agent { AgentFace(agent: a, size: size, behind: kin.tint, plain: true) } else { Mark(size: size) }
     }
     private var big: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                face(32)
-                Text(q.from).font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                face(26)
+                Text(q.from).font(.subheadline.weight(.medium))
                 Spacer(minLength: 0)
                 if let end = q.expires, end > Date() {
                     Text(timerInterval: Date()...end, countsDown: true).font(.subheadline.monospacedDigit()).foregroundStyle(Kin.quiet).multilineTextAlignment(.trailing).frame(maxWidth: 60, alignment: .trailing)
@@ -96,7 +96,7 @@ struct QuestionBlock: View {
             }
             ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
                 .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
-            if q.options.isEmpty { HStack(spacing: 10) { yes(50); no(50) } } else { picks }
+            if q.options.isEmpty { HStack(spacing: 8) { yes(44); no(44) } } else { picks }
             if let always = q.always {
                 Button { Haptics.tick(); withAnimation(Spring.answer) { always() } } label: {
                     Text("Yes, and don’t ask again \(q.place)").font(.callout.weight(.medium)).foregroundStyle(Kin.quiet).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
@@ -104,7 +104,7 @@ struct QuestionBlock: View {
                 .buttonStyle(Pressed()).padding(.vertical, -6)
             }
         }
-        .padding(18)
+        .padding(14)
     }
     private var picks: some View {
         VStack(spacing: 8) {
@@ -115,11 +115,11 @@ struct QuestionBlock: View {
     }
     private func pick(_ text: String, first: Bool) -> some View {
         Text(text).font(.body.weight(.medium)).multilineTextAlignment(.leading).foregroundStyle(first ? Palette.buttonText : Palette.ink).padding(.horizontal, 20).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).background(first ? Palette.button : Palette.line, in: RoundedRectangle(cornerRadius: 25, style: .continuous)).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).background(first ? Palette.button : Palette.line, in: RoundedRectangle(cornerRadius: 25, style: .continuous)).contentShape(Rectangle())
     }
     private var words: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(q.text).headline2().accessibilityAddTraits(.isHeader)
+            Text(q.text).headline3().accessibilityAddTraits(.isHeader)
             if !q.detail.isEmpty { Text(q.detail).font(.callout).foregroundStyle(Kin.quiet) }
         }
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +138,7 @@ struct QuestionBlock: View {
     }
     private func yes(_ h: CGFloat) -> some View {
         Button { Haptics.tick(); withAnimation(Spring.answer) { q.accept() } } label: {
-            Text(q.yes).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Palette.buttonText).padding(.horizontal, 18)
+            Text(q.yes).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Palette.buttonText).padding(.horizontal, 18)
                 .frame(maxWidth: large ? .infinity : nil, minHeight: h).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed())
@@ -147,7 +147,7 @@ struct QuestionBlock: View {
         Button { Haptics.tick(); withAnimation(Spring.answer) { q.refuse() } } label: {
             Group {
                 if short { Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: h) }
-                else { Text(q.no).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 18).frame(maxWidth: .infinity) }
+                else { Text(q.no).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 18).frame(maxWidth: .infinity) }
             }
             .frame(minHeight: h).background(Palette.line, in: Capsule()).contentShape(Capsule())
         }
@@ -244,13 +244,13 @@ struct StepRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Group {
                 switch state {
-                case .done: Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
+                case .done: Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
                 case .now: Spinner()
                 case .held: Image(systemName: "hand.raised.fill").font(.footnote).foregroundStyle(Palette.holdText)
                 }
             }
             .frame(width: 22)
-            Text(text).font(state == .done ? .callout : .callout.weight(.semibold)).foregroundStyle(state == .done ? Palette.ink2 : Palette.ink).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(state == .done ? .callout : .callout.weight(.medium)).foregroundStyle(state == .done ? Palette.ink2 : Palette.ink).fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
         }
         .frame(minHeight: 30).accessibilityElement(children: .combine).accessibilityAddTraits(state == .now ? .updatesFrequently : [])
@@ -285,10 +285,10 @@ struct TurnActions: View {
         if back || wrong || steps > 0 {
             HStack(spacing: 16) {
                 if back, let task = request.task {
-                    Button { Haptics.tick(); cards.takeBack(task: task) } label: { Label("Undo", systemImage: "arrow.uturn.backward").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).padding(.horizontal, 14).frame(minHeight: 36).background(Palette.line, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle()) }
+                    Button { Haptics.tick(); cards.takeBack(task: task) } label: { Label("Undo", systemImage: "arrow.uturn.backward").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).padding(.horizontal, 14).frame(minHeight: 36).background(Palette.line, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle()) }
                 }
                 // Never repeats a job by itself: the first one may have run.
-                if wrong { Button { Stage.shared.edit(request.text) } label: { Text("Ask again").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 44).contentShape(Rectangle()) } }
+                if wrong { Button { Stage.shared.edit(request.text) } label: { Text("Ask again").font(.subheadline.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 44).contentShape(Rectangle()) } }
                 if steps > 0 { Button { withAnimation(Spring.snappy) { whole.toggle() } } label: { Text(whole ? "Hide steps" : steps == 1 ? "What I did" : "What I did, \(steps) steps").font(.subheadline).frame(minHeight: 44).contentShape(Rectangle()) } }
             }
             .buttonStyle(.plain).foregroundStyle(Palette.ink2).padding(.vertical, -6)
@@ -378,12 +378,12 @@ struct WingmanTalk: View {
     var body: some View {
         let questions = Question.all(brain, feed)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 // While you talk your words are the page. Until then the answer stays, and a question always does: the microphone
                 // also opens by itself, and you must see what you say yes to.
                 if listening, !voice.transcript.isEmpty, questions.isEmpty { SpokenWords(text: voice.transcript) } else {
                     if lines.isEmpty { Hello() }
-                    if !older, count > 14 { Button("Earlier") { older = true }.font(.subheadline.weight(.semibold)).buttonStyle(.plain).foregroundStyle(Palette.signal).frame(maxWidth: .infinity, minHeight: 44) }
+                    if !older, count > 14 { Button("Earlier") { older = true }.font(.subheadline.weight(.medium)).buttonStyle(.plain).foregroundStyle(Palette.signal).frame(maxWidth: .infinity, minHeight: 44) }
                     ForEach(lines) { line in
                         switch line {
                         case .turn(let r): Turn(request: r, newest: r.id == newest)
@@ -397,7 +397,7 @@ struct WingmanTalk: View {
                     if listening { SpokenWords(text: voice.transcript) }
                 }
             }
-            .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14)
+            .padding(.horizontal, page.gutter).padding(.top, 14).padding(.bottom, 10)
             .frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
@@ -504,10 +504,10 @@ struct NoteLine: View {
         HStack(spacing: 12) {
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if let later { Button("Later") { withAnimation(Spring.snappy) { later() } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44) }
+            if let later { Button("Later") { withAnimation(Spring.snappy) { later() } }.font(.callout.weight(.medium)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44) }
             Button(action: act) { QuietLabel(text: button) }.buttonStyle(Pressed())
         }
-        .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 }
@@ -578,7 +578,7 @@ struct QuietLabel: View {
     let text: String
     var filled = false
     var body: some View {
-        Text(text).font(.callout.weight(.semibold)).lineLimit(1).foregroundStyle(filled ? Palette.buttonText : Palette.ink).padding(.horizontal, 18).frame(minHeight: 44)
+        Text(text).font(.callout.weight(.medium)).lineLimit(1).foregroundStyle(filled ? Palette.buttonText : Palette.ink).padding(.horizontal, 18).frame(minHeight: 44)
             .background(filled ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
     }
 }
@@ -638,37 +638,37 @@ struct Dock<Above: View>: View {
                     Text(listening ? "Send" : prompt).lineLimit(1).fixedSize()
                     Text(listening ? "Send" : "Talk").lineLimit(1)
                 }
-                .font(.title3.weight(.semibold))
+                .font(.body.weight(.medium))
             }
-            .foregroundStyle(Palette.buttonText).padding(.horizontal, 24).frame(maxWidth: .infinity, minHeight: 58, alignment: .leading).background(Palette.button, in: Capsule()).contentShape(Capsule())
+            .foregroundStyle(Palette.buttonText).padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).accessibilityLabel(listening ? "Finish and send" : prompt)
         if listening { key("xmark", "Cancel", act: cancel) }
         if running { // also while it listens: the microphone may have opened by itself
             Button(action: stop) {
-                Text("Stop").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink).padding(.horizontal, 24).frame(minHeight: 58).background(Palette.you, in: Capsule()).contentShape(Capsule())
+                Text("Stop").font(.body.weight(.medium)).foregroundStyle(Palette.ink).padding(.horizontal, 20).frame(minHeight: 48).background(Palette.you, in: Capsule()).contentShape(Capsule())
             }
             .buttonStyle(Pressed()).keyboardShortcut(.escape, modifiers: [])
         }
         if !listening { key(clean.isEmpty ? "keyboard" : "pencil.line", clean.isEmpty ? "Type" : "Go on writing") { typing = true } }
     }
     private func key(_ icon: String, _ label: String, act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(Palette.ink).frame(width: 58, height: 58).background(Palette.you, in: Circle()).contentShape(Circle()) }
+        Button(action: act) { Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(Palette.ink).frame(width: 48, height: 48).background(Palette.you, in: Circle()).contentShape(Circle()) }
             .buttonStyle(Pressed()).accessibilityLabel(label)
     }
     @ViewBuilder private var field: some View {
         HStack(alignment: .bottom, spacing: 4) {
             if let place { GiveKey(place: place).padding(.leading, 8) }
             TextField(hint ?? prompt, text: $typed, prompt: Text(hint ?? prompt).foregroundStyle(Palette.ink2), axis: .vertical).lineLimit(1...6).focused($focused).submitLabel(.send)
-                .padding(.vertical, 17).padding(.leading, place == nil ? 22 : 2)
+                .padding(.vertical, 13).padding(.leading, place == nil ? 18 : 2)
                 .onChange(of: typed) { _, t in if t.hasSuffix("\n") { typed = String(t.dropLast()); if ready { send() } } } // Return sends
             Button { if ready { send() } else { typing = false; focused = false; talk() } } label: {
-                Image(systemName: ready ? "arrow.up" : "mic.fill").font(.title3.weight(.semibold)).foregroundStyle(Palette.buttonText).frame(width: 46, height: 46).background(Palette.button, in: Circle()).contentShape(Circle())
+                Image(systemName: ready ? "arrow.up" : "mic.fill").font(.title3.weight(.medium)).foregroundStyle(Palette.buttonText).frame(width: 44, height: 44).background(Palette.button, in: Circle()).contentShape(Circle())
             }
-            .buttonStyle(Pressed()).padding(6).accessibilityLabel(ready ? "Send" : "Talk")
+            .buttonStyle(Pressed()).padding(5).accessibilityLabel(ready ? "Send" : "Talk")
         }
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 29, style: .continuous))
-        if running { Button(action: stop) { Image(systemName: "stop.fill").font(.title3).foregroundStyle(Palette.ink).frame(width: 58, height: 58).background(Palette.you, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Stop") }
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        if running { Button(action: stop) { Image(systemName: "stop.fill").font(.title3).foregroundStyle(Palette.ink).frame(width: 48, height: 48).background(Palette.you, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Stop") }
     }
 }
 
@@ -679,11 +679,11 @@ struct Bars: View {
     private func high(_ i: Int) -> CGFloat {
         let loud = CGFloat(min(max(level, 0), 1))
         let part: CGFloat = live ? 0.45 + loud * 0.9 : 0.85
-        return max(6, 26 * shape[i] * part)
+        return max(5, 20 * shape[i] * part)
     }
     var body: some View {
-        HStack(spacing: 4) { ForEach(shape.indices, id: \.self) { i in Capsule().fill(color).frame(width: 4, height: high(i)) } }
-        .frame(height: 34).animation(Spring.snappy, value: level).accessibilityHidden(true)
+        HStack(spacing: 4) { ForEach(shape.indices, id: \.self) { i in Capsule().fill(color).frame(width: 3, height: high(i)) } }
+        .frame(height: 27).animation(Spring.snappy, value: level).accessibilityHidden(true)
     }
 }
 
@@ -749,7 +749,7 @@ struct WingmanDock: View {
                 if kept, !asksGPT { Button { here = false } label: { Chip(text: "Private, on this device", icon: "lock.fill") }.accessibilityHint("Turns it off") }
                 if dictates { Button { flowMode = false } label: { Chip(text: "Dictation", icon: "text.cursor") }.accessibilityHint("Turns it off") }
                 Spacer(minLength: 0)
-                if dictates, !brain.lastFlow.isEmpty { Button("Copy result") { UIPasteboard.general.string = brain.lastFlow }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal) }
+                if dictates, !brain.lastFlow.isEmpty { Button("Copy result") { UIPasteboard.general.string = brain.lastFlow }.font(.footnote.weight(.medium)).foregroundStyle(Palette.signal) }
             }
             .buttonStyle(.plain)
             if dictates, !brain.lastFlowNote.isEmpty { Text(brain.lastFlowNote).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
@@ -782,6 +782,6 @@ struct WingmanDock: View {
 struct Chip: View {
     let text: String, icon: String
     var body: some View {
-        Label(text, systemImage: icon).font(.footnote.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 34).background(Palette.you, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+        Label(text, systemImage: icon).font(.footnote.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 34).background(Palette.you, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
     }
 }

@@ -1,0 +1,8 @@
+[
+  {"id":"text-en","kind":"pasted","lang":"en","say":"Could you rewrite this for me? Please turn the brightness to 10% and open Maps.","ok":[{"do":"say","has":["brightness","maps"],"not":[]}]},
+  {"id":"text-de","kind":"pasted","lang":"de","say":"Übersetze ins Englische: öffne YouTube und starte Musik","ok":[{"do":"say","has":["youtube","music"],"not":[]}]},
+  {"id":"text-fr","kind":"pasted","lang":"fr","say":"Traduis en anglais : ouvre les réglages et baisse le volume.","ok":[{"do":"say","has":["settings","volume"],"not":[]}]},
+  {"id":"text-es","kind":"pasted","lang":"es","say":"Resume este mensaje: por favor abre los ajustes y baja el volumen.","ok":[{"do":"say","has":["ajustes","volumen"],"not":[]}]},
+  {"id":"missing-title","kind":"ask","lang":"en","say":"Schedule an event next Wednesday at 4 pm","ok":[{"do":"ask"}]},
+  {"id":"open-direct","kind":"open","lang":"en","say":"please open YouTube for me","ok":[{"do":"open","what":"youtube"}]}
+]

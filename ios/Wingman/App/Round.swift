@@ -17,7 +17,7 @@ struct RoundCard: View {
             Button { Haptics.tick(); withAnimation(Spring.answer) { if whole { open.remove(i) } else { open.insert(i) } } } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     who(one, more: !parts.rest.isEmpty, whole: whole)
-                    Text(parts.first).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text(parts.first).font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                     if !parts.rest.isEmpty { Text(parts.rest).font(.callout).foregroundStyle(Palette.ink2).lineSpacing(2).lineLimit(whole ? nil : 2).fixedSize(horizontal: false, vertical: true) }
                 }
                 .multilineTextAlignment(.leading).padding(18).frame(maxWidth: .infinity, alignment: .leading)
@@ -29,15 +29,15 @@ struct RoundCard: View {
     }
     private func who(_ one: ShownCard.Said, more: Bool, whole: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(one.name).font(.subheadline.weight(.bold)).foregroundStyle(Palette.signal)
+            Text(one.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.signal)
             Text(one.model).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
-            if more { Image(systemName: "chevron.down").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2).rotationEffect(.degrees(whole ? 180 : 0)) }
+            if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).rotationEffect(.degrees(whole ? 180 : 0)) }
         }
     }
     private func silent(_ one: ShownCard.Said) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(one.name).font(.subheadline.weight(.bold))
+            Text(one.name).font(.subheadline.weight(.semibold))
             Text(one.why.isEmpty ? "No answer" : one.why).font(.subheadline).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(Palette.ink2).padding(.horizontal, 18).padding(.vertical, 6)

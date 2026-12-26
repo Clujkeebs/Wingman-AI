@@ -191,7 +191,7 @@ struct GoalPart: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
             if !chat.items.isEmpty { RowLine(); list }
             RowLine()
-            Button { leaving = true } label: { Text("Let it go").font(.callout.weight(.medium)).foregroundStyle(Palette.signal).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle()) }
+            Button { leaving = true } label: { Text("Let it go").font(.callout.weight(.medium)).foregroundStyle(Palette.signal).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .confirmationDialog("Let it go?", isPresented: $leaving, titleVisibility: .visible) { Button("Let it go", role: .destructive) { Task { await chat.tell(chat.letGo()) } } } message: { Text("\(agent.name) stops what it is doing for this. What it made stays.") }
         }
@@ -258,7 +258,7 @@ private struct GoalField: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.medium)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
             }
-            .padding(.horizontal, 16).frame(minHeight: 48).contentShape(Rectangle())
+            .padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel("How long")
     }
@@ -293,9 +293,9 @@ struct TablesPart: View {
                             Text(t.line).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52).contentShape(Rectangle())
+                    .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 if t.id != chat.tables.last?.id { RowLine() }
@@ -326,7 +326,7 @@ struct TableSheet: View {
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             }
             .background { Palette.page.ignoresSafeArea() }
-            .navigationTitle(table.name).navigationBarTitleDisplayMode(.inline)
+            .titled(table.name)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
         }
         .tint(Palette.signal).task { await load() }

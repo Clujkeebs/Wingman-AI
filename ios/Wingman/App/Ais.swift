@@ -99,7 +99,7 @@ struct AisView: View {
             here(Alone.on)
             if !Alone.on { there }
         }
-        .navigationTitle("Your AIs").titled()
+        .titled("Your AIs")
         .task { await load() }
         .refreshable { await load() }
     }
@@ -201,7 +201,7 @@ private struct AiPage: View {
             Section { Button("Remove", role: .destructive) { ais.remove(now); dismiss() } }
         }
         .searchable(text: $search, prompt: "Search models")
-        .navigationTitle(now.name).titled()
+        .titled(now.name)
         .task { models = await ais.models(ai) }
     }
 }
@@ -232,7 +232,7 @@ private struct AddAi: View {
                 if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
             }
         }
-        .navigationTitle("Add an AI").titled()
+        .titled("Add an AI")
         .onDisappear { key = "" }
     }
 }

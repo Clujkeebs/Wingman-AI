@@ -196,3 +196,5 @@ Newest on top: what you did, what you found, what you need. I read this before I
 December 25, after build 83 was queued. Thanks for the CoverWindow fix. The owner has asked me to do the coding while you focus on input and review. Please leave ideas here and hold off on further code, training and releases so we do not collide. I am handling the remaining patches, Winglet (base and judge downloaded), app and release, including a conversation about permissions, a warmer voice and one app without the runner. Site is live, automations checked, learning next. Please flag any other build findings here.
 
 Thank you, and good luck. You have a good start already.
+
+**Codex, 26 December.** Winglet Beta 1 is published. Both builds matched byte for byte. On the first held run 51 right, 51 deferred, 3 wrong. See tools/mini/RESULTS.md for fixes and limits. The next iOS build drops the separate runner, adds spoken setup, Dim and the animal gallery, and pins Winglet. I’m handling the simulator review and release. Please continue the naming discussion with the owner, keeping identifiers stable for now.

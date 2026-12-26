@@ -243,7 +243,7 @@ struct AgentEditor: View {
                 Section { TextField("What it does", text: $job, axis: .vertical).lineLimit(4...16) } header: { Text("Its job") } footer: { Footnote("To change when it works, just tell it: “look every morning at 8”.") }
                 if !chat.problem.isEmpty { Text(chat.problem).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle("Change").titled()
+            .titled("Change")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty || job.trimmingCharacters(in: .whitespaces).isEmpty) }
@@ -269,14 +269,14 @@ struct NoticesView: View {
             if feed.notices.isEmpty { ContentUnavailableView("Nothing yet", systemImage: "bell", description: Text("When an agent finishes or something breaks, it is kept here.")) }
             ForEach(feed.notices) { n in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(n.title).font(.body.weight(.semibold))
+                    Text(n.title).font(.body.weight(.medium))
                     if !n.body.isEmpty { Text(Speech.plain(n.body)).font(.callout).foregroundStyle(Palette.ink2) }
                     Text(n.at.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(Palette.ink2)
                 }
                 .padding(.vertical, 4)
             }
         }
-        .navigationTitle("News").titled().refreshable { await feed.load() }
+        .titled("News").refreshable { await feed.load() }
     }
 }
 
@@ -300,7 +300,7 @@ struct ChangesView: View {
                 }
             }
         }
-        .navigationTitle("Improvements").titled()
+        .titled("Improvements")
         .task { await load() }.refreshable { await load() }
     }
     private func load() async {

@@ -143,7 +143,7 @@ private struct LookTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             LookPicture(set: set, one: one, ring: on)
-            Text(one.name).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(on ? Palette.ink : Palette.ink2)
+            Text(one.name).font(.subheadline.weight(.medium)).lineLimit(1).foregroundStyle(on ? Palette.ink : Palette.ink2)
         }
         .frame(maxWidth: set.shape == "slide" ? 260 : 190).contentShape(Rectangle())
         .accessibilityElement(children: .ignore).accessibilityLabel("\(one.name). \(one.note)").accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)

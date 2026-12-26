@@ -159,7 +159,7 @@ struct TactRoom: View {
     private func row<B: View>(_ title: String, _ under: String, @ViewBuilder button: () -> B) -> some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold)).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.body.weight(.medium)).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 if !under.isEmpty { Text(under).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(3) }
             }
             .padding(.top, 10)
@@ -181,7 +181,7 @@ struct TactRoom: View {
                     .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
                     .contextMenu { if m.row != nil { Button("Forget it", systemImage: "trash", role: .destructive) { desk.forget(m) } } }
             }
-            if desk.memos.count > 8, !all { Button("Show all \(desk.memos.count)") { withAnimation(Spring.answer) { all = true } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.signal).buttonStyle(.plain).frame(minHeight: 44) }
+            if desk.memos.count > 8, !all { Button("Show all \(desk.memos.count)") { withAnimation(Spring.answer) { all = true } }.font(.callout.weight(.medium)).foregroundStyle(Palette.signal).buttonStyle(.plain).frame(minHeight: 44) }
         }
         .onChange(of: writing) { _, on in Stage.shared.cornerTyping = on }
     }

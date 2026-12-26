@@ -100,7 +100,7 @@ struct TipsCard: View {
         if kept.isEmpty { Text("None of it was kept.").font(.callout).foregroundStyle(Palette.ink2) }
         ForEach(offer.tips.filter { kept.contains($0.n) }) { t in
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(Palette.good).frame(width: 24, height: 22).accessibilityHidden(true)
+                Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.good).frame(width: 24, height: 22).accessibilityHidden(true)
                 Text(t.rule).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine).accessibilityValue("Kept")
@@ -152,7 +152,7 @@ struct LearnSheet: View {
                 if !said.isEmpty, offer == nil { Text(said).font(.callout) }
                 if !why.isEmpty { Text(why).font(.callout).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle("Learn from a post").navigationBarTitleDisplayMode(.inline)
+            .titled("Learn from a post")
             .toolbar {
                 if offer == nil {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }

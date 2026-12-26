@@ -42,7 +42,13 @@ const START = "^(?:(?:hey|hi|ok|okay|so|um|uh|and|also|please|pls|bitte|wingman|
 /** It sounds like an order and is none, or it is the opposite of one. */
 const NOT = new RegExp(`${START}(?:cancel|delete|remove|clear|undo|forget|skip)\\b|\\b(?:don'?t|do not|never|dont|no need to|not going to|didn'?t|instead of)\\b(?! (?:let me )?forget)|\\b(?:nicht|kein(?:e|en|en)?)\\b(?! vergessen)|\\bno (?:me |le )?(?:pongas|crees|recuerdes|anadas|agregues)\\b|\\bne .{1,20} pas\\b`, "i");
 const ASKS = new RegExp(`${START}(?:how|why|what|what'?s|which|who|whose|where|when|did|does|is|are|was|were(?! (?:out|low|running|all out|nearly|almost)\\b)|should|may i|can i|could i|do i|do you|have i|wie|warum|wieso|wer|wo|wann|welche\\w*|como|por que|que|quien|cuando|comment|pourquoi|qui|quand|est ce)\\b`, "i");
-const WORDS_WORK = new RegExp(`${START}(?:can you |could you )?(?:summari[sz]e|translate|rewrite|rephrase|shorten|explain|proofread|correct|fix|reply|answer|read|write|draft|describe|say|spell|define|continue|make (?:this|it) (?:shorter|nicer|better|friendlier))\\b`, "i");
+const WORDS_WORK = new RegExp(`${START}(?:can you |could you )?(?:summari[sz]e|resume (?:este|esta|el|la|lo|esto)|resumir|traduc[ei]|traduire|traduis|ubersetze|fasse zusammen|translate|rewrite|rephrase|shorten|explain|proofread|correct|fix|reply|answer|read|write|draft|describe|say|spell|define|continue|make (?:this|it) (?:shorter|nicer|better|friendlier))\\b`, "i");
+// Treat text being edited or quoted as data, even when it looks like a list of device commands.
+function textTask(said: string): boolean {
+  const words = plain(said.trim());
+  return WORDS_WORK.test(words) || /^(?:.{0,45}\b)?(?:summari[sz]e|translate|rewrite|rephrase|proofread|summary of|explain this|check this|analy[sz]e this)\b/.test(words)
+    || /^(?:forwarded |copied |pasted )?(?:e-?mail|message|text|note|article|transcript|webpage)(?: from .{1,60})?\s*[:\n]/.test(words);
+}
 /** Things that are in the evening unless they say another time. */
 const EVENING = /\b(?:dinner|supper|date night|drinks|party|concert|gig|movies?|cinema|theat(?:er|re)|abendessen|abendbrot|kino|konzert|feier|cena|cenar|fiesta|concierto|cine|diner|souper|soiree|cinema|spectacle)\b/;
 /** What is true only today. A model that was made months ago can't know it, and a small one makes it up. */
@@ -64,7 +70,7 @@ export const undoes = (s: string): boolean => new RegExp(`${START}(?:undo(?: (?:
  *  server, right every time and at once. Null: it is something else, or not certain. */
 export function first(said: string, now: number, tz: string): Plan | null {
   const own = plainly(said), t = own.replace(/[.!?]+$/, "").trim(), u = t.toLowerCase().replace(/’/g, "'"), say = (text: string | null): Plan | null => text ? { do: "say", text } : null, run = (...steps: Step[]): Plan => ({ do: "run", steps }), does = (d: string, tool: string, args: Record<string, unknown>, more: Partial<Step> = {}): Step => ({ do: d, tool, args, changes: false, ...more });
-  if (!u || u.length > 200) return null; const sum = sums(u); if (sum) return say(sum); if (/^what(?:'s| is) the time$|^what time is it$|^time$|^wie spat ist es$|^que hora es$|^quelle heure est il$/.test(plain(u).replace(/[-']/g, m => m === "'" ? m : " "))) return say(`It’s ${new Date(now).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" })}.`);
+  if (!u || u.length > 200 || textTask(said)) return null; const sum = sums(u); if (sum) return say(sum); if (/^what(?:'s| is) the time$|^what time is it$|^time$|^wie spat ist es$|^que hora es$|^quelle heure est il$/.test(plain(u).replace(/[-']/g, m => m === "'" ? m : " "))) return say(`It’s ${new Date(now).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" })}.`);
   if (/^what(?:'s| is) (?:the |today'?s )?(?:date|day)(?: (?:is it )?today)?$|^what day is (?:it|today)$/.test(u)) return say(`It’s ${new Date(now).toLocaleDateString("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" })}.`); const c = clock(u, figures); if (c) { if (c.what === "time") { const z = zoneOf(c.place); return z ? say(tellTime(c.place, z, tz, now)) : null; } return c.what === "until" || c.what === "weekday" ? say(tellDay(c, tz, now)) : null; }
   if (/\b(?:lights?|lamps?|colou?rs?) (?:in|of) (?:the|my)\b|\b(?:new|email) contact\b|^play (?:twenty questions|a game)\b/.test(u)) return null; const d = dial(u); if (d) return run(does("dial", "dial", d.what === "sound" ? { turn: "sound", play: d.play } : d.what === "light" ? { turn: "light", on: d.on } : { turn: d.what, ...(d.to != null ? { to: d.to } : {}), ...(d.by != null ? { by: d.by } : {}), ...(d.mute != null ? { mute: d.mute } : {}) }, { ask: d })); const m = tune(u, t); if (m) return run(does("music", "music", { ...m }, { ask: m }));
   const o = around(u); if (o) return o.what === "device" ? run(does("device", "around", { do: "device" }, { ask: o })) : o.what === "near" && !o.go ? run(does("find", "around", { do: "near", what: o.of, nearest: o.nearest })) : o.what === "way" && o.to ? run(does("way", "around", { do: "way", to: o.to, walking: o.walk }, { ask: o })) : null;
@@ -85,6 +91,7 @@ export function plan(raw: string, heard: Heard, now: number, tz: string): Plan {
   let a: any; try { a = JSON.parse(raw); } catch { const t = sofar(raw).trim(); a = t.length > 60 ? { do: "say", text: `${t.replace(/\s+\S*$/, "")} …` } : null; } const pass = (why: Why): Plan => ({ do: "pass", why }); if (!a || typeof a !== "object") return pass("unsure");
   if (a.do === "say") { const t = typeof a.text === "string" ? a.text.trim() : "", said = heard.said.at(-1) ?? ""; return !t ? pass("unsure") : TODAYS.test(plain(said)) && !WORDS_WORK.test(plain(said)) && said.length < 300 ? pass("web") : { do: "say", text: t }; } if (a.do === "ask") { const t = text(a.text, 300); return t ? { do: "ask", text: t } : pass("unsure"); }
   if (a.do === "pass") return pass(/^(?:web|person|screen|files|hard|other)$/.test(a.why) ? a.why : "other");
+  if (textTask(heard.said.at(-1) ?? "")) return pass("unsure");
   const list: any[] = a.do === "steps" ? Array.isArray(a.list) ? a.list : [] : [a]; if (!list.length || list.length > 4 || list.some(x => !x || typeof x !== "object" || /^(?:steps|ask|pass|say)$/.test(x.do))) return pass("unsure");
   const steps: Step[] = []; for (const x of list) { const s = step(x, heard, now, tz, list.length === 1); if ("tool" in s) steps.push(s); else return s.do === "say" && list.length > 1 ? pass("other") : s; }
   // The same twice, or a sentence with one thing in it that became several, is a slip.
@@ -111,6 +118,12 @@ function step(a: any, heard: Heard, now: number, tz: string, only: boolean): Ste
     // Nobody asks to be woken at half past six in the evening without saying so.
     const words = english(only ? said : w, now, tz, said); if (alarm && t && !t.every && /\b(?:wake|get up|weck|despiert|reveill|levant)/i.test(plain(said)) && !/\b(?:[ap]\.?m|noon|afternoon|evening|tonight|abend|tarde|noche|soir)\b|\d ?[ap]\.?m\b|\b(?:minutes?|hours?)\b/i.test(words)) { const c = words.match(/\b(\d{1,2})(:\d\d)?\b/), early = c && Number(c[1]) < 12 ? when(`at ${c[1]}${c[2] ?? ""} am`, now, tz) : null; if (early && !/tomorrow|day\b/i.test(words)) t = early; }
     if (/\b(?:every|each|daily|weekly|monthly|jeden|jede|cada|chaque|tous les)\b/i.test(said) && !(alarm && t?.every)) return pass("other"); // what repeats is made by the server, except alarms
+  }
+  if (a.do === "event") {
+    if (/^(?:an? |the )?(?:event|appointment|calendar entry|termin|evento|evenement)$/i.test(plain(title))) return ask("What should I call the event?");
+    // Do not silently drop a named companion from the calendar entry.
+    const companion = plain(said).match(/\b(?:with|con|mit|avec)\s+([\p{L}'-]+)/u)?.[1];
+    if (companion && !plain(title + " " + place).split(/[^\p{L}'-]+/u).includes(companion)) return ask("What full title should I put on the calendar?");
   }
   const name = Title(title && t ? stripped(title, now, tz) : title);
   switch (a.do) {

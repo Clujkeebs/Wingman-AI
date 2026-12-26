@@ -29,8 +29,6 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         [UNNotificationCategory(identifier: "approval", actions: [
             UNNotificationAction(identifier: "approve", title: "Approve", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "decline", title: "Decline", options: [.destructive]),
-        ], intentIdentifiers: []), UNNotificationCategory(identifier: "runner", actions: [
-            UNNotificationAction(identifier: "start", title: "Start", options: [.foreground]),
         ], intentIdentifiers: []), UNNotificationCategory(identifier: "idea", actions: [
             UNNotificationAction(identifier: "do", title: "Do it", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "no", title: "No thanks", options: [.destructive]),
@@ -153,14 +151,6 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
         info["name"] = name
         post("open", title ?? (name.isEmpty || name == "it" ? "Tap to open it" : "Tap to open \(name)"), "", category: "open", info: info)
     }
-    /// You asked for something that needs your screen while you are in another app. One tap, and it goes on.
-    @MainActor func wantsScreen(_ why: String) {
-        post("runner-down", "Tap so I can do it", why.isEmpty ? "I need your screen for that." : why, category: "runner")
-    }
-    func helperBack() {
-        center.removePendingNotificationRequests(withIdentifiers: ["runner-down"])
-        center.removeDeliveredNotifications(withIdentifiers: ["runner-down"])
-    }
     func closed(_ id: String) {
         center.removePendingNotificationRequests(withIdentifiers: ["approval-" + id])
         center.removeDeliveredNotifications(withIdentifiers: ["approval-" + id])
@@ -248,13 +238,6 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         let action = response.actionIdentifier
-        if response.notification.request.content.categoryIdentifier == "runner" {
-            Task { @MainActor in
-                if action != UNNotificationDismissActionIdentifier { DeviceControl.shared.startWhenOpen() }
-                done()
-            }
-            return
-        }
         let info = response.notification.request.content.userInfo
         if let list = info["open"] as? String {
             Task { @MainActor in if action != UNNotificationDismissActionIdentifier { Opener.tapped(list.split(separator: "\n").map(String.init)) }; done() }

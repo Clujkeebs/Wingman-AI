@@ -20,12 +20,12 @@ struct TryRow: View {
         Button { Haptics.tick(); Stage.shared.edit(one.say) } label: {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("“\(one.say)”").font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+                    Text("“\(one.say)”").font(.body.weight(.medium)).foregroundStyle(Palette.ink)
                     Text(one.what).font(.subheadline).foregroundStyle(Palette.ink2)
                 }
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.up.left").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
+                Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
             }
             .padding(.vertical, 12).contentShape(Rectangle())
         }
@@ -45,7 +45,7 @@ struct TriesPage: View {
                 Section { ForEach(Array(p.list.enumerated()), id: \.offset) { _, one in TryRow(one: one) } } header: { Text(p.id) }
             }
         }
-        .navigationTitle("What you can say").titled().task { await load() }.refreshable { await load() }
+        .titled("What you can say").task { await load() }.refreshable { await load() }
     }
     private func load() async {
         if Fixture.on { parts = Self.sorted(Fixture.tries); return }

@@ -28,7 +28,7 @@ struct ChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(reading).font(series.count > 1 ? .callout.weight(.semibold) : .title2.weight(.bold)).contentTransition(.numericText()).fixedSize(horizontal: false, vertical: true)
+                Text(reading).font(series.count > 1 ? .callout.weight(.medium) : .title2.weight(.semibold)).contentTransition(.numericText()).fixedSize(horizontal: false, vertical: true)
                 Text(under ?? labels.last ?? "").font(.footnote).foregroundStyle(Palette.ink2)
             }
             plot.frame(height: 200)

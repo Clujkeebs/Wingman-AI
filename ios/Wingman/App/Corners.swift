@@ -10,7 +10,7 @@ struct RoundKey: View {
     var busy = false
     var size: CGFloat = 48
     var body: some View {
-        Group { if busy { Spinner(color: Palette.ink2) } else { Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.ink) } }
+        Group { if busy { Spinner(color: Palette.ink2) } else { Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(Palette.ink) } }
             .frame(width: size, height: size).background(Palette.line, in: Circle()).contentShape(Circle())
     }
 }
@@ -105,16 +105,16 @@ struct ThingsRoom: View {
         let place = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
         return Button(action: go) {
             HStack(spacing: 16) {
-                Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.signal).frame(width: 28)
+                Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(Palette.signal).frame(width: 28)
                 place {
-                    Text(text).font(.body.weight(.semibold)).lineLimit(2).layoutPriority(1)
+                    Text(text).font(.body.weight(.medium)).lineLimit(2).layoutPriority(1)
                     if !type.isAccessibilitySize { Spacer(minLength: 0) }
                     Text(detail).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
             }
-            .frame(minHeight: 56).contentShape(Rectangle())
+            .frame(minHeight: 46).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

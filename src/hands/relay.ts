@@ -63,6 +63,7 @@ export class RelayTransport implements Transport {
   onUp?: () => void;
   onDiary?: (items: DiaryItem[]) => void;
   /** This app can start the helper when it is asked to. Older ones can't. */
+  nativeOnly = false;
   starts = false;
   /** The helper was put away because nothing needed it. That is how it should be, not a failure. */
   resting = false;
@@ -84,7 +85,7 @@ export class RelayTransport implements Transport {
 
   attach(ws: WebSocket): number {
     const id = ++sockets, since = Date.now(), old = this.ws;
-    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false; this.starts = false; this.front = null; this.session = ++sessions;
+    this.ws = ws; this.lastSeen = since; this.runner = null; this.legacy = false; this.starts = false; this.nativeOnly = false; this.front = null; this.session = ++sessions;
     // The old socket may be half dead: a polite close would wait for an answer that never comes.
     if (old) { this.dropPending(old); old.terminate(); }
     clearTimeout(this.grace);
@@ -109,7 +110,9 @@ export class RelayTransport implements Transport {
       if (typeof m.bundle === "string" && BUNDLE.test(m.bundle) && (m.type === "runner" || m.type === "hello")) this.bundle = m.bundle;
       if (m.type === "display") return this.sawDisplay(m);
       if (m.type === "front") { this.front = m.on === true; return; }
-      if (m.type === "hello") { this.starts = m.starts === true; if (typeof m.front === "boolean") this.front = m.front; return; }
+      if (m.type === "hello") { this.nativeOnly = m.nativeOnly === true;
+        if (this.nativeOnly) { clearTimeout(this.grace); this.runner = false; }
+        this.starts = !this.nativeOnly && m.starts === true; if (typeof m.front === "boolean") this.front = m.front; return; }
       if (m.type === "starting") { if (m.ok !== true) this.waking?.tell(m.why === "behind" || m.why === "off" ? m.why : "failed"); return; }
       if (m.type === "diary") { const items = diaryItems(m.items); if (items.length) this.onDiary?.(items); return ws.send(JSON.stringify({ type: "diary-ok" })); }
       if (m.type === "runner" && typeof m.up === "boolean") { this.legacy = false; return this.setRunner(m.up); }
@@ -157,6 +160,7 @@ export class RelayTransport implements Transport {
   wake(why = ""): Promise<Woken> {
     const ws = this.ws;
     // On its way out it still counts as running. Looking after that is how the app notices that it is gone.
+    if (this.nativeOnly) return Promise.resolve("off");
     if (this.leaving) return this.leaving.done.then(() => this.send("GET", "/whoami", undefined, 2000)).then(() => {}, () => {}).then(() => this.wake(why));
     if (this.runner === true) return Promise.resolve("up");
     if (!this.may()) { this.woke = { how: "off", at: Date.now() }; return Promise.resolve("off"); }
@@ -195,6 +199,7 @@ export class RelayTransport implements Transport {
 
   private async send(method: "GET" | "POST", path: string, body: unknown, timeoutMs: number): Promise<{ status: number; body: any; device?: string }> {
     const ws = this.ws;
+    if (this.nativeOnly) throw fail("native actions only", "TAPS_OFF");
     if (!ws) {
       if (this.direct) return method === "GET" ? this.direct.get(path, timeoutMs) : this.direct.post(path, body, timeoutMs);
       throw fail("no relay", "IPAD_AWAY");

@@ -53,7 +53,7 @@ struct Formatted: View {
             ForEach(Array(Block.parse(source).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let text): Text(rich(text)).fixedSize(horizontal: false, vertical: true)
-                case .heading(let text): Text(rich(text)).font(.headline).padding(.top, 8).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                case .heading(let text): Text(rich(text)).font(.body.weight(.medium)).padding(.top, 8).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 case .item(let marker, let text, let depth):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if !marker.isEmpty { Text(marker).foregroundStyle(Palette.ink2).monospacedDigit().frame(minWidth: 20, alignment: .leading) }

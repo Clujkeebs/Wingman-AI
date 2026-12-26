@@ -37,7 +37,7 @@ struct PeopleView: View {
             } header: { Text("Invite someone") } footer: { Footnote("The link works once, for two weeks. They need the app too, and bring their own AI. Your plan, accounts, memory and iPad stay yours, and you can’t see theirs.") }
             if !list.isEmpty { Section("On your server") { ForEach(list) { g in row(g) } } }
         }
-        .navigationTitle("People").titled()
+        .titled("People")
         .task { await load() }.refreshable { await load() }
         .confirmationDialog("Remove \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let g = leaving { remove(g) } }
@@ -77,7 +77,7 @@ struct MyAccountView: View {
                 if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(Palette.bad) }
             } footer: { Footnote("Your Wingman runs on the server of the person who invited you, separate from theirs. Deleting it removes your conversations, memory, agents, keys and sign-ins there at once.") }
         }
-        .navigationTitle("My account").titled()
+        .titled("My account")
         .confirmationDialog("Delete everything?", isPresented: $sure, titleVisibility: .visible) { Button("Delete", role: .destructive, action: leave) } message: { Text("This can’t be undone.") }
     }
     private func leave() {

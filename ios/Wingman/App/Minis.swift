@@ -201,7 +201,7 @@ struct MiniTile: View {
                 HStack(alignment: .top) {
                     Text(mini.title).font(.callout.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 6)
-                    Image(systemName: SymbolName.real(mini.icon)).font(.body.weight(.semibold)).foregroundStyle(mini.sign)
+                    Image(systemName: SymbolName.real(mini.icon)).font(.body.weight(.medium)).foregroundStyle(mini.sign)
                 }
                 Spacer(minLength: 18)
                 Text(top.map(mini.written) ?? String(mini.count)).headline2().lineLimit(1).minimumScaleFactor(0.55).contentTransition(.numericText())
@@ -270,7 +270,7 @@ struct MiniRoom: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 16) {
                     ForEach(m.totals, id: \.label) { t in
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(m.written(t)).font(.title2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
+                            Text(m.written(t)).font(.title2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
                             Text(t.label).font(.footnote).foregroundStyle(Palette.ink2)
                         }
                         .accessibilityElement(children: .combine)
@@ -287,7 +287,7 @@ struct MiniRoom: View {
         .padding(24).frame(maxWidth: .infinity, alignment: .leading).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
     private func key(_ text: String, _ icon: String, _ back: Color, _ ink: Color) -> some View {
-        Label(text, systemImage: icon).font(.body.weight(.semibold)).lineLimit(1).foregroundStyle(ink).padding(.horizontal, 18).frame(minHeight: 48).background(back, in: Capsule()).contentShape(Capsule())
+        Label(text, systemImage: icon).font(.body.weight(.medium)).lineLimit(1).foregroundStyle(ink).padding(.horizontal, 18).frame(minHeight: 44).background(back, in: Capsule()).contentShape(Capsule())
     }
     private func menu(_ m: Mini) -> some View {
         Menu {
@@ -333,13 +333,13 @@ struct MiniRow: View {
                 HStack(spacing: 12) {
                     if !row.pic.isEmpty { MiniPicture(slug: mini.slug, row: row).opacity(done ? 0.5 : 1).padding(.vertical, 5) }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(mini.written(mini.name, row.data[mini.name])).font(.body.weight(.semibold)).multilineTextAlignment(.leading).foregroundStyle(done ? Palette.ink2 : Palette.ink)
+                        Text(mini.written(mini.name, row.data[mini.name])).font(.body.weight(.medium)).multilineTextAlignment(.leading).foregroundStyle(done ? Palette.ink2 : Palette.ink)
                         if !under.isEmpty { Text(under).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading) }
                     }
                     Spacer(minLength: 8)
-                    if !mini.value.isEmpty, !empty { Text(mini.written(mini.value, row.data[mini.value])).font(.body.weight(.semibold).monospacedDigit()).foregroundStyle(done ? Palette.ink2 : Palette.ink) }
+                    if !mini.value.isEmpty, !empty { Text(mini.written(mini.value, row.data[mini.value])).font(.body.weight(.medium).monospacedDigit()).foregroundStyle(done ? Palette.ink2 : Palette.ink) }
                 }
-                .frame(minHeight: 56).contentShape(Rectangle())
+                .frame(minHeight: 46).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -392,15 +392,15 @@ struct MiniForm: View {
                 Spacer(minLength: 12)
                 if let day = dates[f.key] {
                     DatePicker(f.label, selection: Binding(get: { day }, set: { dates[f.key] = $0 }), displayedComponents: .date).labelsHidden()
-                    Button { dates[f.key] = nil } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 36, height: 44) }.buttonStyle(.plain).accessibilityLabel("No day")
-                } else { Button("Set a day") { dates[f.key] = Date() }.font(.body.weight(.semibold)).foregroundStyle(Palette.signal).buttonStyle(.plain).frame(minHeight: 44) }
+                    Button { dates[f.key] = nil } label: { Image(systemName: "xmark").font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 36, height: 44) }.buttonStyle(.plain).accessibilityLabel("No day")
+                } else { Button("Set a day") { dates[f.key] = Date() }.font(.body.weight(.medium)).foregroundStyle(Palette.signal).buttonStyle(.plain).frame(minHeight: 44) }
             }
         default:
             VStack(alignment: .leading, spacing: 4) {
                 Text(f.label).font(.subheadline).foregroundStyle(Palette.ink2)
                 TextField("", text: Binding(get: { said[f.key] ?? "" }, set: { said[f.key] = $0 }), axis: f.type == "long" ? .vertical : .horizontal).focused($at, equals: f.key)
                     .keyboardType(["money", "number"].contains(f.type) ? .decimalPad : f.type == "link" ? .URL : .default).textInputAutocapitalization(f.type == "link" ? .never : .sentences)
-                    .font(.body.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 46).background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .font(.body.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44).background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel(f.label)
             }
         }

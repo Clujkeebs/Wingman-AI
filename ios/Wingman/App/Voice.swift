@@ -249,6 +249,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     }
 
     func stopListening() {
+        choice = nil
         recognitionID += 1
         wantsMic = false
         endpoint?.cancel(); restart?.cancel()
@@ -333,7 +334,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     private var wantsAwake: Bool {
         !Fixture.on && (!reasons.isEmpty || bubbleShown || mode == .command || Date() < lingerUntil
-            || (SharedConfig.configured && ((alwaysOn && authorized) || DeviceControl.shared.wantsOn)))
+            || (SharedConfig.configured && alwaysOn && authorized))
     }
 
     private func stayAwake() {
@@ -564,6 +565,31 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         raw = ""
         transcript = ""
         deliver()
+    }
+
+    // A setup reply must never become a command, including speculative partials.
+    private var choice: ((String) -> Void)?
+    var choosing: Bool { choice != nil }
+
+    func answerChoice(_ reply: @escaping (String) -> Void) async {
+        readPermission()
+        if undecided { await requestAuth() }
+        guard !Task.isCancelled, mode != .command, !noting,
+              UIApplication.shared.applicationState == .active else { return }
+        guard authorized else { problem = "Allow speech and microphone access in Settings, or tap a choice."; return }
+        guard recognizer?.supportsOnDeviceRecognition == true else {
+            problem = "Local speech recognition isn’t available here. Tap a choice or type instead."
+            return
+        }
+        choice = reply
+        beginTalk()
+        if mode != .command { choice = nil }
+    }
+
+    func cancelChoice() {
+        guard choosing else { return }
+        cancelCommand()
+        choice = nil
     }
 
     func talk() {
@@ -797,6 +823,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         endpoint?.cancel()
         level = 0
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines), others = guesses
+        let reply = choice
+        choice = nil
         raw = ""; guesses = []; spoken = SpokenCommand()
         if !t.isEmpty {
             carryOnUntil = Date().addingTimeInterval(1.8)
@@ -811,6 +839,11 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         else { rest() }
         let answers = held
         held = []
+        if let reply {
+            if !t.isEmpty { reply(t) }
+            answers.forEach { say($0) }
+            return
+        }
         if !t.isEmpty { onCommand?(t, others); askForNames() } else { answers.forEach { say($0) } }
     }
 

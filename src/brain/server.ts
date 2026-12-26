@@ -630,11 +630,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       { const m = p.match(/^\/v1\/reminders\/(\d+)$/); if (m && req.method === "DELETE") { const id = Number(m[1]), r = w.reminders().find(x => x.id === id); w.cancelReminder(id); if (r && r.kind !== "lock") w.back.note({ on: "job", id, active: true }, r.text ? `I remind you of “${r.text.slice(0, 80)}” again.` : "It is set again.", null); return json(res, 200, { ok: true }); } }
       if (p === "/v1/prefs") {
         if (req.method === "POST") {
-          const b = z.object({ proactive: z.boolean().optional(), ask: z.enum(["big", "everything"]).optional(), quiet: z.string().regex(/^(?:off|\d{1,2}-\d{1,2})$/).optional(), computer: z.boolean().optional(), talk: z.boolean().optional(), taps: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
+          const b = z.object({ proactive: z.boolean().optional(), lookNow: z.boolean().optional(), ask: z.enum(["big", "everything"]).optional(), quiet: z.string().regex(/^(?:off|\d{1,2}-\d{1,2})$/).optional(), computer: z.boolean().optional(), talk: z.boolean().optional(), taps: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Unknown setting." });
           if (b.data.proactive !== undefined) w.setProactive(b.data.proactive);
           if (b.data.ask) w.setAskLevel(b.data.ask);
           if (b.data.quiet) w.notices.setQuiet(b.data.quiet); if (b.data.computer !== undefined) w.computers.rings = b.data.computer; if (b.data.talk !== undefined) w.computers.talks = b.data.talk; if (b.data.taps !== undefined) w.setTaps(b.data.taps);
+          if (b.data.lookNow && b.data.proactive) w.firstLook();
         }
         return json(res, 200, { proactive: w.proactive, ask: w.lenient ? "big" : "everything", quiet: w.notices.quiet, push: pushCount(w), taps: w.taps, computer: w.computers.rings, ...(w.computers.canTalk ? { talk: w.computers.talks } : {}) });
       }

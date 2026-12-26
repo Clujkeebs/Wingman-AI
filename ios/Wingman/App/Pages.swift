@@ -410,7 +410,7 @@ struct SignInPage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 Button { Haptics.tick(); pages.done(want) } label: {
-                    Text("Done, I’m in").font(.body.weight(.semibold)).foregroundStyle(Palette.buttonText).frame(maxWidth: 420, minHeight: 52).background(Palette.button, in: Capsule()).contentShape(Capsule())
+                    Text("Done, I’m in").font(.body.weight(.medium)).foregroundStyle(Palette.buttonText).frame(maxWidth: 420, minHeight: 44).background(Palette.button, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(Pressed())
                 Label("What you type goes to \(host) only. Wingman never sees your password.", systemImage: "lock.fill").font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.center)

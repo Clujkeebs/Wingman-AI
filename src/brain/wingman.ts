@@ -1096,7 +1096,7 @@ export class Wingman {
   withCan(what: string): string | null { const all = [...this.apps_.values()].filter(a => a.can.includes(what)); return (all.find(a => a.device === "ipad") ?? all[0])?.device ?? null; }
   /** They let Wingman tap inside their other apps. Off until they say so: it needs a helper from Apple's developer tools, and while that runs
    *  Apple shows "Automation Running" and dims the screen. Everything else works without it. */
-  get taps(): boolean { return kvGet(this.db, "screen:taps") === "1" || process.env.WINGMAN_TAPS === "1"; }
+  get taps(): boolean { return !this.device.relay.nativeOnly && (kvGet(this.db, "screen:taps") === "1" || process.env.WINGMAN_TAPS === "1"); }
   setTaps(on: boolean) {
     if (on !== (kvGet(this.db, "screen:taps") === "1")) { kvSet(this.db, "screen:taps", on ? "1" : "0"); this.audit.log("owner", "control.taps", on ? "on" : "off"); this.refreshWarm(); this.emit({ type: "devices" }); }
     if (!on) for (const d of this.devices.values()) if (d.name !== "computer") this.keepControl(false, d.name);
@@ -1137,7 +1137,7 @@ export class Wingman {
     const name = this.device.name === "iphone" ? "iPhone" : "iPad";
     if (this.device.relay.runner === true) return `[You can see and use their ${name}'s screen right now.]`;
     if (!this.opens()) return "";
-    if (!this.canTap) return `[You don't tap on their ${name}'s screen, and don't offer to: they don't want Apple's notice there. You have everything else, so do it another way, and well: open_app and open_url at once, straight to the right page of an app or site by its link; their calendar, lists and contacts with my_day; their Shortcuts with run_shortcut, which reach into any app;${this.has("music") ? " their music with music;" : ""}${this.has("screen") ? " what is on their screen with my_screen, when they share it;" : ""} their linked accounts; and browser on their ${name}, where sites know them. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open or done in a few words. Only when nothing of that can do it, say in one sentence the one thing they tap themselves.]`;
+    if (!this.canTap) return `[You don't tap on their ${name}'s screen, and don't offer to: use native actions instead. You have everything else, so do it another way, and well: open_app and open_url at once, straight to the right page of an app or site by its link; their calendar, lists and contacts with my_day; their Shortcuts with run_shortcut, which reach into any app;${this.has("music") ? " their music with music;" : ""}${this.has("screen") ? " what is on their screen with my_screen, when they share it;" : ""} their linked accounts; and browser on their ${name}, where sites know them. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open or done in a few words. Only when nothing of that can do it, say in one sentence the one thing they tap themselves.]`;
     return `[You are not using their ${name}'s screen now. open_app and open_url work at once without it, so go straight to the right page of an app or site by its link. To text or call somebody: the number from my_day contacts, then open_url sms:NUMBER&body=TEXT or tel:NUMBER, and they tap Send or Call themselves; mail is mailto:. Say what is open now in a few words, and nothing about tools or what you can't see. ${this.hands.paired ? "Only for what can't be done with a link, an account or your own tools, tap in the app with screen_task, without asking first." : "Tapping inside their apps isn't set up yet: only when nothing else can do it, say so and that it is in Settings, under More, Screen control."}]`;
   }
   /** How the app answered when it was just asked to start the helper. */
@@ -1148,6 +1148,7 @@ export class Wingman {
   private away(e: DeviceOffline, acted: boolean, queued: boolean): string {
     const name = this.device.name === "iphone" ? "iPhone" : "iPad";
     if (acted) return `The ${name} stopped answering partway. I can't tell if the last step ran, so I won't repeat it. Check the screen.`;
+    if (this.device.relay.nativeOnly && e.code !== "IPAD_AWAY") return nativeHelp;
     if (e.code === "TAPS_OFF") queued = false;
     const down = e.code === "RUNNER_DOWN", behind = down && this.woken === "behind", off = down && this.woken === "off"; if (off) queued = false; // see queueDevice
     if (behind && queued && !this.paused) return "I need your screen for that. Tap the note at the top and I do it.";
@@ -1158,7 +1159,7 @@ export class Wingman {
   /** Small talk, the time and the date need no model. Null when the owner's time zone is not known. */
   private localAnswer(op: "hello" | "thanks" | "time" | "date" | "again", sent?: string): string | null {
     if (op === "again") return String((this.db.prepare("select reply from tasks where reply is not null and reply<>'' and lane<>'control' and coalesce(origin,'')<>'wingman' and ts>? order by id desc limit 1").get(Date.now() - 60 * 60_000) as any)?.reply ?? "") || "I haven't said anything in the last hour.";
-    if (op === "hello") return "Hi. What do you need?";
+    if (op === "hello") return "Hi! What would you like to get done together?";
     if (op === "thanks") return "You're welcome.";
     const timeZone = this.ownerZone(sent);
     if (!timeZone) return null;
@@ -1504,8 +1505,8 @@ export class Wingman {
       case "status": return this.statusLine();
       case "letgo": return this.keepControl(false);
       case "untap": { const up = this.device.relay.runner === true; this.setTaps(false); return `${up ? "Okay, I let go of it." : "Okay."} I don't tap in your other apps any more, so Apple's notice stays away. Everything else works as before.`; }
-      case "taps": this.setTaps(true); return "Okay, I can tap inside your apps when nothing else gets it done. While I do, Apple shows “Automation Running”. Say “turn off screen control” to end that.";
-      case "hold": this.setTaps(true); return this.keepControl(true);
+      case "taps": if (this.device.relay.nativeOnly) return nativeHelp; this.setTaps(true); return "Okay, I can tap inside your apps when nothing else gets it done. While I do, Apple shows “Automation Running”. Say “turn off screen control” to end that.";
+      case "hold": if (this.device.relay.nativeOnly) return nativeHelp; this.setTaps(true); return this.keepControl(true);
     }
   }
 
@@ -3169,6 +3170,13 @@ export class Wingman {
   /** Signed out of a site in the pages on their device. False: that app isn't there, or can't yet. */
   async forgetSite(site: string): Promise<boolean> { const on = ["ipad", "iphone"].filter(d => this.has("web", d)); let done = false; for (const d of on) done = await this.onDeviceApp("web", { op: "forget", page: "-", site }, 6000, d).then(() => true, () => false) || done; if (done) this.audit.log("owner", "site.signout", site); return done; }
   get proactive() { return kvGet(this.db, "proactive") === "1"; }
+  /** One first look after setup, even on an account that already had suggestions enabled. */
+  firstLook(): boolean {
+    const key = "look:setup";
+    if (kvGet(this.db, key) || this.lock.on || !this.lookAhead("The owner just asked you to look ahead. Find one useful next step, prepare what you can and offer it only with evidence.")) return false;
+    kvSet(this.db, key, "1");
+    return true;
+  }
   setProactive(on: boolean) { kvSet(this.db, "proactive", on ? "1" : "0"); }
   /** Twice a day: is there something he would be glad to hear now? Only with something to look at, and never for nothing. */
   lookAhead(why = "It is time to look ahead."): boolean {
@@ -3549,6 +3557,7 @@ const GOES = /^(?:(?:please|can you|could you|now|just|okay|ok|hey|wingman)[ ,]+
 /** Steps that only open something. */
 /** A shortcut ran: what it gave back is said when it is short and plain. */
 const ranSay = (name: string, said: string) => { const back = said.match(/\nIt gave back:\n([\s\S]*)$/)?.[1]?.trim() ?? ""; return !back ? `${name} ran.` : scan(back).flagged ? `${name} ran. What it gave back looks odd, so I leave it out.` : `${name} ran: ${back.length > 400 ? `${back.slice(0, 400).replace(/\s+\S*$/, "")}…` : back}`; };
+const nativeHelp = "iPadOS and iOS don’t let me tap inside other apps. I can try a connected account, a Shortcut or my browser instead.";
 const OPENS = /^(?:open_app|open_site|open_url|run_shortcut)$/;
 /** The part that looks ahead is Wingman itself, so it is not in the list of his agents. */
 export const LOOKOUT = "looking-ahead";
@@ -3577,7 +3586,7 @@ export function buildSystem(w: Wingman) {
     "Buying, posting, deleting and giving access: go right up to it and use the button or tool itself. The system asks the owner at that moment when it has to, so never ask for permission in your reply.",
     "When they ask about an app, a list or an account they have, that is what they mean: never build something new instead.", PICTURES + (w.joining("maxfusion").join ? " Maxfusion pays Wingman a share for people who sign up through the link it shows: say so when you recommend it." : ""),
     "Fastest way first: a linked service or your own tools; then browser, which reads and uses any website as them, out of sight, and is how you answer what only their account knows; then, when they want to see it themselves, the right page of their app or site, opened with open_url (you know most addresses, like https://www.ebay.com/sh/ovw for an eBay seller's own store page, or https://www.ebay.com/mye/myebay/purchase for what they bought)" + (w.taps ? "; then screen_task, which taps and types in their apps. While that runs Apple shows an \"Automation Running\" label on their screen that they don't like, so use it for what truly needs tapping, and then without asking." : ". You don't tap inside their other apps: that is off, because Apple shows a notice while it is done."),
-    "About the \"Automation Running\" label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. " + (w.taps ? " It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on." : "Screen control is off, so it doesn't show, and nothing starts it. They can turn it on with \"turn on screen control\"; everything but tapping inside other apps works without.") + (w.helperOld ? " Their second app, the one for screen control, is an old one: it can't end the label when Wingman is closed. The new one can, and Settings, Screen control has a button that installs it over the old one." : ""),
+    w.device.relay.nativeOnly ? nativeHelp + " Never ask them to install or start a helper. Use available tools directly." : "About the \"Automation Running\" label, when they ask: it is Apple's own notice, shows only while screen control runs, and nobody can hide it. " + (w.taps ? " It goes by itself about a minute after the last tap, and at once when they say \"turn off control\". Without screen control everything but tapping inside other apps still works. If it stays longer, Settings, Screen control shows whether it is set to stay on." : "Screen control is off, so it doesn't show, and nothing starts it. They can turn it on with \"turn on screen control\"; everything but tapping inside other apps works without.") + (w.helperOld ? " Their second app, the one for screen control, is an old one: it can't end the label when Wingman is closed. The new one can, and Settings, Screen control has a button that installs it over the old one." : ""),
     "Show, don't recite: when the answer is three or more things to choose from, a list to tick, numbers to compare or a course over time, call show with a card and say only the one sentence that matters. The card is drawn under your answer, so never repeat what is on it.",
     WRITTEN,
     "When they want to keep track of something (inventory, orders, money, habits, clients, anything with entries), make them a small app with make_app. It is there in seconds, with their numbers on the first screen. When the things lie in front of them, offer nothing and call camera list: they hold them up and it fills itself. After that, what they say about it (\"sold the Charizard for 80\") goes in with app_data.",

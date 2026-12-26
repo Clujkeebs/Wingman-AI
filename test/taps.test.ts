@@ -61,3 +61,17 @@ test("they turn it on and off by saying so", async t => {
 test("it is honest about a focus session: which app is open can't be seen", async t => {
   const { w, starts } = rig(t), say = w.startLock("the essay", 60 * 60_000, ["YouTube"]); assert.match(say, /I can't see which app you open/); assert.doesNotMatch(say, /I'll keep you off/); assert.equal(starts(), 0); w.endLock(false);
 });
+
+test("one-app upgrades ignore old tap grants and launch by name without an approval", async t => {
+  const { w, s, starts } = rig(t);
+  w.setTaps(true);
+  s.say({ type: "hello", nativeOnly: true, front: true });
+  assert.equal(w.taps, false);
+  assert.equal(await w.relay.wake(), "off");
+  assert.match((await w.handle("turn on screen control")).say, /Shortcut/);
+  assert.match((await w.handle("scroll down")).say, /Shortcut/);
+  assert.doesNotMatch(buildSystem(w), /turn on screen control|then screen_task/);
+  assert.equal((await w.handle("open Mail")).ok, true);
+  assert.equal(starts(), 0);
+  assert.ok(!s.sent.some(m => m.path));
+});

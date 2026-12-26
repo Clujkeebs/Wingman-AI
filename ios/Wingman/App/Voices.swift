@@ -46,7 +46,7 @@ struct VoicePicker: View {
             onDevice
             if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("Voice").titled()
+        .titled("Voice")
         .task { await load() }
     }
     /// Those that a server speaks with.
@@ -146,7 +146,7 @@ struct VoiceMaker: View {
                 if chosen == mix.id, source != "device" { Text("This is Wingman’s voice now.").font(.callout).foregroundStyle(Palette.ink2) }
             }
         }
-        .navigationTitle("Make your own").titled()
+        .titled("Make your own")
         .onAppear { if let saved = VoiceMix(chosen) { mix = saved } }
     }
 }

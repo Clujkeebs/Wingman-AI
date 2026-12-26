@@ -100,7 +100,7 @@ struct FileRow: View {
             HStack(spacing: 16) {
                 Group { if shelf.loading.contains(file.id) { Spinner(size: 22) } else { Image(systemName: file.icon).font(.title3).foregroundStyle(Palette.signal) } }.frame(width: 44, height: 52).background(Palette.you, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(file.name).font(.body.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(file.name).font(.body.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
                     Text(file.line).font(.subheadline).foregroundStyle(Palette.ink2)
                 }
                 Spacer(minLength: 0)
@@ -269,8 +269,8 @@ struct HandLine: View {
                         Button { hand.remove(h, from: place) } label: {
                             HStack(spacing: 10) {
                                 if let small = h.small { Image(uiImage: small).resizable().scaledToFill().frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous)) }
-                                else { Image(systemName: h.icon).font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal) }
-                                Text(h.name).font(.footnote.weight(.semibold)).lineLimit(1).frame(maxWidth: 180)
+                                else { Image(systemName: h.icon).font(.footnote.weight(.medium)).foregroundStyle(Palette.signal) }
+                                Text(h.name).font(.footnote.weight(.medium)).lineLimit(1).frame(maxWidth: 180)
                                 Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Palette.ink2)
                             }
                             .padding(.leading, h.small == nil ? 14 : 5).padding(.trailing, 14).frame(minHeight: 44).background(Palette.you, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).contentShape(Rectangle())
@@ -305,7 +305,7 @@ struct GiveKey: View {
             }
             Button("What I copied", systemImage: "doc.on.clipboard") { Hand.shared.take(UIPasteboard.general.itemProviders, for: place) }
             if learns { Button("Learn from a post", systemImage: "lightbulb") { learning = true } }
-        } label: { Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 58).contentShape(Rectangle()) }
+        } label: { Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 44, height: 58).contentShape(Rectangle()) }
         .accessibilityLabel("Add something")
         .sheet(isPresented: $learning) { LearnSheet(agent: agent) { learning = false } }
         .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: 5, matching: .images)

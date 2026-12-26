@@ -23,7 +23,7 @@ struct LocalModelsView: View {
             } header: { Text("Add a model") } footer: { Footnote("On Hugging Face, open the model’s files and copy the link of one that ends in .gguf.") }
             computer
         }
-        .navigationTitle("Other models").titled()
+        .titled("Other models")
         .task { if home.models.isEmpty { await home.check() } }
     }
 
@@ -51,7 +51,7 @@ struct LocalModelsView: View {
                     HStack {
                         Text(name)
                         Spacer(minLength: 8)
-                        if home.model == name { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.signal).accessibilityLabel("In use") }
+                        if home.model == name { Image(systemName: "checkmark").font(.body.weight(.medium)).foregroundStyle(Palette.signal).accessibilityLabel("In use") }
                     }
                 }
                 .foregroundStyle(Palette.ink)

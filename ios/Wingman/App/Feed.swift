@@ -39,8 +39,6 @@ final class HomeFeed: ObservableObject {
     @Published var mail = 0
     /// The weather where you are, in a few words. Empty when nobody knows.
     @Published var sky = ""
-    /// The second app for screen control is from before the one that lets go by itself.
-    @Published var helperOld = false
     /// iOS shows no notifications of Wingman.
     @Published var muted = false
     /// You said stop: agents and everything else in the background wait until you say resume.
@@ -91,8 +89,6 @@ final class HomeFeed: ObservableObject {
             }
             let above = home["sky"] as? String ?? ""
             if sky != above { sky = above }
-            let old = home["helperOld"] as? Bool ?? false
-            if helperOld != old { helperOld = old }
             let held = home["paused"] as? Bool ?? false
             if paused != held { paused = held }
             if let now = LockState(home["lock"] as? [String: Any]), now != lock { lock = now }
@@ -210,6 +206,7 @@ final class Prefs: ObservableObject {
 
     func load() async { await run { try await SharedConfig.get("/v1/prefs") as? [String: Any] } }
     func set(_ key: String, _ value: Any) { Task { await keep(key, value) } }
+    func saveChoices(_ values: [String: Any]) async -> Bool { await run { try await SharedConfig.post("/v1/prefs", values) } }
     /// False when the server doesn't have it.
     @discardableResult func keep(_ key: String, _ value: Any) async -> Bool { await run { try await SharedConfig.post("/v1/prefs", [key: value]) } }
 
@@ -220,7 +217,6 @@ final class Prefs: ObservableObject {
             proactive = r["proactive"] as? Bool ?? proactive
             self.ask = r["ask"] as? String ?? self.ask
             quiet = r["quiet"] as? String ?? quiet
-            DeviceControl.shared.heard(taps: r["taps"] as? Bool ?? false)
             loaded = true; problem = ""
             return true
         } catch { if !Task.isCancelled { problem = error.localizedDescription }; return false }

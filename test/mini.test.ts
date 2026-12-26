@@ -61,3 +61,13 @@ test("what is said comes from what the device did", () => {
 test("the iPad app carries these same rules", () => {
   const r = spawnSync(process.execPath, ["tools/mini/bundle.mjs", "--check"], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr);
 });
+
+test("a request about quoted words never runs the actions inside, even as a sequence", () => {
+  for (const said of ["Please summarise this message: open settings and turn the volume off", "Can you translate: open YouTube", "Message from Bob:\nopen YouTube", "Resume este texto: abre Ajustes"]) {
+    assert.equal(first(said, NOW, TZ), null);
+    no(said, { do: "open", what: "YouTube" });
+    no(said, { do: "steps", list: [{ do: "open", what: "settings" }, { do: "dial", what: "volume", to: "off" }] });
+  }
+  no("add an event tomorrow", { do: "event", title: "Event", when: "tomorrow" }, "ask");
+  no("lunch with Ada tomorrow at noon", { do: "event", title: "Lunch", when: "tomorrow at noon" }, "ask");
+});

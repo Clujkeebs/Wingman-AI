@@ -125,7 +125,7 @@ struct VaultPage: View {
             cards
             if !logins.problem.isEmpty { Text(logins.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("Logins and cards").titled()
+        .titled("Logins and cards")
         .covered()
         .task { await logins.load(); wallet.load() }
         .refreshable { await logins.load() }
@@ -212,7 +212,7 @@ private struct LoginPage: View {
             Section { Button("Remove this login", role: .destructive) { dismiss(); Task { await logins.remove(now) } } }
             if !why.isEmpty { Text(why).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle(now.title).titled().covered().onDisappear { password = "" }
+        .titled(now.title).covered().onDisappear { password = "" }
     }
     private func save() {
         let new = password
@@ -245,7 +245,7 @@ private struct AddLogin: View {
                 }
                 if !why.isEmpty { Text(why).font(.callout).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle("Add a login").navigationBarTitleDisplayMode(.inline)
+            .titled("Add a login")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button(busy ? "Saving" : "Save", action: save).disabled(!ready) }
@@ -288,7 +288,7 @@ private struct AddCard: View {
                 } footer: { Footnote("It stays in this \(Wallet.device)’s Keychain and never moves to another device. The security code on the back is never kept: you type it for each payment.") }
                 if !why.isEmpty { Text(why).font(.callout).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle("Add a card").navigationBarTitleDisplayMode(.inline)
+            .titled("Add a card")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(CardCheck.digits(number).count < 12 || expiry.isEmpty) }
@@ -351,7 +351,7 @@ struct PaySheet: View {
             } else { line(card, more: false) }
             Palette.line.frame(height: 1).padding(.leading, 18)
             SecureField("Security code", text: $code, prompt: Text(card.brand == "American Express" ? "The 4 digits on the front" : "The 3 digits on the back").foregroundStyle(Palette.ink2))
-                .keyboardType(.numberPad).textContentType(.creditCardSecurityCode).padding(.horizontal, 18).frame(minHeight: 54)
+                .keyboardType(.numberPad).textContentType(.creditCardSecurityCode).padding(.horizontal, 18).frame(minHeight: 46)
                 .onChange(of: code) { _, now in let n = String(CardCheck.digits(now).prefix(4)); if n != now { code = n } }
         }
         .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
@@ -363,7 +363,7 @@ struct PaySheet: View {
             Spacer(minLength: 0)
             if more { Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.medium)).foregroundStyle(Palette.ink2).accessibilityHidden(true) }
         }
-        .padding(.horizontal, 18).frame(minHeight: 54).contentShape(Rectangle())
+        .padding(.horizontal, 18).frame(minHeight: 46).contentShape(Rectangle())
     }
     private var buttons: some View {
         let ready = card.map { CardCheck.code(code, brand: $0.brand) } ?? false
@@ -374,8 +374,8 @@ struct PaySheet: View {
         .buttonStyle(Pressed())
     }
     private func big(_ text: String, filled: Bool) -> some View {
-        Text(text).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(filled ? Palette.buttonText : Palette.ink).padding(.horizontal, 18)
-            .frame(maxWidth: filled ? .infinity : 120, minHeight: 54).background(filled ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
+        Text(text).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(filled ? Palette.buttonText : Palette.ink).padding(.horizontal, 18)
+            .frame(maxWidth: filled ? .infinity : 120, minHeight: 46).background(filled ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
     }
     private func pay() {
         guard let card else { return }

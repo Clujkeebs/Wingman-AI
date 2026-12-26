@@ -45,7 +45,7 @@ struct ComputersPage: View {
                 Section { ForEach(list) { c in row(c) } } header: { Text("Signed in") } footer: { Footnote(uses) }
             }
         }
-        .navigationTitle("Computers").titled()
+        .titled("Computers")
         .task { await take { try await SharedConfig.get("/v1/doors") as? [String: Any] ?? [:] } }
     }
     private var how: String {

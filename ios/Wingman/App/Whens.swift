@@ -45,7 +45,7 @@ struct WhensPage: View {
             ForEach(list.items) { i in
                 Toggle(isOn: Binding(get: { i.on }, set: { list.set(i, $0) })) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(i.title).font(.body.weight(.semibold))
+                        Text(i.title).font(.body.weight(.medium))
                         Text(i.when).font(.subheadline).foregroundStyle(Palette.ink2)
                         Text(i.then).font(.subheadline).lineLimit(4)
                         if let last = i.last { Text("Last time: " + WingmanTalk.moment(last)).font(.footnote).foregroundStyle(Palette.ink2) }
@@ -60,6 +60,6 @@ struct WhensPage: View {
                 Section { ForEach(ideas, id: \.self) { s in Button { Stage.shared.edit(s) } label: { Text("“\(s)”").multilineTextAlignment(.leading).foregroundStyle(Palette.ink) } } } header: { Text("Say something like") }
             }
         }
-        .navigationTitle("When something happens").titled().task { await list.load() }.refreshable { await list.load() }
+        .titled("When something happens").task { await list.load() }.refreshable { await list.load() }
     }
 }

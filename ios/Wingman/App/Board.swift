@@ -178,7 +178,7 @@ private struct QuietRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 48).contentShape(Rectangle())
+            .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

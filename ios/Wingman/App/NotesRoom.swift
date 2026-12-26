@@ -38,7 +38,7 @@ private struct NoteRow: View {
     private var under: String { note.state == "ready" ? note.gist : NoteWork.line(note) }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(note.title).font(.body.weight(.semibold)).lineLimit(2)
+            Text(note.title).font(.body.weight(.medium)).lineLimit(2)
             Text(note.when).font(.subheadline).foregroundStyle(Palette.ink2)
             if !under.isEmpty { Text(under).font(.callout).foregroundStyle(Palette.ink2).lineLimit(2).padding(.top, 2) }
         }
@@ -54,7 +54,7 @@ struct LiveLine: View {
             HStack(spacing: 16) {
                 RoomWave(on: !live.paused && !live.deaf).frame(width: 26)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(live.deaf ? "I can’t hear the room" : live.paused ? "Notes paused" : "Taking notes").font(.title3.weight(.semibold))
+                    Text(live.deaf ? "I can’t hear the room" : live.paused ? "Notes paused" : "Taking notes").font(.title3.weight(.medium))
                     RoomClock(live: live).font(.subheadline).foregroundStyle(Palette.ink2)
                 }
                 Spacer(minLength: 0)
@@ -69,7 +69,7 @@ private struct RoomWave: View {
     let on: Bool
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        Image(systemName: on ? "waveform" : "pause.fill").font(.title3.weight(.semibold)).foregroundStyle(Palette.signal)
+        Image(systemName: on ? "waveform" : "pause.fill").font(.title3.weight(.medium)).foregroundStyle(Palette.signal)
             .symbolEffect(.variableColor.iterative, isActive: on && !still && !Fixture.on).accessibilityHidden(true)
     }
 }
@@ -113,7 +113,7 @@ struct LivePage: View {
             Button { Stage.shared.show(.day) } label: { RoundKey(icon: "chevron.left") }.buttonStyle(Pressed()).accessibilityLabel("Back. I go on taking notes.")
             VStack(alignment: .leading, spacing: 0) {
                 Text(live.title.isEmpty ? "Taking notes" : live.title).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
-                HStack(spacing: 8) { RoomWave(on: !live.paused && !live.deaf); RoomClock(live: live).font(.body.weight(.semibold)).foregroundStyle(Palette.ink2) }
+                HStack(spacing: 8) { RoomWave(on: !live.paused && !live.deaf); RoomClock(live: live).font(.body.weight(.medium)).foregroundStyle(Palette.ink2) }
             }
             Spacer(minLength: 0)
         }
@@ -128,7 +128,7 @@ struct LivePage: View {
                 ForEach(Array(ear.lines.enumerated().suffix(40)), id: \.offset) { i, l in
                     Text(l.text).font(.title3).foregroundStyle(i > ear.lines.count - 3 ? Palette.ink : Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 }
-                if !ear.tail.isEmpty { Text(ear.tail).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
+                if !ear.tail.isEmpty { Text(ear.tail).font(.title2.weight(.medium)).fixedSize(horizontal: false, vertical: true) }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, side).padding(.vertical, 12)
         }
@@ -136,7 +136,7 @@ struct LivePage: View {
     }
     private var foot: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !live.silent.isEmpty, !live.paused { Text(live.silent).font(.callout.weight(.semibold)).foregroundStyle(Palette.holdText).fixedSize(horizontal: false, vertical: true) }
+            if !live.silent.isEmpty, !live.paused { Text(live.silent).font(.callout.weight(.medium)).foregroundStyle(Palette.holdText).fixedSize(horizontal: false, vertical: true) }
             if live.deaf { Text("Another app has the microphone. What was said until then is safe.").font(.callout).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
             else if !low { Text("Only the words are kept, never the sound. Tell the others that you’re taking notes.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 10) {
@@ -256,7 +256,7 @@ struct FinishedPage: View {
             Button { Haptics.tick(); withAnimation(Spring.answer) { every.toggle() } } label: {
                 HStack(spacing: 8) {
                     Text("Every word").headline3()
-                    Image(systemName: "chevron.down").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2).rotationEffect(.degrees(every ? 180 : 0))
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).rotationEffect(.degrees(every ? 180 : 0))
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
@@ -294,9 +294,9 @@ struct NoteTaskRow: View {
             Button { notes.tick(note, task) } label: { TickMark(on: task.state == "done").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(.plain).padding(.leading, -10).padding(.top, -8).accessibilityLabel(task.state == "done" ? "Open again: \(task.what)" : "Done: \(task.what)")
             VStack(alignment: .leading, spacing: 3) {
-                Text(task.what).font(.body.weight(.semibold)).strikethrough(task.state == "done", color: Palette.ink2).foregroundStyle(task.state == "done" ? Palette.ink2 : Palette.ink)
+                Text(task.what).font(.body.weight(.medium)).strikethrough(task.state == "done", color: Palette.ink2).foregroundStyle(task.state == "done" ? Palette.ink2 : Palette.ink)
                 if !task.under.isEmpty { Text(task.under).font(.subheadline).foregroundStyle(Palette.ink2) }
-                if !where_.isEmpty { Text(where_).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.signal) }
+                if !where_.isEmpty { Text(where_).font(.subheadline.weight(.medium)).foregroundStyle(Palette.signal) }
                 if shown {
                     if !task.quote.isEmpty { Text("“\(task.quote)”").font(.callout).foregroundStyle(Palette.ink2).padding(.top, 2) }
                     HStack(spacing: 8) {

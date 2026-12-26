@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a SideStore/AltStore source (source.json) for the IPAs in a folder.
 
-Usage: ios_source.py <folder with Wingman-<n>.ipa, iCTRL-Runner.ipa, icon.png> <base download URL>
+Usage: ios_source.py <folder with Wingman-<n>.ipa, icon.png> <base download URL>
 Versions, bundle IDs and privacy strings come from each IPA's own Info.plist.
 """
 import datetime
@@ -47,9 +47,6 @@ def app(file, name, subtitle, description):
 wingman = sorted((f for f in os.listdir(folder) if re.fullmatch(r"Wingman-\d+\.ipa", f)), key=lambda f: int(f[8:-4]))[-1]
 apps = [app(wingman, "Wingman", "Your personal AI agent",
             "Talk to Wingman. It does the work on your brain server, shows proof and asks before anything risky.")]
-if os.path.exists(os.path.join(folder, "iCTRL-Runner.ipa")):
-    apps.append(app("iCTRL-Runner.ipa", "iCTRL Runner", "Lets Wingman use your other apps",
-                    "The helper that lets Wingman tap and type in other apps on this device after you pair it."))
 
 print(json.dumps({
     "name": "Wingman",

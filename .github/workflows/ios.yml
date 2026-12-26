@@ -4,10 +4,6 @@ on:
     paths: ["ios/**", "tools/slow_files.py", ".github/workflows/ios.yml", "tools/ios_source.py"]
   workflow_dispatch:
     inputs:
-      unpatched_runner:
-        description: Build the helper as iCTRL published it, without ios/Runner/ictrl-wingman.patch
-        type: boolean
-        default: false
       tests_only:
         description: Only build for the simulator and run the app tests
         type: boolean
@@ -21,17 +17,9 @@ jobs:
     if: ${{ !inputs.tests_only && !inputs.reuse }}
     runs-on: macos-15-intel   # GitHub runs out of one kind of Mac or the other. macos-15 is the newer kind and three times as fast, when there is one
     env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer }   # real alarms (AlarmKit) need the kit of iOS 26. The simulator jobs keep the machine's own Xcode
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [ddi]   # plain is the same app without the on-device developer-image mount
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
-      - name: On-device DDI mount (iCTRL DDI sources + idevice xcframework)
-        if: matrix.variant == 'ddi'
-        working-directory: ios
-        run: ./Scripts/add-ddi.sh
       - name: Generate project
         working-directory: ios
         run: xcodegen generate
@@ -75,11 +63,11 @@ jobs:
         working-directory: ios
         run: |
           mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/Wingman.app Payload/
-          zip -qry Wingman-${{ matrix.variant }}-unsigned.ipa Payload
+          zip -qry Wingman-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: Wingman-${{ matrix.variant }}-unsigned
-          path: ios/Wingman-${{ matrix.variant }}-unsigned.ipa
+          name: Wingman-unsigned
+          path: ios/Wingman-unsigned.ipa
 
   simulator-app:
     if: ${{ !inputs.reuse }}
@@ -133,7 +121,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      ALL: home asks empty agent code new full listen answer lock locked settings ais screen
+      ALL: home asks empty agent code new full listen answer lock locked settings ais choices
     strategy:
       fail-fast: false
       matrix:
@@ -142,14 +130,14 @@ jobs:
         include:
           - part: phone
             device: iPhone 16 Pro
-            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais screen things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew board goal table tips vault pay small alonesetup alonehome findapp
+            scenes: home asks empty agent quiet code new making full listen answer long locked settings more use computers ais choices things today strip bubble door mail mini cards written photos looksroom eyes undo try pick connections signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore crew board goal table tips vault pay small alonesetup alonehome findapp
           - part: ipad   # 820x1180
             device: iPad Air 11-inch (M3)
             scenes: home asks empty agent quiet code new making full listen lock locked settings use computers ais things today strip hud door mail mini cards written photos looksroom eyes noting notes group newgroup agentdetails crew board goal table tips vault pay small alonesetup alonehome findapp
           - part: ipad-landscape
             device: iPad Air 11-inch (M3)
             size: 1180x820
-            scenes: home asks empty agent quiet code new making acting full listen answer locked ais screen connections alone more computers things today strip mail mini tact files cards looksroom eyes undo try pick signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore birds crew board goal table tips vault pay small alonesetup alonehome findapp
+            scenes: home asks empty agent quiet code new making acting full listen answer locked ais choices connections alone more computers things today strip mail mini tact files cards looksroom eyes undo try pick signpage agentpage noting notes group groupsheet newgroup agentdetails agentmore birds crew board goal table tips vault pay small alonesetup alonehome findapp
           - part: ipad-small   # Stage Manager windows
             device: iPad Air 11-inch (M3)
             scenes: >-
@@ -239,18 +227,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "Wingman-screens-${{ matrix.part }}-${{ matrix.look }}", path: shots }
-
-  ictrl-runner:
-    if: ${{ !inputs.tests_only && !inputs.reuse }}
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - name: Build iCTRL runner + app (unsigned)
-        # With ios/Runner/ictrl-wingman.patch, unless this run was started by hand with the box ticked.
-        run: ios/Runner/build.sh "$PWD/ictrl" ${{ inputs.unpatched_runner && '--unpatched' || '' }}
-      - uses: actions/upload-artifact@v4
-        with: { name: iCTRL-runner-unsigned, path: "ictrl/release/*.ipa" }
 
   signed:
     # Runs only when signing secrets exist (paid Apple Developer account). See docs/MAC_CHECKLIST.md.

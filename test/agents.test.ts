@@ -545,3 +545,14 @@ test("a version of its own that doesn't stay up is taken back, and only then", (
 test("what agents got wrong is there for the session that improves Wingman", () => {
   const { w } = rig(), a = w.agents.create({ name: "Scout", role: "x" }); const id = w.runs.begin(a.id, "message", "find me a flat, my key is sk-ant-REDACTED"); w.runs.end(id, { outcome: "failed", error: "the page never loaded" } as any); const said = agentTrouble(w, 0).join("\n"); assert.match(said, /an agent: "find me a flat/); assert.match(said, /never loaded/); assert.doesNotMatch(said, /sk-ant-api03/); assert.match(evidence(w), /Runs of their agents that went wrong/);
 });
+
+test("setup starts one grounded look only when there is context and permission", async () => {
+  const { w, idle } = rig((_w, _first, on) => on.answer("NOTHING NEW"));
+  assert.equal(w.firstLook(), false);
+  w.setProactive(true);
+  assert.equal(w.firstLook(), false);
+  w.mcpSet("mail", { type: "http", url: "https://mail.example/mcp" });
+  assert.equal(w.firstLook(), true);
+  assert.equal(w.firstLook(), false);
+  await idle();
+});

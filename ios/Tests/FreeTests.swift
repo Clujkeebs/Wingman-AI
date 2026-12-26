@@ -125,17 +125,9 @@ final class FreeTests: XCTestCase {
 
     // MARK: Tapping in other apps
 
-    func testTappingIsOffUntilYouSaySo() async {
-        let d = UserDefaults.standard, keys = ["tapsOn", "tapsUntold", "controlOn"], was = keys.map { d.object(forKey: $0) }
-        defer { for (k, v) in zip(keys, was) { d.set(v, forKey: k) } }
-        d.removeObject(forKey: "tapsOn"); d.removeObject(forKey: "tapsUntold"); d.set(true, forKey: "controlOn")
-        let control = DeviceControl()
-        XCTAssertFalse(control.taps, "a helper from before doesn’t count"); XCTAssertFalse(control.lets)
-        let said = await control.needed("Tap Send"); XCTAssertEqual(said, "off")
-        control.setKeep(true); XCTAssertFalse(control.keep)
-        control.heard(taps: true); XCTAssertTrue(control.taps); XCTAssertTrue(d.bool(forKey: "tapsOn"))
-        control.heard(taps: false); XCTAssertFalse(control.taps, "the server said no")
-        d.set(true, forKey: "tapsUntold"); control.heard(taps: true); XCTAssertFalse(control.taps, "what you chose here and it hasn’t heard yet goes first")
+    func testNativeSettings() {
+        XCTAssertFalse(SettingsEntry.more.contains { $0.id == "screen" })
+        XCTAssertTrue(SettingsEntry.all(guest: false).contains { $0.id == "alone" })
     }
     func testWhatThisDeviceOffers() {
         for word in ["music", "shortcut"] { XCTAssertTrue(DeviceTools.can.contains(word), word) }

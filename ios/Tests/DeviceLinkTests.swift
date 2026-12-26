@@ -138,32 +138,10 @@ final class BubbleTests: XCTestCase {
 
 @MainActor
 final class DeviceLinkTests: XCTestCase {
-    func testTheStartLinkComesBackToWingman() throws {
-        let parts = try XCTUnwrap(URLComponents(url: DeviceControl.startLink, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(parts.scheme, "ictrl"); XCTAssertEqual(parts.host, "start")
-        XCTAssertEqual(parts.queryItems?.first { $0.name == "callback" }?.value, "wingman://runner")
-    }
-
     func testAskOnlyClaimsWhatTheServerSaid() {
         XCTAssertEqual(QuickAsk.read(["say": "It is 9:41.", "ok": true]).text, "It is 9:41.")
         XCTAssertEqual(QuickAsk.read(["ok": true, "say": ""]).text, "Done.")
         XCTAssertNil(QuickAsk.read(["ack": true, "task": 7]).text)
     }
 
-    func testOnlyANewRequestStartsTheHelper() {
-        let now = Date(), before = now.addingTimeInterval(-10), after = now.addingTimeInterval(-2)
-        func may(wants: Bool = true, up: Bool = false, active: Bool = true, busy: Bool = false, tried: Bool = false, asked: Date?, down: Date?) -> Bool {
-            DeviceControl.mayStart(wantsOn: wants, up: up, active: active, busy: busy, tried: tried, asked: asked, down: down, now: now)
-        }
-        XCTAssertTrue(may(asked: after, down: before))
-        XCTAssertTrue(may(asked: after, down: nil), "never seen running")
-        XCTAssertFalse(may(asked: before, down: after), "stopped in the middle of that job")
-        XCTAssertFalse(may(asked: nil, down: before))
-        XCTAssertFalse(may(wants: false, asked: after, down: before))
-        XCTAssertFalse(may(up: true, asked: after, down: before))
-        XCTAssertFalse(may(active: false, asked: after, down: before))
-        XCTAssertFalse(may(busy: true, asked: after, down: before))
-        XCTAssertFalse(may(tried: true, asked: after, down: before), "once per outage")
-        XCTAssertFalse(may(asked: now.addingTimeInterval(-31), down: now.addingTimeInterval(-60)))
-    }
 }

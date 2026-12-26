@@ -57,7 +57,7 @@ struct MailForm: View {
                 Button { dismiss(); services.later("outlook") } label: { QuietLabel(text: "Connect Outlook", filled: true) }.buttonStyle(Pressed())
             } else { password(guide) }
         }
-        if !problem.isEmpty { Text(problem).font(.callout.weight(.semibold)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
+        if !problem.isEmpty { Text(problem).font(.callout.weight(.medium)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
         if guide == nil, whole, !problem.isEmpty { Button { problem = ""; again += 1 } label: { QuietLabel(text: "Try again") }.buttonStyle(Pressed()) }
     }
     @ViewBuilder private func password(_ g: Guide) -> some View {
@@ -71,14 +71,14 @@ struct MailForm: View {
             plate { TextField("", text: $smtp, prompt: hint(g.smtp)).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL) }.accessibilityLabel("Server for sending")
         }
         Button(action: connect) {
-            HStack(spacing: 12) { if busy { Spinner(color: Palette.buttonText) }; Text(busy ? "Signing in" : "Connect").font(.title3.weight(.semibold)) }
-                .foregroundStyle(Palette.buttonText).padding(.horizontal, 32).frame(minHeight: 58).background(Palette.button, in: Capsule()).contentShape(Capsule())
+            HStack(spacing: 12) { if busy { Spinner(color: Palette.buttonText) }; Text(busy ? "Signing in" : "Connect").font(.title3.weight(.medium)) }
+                .foregroundStyle(Palette.buttonText).padding(.horizontal, 32).frame(minHeight: 48).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).disabled(busy || password.isEmpty)
     }
     private func hint(_ s: String) -> Text { Text(s).foregroundStyle(Palette.ink2) }
     private func plate<Inside: View>(@ViewBuilder _ field: () -> Inside) -> some View {
-        field().font(.body.weight(.medium)).padding(.horizontal, 20).frame(minHeight: 54).background(Palette.raised, in: Capsule())
+        field().font(.body.weight(.medium)).padding(.horizontal, 20).frame(minHeight: 46).background(Palette.raised, in: Capsule())
     }
 
     /// Asks your server about this address, a moment after you stop typing.

@@ -68,7 +68,7 @@ struct BrainPage: View {
                 Section { Toggle("Ask ChatGPT about photos", isOn: $photos) } footer: { Footnote("Adds a photo button to the ask field. Answers only: Wingman does no work while this is on.") }
             }
         }
-        .disabled(assistant.saving).navigationTitle("Brain").titled()
+        .disabled(assistant.saving).titled("Brain")
         .task(id: phase) { if phase == .active { await assistant.refresh() } }
     }
 }
@@ -86,7 +86,7 @@ struct DraftsView: View {
                 if let id = row["id"] as? Int, search.isEmpty || title.localizedCaseInsensitiveContains(search) {
                     NavigationLink { DraftView(id: id, title: title) } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(title).font(.headline)
+                            Text(title).font(.body.weight(.medium))
                             HStack {
                                 if let ts = row["ts"] as? Double { Text(Date(timeIntervalSince1970: ts / 1000), style: .relative) }
                             }.font(.caption).foregroundStyle(Palette.ink2)
@@ -94,7 +94,7 @@ struct DraftsView: View {
                     }
                 }
             }
-        }.navigationTitle("Drafts").titled().searchable(text: $search)
+        }.titled("Drafts").searchable(text: $search)
             .task { await load() }.refreshable { await load() }
     }
 
@@ -116,7 +116,7 @@ private struct DraftView: View {
         ScrollView {
             Group { if content.isEmpty { Text(note).foregroundStyle(Palette.ink2) } else { Formatted(source: content) } }
                 .padding(.vertical, 24).padding(.horizontal, 16).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
-        }.background(Palette.page).navigationTitle(title).titled()
+        }.background(Palette.page).titled(title)
             .toolbar {
                 if !content.isEmpty {
                     Button("Copy") { UIPasteboard.general.string = content }

@@ -182,7 +182,7 @@ struct UsesPage: View {
             } footer: { Footnote("Wingman asks for each one the first time it needs it. Say no to any of them, and the rest goes on working.") }
             if !Alone.on { Section { row(.screen) } footer: { Footnote("Wingman sees your screen while you share it. You stop it with the red sign at the top.") } }
         }
-        .navigationTitle("What Wingman can use").titled()
+        .titled("What Wingman can use")
         .task(id: phase) { if phase == .active || Fixture.on { await uses.look() } } // you may come back from the Settings app
         .onChange(of: share.on) { _, _ in Task { await uses.look() } }
     }
@@ -201,7 +201,7 @@ private struct UseRow: View {
         let shape = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
         shape {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Image(systemName: use.icon).font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 26).accessibilityHidden(true)
+                Image(systemName: use.icon).font(.body.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 26).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(use.title).font(.body.weight(.medium)).foregroundStyle(Palette.ink)
                     Text(Alone.on ? use.whatAlone : use.what).font(.subheadline).foregroundStyle(Palette.ink2)

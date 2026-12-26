@@ -171,7 +171,7 @@ private struct GroupWords: View {
     }
     private var who: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(agent?.name ?? "Someone who left").font(.callout.weight(.semibold))
+            Text(agent?.name ?? "Someone who left").font(.callout.weight(.medium))
             Text(WingmanTalk.moment(message.at)).font(.footnote).foregroundStyle(Palette.ink2)
         }
         .accessibilityElement(children: .combine)
@@ -221,7 +221,7 @@ private struct MemberRows: View {
             Spacer(minLength: 0)
             TickMark(on: on)
         }
-        .frame(minHeight: 52).contentShape(Rectangle())
+        .frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
@@ -248,7 +248,7 @@ struct GroupSheet: View {
                 Section { Button("Delete this group", role: .destructive) { removing = true } } footer: { Footnote("Your agents stay.") }
                 if !why.isEmpty { Text(why).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle(group.name).navigationBarTitleDisplayMode(.inline)
+            .titled(group.name)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(busy || !draft.ready) }
@@ -278,7 +278,7 @@ struct GroupSheet: View {
                 Text(a.detail).font(.subheadline).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if draft.answers == a { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.signal).accessibilityHidden(true) }
+            if draft.answers == a { Image(systemName: "checkmark").font(.body.weight(.medium)).foregroundStyle(Palette.signal).accessibilityHidden(true) }
         }
         .frame(minHeight: 44).contentShape(Rectangle())
     }
@@ -327,7 +327,7 @@ struct NewGroup: View {
     }
     private var make: some View {
         Button(action: go) {
-            Text(busy ? "Making it" : "Make the group").font(.title3.weight(.semibold)).foregroundStyle(Palette.buttonText).frame(maxWidth: .infinity, minHeight: 58).background(Palette.button, in: Capsule()).contentShape(Capsule())
+            Text(busy ? "Making it" : "Make the group").font(.title3.weight(.medium)).foregroundStyle(Palette.buttonText).frame(maxWidth: .infinity, minHeight: 48).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed()).disabled(!draft.ready || busy).opacity(draft.ready ? 1 : 0.35)
         .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)

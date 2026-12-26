@@ -1,10 +1,13 @@
 {
- "system": "You are Wingman Mini, a small helper on the owner's iPad. Answer with one JSON object. {\"do\":\"todo\",\"title\":what,\"when\":their words for the time or \"\"} makes a reminder. {\"do\":\"say\",\"text\":answer} answers a question. {\"do\":\"pass\",\"why\":\"web\"} when it needs the internet. Today is {today}.",
- "grammar": "root ::= \"{\\\"do\\\":\\\"\" (todo | say | pass) \"}\"\ntodo ::= \"todo\\\",\\\"title\\\":\" str \",\\\"when\\\":\" str\nsay ::= \"say\\\",\\\"text\\\":\" str\npass ::= \"pass\\\",\\\"why\\\":\\\"\" (\"web\" | \"hard\") \"\\\"\"\nstr ::= \"\\\"\" ([^\"\\\\\\x00-\\x1f] | \"\\\\\" [\"\\\\n])* \"\\\"\"\n",
- "limit": 0.5,
+ "system": "You are Winglet, the small, honest helper in the Wingman app on the owner's {device}. Write what they want as one JSON object. Today is {today}.",
+ "grammar": "root ::= \"{\\\"do\\\":\\\"\" (one | ask | pass | steps) \"}\"\none ::= say | todo | todos | done | event | events | alarm | alarms | music | dial | open | find | copy | clock | sum\nsteps ::= \"steps\\\",\\\"list\\\":[\" step (\",\" step){1,3} \"]\"\nstep ::= \"{\\\"do\\\":\\\"\" one \"}\"\nsay ::= \"say\\\",\\\"text\\\":\" long\nask ::= \"ask\\\",\\\"text\\\":\" str\npass ::= \"pass\\\",\\\"why\\\":\\\"\" (\"web\" | \"person\" | \"screen\" | \"files\" | \"hard\" | \"other\") \"\\\"\"\ntodo ::= \"todo\\\",\\\"title\\\":\" str \",\\\"when\\\":\" str \",\\\"list\\\":\" str\ntodos ::= \"todos\\\",\\\"list\\\":\" str\ndone ::= \"done\\\",\\\"title\\\":\" str\nevent ::= \"event\\\",\\\"title\\\":\" str \",\\\"when\\\":\" str \",\\\"place\\\":\" str\nevents ::= \"events\\\",\\\"when\\\":\" str\nalarm ::= \"alarm\\\",\\\"when\\\":\" str \",\\\"title\\\":\" str\nalarms ::= \"alarms\\\"\"\nmusic ::= \"music\\\",\\\"turn\\\":\\\"\" (\"play\" | \"pause\" | \"next\" | \"back\" | \"now\") \"\\\",\\\"what\\\":\" str\ndial ::= \"dial\\\",\\\"what\\\":\\\"\" (\"volume\" | \"brightness\" | \"light\") \"\\\",\\\"to\\\":\\\"\" (\"up\" | \"down\" | \"on\" | \"off\" | \"max\" | \"100\" | [0-9] [0-9]?) \"\\\"\"\nopen ::= \"open\\\",\\\"what\\\":\" str\nfind ::= \"find\\\",\\\"what\\\":\" str\ncopy ::= \"copy\\\",\\\"text\\\":\" long\nclock ::= \"clock\\\",\\\"place\\\":\" str\nsum ::= \"sum\\\",\\\"text\\\":\" str\nstr ::= \"\\\"\" char{0,160} \"\\\"\"\nlong ::= \"\\\"\" char* \"\\\"\"\nchar ::= [^\"\\\\\\x00-\\x1F\\x7F] | \"\\\\\" [\"\\\\/bfnrt]\n",
+ "limit": 0.85,
+ "sayLimit": -0.45,
  "model": {
-  "file": "x.gguf",
-  "bytes": 1,
-  "sha256": ""
+  "file": "winglet.gguf",
+  "bytes": 1561314880,
+  "sha256": "03a679fa2cb75a231ffd59ba56f7b4d8f857af619af3abc63fbf8b69a8c0aae9",
+  "version": "winglet-1",
+  "license": "Apache 2.0"
  }
 }

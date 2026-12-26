@@ -60,12 +60,12 @@ struct ReviewView: View {
                         Spacer()
                         let every = group.items.allSatisfy { picked.contains($0.id) }
                         Button(every ? "Untick all" : "Tick all") { group.items.forEach { if every { picked.remove($0.id) } else { picked.insert($0.id) } } }
-                            .font(.footnote.weight(.semibold)).textCase(nil)
+                            .font(.footnote.weight(.medium)).textCase(nil)
                     }
                 } footer: { if !group.note.isEmpty { Footnote(group.note) } }
             }
         }
-        .navigationTitle("Not started by you").titled()
+        .titled("Not started by you")
         .safeAreaInset(edge: .bottom) {
             if !picked.isEmpty {
                 Button { asking = true } label: { Text(working ? "Clearing" : "Clear \(picked.count) ticked").frame(maxWidth: .infinity) }

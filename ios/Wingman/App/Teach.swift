@@ -59,7 +59,7 @@ struct TeachView: View {
                 Section { TextField("Always give the price first", text: $rule, axis: .vertical).lineLimit(1...4) } header: { Text("From now on") } footer: { Footnote("A rule \(name) follows every time.") }
                 if !lessons.problem.isEmpty { Text(lessons.problem).foregroundStyle(Palette.bad) }
             }
-            .navigationTitle("Teach \(name)").titled()
+            .titled("Teach \(name)")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(saving || good.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
@@ -105,7 +105,7 @@ struct LessonsView: View {
             } footer: { Footnote("For training a model of your own at any service that takes chat examples in JSONL.") }
             if !lessons.problem.isEmpty { Text(lessons.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("What \(name) learned").titled()
+        .titled("What \(name) learned")
         .task { await lessons.load() }
     }
     private func forget(_ l: Lesson) -> some View { Button("Forget", role: .destructive) { lessons.remove(l) } }

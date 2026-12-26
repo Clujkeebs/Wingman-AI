@@ -124,7 +124,6 @@ enum Fixture {
         case "settings", "ais", "connections", "vault", "voice", "alone", "whens", "tries", "computers", "use", "more": stage.page = scene == "settings" ? nil : scene == "more" ? "advanced" : scene; stage.at = .settings
         case "small": stage.page = "ais"; stage.at = .settings
         case "findapp": stage.page = "connections"; stage.at = .settings
-        case "device", "pair", "screen": stage.page = "screen"; stage.at = .settings
         case "mail": stage.corner = .mail
         case "signpage":
             Task { _ = await Pages.shared.put("me", shopLogin, at: "https://www.ebay.com/signin"); Pages.shared.showing = Pages.Want(page: "me", agent: "", host: "ebay.com", why: "to see what you sold this week") }
@@ -157,7 +156,7 @@ enum Fixture {
         if alone { brain.requests = seedAlone(); return }
         brain.connected = true
         if scene == "door" { TactDesk.shared.needed = true }
-        if scene != "device" { Relay.shared.connected = true; Relay.shared.runnerUp = true; Pairing.shared.paired = true }
+        Relay.shared.connected = true
         // The sign-in belongs to the first picture; the other scenes show a set-up Wingman.
         let linked = scene == "signin" || scene == "connections" ? "available" : "connected"
         Services.shared.list = [
@@ -172,12 +171,6 @@ enum Fixture {
         let maxfusion: [String: Any] = ["id": "maxfusion", "name": "Maxfusion", "what": "Makes pictures and videos", "group": "make", "how": "page", "state": "available", "join": ["url": "https://example.com/join", "note": "Wingman earns a share if you sign up through this link. It costs you nothing extra."]]
         let maxmind: [String: Any] = ["id": "maxmind", "name": "MaxMind", "what": "Asks for a key from your account there", "group": "more", "how": "page", "state": "available", "key": true]
         Services.shared.take(["all": 2280, "found": scene == "findapp" ? [maxfusion, maxmind] : []], scene == "findapp" ? "max" : "")
-        if scene == "pair" { Pairing.shared.paired = false; Pairing.shared.until = Date().addingTimeInterval(47) }
-        if scene == "device" {
-            DeviceControl.shared.paired = true
-            DeviceControl.shared.busy = "Downloading Apple’s files"
-            DeviceControl.shared.progress = 0.42
-        }
         seedAis()
         if ["vault", "pay"].contains(scene) { seedVault() }
         if ["empty", "signin"].contains(scene) { return }

@@ -159,6 +159,7 @@ export async function runGPT(w: Wingman, job: Job) {
       const id = w.enqueueAutopilot(args.goal, undefined, job.task, device.name);
       return output("Queued in Activity as #" + id + (w.paused ? ". Autopilot is paused." : ""));
     }
+    if (device.relay.nativeOnly && !/^open_(?:app|url)$/.test(name)) return fail("I can open apps, use connected accounts or try the browser. I can’t tap inside another app.");
     if (!hands.paired && !(/^open_(?:app|url)$/.test(name) && hands.byApp?.())) return fail("Tapping on this device isn't set up yet. It is in Settings, under More, Screen control.");
     if (!acquired) {
       if (busy.has(device)) return fail("Another task is using this device. Check Activity.");
@@ -187,7 +188,7 @@ export async function runGPT(w: Wingman, job: Job) {
     const element = snapshot?.elements.find(e => e.n === args.number);
     if (name === "tap" && !element) return output("That control is no longer available. Read the screen again.", true);
     const target = String(element?.text || args.app || args.text || args.direction || name);
-    const risky = sensitive.test(target) || (name === "tap" && !element?.text) || (name === "type_text" && !!background);
+    const risky = (name !== "open_app" && sensitive.test(target)) || (name === "tap" && !element?.text) || (name === "type_text" && !!background);
     const allowed: { allow: boolean; reason?: string; asked?: boolean } = await w.allowGPTAction(name, target, scope, !!background, tainted || risky, device);
     if (!allowed.allow) return fail(allowed.reason || "Stopped for owner review.");
     let number = args.number as number;

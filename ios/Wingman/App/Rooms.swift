@@ -35,7 +35,7 @@ struct ActingRoom: View {
                 }
                 Spacer(minLength: 12)
                 Button { Haptics.tick(); brain.stop() } label: {
-                    Text("Stop").font(.title3.weight(.semibold)).foregroundStyle(Palette.buttonText).padding(.horizontal, 26).frame(minHeight: 56).background(Palette.button, in: Capsule()).contentShape(Capsule())
+                    Text("Stop").font(.title3.weight(.medium)).foregroundStyle(Palette.buttonText).padding(.horizontal, 26).frame(minHeight: 46).background(Palette.button, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(Pressed())
             }
@@ -76,11 +76,11 @@ struct LockLine: View {
         Button { Stage.shared.go(.lock) } label: {
             HStack(spacing: 14) {
                 LockPie(lock: lock, left: Palette.accent, gone: Palette.accent.opacity(0.2)).frame(width: 26, height: 26)
-                Text(lock.goal.isEmpty ? "Locked in" : lock.goal).font(.body.weight(.semibold)).lineLimit(1)
+                Text(lock.goal.isEmpty ? "Locked in" : lock.goal).font(.body.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 0)
                 HStack(spacing: 4) { LockClock(lock: lock); Text("left") }.font(.subheadline).foregroundStyle(Palette.ink2)
             }
-            .padding(.horizontal, 16).frame(minHeight: 52).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
+            .padding(.horizontal, 16).frame(minHeight: 44).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -92,16 +92,16 @@ struct RemindRow: View {
     @ObservedObject private var feed = HomeFeed.shared
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: item.kind == "timer" ? "timer" : item.kind == "alarm" ? "alarm" : "bell").font(.body.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 26)
+            Image(systemName: item.kind == "timer" ? "timer" : item.kind == "alarm" ? "alarm" : "bell").font(.body.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.text.isEmpty ? item.kind.capitalized : item.text).font(.body.weight(.semibold)).lineLimit(2)
+                Text(item.text.isEmpty ? item.kind.capitalized : item.text).font(.body.weight(.medium)).lineLimit(2)
                 Group { if item.kind == "timer", item.at > Date() { Text(item.at, style: .timer).monospacedDigit() } else { Text(item.at.formatted(date: Calendar.current.isDateInToday(item.at) ? .omitted : .abbreviated, time: .shortened)) } }.font(.subheadline).foregroundStyle(Palette.ink2)
             }
             Spacer(minLength: 0)
-            Button { Task { try? await SharedConfig.delete("/v1/reminders/\(item.id)"); await feed.load() } } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle()) }
+            Button { Task { try? await SharedConfig.delete("/v1/reminders/\(item.id)"); await feed.load() } } label: { Image(systemName: "xmark").font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(.plain).accessibilityLabel("Cancel \(item.text)")
         }
-        .padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 56).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 46).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 }
 
@@ -121,7 +121,7 @@ struct TodayRoom: View {
                 ForEach(things) { i in DayRow(item: i, open: false) }
                 ForEach(rings) { RemindRow(item: $0) }
                 if !today.on { ask } else if today.blocked { blocked } else if things.isEmpty, rings.isEmpty { Text("Nothing today. Say “remind me to…” and it stands here.").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
-                if today.on { Button("Don’t show my calendar here") { withAnimation(Spring.answer) { today.leave() } }.font(.callout.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44).padding(.top, 10) }
+                if today.on { Button("Don’t show my calendar here") { withAnimation(Spring.answer) { today.leave() } }.font(.callout.weight(.medium)).foregroundStyle(Palette.ink2).buttonStyle(.plain).frame(minHeight: 44).padding(.top, 10) }
             }
         }
         .task { await today.load() }
@@ -150,7 +150,7 @@ struct DayRow: View {
     var body: some View {
         let handed = today.handed(item)
         HStack(alignment: .top, spacing: 16) {
-            if item.event { Text(item.when(now)).font(.title3.weight(.semibold).monospacedDigit()).lineLimit(1).fixedSize().frame(minWidth: 26, minHeight: 30, alignment: .leading) }
+            if item.event { Text(item.when(now)).font(.title3.weight(.medium).monospacedDigit()).lineLimit(1).fixedSize().frame(minWidth: 26, minHeight: 30, alignment: .leading) }
             else {
                 Button { Haptics.tick(); withAnimation(Spring.answer) { today.finish(item) } } label: {
                     Circle().strokeBorder(Palette.ink2, lineWidth: 2.5).frame(width: 26, height: 26).frame(width: 44, height: 44).contentShape(Rectangle())
@@ -158,7 +158,7 @@ struct DayRow: View {
                 .buttonStyle(.plain).padding(.leading, -9).padding(.trailing, -9).padding(.top, -7).accessibilityLabel("Done: \(item.title)")
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true).frame(minHeight: 30, alignment: .leading)
+                Text(item.title).font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true).frame(minHeight: 30, alignment: .leading)
                 if !item.event, item.at != nil { Text(item.when(now)).font(.subheadline).foregroundStyle(item.late(now) ? Palette.bad : Palette.ink2) }
                 if open {
                     HStack(spacing: 8) {
@@ -190,7 +190,7 @@ struct WorkRow: View {
         HStack(spacing: 16) {
             Spinner(size: 22).frame(width: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.body.weight(.semibold)).lineLimit(2)
+                Text(item.title).font(.body.weight(.medium)).lineLimit(2)
                 Text(step).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -264,11 +264,11 @@ struct BrowserRoom: View {
             Spacer(minLength: 8)
             if !agent.onPad { take } // a page on the iPad is used there
         }
-        .padding(.leading, 16).padding(.trailing, 5).frame(maxWidth: .infinity, minHeight: 46).background(Paperwhite.bar)
+        .padding(.leading, 16).padding(.trailing, 5).frame(maxWidth: .infinity, minHeight: 44).background(Paperwhite.bar)
     }
     private var take: some View {
         Button { Haptics.tick(); withAnimation(Spring.snappy) { chat.mine.toggle() }; if !mine { typed = "" } } label: {
-            Text(mine ? "Give it back" : "Take over").font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 36).background(Paperwhite.ink, in: Capsule()).frame(minHeight: 46).contentShape(Rectangle())
+            Text(mine ? "Give it back" : "Take over").font(.subheadline.weight(.medium)).lineLimit(1).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 36).background(Paperwhite.ink, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(Pressed()).accessibilityHint(mine ? "\(agent.name) goes on by itself" : "You tap and type in its browser yourself")
     }
@@ -294,7 +294,7 @@ struct BrowserRoom: View {
     private var keys: some View {
         VStack(alignment: .leading, spacing: 10) {
             SecureField("Tap a field in the page, then type here", text: $typed).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.send).onSubmit(type)
-                .padding(.horizontal, 16).frame(minHeight: 46).background(Palette.you, in: Capsule())
+                .padding(.horizontal, 16).frame(minHeight: 44).background(Palette.you, in: Capsule())
             HStack(spacing: 8) {
                 key("delete.left", "Delete") { feed.send(["key": "Backspace"]) }
                 key("return", "Return") { if typed.isEmpty { feed.send(["key": "Enter"]) } else { type() } }
@@ -491,7 +491,7 @@ struct ToldView: View {
                 Section("You wrote") { Text(message.text).textSelection(.enabled) }
                 Section { Text(message.told).textSelection(.enabled) } header: { Text("It was told") } footer: { Footnote("Wingman puts your words more clearly before it passes them on. What you want stays the same.") }
             }
-            .navigationTitle("What it was told").navigationBarTitleDisplayMode(.inline)
+            .titled("What it was told")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
         }
         .tint(Palette.signal).presentationDetents([.medium, .large])
@@ -517,7 +517,7 @@ struct AgentTop: View {
     var body: some View {
         HStack(spacing: 12) {
             if alone { BackKey() }
-            AgentFace(agent: agent, size: 42, behind: Palette.page)
+            AgentFace(agent: agent, size: 34, behind: Palette.page)
             VStack(alignment: .leading, spacing: 1) {
                 Text(agent.name).headline3().lineLimit(1).accessibilityAddTraits(.isHeader)
                 Text(line).font(.subheadline).foregroundStyle(agent.waiting ? Palette.holdText : Palette.ink2).lineLimit(1).contentTransition(.opacity)
@@ -548,7 +548,7 @@ struct TalkTop: ViewModifier {
 
 struct BackKey: View {
     var body: some View {
-        Button { Stage.shared.go(.wingman) } label: { Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 32, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Back to Wingman")
+        Button { Stage.shared.go(.wingman) } label: { Image(systemName: "chevron.left").font(.body.weight(.medium)).frame(width: 32, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Back to Wingman")
     }
 }
 
@@ -602,7 +602,7 @@ final class NewAgent: ObservableObject {
 
 struct BackToWingman: View {
     var body: some View {
-        Button { Stage.shared.go(.wingman) } label: { Label("Wingman", systemImage: "chevron.left").font(.body.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
+        Button { Stage.shared.go(.wingman) } label: { Label("Wingman", systemImage: "chevron.left").font(.body.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
 }
 

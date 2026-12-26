@@ -14,6 +14,7 @@ struct WingmanApp: App {
     @StateObject private var voice = Voice.shared
     @StateObject private var relay = Relay.shared
     @StateObject private var bubble = Bubble.shared
+    @AppStorage("lightMode") private var light = "system"
 
     init() {
         Notify.shared.setup()
@@ -22,7 +23,7 @@ struct WingmanApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView().modifier(Compact()).preferredColorScheme(light == "dim" ? .dark : light == "day" ? .light : nil)
                 .environmentObject(brain).environmentObject(voice).environmentObject(relay).environmentObject(bubble)
                 .task { await Wiring.boot() }
                 .onOpenURL { url in
@@ -46,7 +47,6 @@ struct WingmanApp: App {
                     case "open": Wiring.show(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
                     case "talk": if voice.authorized { Wiring.askToTalk() }
                     case "stop": Wiring.quiet(); brain.cancelCurrent()
-                    case "runner": Relay.shared.hurry()
                     default: break
                     }
                 }
@@ -72,7 +72,7 @@ struct WingmanApp: App {
         }
         // A second window for another screen: drag it to an external monitor (Stage Manager) or keep it beside your work.
         WindowGroup("Wingman HUD", id: "hud") {
-            HUDView().environmentObject(brain).environmentObject(voice).environmentObject(relay)
+            HUDView().modifier(Compact()).environmentObject(brain).environmentObject(voice).environmentObject(relay)
         }
     }
 }
@@ -154,6 +154,7 @@ enum Wiring {
             refresh()
         }
         voice.onPartial = { t in
+            guard !voice.choosing else { return }
             // The brain prepares for these words, so they must match what is sent at the end.
             let fixed = Vocabulary.shared.fix(t, others: []).text, before = Stage.shared.before
             let toWingman = before.isEmpty && !SharedConfig.flowMode && !SharedConfig.useChatGPT
@@ -205,7 +206,6 @@ enum Wiring {
     static func start() {
         Brain.shared.connect()
         Relay.shared.start()
-        DeviceControl.shared.holdLink()
         Bubble.shared.anchor()
         // Asked only once Wingman is connected, so the first thing you see is the welcome screen.
         Task {
@@ -265,14 +265,12 @@ enum Wiring {
         waitToTalk()
         guard booted, !Alone.on else { return } // boot() calls this again
         Relay.shared.revive(); Brain.shared.revive()
-        DeviceControl.shared.holdLink()
         Bubble.shared.anchor()
         if !Brain.shared.pressing.isEmpty { Brain.shared.showApproval = true }
         refresh()
         LiveStatus.cameToFront()
         Task { await Brain.shared.recover() }
         if SharedConfig.configured { Task { await Vocabulary.shared.refresh() } }
-        Task { await DeviceControl.shared.resume() }
     }
 
     nonisolated static let refreshName = "wingman.refresh"
@@ -289,7 +287,6 @@ enum Wiring {
         if Alone.on { Voice.shared.stopListening(); return }
         refresh()
         lookAgain()
-        DeviceControl.shared.holdLink()
         Bubble.shared.leftFront()
     }
 

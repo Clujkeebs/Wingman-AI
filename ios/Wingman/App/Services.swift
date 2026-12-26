@@ -234,7 +234,7 @@ struct ServicesView: View {
             }
         }
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
-        .navigationTitle("Apps and accounts").titled()
+        .titled("Apps and accounts")
         .task { await services.load() }.refreshable { await services.load() }
         .task(id: q) { await services.seek(q) }
         .confirmationDialog("Disconnect \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
@@ -277,13 +277,13 @@ struct ServicesView: View {
         HStack(spacing: 14) {
             ServiceMark(service: s)
             VStack(alignment: .leading, spacing: 2) {
-                Text(s.name).font(.body.weight(.semibold))
+                Text(s.name).font(.body.weight(.medium))
                 Text(Self.line(s)).font(.footnote).foregroundStyle(s.state == "broken" ? Palette.bad : Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 JoinLine(service: s)
             }
             Spacer(minLength: 8)
             switch s.state {
-            case "connected": Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(Palette.good).accessibilityLabel("Working")
+            case "connected": Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.good).accessibilityLabel("Working")
             case "broken" where s.how != "none": key(s, "Sign in")
             case "available": key(s, "Connect")
             default: EmptyView()
@@ -305,7 +305,7 @@ struct JoinLine: View {
     var body: some View {
         if let join = service.join, service.state == "available" {
             VStack(alignment: .leading, spacing: 1) {
-                Link(destination: join.url) { Text("No account yet? Get one").font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 32).contentShape(Rectangle()) }
+                Link(destination: join.url) { Text("No account yet? Get one").font(.footnote.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 32).contentShape(Rectangle()) }
                     .buttonStyle(.plain).accessibilityHint(join.note)
                 Text(join.note).font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
             }

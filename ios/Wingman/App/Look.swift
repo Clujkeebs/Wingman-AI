@@ -32,15 +32,15 @@ enum Palette {
     static let bad = Color.pair(0xC62348, 0xFF7E97)
     static let good = Color.pair(0x0B7A50, 0x66D2A3)
     static let ink = Color.pair(0x131316, 0xF4F4F2)
-    static let ink2 = Color.pair(0x6B6B73, 0xA0A0A8)
+    static let ink2 = Color.pair(0x6B6B73, 0xC2CCE2)
     static let line = Color.pair(0x131316, 0xFFFFFF, 0.09, 0.10)
-    static let page = Color.pair(0xFFFFFF, 0x121214)
+    static let page = Color.pair(0xFFFFFF, 0x162239)
     /// The list of who is there.
-    static let side = Color.pair(0xF7F7F5, 0x18181B)
-    static let card = Color.pair(0xF4F4F2, 0x1F1F23)
-    static let raised = Color.pair(0xFFFFFF, 0x26262B)
+    static let side = Color.pair(0xF7F7F5, 0x202E49)
+    static let card = Color.pair(0xF4F4F2, 0x2A3958)
+    static let raised = Color.pair(0xFFFFFF, 0x2D4060)
     /// What you said, the row you are on, and round keys.
-    static let you = Color.pair(0xEFEFEC, 0x2A2A30)
+    static let you = Color.pair(0xEFEFEC, 0x354563)
     /// Beside the talk: your things, an agent's details, settings.
     static let room = side
 }
@@ -88,10 +88,27 @@ enum Display {
     }
     /// The large names at the top of lists are drawn by iOS. Called once, before the first of them.
     @MainActor static func titles() {
-        guard let large = UIFont(name: "FunnelDisplay-Medium", size: 34), let small = UIFont(name: "FunnelDisplay-SemiBold", size: 17) else { return }
-        UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large), .kern: -1.1]
+        guard let large = UIFont(name: "FunnelDisplay-Medium", size: 24), let small = UIFont(name: "FunnelDisplay-Medium", size: 16) else { return }
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large), .kern: -0.6]
         UINavigationBar.appearance().titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: small, maximumPointSize: 24), .kern: -0.2]
     }
+}
+
+/// Everything a step smaller than Apple's usual size, so more of the work fits on the screen. Whoever sets larger letters in iPadOS gets
+/// larger ones here too, and the very large ones for poor sight stay exactly as they are set.
+struct Compact: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var set
+    static func size(_ set: DynamicTypeSize) -> DynamicTypeSize {
+        switch set {
+        case .xSmall, .small, .medium: return .xSmall
+        case .large: return .small
+        case .xLarge: return .medium
+        case .xxLarge: return .large
+        case .xxxLarge: return .xLarge
+        default: return set
+        }
+    }
+    func body(content: Content) -> some View { content.dynamicTypeSize(Self.size(set)) }
 }
 
 /// Wingman's own sizes of type. They grow with the size you set in iPadOS.
@@ -106,10 +123,10 @@ struct Sized: ViewModifier {
 }
 extension View {
     /// The one thing on the screen.
-    func giant(_ size: CGFloat = 60) -> some View { modifier(Sized(size, .largeTitle, tight: 0.045)) }
-    func headline1() -> some View { modifier(Sized(44, .largeTitle, tight: 0.04)) }
-    func headline2() -> some View { modifier(Sized(30, .title, tight: 0.035)) }
-    func headline3() -> some View { modifier(Sized(21, .title3, heavy: true, tight: 0.02)) }
+    func giant(_ size: CGFloat = 60) -> some View { modifier(Sized(size * 0.8, .largeTitle, tight: 0.04)) }
+    func headline1() -> some View { modifier(Sized(32, .largeTitle, tight: 0.035)) }
+    func headline2() -> some View { modifier(Sized(23, .title, tight: 0.03)) }
+    func headline3() -> some View { modifier(Sized(18, .title3, tight: 0.015)) }
 }
 
 enum Spring {
@@ -120,7 +137,7 @@ enum Spring {
 /// Page sizes in one place. 4-point grid: 4, 8, 12, 16, 24, 32.
 struct Page: Equatable {
     var width: CGFloat, height: CGFloat
-    static let column: CGFloat = 640
+    static let column: CGFloat = 680
     static let header: CGFloat = 44
     /// Who, what was said, and what is happening, side by side.
     var three: Bool { width >= 900 && width > height * 0.95 }
@@ -135,7 +152,7 @@ struct Page: Equatable {
     /// The room for the map of the screen.
     var map: CGSize { wide ? CGSize(width: min(320, width * 0.45), height: min(260, max(120, height * 0.36))) : CGSize(width: min(400, width - 2 * gutter), height: short ? 112 : min(240, height * 0.28)) }
 }
-enum Radius { static let small: CGFloat = 14, window: CGFloat = 18, card: CGFloat = 24 }
+enum Radius { static let small: CGFloat = 12, window: CGFloat = 16, card: CGFloat = 18 }
 
 /// One centred column with the same side margins for the header, the work and the input.
 struct Column: ViewModifier {
@@ -236,7 +253,11 @@ extension View {
     /// Lists and forms sit on the quiet grey, with their name in large letters.
     func wingmanList() -> some View { scrollContentBackground(.hidden).background(Palette.room).tint(Palette.signal).textCase(nil) }
     /// The bar is clear at the top and solid once rows pass under it.
-    func titled() -> some View { navigationBarTitleDisplayMode(.large).toolbarBackground(Palette.room, for: .navigationBar) }
+    /// Its name is small and in Wingman's own letters, in the bar, so the page itself begins right below.
+    func titled(_ name: String) -> some View {
+        navigationTitle(name).navigationBarTitleDisplayMode(.inline).toolbarBackground(Palette.room, for: .navigationBar)
+            .toolbar { ToolbarItem(placement: .principal) { Text(name).headline3().lineLimit(1).accessibilityAddTraits(.isHeader) } }
+    }
 }
 
 /// The quiet line under a group of rows.

@@ -190,7 +190,7 @@ struct AgentLine: View {
                         Text(Doing.of(a, brain)).font(.subheadline).foregroundStyle(a.waiting ? Palette.holdText : Palette.ink2).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)).contentShape(Rectangle())
             }
@@ -273,11 +273,11 @@ private struct ChoicesCard: View {
             HStack(spacing: 14) {
                 if !one.picture.isEmpty { WebPicture(address: one.picture).frame(width: on ? 88 : 64, height: on ? 88 : 64).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(one.title).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text(one.title).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                     if !one.note.isEmpty { Text(one.note).font(.subheadline).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
                 }
                 Spacer(minLength: 8)
-                if done { Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(Palette.signal).accessibilityLabel("Your pick") }
+                if done { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.signal).accessibilityLabel("Your pick") }
                 if !one.value.isEmpty { Text(one.value).font(.title3.weight(.bold).monospacedDigit()).lineLimit(1) }
             }
             if on, !done {
@@ -385,7 +385,7 @@ struct TableCard: View {
         ViewThatFits(in: .horizontal) { grid; ScrollView(.horizontal, showsIndicators: false) { grid } }
     }
     private func cell(_ text: String, first: Bool, right: Bool) -> some View {
-        Text(text).font(first ? .callout.weight(.semibold) : .callout.monospacedDigit()).padding(.vertical, 10).frame(maxWidth: 260, alignment: right ? .trailing : .leading).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(first ? .callout.weight(.medium) : .callout.monospacedDigit()).padding(.vertical, 10).frame(maxWidth: 260, alignment: right ? .trailing : .leading).fixedSize(horizontal: false, vertical: true)
     }
 }
 

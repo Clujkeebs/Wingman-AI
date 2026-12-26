@@ -106,7 +106,7 @@ struct ModelRow: View {
         case .loading(let part):
             ProgressView(value: part).tint(Palette.accent)
             Text(far(part)).font(.footnote).foregroundStyle(Palette.ink2)
-            if models.waits(model) == .wifi { MobileKey(model: model) { Text("Use mobile data").font(.footnote.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 32).contentShape(Rectangle()) }.buttonStyle(.plain) }
+            if models.waits(model) == .wifi { MobileKey(model: model) { Text("Use mobile data").font(.footnote.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 32).contentShape(Rectangle()) }.buttonStyle(.plain) }
         case .checking: Text("One last check").font(.footnote).foregroundStyle(Palette.ink2)
         case .failed(let why): Text(why).font(.footnote).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
         default: EmptyView()
@@ -130,15 +130,15 @@ struct ModelRow: View {
     }
     private var used: some View {
         HStack(spacing: 6) {
-            if own { Text("Ready").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink) }
-            Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.signal)
+            if own { Text("Ready").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink) }
+            Image(systemName: "checkmark").font(.body.weight(.medium)).foregroundStyle(Palette.signal)
         }
         .accessibilityElement(children: .ignore).accessibilityLabel("Ready and in use")
     }
 }
 
 private struct SmallKey: ViewModifier {
-    func body(content: Content) -> some View { content.buttonStyle(.bordered).tint(Palette.ink).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize() }
+    func body(content: Content) -> some View { content.buttonStyle(.bordered).tint(Palette.ink).buttonBorderShape(.capsule).font(.subheadline.weight(.medium)).lineLimit(1).fixedSize() }
 }
 
 /// Winglet on a card of its own: what it is and what it weighs, then how far it is. When you got another one instead, that one.

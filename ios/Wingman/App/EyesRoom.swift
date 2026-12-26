@@ -44,7 +44,7 @@ struct EyesRoom: View {
             if Fixture.on { FixtureTable() } else { LensView(lens: eyes.lens, on: eyes.on, round: eyes.round).opacity(eyes.on ? 1 : 0) }
             if !eyes.trouble.isEmpty { trouble } else if !eyes.on { Spinner(color: .white, size: 34) }
         }
-        .overlay(alignment: .top) { if let s = eyes.same, eyes.list != nil { more(s) } else if !line.isEmpty { Text(line).font(.headline).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10).background(.black.opacity(0.55), in: Capsule()).padding(14).transition(.opacity).id(line) } }
+        .overlay(alignment: .top) { if let s = eyes.same, eyes.list != nil { more(s) } else if !line.isEmpty { Text(line).font(.body.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10).background(.black.opacity(0.55), in: Capsule()).padding(14).transition(.opacity).id(line) } }
         .overlay(alignment: .bottom) { if eyes.on, eyes.watching == nil { shutter.padding(.bottom, 16) } }
         .clipShape(shape).contentShape(shape)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -52,7 +52,7 @@ struct EyesRoom: View {
     }
     private func more(_ s: Eyes.Same) -> some View {
         HStack(spacing: 14) {
-            Text("\(s.name) is on it, \(s.now) so far").font(.headline).lineLimit(2).foregroundStyle(.white)
+            Text("\(s.name) is on it, \(s.now) so far").font(.body.weight(.medium)).lineLimit(2).foregroundStyle(.white)
             Button { eyes.more() } label: { Text("+1").font(.headline.monospacedDigit()).foregroundStyle(.black).padding(.horizontal, 16).frame(minHeight: 40).background(.white, in: Capsule()).contentShape(Capsule()) }.buttonStyle(Pressed()).accessibilityLabel("One more of it")
         }
         .padding(.leading, 18).padding(.trailing, 7).padding(.vertical, 7).background(.black.opacity(0.55), in: Capsule()).padding(14).transition(.opacity)
@@ -69,8 +69,8 @@ struct EyesRoom: View {
     }
     private var trouble: some View {
         VStack(spacing: 18) {
-            Text(eyes.trouble).font(.title3.weight(.semibold)).multilineTextAlignment(.center).foregroundStyle(.white)
-            if eyes.settings { Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: { Text("Open Settings").font(.callout.weight(.semibold)).foregroundStyle(.black).padding(.horizontal, 20).frame(minHeight: 46).background(.white, in: Capsule()) }.buttonStyle(Pressed()) }
+            Text(eyes.trouble).font(.title3.weight(.medium)).multilineTextAlignment(.center).foregroundStyle(.white)
+            if eyes.settings { Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: { Text("Open Settings").font(.callout.weight(.medium)).foregroundStyle(.black).padding(.horizontal, 20).frame(minHeight: 44).background(.white, in: Capsule()) }.buttonStyle(Pressed()) }
         }
         .padding(28)
     }
@@ -83,7 +83,7 @@ struct EyesRoom: View {
     private static let quick = ["What is this?", "Read it to me", "What is it worth?"]
     private var asks: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Ask about anything you see.").font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text("Ask about anything you see.").font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             Flow(spacing: 8) {
                 ForEach(Self.quick, id: \.self) { q in Button { Haptics.tick(); brain.say(q) } label: { QuietLabel(text: q) } }
                 Button { Stage.shared.edit("Tell me when ") } label: { QuietLabel(text: "Tell me when…") }
@@ -97,7 +97,7 @@ struct EyesRoom: View {
 
     private func guarding(_ e: Eyes.Watching) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("I’ll tell you when \(e.what)").font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text("I’ll tell you when \(e.what)").font(.title2.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             if !e.see.isEmpty { Text("Now: \(e.see)").font(.body).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true).contentTransition(.opacity) }
             Button { Haptics.tick(); eyes.stopWatching() } label: { QuietLabel(text: "Stop watching", filled: true) }.buttonStyle(Pressed())
             Text("Leave Wingman open and the iPad where it stands. Behind other apps iOS takes the camera away.").font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
@@ -122,7 +122,7 @@ struct EyesRoom: View {
         HStack(alignment: .firstTextBaseline, spacing: 22) {
             ForEach(m.totals.prefix(2), id: \.label) { t in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(m.written(t)).font(.title2.weight(.bold)).contentTransition(.numericText())
+                    Text(m.written(t)).font(.title2.weight(.semibold)).contentTransition(.numericText())
                     Text(t.label).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2)
                 }
                 .accessibilityElement(children: .combine)
@@ -138,9 +138,9 @@ struct EyeLine: View {
     var body: some View {
         Button { Stage.shared.show(.eyes) } label: {
             HStack(spacing: 16) {
-                Image(systemName: "eye.fill").font(.title3.weight(.semibold)).foregroundStyle(Palette.signal).frame(width: 26)
+                Image(systemName: "eye.fill").font(.title3.weight(.medium)).foregroundStyle(Palette.signal).frame(width: 26)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Watching").font(.title3.weight(.semibold))
+                    Text("Watching").font(.title3.weight(.medium))
                     Text("Until \(eye.what)").font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
@@ -162,12 +162,12 @@ private struct ShotLine: View {
             else {
                 Text(shot.why).font(.callout).foregroundStyle(Palette.bad).lineLimit(2)
                 Spacer(minLength: 0)
-                Button("Again") { Eyes.shared.retry(shot) }.font(.callout.weight(.semibold)).foregroundStyle(Palette.signal).frame(minHeight: 44)
-                Button { Eyes.shared.forget(shot) } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2).frame(width: 36, height: 44) }.accessibilityLabel("Leave it out")
+                Button("Again") { Eyes.shared.retry(shot) }.font(.callout.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 44)
+                Button { Eyes.shared.forget(shot) } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).frame(width: 36, height: 44) }.accessibilityLabel("Leave it out")
             }
             Spacer(minLength: 0)
         }
-        .buttonStyle(.plain).frame(minHeight: 64).overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .buttonStyle(.plain).frame(minHeight: 52).overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
         .transition(.opacity)
     }
 }

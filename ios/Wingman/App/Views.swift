@@ -4,6 +4,7 @@ extension Notification.Name { static let leftWingman = Notification.Name("leftWi
 
 struct RootView: View {
     /// The first page is behind you.
+    @AppStorage("reviewedChoices") private var reviewed = false
     @State private var inside = SharedConfig.begun
     @ObservedObject private var alone = Alone.shared
     var body: some View {
@@ -15,13 +16,15 @@ struct RootView: View {
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
             .background(Color.gray)
-        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in inside = false } }
+        } else { content.background { BubbleAnchor() }.onAppear(perform: smallest).onReceive(NotificationCenter.default.publisher(for: .leftWingman)) { _ in inside = false; reviewed = false } }
     }
     @ViewBuilder private var content: some View {
         if Fixture.scene == "bubble" { BubbleGallery() }
         else if Fixture.scene == "hud" { HUDView() }
         else if Fixture.scene == "setup" || Fixture.scene == "alonesetup" || (!inside && !Fixture.on) {
-            WelcomeView(onDone: { inside = true; Wiring.start() }, onAlone: { Alone.shared.begin(); inside = true; Wiring.startAlone() }, alone: Fixture.scene == "alonesetup")
+            WelcomeView(onDone: { reviewed = false; inside = true; Wiring.start() }, onAlone: { Alone.shared.begin(); inside = true; Wiring.startAlone() }, alone: Fixture.scene == "alonesetup")
+        } else if Fixture.scene == "choices" || (!Fixture.on && !alone.on && SharedConfig.configured && !reviewed) {
+            WelcomeChoices { reviewed = true }
         } else {
             ShellView().id(alone.on) // with a server everything starts anew
         }
@@ -60,7 +63,6 @@ struct SettingsEntry: Identifiable, Hashable {
     static let more: [(id: String, title: String, detail: String)] = [
         ("tries", "What you can say", "Things that work right now"), ("whens", "When something happens", "“When this happens, do that”"), ("memory", "What it remembers", "Look, change, forget"),
         ("computers", "Computers", "Wingman on your Mac or PC"), ("activity", "Everything it did", "Every request and every run"), ("lock", "Locking in", "Which apps pull you away"), ("typing", "Dictation and keyboard", ""),
-        ("screen", "Screen control", "Tapping inside other apps, an extra"),
     ]
 }
 
@@ -80,7 +82,7 @@ struct SettingsIndex: View {
                             Text(e.title).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 14).frame(minHeight: 52).background(on ? Palette.you : .clear, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous)).contentShape(Rectangle())
+                        .padding(.horizontal, 14).frame(minHeight: 46).background(on ? Palette.you : .clear, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous)).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -121,7 +123,7 @@ struct SettingsStack: View {
                 }
                 if !Alone.on { Section { PaperLinks().listRowBackground(Color.clear) } }
             }
-            .navigationTitle("Settings").titled()
+            .titled("Settings")
             .navigationDestination(for: String.self) { SettingsPage(id: $0) }
             .toolbar { if let back { ToolbarItem(placement: .topBarLeading) { Button("Wingman", systemImage: "chevron.left", action: back) } } }
         }
@@ -140,7 +142,6 @@ struct SettingsPage: View {
         case "connections": ServicesView()
         case "vault": VaultPage()
         case "use": UsesPage()
-        case "screen": DeviceControlView()
         case "voice": VoicePage()
         case "voices": VoicePicker()
         case "ais": AisView()
@@ -164,16 +165,18 @@ struct SettingsPage: View {
         }
     }
 
+    @State private var revisiting = false
     /// How forward Wingman is. Money, access and public posts always need your yes.
     private var alone: some View {
         Listing {
+            Section { Button("Talk through my settings") { revisiting = true } }
             Section {
                 Picker("Ask me first", selection: Binding(get: { prefs.ask }, set: { prefs.set("ask", $0) })) {
                     Text("Only for big things").tag("big")
                     Text("Before every send or delete").tag("everything")
                 }
                 .pickerStyle(.inline).labelsHidden()
-            } header: { Text("Ask me first") } footer: { Footnote("Spending money, sharing access and posting in public always need your yes.") }
+            } header: { Text("Ask me first") } footer: { Footnote("Payments need your OK. For each agent, choose More to review exceptions for messages and posts.") }
             Section {
                 Toggle("Look ahead for me", isOn: Binding(get: { prefs.proactive }, set: { prefs.set("proactive", $0) }))
                 Picker("Quiet at night", selection: Binding(get: { prefs.quiet }, set: { prefs.set("quiet", $0) })) {
@@ -183,12 +186,14 @@ struct SettingsPage: View {
             Section { NavigationLink("Rules", value: "rules") } footer: { Footnote("Things it must never do, or always ask about.") }
             if !prefs.problem.isEmpty { Text(prefs.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
-        .navigationTitle("What it may do alone").titled().disabled(!prefs.loaded).task { await prefs.load() }
+        .sheet(isPresented: $revisiting) { WelcomeChoices { revisiting = false } }
+        .titled("What it may do alone").disabled(!prefs.loaded).task { await prefs.load() }
     }
 }
 
 /// Updates, the other screen, and starting over.
 struct MorePage: View {
+    @AppStorage("lightMode") private var light = "system"
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var bubble = Bubble.shared
     @State private var wiping = false
@@ -198,6 +203,13 @@ struct MorePage: View {
 
     var body: some View {
         Listing {
+            Section {
+                Picker("Light", selection: $light) {
+                    Text("System").tag("system")
+                    Text("Day").tag("day")
+                    Text("Dim").tag("dim")
+                }.pickerStyle(.segmented)
+            } header: { Text("Appearance") } footer: { Footnote("Dim brings out the night landscape and softer colors.") }
             Section { ForEach(SettingsEntry.more, id: \.id) { row($0.id, $0.title, $0.detail) } }
             Section {
                 Toggle("Small window over other apps", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))
@@ -215,11 +227,11 @@ struct MorePage: View {
                 Button("Start fresh", role: .destructive) { wiping = true }
                     .confirmationDialog("Clear everything Wingman remembers and lists?", isPresented: $wiping, titleVisibility: .visible) {
                         Button("Start fresh", role: .destructive) { wipe() }
-                    } message: { Text("Memory, history, agents, reminders, drafts and routines go. Rules, sign-ins and pairing stay. A copy is saved on your server first.") }
+                    } message: { Text("Memory, history, agents, reminders, drafts and routines go. Rules and sign-ins stay. A copy is saved on your server first.") }
                 if !wiped.isEmpty { Text(wiped).font(.callout) }
             }
         }
-        .navigationTitle("More").titled().task { await assistant.refresh() }
+        .titled("More").task { await assistant.refresh() }
     }
     private func row(_ id: String, _ title: String, _ detail: String) -> some View {
         NavigationLink(value: id) {
@@ -253,7 +265,7 @@ struct UpdatesPage: View {
         Listing {
             Section { UpdateSwitch() } footer: { Footnote("Now and then Wingman looks on GitHub if there is a new version. Nothing of yours goes along. When there is one, it opens SideStore for you: tap Install there. Off, it doesn’t look.") }
         }
-        .navigationTitle("Updates").titled()
+        .titled("Updates")
     }
 }
 
@@ -270,7 +282,7 @@ struct TypingPage: View {
                 Text("In the Settings app: General, Keyboard, Keyboards, Add New Keyboard, Wingman. Then turn on Allow Full Access. Switch to it in any text field and whatever you dictate is typed for you.").font(.callout)
             }
         }
-        .navigationTitle("Dictation and keyboard").titled()
+        .titled("Dictation and keyboard")
     }
 }
 
@@ -303,7 +315,7 @@ struct ServerPage: View {
                 } header: { Text("Use Wingman in Claude") } footer: { Footnote("Add it as a custom connector. The link works like a password, so don’t share it.") }
             }
         }
-        .navigationTitle(Alone.on ? "Connect a server" : "Server").titled()
+        .titled(Alone.on ? "Connect a server" : "Server")
     }
 
     /// From this device alone to a server: the link does it in one tap.
@@ -381,7 +393,7 @@ struct VoicePage: View {
             } header: { Text("Names") } footer: { Footnote("When a name is heard wrong, edit your request and ask again. Wingman remembers it. The names it listens for stay on this device.") }
             if !Alone.on { Section { Toggle("Look people up", isOn: $lookUp) } footer: { Footnote("When you or an agent need someone’s number or email, Wingman finds that person in your contacts and sends their details to your server.") } }
         }
-        .navigationTitle("Voice").titled()
+        .titled("Voice")
     }
 }
 
@@ -415,7 +427,7 @@ struct MemoryView: View {
         }
         .searchable(text: $q, prompt: "Search memory").onSubmit(of: .search) { Task { await load() } }
         .onChange(of: q) { _, now in if now.isEmpty { Task { await load() } } }
-        .navigationTitle("What it remembers").titled().task { await load() }.refreshable { await load() }
+        .titled("What it remembers").task { await load() }.refreshable { await load() }
     }
 
     @ViewBuilder private func rows(_ title: String, _ list: [Row]) -> some View {
@@ -482,7 +494,7 @@ struct RulesView: View {
                 }
             } footer: { if !rules.isEmpty { Footnote("Rules apply to everything Wingman does, including background work.") } }
         }
-        .navigationTitle("Rules").titled().task { await load() }.refreshable { await load() }
+        .titled("Rules").task { await load() }.refreshable { await load() }
     }
     private func set(_ i: Int, _ on: Bool) {
         guard let id = rules[i]["id"] as? Int else { return }
@@ -551,7 +563,7 @@ struct HistoryView: View {
             }
         }
         .searchable(text: $q, prompt: "Search history")
-        .navigationTitle("History").titled().task { await load() }.refreshable { await load() }
+        .titled("History").task { await load() }.refreshable { await load() }
     }
     private func detail(_ item: PastTask) -> some View {
         ScrollView {
@@ -562,7 +574,7 @@ struct HistoryView: View {
             .padding(.vertical, 24).padding(.horizontal, 16).frame(maxWidth: Page.column, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(Palette.page)
-        .navigationTitle(item.date.formatted(date: .abbreviated, time: .shortened)).titled()
+        .titled(item.date.formatted(date: .abbreviated, time: .shortened))
         .toolbar { if !item.reply.isEmpty { ShareLink(item: item.reply) } }
     }
     private func load() async {

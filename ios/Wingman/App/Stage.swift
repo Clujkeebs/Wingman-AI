@@ -142,7 +142,6 @@ struct ShellView: View {
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var links = LinkRouter.shared
     @ObservedObject private var updates = Updates.shared
-    @ObservedObject private var control = DeviceControl.shared
     @ObservedObject private var looks = LooksDesk.shared
     @ObservedObject private var paper = Paper.shared
     @ObservedObject private var services = Services.shared
@@ -323,7 +322,7 @@ struct ShellView: View {
     // MARK: Keeping up
 
     private var atRest: Bool {
-        UIApplication.shared.applicationState == .active && control.busy.isEmpty && services.busy.isEmpty && !busy && voice.mode != .command && !voice.speaking
+        UIApplication.shared.applicationState == .active && services.busy.isEmpty && !busy && voice.mode != .command && !voice.speaking
             && Notes.shared.live == nil && !Eyes.shared.on && brain.pressing.isEmpty && !services.mailForm && !stage.cornerTyping && stage.at == .wingman && (stage.draft ?? "").isEmpty && stage.drafts.values.allSatisfy(\.isEmpty)
     }
     /// A sign-in you asked for by voice. iOS shows its page only with Wingman in front, so it waits for that.
@@ -341,7 +340,6 @@ struct ShellView: View {
         if Alone.on { await keepUpAlone(); return }
         openLink()
         feed.muted = !(await Notify.shared.allowed())
-        await Pairing.shared.check()
         await assistant.refresh()
         Task { await loadLinks() }
         Task { await Shelf.shared.load(); await Notes.shared.load() }
@@ -465,31 +463,31 @@ struct SideList: View {
     }
     @ViewBuilder private func head(_ text: String) -> some View {
         if style == .full {
-            Text(text).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12).padding(.top, 16).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+            Text(text).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink2).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12).padding(.top, 12).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
         }
     }
     private var wingman: some View {
         let on = stage.at == .wingman, mood = WingmanLine.mood(brain, voice)
         return SideRow(style: style, title: "Wingman", line: WingmanLine.of(brain, voice, feed), tone: mood == .waiting ? .asks : .plain, on: on, takes: Alone.on ? nil : .wingman) {
-            Companion(mood: mood, level: voice.level, size: 44, behind: on ? Palette.you : Palette.side)
+            Companion(mood: mood, level: voice.level, size: style == .full ? 36 : 44, behind: on ? Palette.you : Palette.side)
         } go: { if on { stage.show(.day) } else { stage.go(.wingman) } }
     }
     private func row(_ a: AgentItem) -> some View {
         let on = stage.at == .agent(a.slug)
         return SideRow(style: style, title: a.name, line: Doing.of(a, brain), since: a.working ? a.since : nil, tone: a.waiting ? .asks : a.working ? .works : a.unseen > 0 ? .new : .rests, on: on, takes: .agent(a.slug)) {
-            AgentFace(agent: a, behind: on ? Palette.you : Palette.side)
+            AgentFace(agent: a, size: style == .full ? 36 : 44, behind: on ? Palette.you : Palette.side)
         } go: { stage.go(.agent(a.slug)) }
     }
     private func row(_ g: GroupItem) -> some View {
         let on = stage.at == .group(g.slug)
         return SideRow(style: style, title: g.name, line: g.line(feed.agents), tone: g.waiting ? .asks : g.working ? .works : g.unseen > 0 ? .new : .rests, on: on) {
-            GroupFace(group: g, behind: on ? Palette.you : Palette.side)
+            GroupFace(group: g, size: style == .full ? 36 : 44, behind: on ? Palette.you : Palette.side)
         } go: { stage.go(.group(g.slug)) }
     }
     /// With two agents there can be a group too.
     @ViewBuilder private var new: some View {
         let on = stage.at == .new || stage.at == .newGroup, many = feed.agents.count > 1
-        let label = SideLabel(style: style, title: many ? "New" : "New agent", line: feed.agents.isEmpty && style == .full ? "Say what it should do" : "", on: on) { NewFace(size: 44) }
+        let label = SideLabel(style: style, title: many ? "New" : "New agent", line: feed.agents.isEmpty && style == .full ? "Say what it should do" : "", on: on) { NewFace(size: style == .full ? 36 : 44) }
         if many { NewMenu { label } } else { Button { stage.go(.new) } label: { label }.buttonStyle(.plain).accessibilityLabel("New agent") }
     }
 
@@ -497,15 +495,15 @@ struct SideList: View {
         let things = stage.at == .wingman && stage.corner != .day, first = Yours.first
         let mine = Button { if things, stage.corner == first.corner { stage.show(.day) } else { stage.show(first.corner) } } label: {
             HStack(spacing: 10) {
-                Image(systemName: first.icon).font(.body.weight(.semibold))
+                Image(systemName: first.icon).font(.body.weight(.medium))
                 // With large letters the picture says it.
-                if style == .full, !type.isAccessibilitySize { Text(first.name).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
+                if style == .full, !type.isAccessibilitySize { Text(first.name).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
             }
-            .foregroundStyle(things ? Palette.buttonText : Palette.ink).padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 52, minHeight: 52).background(things ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
+            .foregroundStyle(things ? Palette.buttonText : Palette.ink).padding(.horizontal, style == .full ? 18 : 0).frame(maxWidth: style == .full ? .infinity : 44, minHeight: 44).background(things ? Palette.button : Palette.line, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(.plain).accessibilityLabel(first.name)
         let gear = Button { stage.go(.settings) } label: {
-            Image(systemName: "gearshape.fill").font(.body.weight(.semibold)).foregroundStyle(stage.at == .settings ? Palette.buttonText : Palette.ink).frame(width: 52, height: 52)
+            Image(systemName: "gearshape.fill").font(.body.weight(.medium)).foregroundStyle(stage.at == .settings ? Palette.buttonText : Palette.ink).frame(width: 44, height: 44)
                 .background(stage.at == .settings ? Palette.button : Palette.line, in: Circle()).contentShape(Circle())
         }
         .buttonStyle(.plain).accessibilityLabel("Settings")
@@ -597,8 +595,8 @@ private struct SideLabel<Face: View>: View {
         .overlay { if over { RoundedRectangle(cornerRadius: Radius.small, style: .continuous).strokeBorder(Palette.accent, lineWidth: 2) } }
     }
     private var full: some View {
-        HStack(alignment: .center, spacing: 12) {
-            face().frame(width: 48, height: 48)
+        HStack(alignment: .center, spacing: 10) {
+            face().frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title).font(.body.weight(.medium)).lineLimit(type.isAccessibilitySize ? 2 : 1)
@@ -607,9 +605,9 @@ private struct SideLabel<Face: View>: View {
                 }
                 if !line.isEmpty { said }
             }
-            .frame(minHeight: 48, alignment: .center)
+            .frame(minHeight: 38, alignment: .center)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, 5)
     }
     private var clock: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in Text(Doing.spell(since)).font(.footnote.monospacedDigit()).foregroundStyle(Palette.ink2).lineLimit(1).fixedSize() }
@@ -757,7 +755,7 @@ struct PhoneTop: View {
         .scrollIndicators(.hidden)
     }
     private func key(_ icon: String, _ name: String, go: @escaping () -> Void) -> some View {
-        Button(action: go) { Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(Palette.ink).frame(width: 44, height: 44).background(Palette.line, in: Circle()).frame(width: 48, height: 48).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(name)
+        Button(action: go) { Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(Palette.ink).frame(width: 44, height: 44).background(Palette.line, in: Circle()).frame(width: 48, height: 48).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(name)
     }
     private func face<Face: View>(_ title: String, _ state: String, @ViewBuilder _ mark: () -> Face, go: @escaping () -> Void) -> some View {
         let label = name(title, state, mark)
@@ -794,7 +792,7 @@ struct CornerFoot: View {
                 HStack(spacing: 12) {
                     if brain.requests.first?.running == true, voice.mode != .command { Spinner() }
                     Text(line).font(.body.weight(.medium)).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
-                    if voice.mode != .command { Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink2) }
+                    if voice.mode != .command { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink2) }
                 }
                 .contentShape(Rectangle()).onTapGesture { stage.show(.day) } // all of it, with its cards
                 .accessibilityAddTraits(.isButton).accessibilityHint("Shows the whole answer")

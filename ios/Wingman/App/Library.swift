@@ -311,7 +311,7 @@ struct PhotosCard: View {
         let last = i == shown - 1 && more > 0
         return Button { if !Fixture.on { open = Open(id: i) } } label: {
             PhotoTile(asset: here.indices.contains(i) ? here[i] : nil, number: i, side: shown == 1 ? 900 : 380)
-                .overlay { if last { ZStack { Color.black.opacity(0.45); Text("+\(more)").font(.title2.weight(.bold).monospacedDigit()).foregroundStyle(.white) } } }
+                .overlay { if last { ZStack { Color.black.opacity(0.45); Text("+\(more)").font(.title2.weight(.semibold).monospacedDigit()).foregroundStyle(.white) } } }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(Pressed())
@@ -334,7 +334,7 @@ private struct PhotoTile: View {
         Color.clear.overlay {
             if Fixture.on { FixtureCard(which: number) } else if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { Palette.card }
         }
-        .overlay(alignment: .bottomTrailing) { if asset?.mediaType == .video { Image(systemName: "play.fill").font(.footnote.weight(.bold)).foregroundStyle(.white).padding(8).shadow(radius: 3) } }
+        .overlay(alignment: .bottomTrailing) { if asset?.mediaType == .video { Image(systemName: "play.fill").font(.footnote.weight(.semibold)).foregroundStyle(.white).padding(8).shadow(radius: 3) } }
         .clipped().contentShape(Rectangle())
         .task(id: asset?.localIdentifier) {
             guard let asset else { return }

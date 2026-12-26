@@ -128,6 +128,7 @@ enum Faces {
         case .toucan, .penguin: wish = .violet
         case .cockatoo: wish = .sun
         case .kiwi: wish = .brick
+        default: wish = .cobalt
         }
         return taken.contains(wish) ? BirdColour.allCases.first { !taken.contains($0) } ?? wish : wish
     }

@@ -84,7 +84,7 @@ struct UpdateBanner: View {
             HStack(spacing: 14) {
                 Image(systemName: "arrow.down.circle.fill").font(.title2).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Wingman \(build.version) is ready").font(.subheadline.weight(.semibold))
+                    Text("Wingman \(build.version) is ready").font(.subheadline.weight(.medium))
                     Text(updates.countdown.map { "Opening SideStore in \($0). Tap Install there." } ?? "Tap Install in SideStore. Your setup stays.")
                         .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                 }

@@ -290,7 +290,8 @@ actor LocalEngine {
     /// The model's own chat format around each turn. What was said is spelled out as plain text, so words that look
     /// like the format's own marks stay words.
     private func spelled(_ turns: [LocalTurn], _ l: Loaded) -> [llama_token] {
-        var out = llama_vocab_get_add_bos(l.vocab) ? [llama_vocab_bos(l.vocab)] : []
+        let bos = llama_vocab_bos(l.vocab)
+        var out = (llama_vocab_get_add_bos(l.vocab) || l.format.explicitStart) && bos >= 0 ? [bos] : []
         for part in l.format.parts(turns) { out += tokens(part.text, special: part.mark, l) }
         return out
     }
@@ -337,6 +338,8 @@ struct ChatFormat {
     /// What a model writes when it was given a guessed format and goes on by itself.
     static let guess = ["<|im_end|>", "<|im_start|>"]
     let template: String
+    // MiniCPM5 explicitly begins its ChatML template with <s>. The native ChatML formatter omits it.
+    var explicitStart: Bool { template.hasPrefix("{{- bos_token }}") && template.contains("<|im_start|>") }
     /// Its own format is not one we know.
     var guessed: Bool { !template.contains("<|turn>") && (template.isEmpty || llama_chat_apply_template(template, nil, 0, true, nil, 0) < 0) }
     /// Said for the model before its answer, so it answers right away instead of thinking out loud first.

@@ -13,31 +13,26 @@
 6. In SideStore's settings turn on **EMProxy (WireGuard) Server**, then continue below.
 
 With a Windows, Mac or Linux computer, skip steps 1 and 3 to 5 (WireGuard and Loopback are still needed): install [iloader](https://iloader.app)
-(on Windows also [iTunes](https://www.apple.com/itunes/download/win64)), plug in the iPad, sign in, choose **Install SideStore (Stable)**, and export
-the pairing file under **Manage Pairing File** for Wingman's Screen control page. Then trust the account and turn on Developer Mode.
+(on Windows also [iTunes](https://www.apple.com/itunes/download/win64)), plug in the iPad, sign in, choose **Install SideStore (Stable)**.
+Then trust the account and turn on Developer Mode.
 
 siboot is a separate open-source project. Never use a copy from another site: it asks for your Apple Account.
-Install the runner with SideStore, not siboot: the runner's nested test bundle needs SideStore's signing.
-
-To update the runner, tap **Update** next to **iCTRL Runner** in SideStore. Do not delete the old one first: that would
-lose the pairing. The update stops the runner, so afterwards open Wingman, go to **Settings → More → Screen control** and tap
-**Start**, or give a command. iOS may ask for your passcode. You should not have to pair again.
 
 ### Wingman
 
-1. In SideStore, open **Sources**, tap **+** and add `https://github.com/Clujkeebs/Wingman-AI/releases/download/ios-latest/source.json`. Install **Wingman** (and **iCTRL Runner** if you want Wingman to use your other apps). Every push that changes the app publishes a new build there. SideStore lists it under updates, and Wingman shows a banner with an **Open** button. One tap on Update installs it and keeps your setup.
+1. In SideStore, open **Sources**, tap **+** and add `https://github.com/Clujkeebs/Wingman-AI/releases/download/ios-latest/source.json`. Install **Wingman**.
 2. Open your Wingman key page and tap **Open in the Wingman app**, then confirm. Or tap **Paste my Wingman link** on the welcome screen. The green dot under the greeting means it is connected.
 3. In ChatGPT, open **Settings → Security** and enable device code login if needed. In Wingman, open **Settings → Brain → Connect ChatGPT** and tap **Open OpenAI sign-in**. Enter the one-time code only on OpenAI's page. Return to Wingman and check for the connected plan.
 4. Just talk or type on the home screen. **Settings → Brain → Ask ChatGPT about photos** switches to read-only ChatGPT answers (the photo button then attaches a picture); tap the ChatGPT chip for a new conversation. **Settings → Brain → Disconnect ChatGPT** signs the server out.
-5. For control of other apps, install the iCTRL runner, start it, follow **Settings → More → Screen control**, then tap **Pair with your brain** there and approve the prompt. Apple's developer files (about 100 MB) download once, in the background: you can leave the app, and a stopped download carries on where it was. Say “Open Notes” and check the app that opens. **Activity** (top left) shows queued work and individual stop controls.
+5. Talk through your choices. Change them later in **Settings → What it may do alone**. You can delete an old iCTRL Runner. Wingman opens apps, runs Shortcuts and uses its browser and connected accounts. iPadOS does not allow it to tap inside other apps.
 
 The native app uses [Codex device login](https://developers.openai.com/codex/auth/) and your plan’s Codex allowance. The official CLI keeps its sign-in in the private Wingman storage volume.
 
-**Command** can use ChatGPT for reasoning, multi-step screen control and dictation polish when connected. Simple commands such as opening Notes take a direct path. Voice recognition and the runner stay separate. Ask uses up to five earlier exchanges and can accept a photo. Temporary photos are removed after processing. The server keeps History. ChatGPT usage is subject to Codex plan limits. **Settings → Brain** controls model choice, screenshots and unattended device access. Both device options default off. The normal numbered display text is sent to Codex for device tasks.
+**Command** can use ChatGPT for reasoning, web tasks and dictation polish when connected. Simple commands such as opening Notes take a direct path. Ask uses up to five earlier exchanges and can accept a photo. Temporary photos are removed after processing. The server keeps History. ChatGPT usage is subject to Codex plan limits. **Settings → Brain** controls model choice, screenshots and unattended device access. Both device options default off. The normal numbered display text is sent to Codex for device tasks.
 
 **Context and Tact** shows personal facts and lessons. Swipe a row to forget it locally. Start fresh clears the recent conversation across devices. Tact learns locally without a login. Connecting Tact MCP also sends redacted requests, corrections and summaries to Tact. Return to Wingman after browser authorization.
 
-Try “make an agent that checks the weather every morning at 7 and tells me what to wear”. It appears in the list on the left; tap it to talk to it and see its browser. **Activity** holds history, drafts, schedules and what Wingman improved about itself. For a device test, pair the runner and say “Open Calculator and tap 7.”
+Try “make an agent that checks the weather every morning at 7 and tells me what to wear”. It appears in the list on the left; tap it to talk to it and see its browser. **Activity** holds history, drafts, schedules and what Wingman improved about itself. For a device test, say “Open Calculator.”
 
 ## On a computer
 
@@ -47,12 +42,9 @@ and Edge, "Install" in the address bar gives it a window and an icon of its own.
 
 ## Your iPad: iPad Air (5th generation), iPadOS 27.2.1
 
-- Use the `Wingman-ddi` IPA and the iCTRL runner IPA. The runner is built for iPadOS 17 and later.
+- Install the Wingman IPA.
 - No paid Apple Developer account is needed. SideStore signs with any free Apple ID (the one you use for
   the App Store works, or make a free one). Apps last 7 days, and SideStore refreshes them on the iPad.
-- LocalDevVPN left the App Store in December 2026. Wingman answers the WireGuard app's Loopback tunnel itself
-  (`Loopback.swift`, checked against a real WireGuard client by `tools/loopback-test`).
-- The whole chain has not been run on this iPad yet. If the mount fails, use dock mode (`tools/dock`).
 
 ## Flow: dictation that types for you
 
@@ -63,16 +55,14 @@ Messages and WhatsApp, formal in Mail and Notes. Say "and send" to press return 
 still apply to sending).
 - "add Kestrel to my dictionary" teaches it how a word is written.
 - "when I say my address, type 12 Oak Street" makes a snippet.
-- It types into the focused field through the runner. Without the runner, use the **Wingman keyboard**:
+- Use the **Wingman keyboard**:
   add it in Settings → General → Keyboard → Keyboards, allow Full Access, and switch to it in any field.
   Anything you dictate in Flow mode is inserted at the cursor while it is up.
 - The web dot copies the result to the clipboard when no device typed it.
 
 ## Two devices and a second screen
 
-- Install Wingman on the iPad and the iPhone. Each connects as `ipad` or `iphone`. Pair each runner once
-  in Settings → More → Screen control (Pair with your brain, then Allow on the device). Say "on my phone" or "on the iPad" to pick
-  one; otherwise whichever is connected.
+- Install Wingman on the iPad and the iPhone. Say “on my phone” or “on the iPad” to pick one.
 - Second screen: on iPad, Settings → Open the second window, then drag it to the external monitor (Stage
   Manager). On iPhone, plug into a display and the HUD shows there instead of a mirror. On a computer, open `/app`.
 

@@ -55,7 +55,7 @@ struct Aim: Equatable {
     }
 }
 
-// Ask iOS for time to finish one command if the runner opens another app.
+// Ask iOS for time to finish one command when Wingman opens another app.
 // End on completion or system expiry. Background time is never guaranteed.
 @MainActor
 private final class CommandWindow {
@@ -286,7 +286,7 @@ final class Brain: ObservableObject {
                 case .success(let msg):
                     if !self.connected {
                         Task { await self.recover(); await self.restore(); await HomeFeed.shared.load(); LooksDesk.shared.reload() }
-                        Task { await DeviceControl.shared.syncTaps() }
+                        Task { await Prefs.shared.load() }
                         // Notifications are this app's job while it is connected, if iOS lets it.
                         Task { await self.hello(); self.tellSites(); self.tellSharing() }
                     }
@@ -487,7 +487,6 @@ final class Brain: ObservableObject {
     }
 
     func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = []) {
-        DeviceControl.shared.ownerAsked()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let t = WakeWords.strip(text)
         guard !t.isEmpty else { // only the name was said

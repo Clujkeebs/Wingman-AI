@@ -103,10 +103,13 @@ final class LocalModels: NSObject, ObservableObject {
 
     /// Wingman’s own: the model the rules in mini.js were measured with. Base, maker, licence, version, file, bytes and checksum are those of
     /// `model` in src/core/mini.json (LocalTests compares them).
-    nonisolated static let mini = listed(MiniRules.model, "Winglet Beta 1", "Built on Qwen 3.5 by Alibaba",
-        "Wingman’s own small model. Does small things right on this {device}, for free and without the internet, and says so when something is too much for it.",
-        "unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
-        1_280_835_840, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223")
+    nonisolated static let mini = LocalModel(
+        id: MiniRules.model, name: "Winglet Beta 1", maker: "Built on MiniCPM5-2B by OpenBMB",
+        about: "Our small model for everyday requests. After download it works offline on this {device}. Check important details.",
+        license: "Apache 2.0", bytes: 1561314880,
+        sha256: "03a679fa2cb75a231ffd59ba56f7b4d8f857af619af3abc63fbf8b69a8c0aae9",
+        url: URL(string: "https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-1/winglet.gguf")!,
+        memory: needs(1561314880))
 
     /// What Winglet was called before it had its name. Whoever has it keeps it.
     nonisolated static let once = "wingman-mini"

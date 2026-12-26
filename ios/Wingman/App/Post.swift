@@ -136,7 +136,7 @@ struct PromiseRow: View {
         HStack(alignment: .top, spacing: 14) {
             Button { post.settle(promise, "done") } label: { TickMark(on: false).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).padding(.leading, -10).padding(.top, -4).accessibilityLabel("Done: \(promise.what)")
             VStack(alignment: .leading, spacing: 2) {
-                Text(promise.what).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(promise.what).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 Text([promise.who, promise.day].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(Palette.ink2)
                 if !promise.quote.isEmpty { Text("“\(promise.quote)”").font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2) }
             }
@@ -202,7 +202,7 @@ struct LetterBlock: View {
     }
     private var missing: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !letter.ask.isEmpty { Text(letter.ask).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
+            if !letter.ask.isEmpty { Text(letter.ask).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true) }
             sayIt("A few words are enough", "Write it")
         }
     }
@@ -213,7 +213,7 @@ struct LetterBlock: View {
                 .onChange(of: say) { _, t in if t.hasSuffix("\n") { say = String(t.dropLast()); hand() } }
             if say.isEmpty, !busy {
                 // Said out loud, it goes to Wingman with the letter it is about.
-                Button { writing = false; Stage.shared.listen(for: nil, before: "About my reply to \(letter.who): ") } label: { Image(systemName: "mic.fill").font(.body.weight(.semibold)).foregroundStyle(Palette.buttonText).frame(width: 44, height: 44).background(Palette.button, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Say it")
+                Button { writing = false; Stage.shared.listen(for: nil, before: "About my reply to \(letter.who): ") } label: { Image(systemName: "mic.fill").font(.body.weight(.medium)).foregroundStyle(Palette.buttonText).frame(width: 44, height: 44).background(Palette.button, in: Circle()) }.buttonStyle(Pressed()).accessibilityLabel("Say it")
             } else { Button(action: hand) { QuietLabel(text: busy ? "Writing" : button, filled: true) }.buttonStyle(Pressed()).disabled(busy) }
         }
     }
@@ -229,7 +229,7 @@ struct LetterBlock: View {
         let end = post.leaves[letter.thread] ?? Date()
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Sending").font(.body.weight(.semibold))
+                Text("Sending").font(.body.weight(.medium))
                 if end > Date() { ProgressView(timerInterval: end.addingTimeInterval(-8)...end, countsDown: true, label: { EmptyView() }, currentValueLabel: { EmptyView() }).tint(Palette.accent) }
             }
             Button { post.back(letter) } label: { QuietLabel(text: "Undo", filled: true) }.buttonStyle(Pressed()).disabled(end < Date())

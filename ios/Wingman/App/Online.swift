@@ -57,7 +57,7 @@ private struct OnlineCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(thing.name).font(.body.weight(.semibold)).lineLimit(2)
+                Text(thing.name).font(.body.weight(.medium)).lineLimit(2)
                 Text(thing.address).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.middle)
                 ForEach([thing.line, maker].filter { !$0.isEmpty }, id: \.self) { Text($0).font(.footnote).foregroundStyle(Palette.ink2) }
             }

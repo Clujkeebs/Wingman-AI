@@ -31,8 +31,8 @@
     "You set SideStore up once, with a computer or on the iPad alone, add Wingman’s address there and tap Install. Apple lets such an app run for seven days at a time, so SideStore has to refresh it: open it once a week, or tap Refresh All. New versions show up there as updates. The steps are in [the setup guide](https://github.com/Clujkeebs/Wingman-AI/blob/HEAD/docs/SETUP.md)."],
     "proof": [["docs/SETUP.md", "No paid Apple Developer account is needed"], ["docs/SETUP.md", "Apps last 7 days"], ["TODO.md", "Refresh All"], ["tools/ios_source.py", "source"]] },
   { "id": "automation-running", "q": "Why does my iPad say “Automation Running”?", "a": [
-    "Because you switched on the optional extra that lets Wingman tap inside other apps, and Apple tells you whenever something does that.",
-    "It’s a safety notice, so it can’t be hidden, and Wingman doesn’t try. The extra is off to begin with. Without it the notice never appears, and calendar, mail, photos, websites and your agents all work the same."],
+    "Older builds could use a separate app to tap inside other apps. Apple shows this notice during automation.",
+    "The new app works on its own. You can remove the old runner. Wingman can open apps, use Shortcuts and work through its browser or a connected account."],
     "proof": [["HANDOVER.md", "Never hide, cover or defeat it"], ["test/taps.test.ts", "test("], ["docs/AGENTS.md", "without the screen"]] },
   { "id": "offline", "q": "Does it work without internet?", "a": [
     "Partly: a small model on the iPad can still talk, explain and write.",

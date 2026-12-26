@@ -86,8 +86,12 @@ final class LocalTests: XCTestCase {
         XCTAssertEqual(Set(list.map(\.id)).count, list.count)
         for m in list {
             XCTAssertNotNil(m.sha256.wholeMatch(of: /[0-9a-f]{64}/), m.id)
-            XCTAssertNotNil(m.url.absoluteString.wholeMatch(of: /https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[0-9a-f]{40}\/[\w.-]+\.gguf/), m.id)
-            XCTAssertNotNil(HubFile(m.url.absoluteString), m.id)
+            if m.id == MiniRules.model {
+                XCTAssertNotNil(m.url.absoluteString.wholeMatch(of: /https:\/\/github\.com\/Clujkeebs\/Wingman-AI\/releases\/download\/winglet-[1-9][0-9]*\/winglet\.gguf/))
+            } else {
+                XCTAssertNotNil(m.url.absoluteString.wholeMatch(of: /https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[0-9a-f]{40}\/[\w.-]+\.gguf/), m.id)
+                XCTAssertNotNil(HubFile(m.url.absoluteString), m.id)
+            }
             XCTAssertNotNil(m.id.wholeMatch(of: /[a-z0-9.-]+/), "it is also the file’s name")
             XCTAssertGreaterThan(m.bytes, 100_000_000)
             XCTAssertFalse(m.about.isEmpty)
@@ -111,7 +115,7 @@ final class LocalTests: XCTestCase {
         let said = js.evaluateScript("JSON.stringify(Mini.SETUP.model)")?.toString() ?? ""
         let model = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(said.utf8)) as? [String: Any])
         let sum = model["sha256"] as? String ?? "", mini = LocalModels.mini
-        try XCTSkipIf(sum.isEmpty, "not chosen yet: the list has a stand-in")
+        XCTAssertFalse(sum.isEmpty)
         XCTAssertEqual(mini.sha256, sum.lowercased())
         XCTAssertEqual(mini.bytes, (model["bytes"] as? NSNumber)?.int64Value)
         XCTAssertEqual(mini.url.lastPathComponent, (model["file"] as? String)?.split(separator: "/").last.map(String.init))
@@ -283,6 +287,8 @@ final class LocalTests: XCTestCase {
 
     func testThinkingIsTurnedOffWhereAModelHasIt() {
         XCTAssertEqual(ChatFormat(template: "{%- if '</think>' in content %}").quiet, "<think>\n\n</think>\n\n")
+        XCTAssertTrue(ChatFormat(template: "{{- bos_token }}{{ '<|im_start|>system' }}").explicitStart)
+        XCTAssertFalse(ChatFormat(template: "{{ '<|im_start|>system' }}").explicitStart)
         XCTAssertEqual(ChatFormat(template: "chatml").quiet, "")
     }
 }
