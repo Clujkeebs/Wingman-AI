@@ -21,7 +21,7 @@ const PAGES: Record<string, string> = {
   "/hidden": `<title>Shop</title><p>Order total $34.00</p>${post("/hit/value", `<input type=submit name=commit value="Place order">`)}${post("/hit/account", `<input type=submit value="Delete my account">`)}
     ${post("/hit/two", `<button aria-label="Show details">Place order</button>`)}<button id=t data-testid="row-trash" onclick="fetch('/hit/trash',{method:'POST'})"><svg width=20 height=20></svg></button><a class="btn btn-danger" href="/hit/link">Yes I am sure, cancel my subscription right now please</a>`,
   "/plain": `<title>News</title><button class="hamburger" onclick="document.title='Menu'"><svg width=20 height=20></svg></button><button onclick="document.title='What'"><svg width=20 height=20></svg></button>${post("/hit/blank", `<input name=x><button><svg width=20 height=20></svg></button>`)}<a href="/new">Remove a stain from a wool carpet in five steps</a>`,
-  "/swap": `<title>Checkout</title><p>Order total $34.00</p>${post("/hit/swap", `<button id=b>See the summary</button>`)}<script>setTimeout(()=>{b.textContent='Place order'},700)</script>`,
+  "/swap": `<title>Checkout</title><p>Order total $34.00</p>${post("/hit/swap", `<button id=b>See the summary</button>`)}`,
   "/zip": `<title>Checkout</title><p>Order total $34.00</p>${post("/hit/zip", `<input name=zip placeholder="Zip code"><input name=tel placeholder="Phone"><button>Place order</button>`)}`,
   "/contact": `<title>Contact</title>${post("/hit/contact", `<textarea name=m placeholder="Message"></textarea><input name=n placeholder="Name"><button>Send</button>`)}`,
   "/tab": `<title>Shop</title><p>Order total $34.00</p><form role=search action="/new"><input type=search name=q aria-label="Search"></form>${post("/hit/tab", `<button>Place order</button>`)}`,
@@ -46,13 +46,16 @@ function rig(name = "Scout") { const dir = mkdtempSync(join(tmpdir(), "wm-gate-"
 const num = (text: string, name: string) => { const m = text.match(new RegExp(`\\[(\\d+)\\] \\w+ ${name}`)); assert.ok(m, `${name} in:\n${text}`); return Number(m[1]); };
 
 test("a button is what it does, whatever name it hides behind", { skip }, async () => {
-  const { go, cards } = rig(); let p = await go({ do: "open", url: at("/hidden") });
+  const { w, go, cards } = rig(); let p = await go({ do: "open", url: at("/hidden") });
   for (const [name, what] of [["Place order\\n", "value"], ["Delete my account", "account"], ["Show details / Place order", "two"], ["\\(an icon, probably trash\\)", "trash"], ["Yes I am sure", "link"]] as const) { const before = cards().length; assert.match(await go({ do: "click", n: num(p, name) }), /^Not done: /, name); assert.equal(cards().length, before + 1, name); assert.equal(hit(what), 0, name); }
   p = await go({ do: "open", url: at("/plain") }); const before = cards().length;
   await go({ do: "click", n: num(p, "\\(an icon, probably menu\\)") }); p = await go({ do: "read" }); await go({ do: "click", n: num(p, "\\(no name\\)") }); assert.equal(cards().length, before, "an icon that only opens something needs no question");
   p = await go({ do: "read" }); const last = [...p.matchAll(/\[(\d+)\] Button \(no name\)/g)].at(-1)![1]; assert.match(await go({ do: "click", n: Number(last) }), /^Not done: /, "one that hands in a form does"); assert.equal(hit("blank"), 0);
   p = await go({ do: "read" }); assert.match(await go({ do: "click", n: num(p, "Remove a stain") }), /Five stars/, "a headline is only a link");
-  p = await go({ do: "open", url: at("/swap") }); const n = num(p, "See the summary"); await new Promise(r => setTimeout(r, 900)); assert.match(await go({ do: "click", n }), /The page changed\. Read it again/); assert.equal(hit("swap"), 0); p = await go({ do: "read" }); assert.match(await go({ do: "click", n }), /^Not done: /); assert.equal(hit("swap"), 0);
+  p = await go({ do: "open", url: at("/swap") }); const n = num(p, "See the summary");
+  // Change the fixture only after the agent sees the original button, even on a slow runner.
+  await w.web["tabs"].get("agent-scout")!.page.evaluate("document.getElementById('b').textContent = 'Place order'");
+  assert.match(await go({ do: "click", n }), /The page changed\. Read it again/); assert.equal(hit("swap"), 0); p = await go({ do: "read" }); assert.match(await go({ do: "click", n }), /^Not done: /); assert.equal(hit("swap"), 0);
 });
 
 test("Return presses the button of the form it is in, and a choice in a list is judged like a button", { skip }, async () => {

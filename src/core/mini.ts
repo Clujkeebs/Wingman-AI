@@ -7,6 +7,8 @@ import { around, far, tellDevice } from "./around.js";
 import { clock, tellDay, tellTime, zoneOf } from "./clock.js";
 import { dial, dialed, type Dial } from "./dials.js";
 import { plainly } from "./plainly.js";
+export { orderFollowUp } from "./order.js";
+import { orderedAnswer } from "./order.js";
 import { quantityAnswer } from "./quantities.js";
 import { figures, sums } from "./sums.js";
 import { tune, tuned, type Tune } from "./tunes.js";
@@ -78,7 +80,7 @@ export function first(said: string, now: number, tz: string): Plan | null {
     const a = agenda(u, t);
     return a?.what === "list" ? run(does("todos", "todos", { list: a.on }, { ask: a })) : null;
   }
-  const quantity = quantityAnswer(u);
+  const quantity = orderedAnswer(said) ?? quantityAnswer(u);
   if (quantity) return say(quantity);
   const greeting = u.match(/^(hi|hello|hey|good morning|good afternoon|good evening)(?:,? (?:there|wingman|winglet))?$/);
   if (greeting) return say(`${Title(greeting[1]!)}! What would you like to work on?`);

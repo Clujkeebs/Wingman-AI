@@ -724,6 +724,11 @@ final class Brain: ObservableObject {
                 let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
                 if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name(source) }
                 if source == .device, MiniAnswer.here {
+                    if let last = before.first, let value = MiniRules.shared.followUp(text, asked: last.asked, answer: last.answer) {
+                        if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = "Device tools" }
+                        settle(id, .said(value))
+                        return
+                    }
                     let out = try await MiniAnswer.ask(text, before: before) { [weak self] words in
                         guard let self, let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
                         self.requests[i].reply = words

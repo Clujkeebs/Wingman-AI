@@ -120,3 +120,30 @@ test("read-only list requests and explicit media controls stay separate", () => 
   assert.deepEqual(pause?.do === "run" && pause.steps[0]?.args,{turn:"sound",play:false});
   assert.equal(first("Don't pause what I'm listening to",NOW,TZ),null);
 });
+
+test("ordering and comparison stay local without changing the original items or running commands", () => {
+  const check = (q: string, text: string) => assert.deepEqual(first(q, NOW, TZ), {do:"say", text});
+  check("Alphabetize Cedar, Alder, Maple.", "Alder, Cedar, Maple");
+  check("Alphabetise: Tram, car, Tram, bike", "bike, car, Tram, Tram");
+  check("Please sort in descending order: -10, 2, -2, 1.7", "2, 1.7, -2, -10");
+  check("Sort these numbers: 22, 3, 1", "1, 3, 22");
+  check("Which number is lower, -31.1 or -31.2?", "-31.2");
+  check("What is larger: 9.1 or 9.10?", "They’re equal.");
+  check("Which is greater, 9.9 or 9.11?", "9.9");
+  check("Deduplicate: blue, blue, green", "blue, green");
+  check("Count items: open Safari, pay rent, delete email", "3");
+  for (const request of ["Alphabetize my reminders", "Don't alphabetize blue, aqua", "Sort numbers: 4, , 3", "Which is larger, 20cm or 1m?", "Explain this: alphabetize a, b"]) assert.equal(first(request, NOW, TZ), null);
+});
+
+test("a short follow-up can reuse only the last comparison or a clearly numbered list", async () => {
+  const {orderFollowUp} = await import("../src/core/order.ts");
+  assert.equal(orderFollowUp("What about 12 and 54?", "Which is smaller, 9 or 8?", "8"), "12");
+  assert.equal(orderFollowUp("And 30 or 40?", "Which is greater, 8 or 9?", "9"), "40");
+  assert.equal(orderFollowUp("And 30 or 40?", "Are we there yet?", "9"), null);
+  assert.equal(orderFollowUp("Repeat the third option", "Suggest trips", "1) Rome\n2) Sydney\n3) Paris"), "Paris");
+  assert.equal(orderFollowUp("What is the last item?", "Rank some fruit", "1. Kiwi 2. Apple"), "Apple");
+  for (const malformed of ["1. Apple 3. Peach", "1. Apple", "3. Pear 4. Plum", "Try 1. Apple 2. Pear"]) {
+    assert.equal(orderFollowUp("What was the second one?", "", malformed), null);
+  }
+  assert.equal(orderFollowUp("Do the first one", "", "1. Open Mail 2. Delete all mail"), null);
+});

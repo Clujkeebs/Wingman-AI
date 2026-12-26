@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { openDb } from "../src/core/db.ts";
 import { baseOptions } from "../src/brain/agent.ts";
 import { Wingman } from "../src/brain/wingman.ts";
+import { Browsers } from "../src/hands/browser.js";
 import { serviceSite } from "../src/brain/catalog.ts";
 import { ServiceRoute } from "../src/brain/service-route.ts";
 
@@ -37,6 +38,8 @@ test("real SDK browser and WebFetch require discovery for this service before a 
   const go = async (a: any) => (await browser.handler(a, {})).content[0].text;
   const search = (query: string) => opts.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_name: "ToolSearch", tool_input: { query }, tool_response: {} });
   let calls = 0;
+  // This test supplies its own browser transport, including on runners without Chromium.
+  t.mock.getter(Browsers, "here", () => true);
   w.browse = async () => { calls++; return null; };
   assert.match(await go(site), /ToolSearch for mcp__github/);
   assert.match(await go({ do: "click", n: 1, url: "https://elsewhere.example", ...gap }), /Check MCP/);

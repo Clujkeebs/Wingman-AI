@@ -78,3 +78,20 @@ The compressed files ran on two CPU threads, with the full tests sharing the hos
     do
       npx tsx tools/mini/bench.mjs --cases tools/mini/planning-check.json --threads 2 --bin "$LLAMA" --model "$WINGLET/$model.gguf" --show
     done
+
+## Small conversations and list ordering
+
+The app can now handle simple ordering, comparison, counting, selecting an item from a numbered reply, and another pair of numbers after a comparison. The weights and thresholds are unchanged. Only a relevant recent exchange is considered for a follow-up. The benchmark supplies this history directly. History selection has separate unit tests.
+
+| Requests | Task Beta 2 correct / deferred / wrong | Quick Beta 1 correct / deferred / wrong |
+|---|---:|---:|
+| context-check, before the list changes | 9 / 2 / 1 | 2 / 10 / 0 |
+| context-check, replay after the changes | 10 / 2 / 0 | 6 / 6 / 0 |
+| conversation-check, first run on new wording | 10 / 2 / 0 | 8 / 4 / 0 |
+
+The task model repeated an unordered flower list as the answer. The app now sorts that kind of list directly. The new set exercises these features deliberately. Seven of the twelve new requests were handled entirely by local rules. On the five remaining requests the larger model provided three accepted answers, Quick just one. Both deferred a geography question and a bus capacity question. These are small app checks, unrelated to general model rankings. Device actions were evaluated as proposed steps. Speech, device permissions and performance on a real iPad are separate checks.
+
+    for model in work quick
+    do
+      npx tsx tools/mini/bench.mjs --cases tools/mini/conversation-check.json --threads 1 --bin "$LLAMA" --model "$WINGLET/$model.gguf" --show
+    done

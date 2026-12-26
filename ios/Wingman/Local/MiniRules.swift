@@ -40,6 +40,9 @@ final class MiniRules {
 
     /// What needs no model at all: sums, the clock, the calendar, lists, timers, sound. Nil: that is for a model.
     func first(_ text: String) -> Plan? { (call("first", [text, Self.now, Self.zone]) as? [String: Any]).map(read) }
+    func followUp(_ text: String, asked: String, answer: String) -> String? {
+        call("orderFollowUp", [text, asked, answer]) as? String
+    }
     /// What it may do with that. `said`: the last things you said, the newest last.
     func plan(_ w: LocalEngine.Written, said: [String], answer: String) -> Plan {
         let pieces = w.pieces.map { ["text": $0.text, "sure": $0.sure.isFinite ? $0.sure : -99] as [String: Any] }

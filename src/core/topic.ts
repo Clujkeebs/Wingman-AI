@@ -9,7 +9,7 @@ export function overlap(a: string, b: string) {
   return [...subject(b)].filter(t => terms.has(t)).length;
 }
 export function continuation(text: string) {
-  return /\b(?:it|its|that|this|those|these|them|the same|the previous|the last|the other|your answer|you said)\b|^(?:and|then|also|again|yes|no|okay|ok|continue|go on|try again|more|shorter|longer|instead|what about|how about|the (?:first|second|third)|keep going)\b/i.test(text.trim());
+  return /\b(?:it|its|that|this|those|these|them|the same|the previous|the last|the other|the (?:first|second|third|fourth|fifth|last) (?:one|item|option)|your answer|you said)\b|^(?:and|then|also|again|yes|no|okay|ok|continue|go on|try again|more|shorter|longer|instead|what about|how about|the (?:first|second|third)|keep going)\b/i.test(text.trim());
 }
 export function following(now: string, previous: string, answer = "") {
   return continuation(now) || !!overlap(now, previous) || /\?\s*$/.test(answer) && !/^(?:hello|hi|hey|thanks|thank you)\b/i.test(now.trim()) && now.split(/\s+/).length < 4 && !now.includes("?");

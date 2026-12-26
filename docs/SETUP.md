@@ -137,6 +137,12 @@ Update the existing entry in SideStore with the same Apple account and bundle id
 
 In **Settings → Your AIs**, let Wingman check the installed version. If it says **Winglet Beta 2**, you already have the current task model. Quick Beta 1 is current too. If it says **Winglet Beta 1**, use **Update to Beta 2 · 140 MB** on Wi-Fi. Keep the app open and allow about 1.8 GB of temporary space. Wingman verifies the changes and the resulting file before replacing the old one. If an update fails you can retry. Leave an unrecognized model in place. This patch only applies to the original Winglet Beta 1 download.
 
+### If you are installing a model for the first time
+
+Under **Settings → Your AIs**, use **Get** for a background download. If that fails, open **Download options → Download in parts on Wi-Fi**. Leave Wingman on screen. Each 32 MiB section is saved separately from the background session. After a pause, choose **Resume**. The app checks the completed model against the published SHA-256 before installing it.
+
+If you already saved a release file in Safari, go to **Your AIs → Qwen, import a model or use my computer → Import GGUF from Files**. An exact Winglet or Quick release file is recognized automatically. Importing a file requires enough space for a separate copy.
+
 ## Choose who answers
 
 Tap the AI name by the message field. Device choices stay on the device. The computer option uses your configured model server. Server choices change the default for Wingman and agents using that default. To keep a different AI on an agent, open its name and choose its AI. Background agents need a server model. Check the label on an individual reply to see which source actually answered. A usage percentage is the provider's allowance for the period.

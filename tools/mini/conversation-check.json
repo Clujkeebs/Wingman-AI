@@ -1,0 +1,14 @@
+[
+ {"id":"m1","kind":"local","say":"Sort in ascending order: 5.3, 5.03, 0.01, -4","ok":[{"do":"say","has":["^-4, 0.01, 5.03, 5.3$"],"not":[]}]},
+ {"id":"m2","kind":"local","say":"Deduplicate: Aster, Pine, Aster, Fir, Pine","ok":[{"do":"say","has":["^aster, pine, fir$"],"not":[]}]},
+ {"id":"m3","kind":"local","say":"Count items: lamp, extension cord, hat, book, bag","ok":[{"do":"say","has":["^5$"],"not":[]}]},
+ {"id":"m4","kind":"local","say":"How many 24-seat buses will it take to move 79 people?","ok":[{"do":"say","has":["\\b4\\b|four"],"not":["\\b3 buses"]}]},
+ {"id":"m5","kind":"follow","before":[{"who":"owner","text":"What number is smaller, 7 or 8?"},{"who":"wingman","text":"7"}],"say":"How about -9.5 or -9.7?","ok":[{"do":"say","has":["^-9.7$"],"not":[]}]},
+ {"id":"m6","kind":"follow","before":[{"who":"owner","text":"Rank four colors for a kitchen."},{"who":"wingman","text":"1) Sage\n2) Ivory\n3) Terracotta\n4) Sky blue"}],"say":"Which was the fourth option?","ok":[{"do":"say","has":["sky blue"],"not":[]}]},
+ {"id":"m7","kind":"follow","before":[{"who":"owner","text":"Suggest a team motto."},{"who":"wingman","text":"Kindness wins the relay."}],"say":"Please copy your answer","ok":[{"do":"copy","text":"^kindness wins the relay[.]$"}]},
+ {"id":"m8","kind":"follow","before":[{"who":"owner","text":"Convert three hours to minutes."},{"who":"wingman","text":"180 minutes."}],"say":"And seven hours?","ok":[{"do":"say","has":["420"],"not":["180"]}]},
+ {"id":"m9","kind":"task","say":"Add reorder hinges to my workshop list","ok":[{"do":"todo","title":"^reorder hinges$","list":"workshop"}]},
+ {"id":"m10","kind":"task","say":"Remind me in 37 minutes to strain the broth","ok":[{"do":"todo","title":"strain the broth","at":"2027-01-08T10:57"}]},
+ {"id":"m11","kind":"task","say":"Write a Python expression to count the items in a list called receipts","ok":[{"do":"say","has":["len[(]receipts[)]"],"not":[]}]},
+ {"id":"m12","kind":"task","say":"Which state is to the north of Oregon?","ok":[{"do":"say","has":["washington"],"not":["california"]}]}
+]

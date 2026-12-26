@@ -36,8 +36,9 @@ enum LocalAnswer {
         var next = text
         var result: [(asked: String, answer: String)] = []
         for turn in recent.prefix(3) where !turn.answer.isEmpty {
-            let follow = next.range(of: #"\b(it|its|that|this|those|them|these|the same|the other|your answer)\b|^(and|then|also|again|yes|no|continue|go on|shorter|longer|what about|how about|keep going)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-            let reply = turn.answer.hasSuffix("?") && next.split(separator: " ").count < 4 && !next.contains("?")
+            let follow = next.range(of: #"\b(it|its|that|this|those|them|these|the same|the other|the (?:first|second|third|fourth|fifth|last) (?:one|item|option)|your answer)\b|^(and|then|also|again|yes|no|continue|go on|shorter|longer|what about|how about|keep going)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let greeting = next.range(of: #"^(?:hello|hi|hey|thanks|thank you)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let reply = !greeting && turn.answer.hasSuffix("?") && next.split(separator: " ").count < 4 && !next.contains("?")
             guard follow || reply || !terms(turn.asked).isDisjoint(with: terms(next)) else { break }
             result.append((String(turn.asked.prefix(700)), String(turn.answer.prefix(900))))
             next = turn.asked

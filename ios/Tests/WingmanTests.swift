@@ -80,6 +80,21 @@ final class DownloadTests: XCTestCase {
     }
     private func log() async throws -> String { String(decoding: try await URLSession.shared.data(from: URL(string: base + "/log")!).0, as: UTF8.self) }
 
+    func testGetInPartsResumesOnlyTheMissingBytes() async throws {
+        let model = LocalModel(id: UUID().uuidString, name: "Sample", maker: "Tests", about: "", license: "",
+                               bytes: 20000, sha256: "", url: URL(string: base + "/small")!, memory: 1)
+        LocalModel.makeFolder()
+        defer { try? FileManager.default.removeItem(at: model.pieces) }
+        try Data(repeating: 120, count: 7500).write(to: model.pieces)
+        try await ModelTransfer.fetch(model, mobile: false) { _ in }
+        let calls = try await log()
+        XCTAssertTrue(calls.contains("small 7500"))
+        XCTAssertFalse(calls.contains("small 0"))
+        XCTAssertEqual(try Data(contentsOf: model.pieces), Data(repeating: 120, count: 20000))
+        XCTAssertFalse(ModelTransfer.accepts(status: 200, range: nil, bytes: 20000, start: 7500, end: 19999, total: 20000))
+        XCTAssertFalse(ModelTransfer.accepts(status: 206, range: "bytes 0-12499/20000", bytes: 12500, start: 7500, end: 19999, total: 20000))
+    }
+
     func testStoppedDownloadCarriesOnAndKeepsFinishedFiles() async throws {
         let first = make()
         let run = Task { try await first.download() }

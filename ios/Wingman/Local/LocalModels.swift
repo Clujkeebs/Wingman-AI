@@ -151,6 +151,7 @@ final class LocalModels: NSObject, ObservableObject {
     private var allowed: Set<String> = []
     private let path = NWPathMonitor()
     private var checks: [String: Task<Void, Never>] = [:]
+    @Published private(set) var recovering = Set<String>()
     private var tries: [String: Int] = [:]
     private var refused: [String: String] = [:]
     /// Went on from a stopped download. The address it kept may be too old by now.
@@ -239,6 +240,7 @@ final class LocalModels: NSObject, ObservableObject {
                 catch { states[m.id] = .failed("A different version is already saved here."); continue }
             }
             if has(m.file) { states[m.id] = .ready } else if has(m.part) { check(m) }
+            else if has(m.pieces) { states[m.id] = .failed("Part of this model is saved. Resume on Wi-Fi.") }
         }
         // Keep an explicit choice when another model finishes downloading later.
         if !chosen.isEmpty, !all.contains(where: { $0.id == chosen }) { chosen = ""; store.removeObject(forKey: "localModel") }
@@ -248,7 +250,7 @@ final class LocalModels: NSObject, ObservableObject {
             // Downloads iOS carried on while the app was closed.
             for over in [false, true] {
                 for t in await line(over).allTasks {
-                    guard let m = model(t), t.state == .running || t.state == .suspended, states[m.id] != .ready else { t.cancel(); continue }
+                    guard let m = model(t), t.state == .running || t.state == .suspended, states[m.id] != .ready, checks[m.id] == nil else { t.cancel(); continue }
                     let ride = Ride(mobile: over, id: t.taskIdentifier)
                     if let mine = active[m.id], mine != ride { t.cancel(); continue }
                     active[m.id] = ride
@@ -355,6 +357,16 @@ final class LocalModels: NSObject, ObservableObject {
         }
         let model = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
         try Task.checkCancellation()
+        // A downloaded release imported via Files should get the same local tools as Get.
+        if let known = [Self.mini, Self.quick].first(where: { $0.sha256 == model.sha256 || ($0.id == Self.mini.id && model.sha256 == WingletUpdate.oldHash) }) {
+            if states[known.id] == .ready { return known.short + " is already installed. Check its version in Your AIs." }
+            guard active[known.id] == nil, checks[known.id] == nil, !recovering.contains(known.id) else { throw Problem.busy }
+            try FileManager.default.moveItem(at: temp, to: known.file)
+            if known.id == Self.mini.id { betaOne = model.sha256 == WingletUpdate.oldHash; updateMessage = "" }
+            states[known.id] = .ready
+            for url in [known.rest, known.pieces, known.part] { try? FileManager.default.removeItem(at: url) }
+            return known.short + " is ready in Your AIs."
+        }
         if let ready = all.first(where: { states[$0.id] == .ready && $0.sha256 == model.sha256 }) {
             return ready.name + " is already here."
         }
@@ -403,11 +415,46 @@ final class LocalModels: NSObject, ObservableObject {
 
     // MARK: Getting them
 
+    /// Keep this path independent of the iOS background session and its opaque resume data.
+    func recover(_ m: LocalModel, mobile: Bool = false) {
+        guard MiniRules.supports(m.id), !Fixture.on, checks[m.id] == nil, active[m.id] == nil,
+              !recovering.contains(m.id), states[m.id] != .ready else { return }
+        LocalModel.makeFolder()
+        let already = ModelTransfer.size(m.pieces)
+        let free = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max
+        guard free > m.bytes - already + 100_000_000 else {
+            states[m.id] = .failed("Free up space for the rest of the model, then resume.")
+            return
+        }
+        if mobile { allowed.insert(m.id) } else { allowed.remove(m.id) }
+        recovering.insert(m.id)
+        states[m.id] = .loading(min(1, Double(already) / Double(m.bytes)))
+        checks[m.id] = Task {
+            defer { recovering.remove(m.id) }
+            do {
+                try await ModelTransfer.fetch(m, mobile: mobile) { value in
+                    await MainActor.run {
+                        if !Task.isCancelled { self.states[m.id] = .loading(value) }
+                    }
+                }
+                try Task.checkCancellation()
+                try FileManager.default.moveItem(at: m.pieces, to: m.part)
+                check(m)
+            } catch {
+                guard !Task.isCancelled else { return }
+                checks[m.id] = nil
+                states[m.id] = .failed(error.localizedDescription + " Resume on Wi-Fi with Wingman open.")
+            }
+        }
+    }
+
     /// Waits for Wi-Fi when there is none, unless you said yes to mobile data for this one.
     func get(_ m: LocalModel, mobile: Bool = false) {
         guard !m.url.isFileURL, !Fixture.on, active[m.id] == nil, states[m.id] != .ready, states[m.id] != .checking else { return }
         if mobile { allowed.insert(m.id) } else { allowed.remove(m.id) }
         if has(m.part) { check(m); return }
+        guard !recovering.contains(m.id) else { return }
+        if MiniRules.supports(m.id), has(m.pieces) { recover(m, mobile: mobile); return }
         let free = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max
         let need = m.bytes + 500_000_000
         guard free > need else {
@@ -421,7 +468,7 @@ final class LocalModels: NSObject, ObservableObject {
     /// Stops and keeps what arrived, for the next time.
     func stop(_ m: LocalModel) {
         halt(m)
-        states[m.id] = State.none
+        states[m.id] = has(m.pieces) ? .failed("Paused. Resume to keep your progress.") : State.none
     }
     @discardableResult private func halt(_ m: LocalModel) -> Task<Void, Never>? {
         let ride = active.removeValue(forKey: m.id)
@@ -436,7 +483,7 @@ final class LocalModels: NSObject, ObservableObject {
     }
     /// You don’t want to wait for Wi-Fi: it goes on over mobile data from where it is.
     func goMobile(_ m: LocalModel) {
-        guard !Fixture.on, case .loading = states[m.id], active[m.id]?.mobile != true else { return }
+        guard !Fixture.on, !recovering.contains(m.id), case .loading = states[m.id], active[m.id]?.mobile != true else { return }
         allowed.insert(m.id)
         let halted = halt(m)
         Task {
@@ -455,7 +502,7 @@ final class LocalModels: NSObject, ObservableObject {
     private func saw(cut now: Bool, costly dear: Bool) {
         if cut != now { cut = now }
         if costly != dear { costly = dear }
-        for m in all where active[m.id] == nil && waits(m) == nil { // held up until now
+        for m in all where active[m.id] == nil && !recovering.contains(m.id) && waits(m) == nil { // held up until now
             if case .loading = states[m.id] { tries[m.id] = 0; begin(m) }
         }
     }
@@ -472,7 +519,7 @@ final class LocalModels: NSObject, ObservableObject {
         }
         checks.removeValue(forKey: m.id)?.cancel()
         if current == m { job?.cancel(); Task { await engine.unload() } }
-        for file in [m.file, m.part, m.rest] { try? FileManager.default.removeItem(at: file) }
+        for file in [m.file, m.part, m.rest, m.pieces] { try? FileManager.default.removeItem(at: file) }
         states[m.id] = nil
         if chosen == m.id { chosen = "" }
         if added.contains(m) { added.removeAll { $0.id == m.id }; keep() }
@@ -490,12 +537,12 @@ final class LocalModels: NSObject, ObservableObject {
     private func ride(_ s: URLSession, _ t: URLSessionTask) -> Ride { Ride(mobile: s.configuration.identifier == LocalModels.mobileName, id: t.taskIdentifier) }
 
     private func begin(_ m: LocalModel) {
-        guard active[m.id] == nil else { return }
+        guard active[m.id] == nil, checks[m.id] == nil, !recovering.contains(m.id), states[m.id] != .ready else { return }
         LocalModel.makeFolder()
         refused[m.id] = nil
         let saved = try? Data(contentsOf: m.rest), over = allowed.contains(m.id), session = line(over)
         try? FileManager.default.removeItem(at: m.rest)
-        let t = saved.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: m.url)
+        let t = saved.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: URLRequest(url: m.url, cachePolicy: .reloadIgnoringLocalCacheData))
         if saved == nil { resumed.remove(m.id) } else { resumed.insert(m.id) }
         t.taskDescription = m.id
         t.countOfBytesClientExpectsToReceive = m.bytes
@@ -515,6 +562,7 @@ final class LocalModels: NSObject, ObservableObject {
             checks[m.id] = nil
             if good == true, (try? FileManager.default.moveItem(at: part, to: m.file)) != nil {
                 if m.id == Self.mini.id { betaOne = false; updateMessage = "" }
+                for url in [m.rest, m.pieces] { try? FileManager.default.removeItem(at: url) }
                 states[m.id] = .ready
             } else {
                 try? FileManager.default.removeItem(at: part)
@@ -553,7 +601,8 @@ extension LocalModels: URLSessionDownloadDelegate {
     // The session calls these on the main queue.
     nonisolated func urlSession(_ session: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         MainActor.assumeIsolated {
-            guard let m = model(t) else { return }
+            guard let m = model(t), !recovering.contains(m.id), states[m.id] != .ready,
+                  active[m.id] == nil || active[m.id] == ride(session, t) else { return }
             let status = (t.response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 || status == 206 else { refused[m.id] = "HTTP \(status)"; return }
             LocalModel.makeFolder()
@@ -576,14 +625,20 @@ extension LocalModels: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, task t: URLSessionTask, didCompleteWithError error: Error?) {
         MainActor.assumeIsolated {
             // A download you stopped is no longer the active one. One that ended while the app was closed never was.
-            guard let m = model(t), active[m.id] == nil || active[m.id] == ride(session, t) else { return }
+            guard let m = model(t), !recovering.contains(m.id), states[m.id] != .ready,
+                  active[m.id] == nil || active[m.id] == ride(session, t) else { return }
             let mine = active.removeValue(forKey: m.id) != nil
             // Swiped away in the middle: iOS hands over what is needed to go on at the next start, and only once.
             if !mine, error != nil, !has(m.rest), !has(m.file), let data = (error as? NSError)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? data.write(to: m.rest, options: .atomic) }
             if let error {
                 guard mine || (error as NSError).code != NSURLErrorCancelled else { return }
                 if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? data.write(to: m.rest, options: .atomic) }
-                again(m, "The download stopped. Get it again to carry on from there.")
+                let problem = error as NSError
+                if problem.domain == NSURLErrorDomain && problem.code == NSURLErrorCannotWriteToFile {
+                    states[m.id] = .failed("Couldn’t save the model. Check free space in Settings.")
+                } else {
+                    again(m, "\(problem.localizedDescription) (\(problem.code))")
+                }
             } else if let why = refused.removeValue(forKey: m.id) {
                 // The address of a stopped download runs out after a while. Then it starts over, once.
                 if resumed.remove(m.id) != nil { begin(m) } else { states[m.id] = .failed("The model host refused the download (\(why)). Try again later.") }

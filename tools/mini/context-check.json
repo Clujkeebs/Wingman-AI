@@ -1,0 +1,14 @@
+[
+ {"id":"1","kind":"fresh","lang":"en","say":"Give me a JS function named double that takes x and doubles it.","ok":[{"do":"say","has":["double","(x\\s*\\*\\s*2|2\\s*\\*\\s*x|x\\s*\\+\\s*x)"],"not":["pottery","kiln"]}]},
+ {"id":"2","kind":"fresh","lang":"en","say":"What is the capital of Finland?","ok":[{"do":"say","has":["helsinki"],"not":["nelly","flowers"]}]},
+ {"id":"3","kind":"fresh","lang":"en","say":"Give me one line of Python that prints the word 'welcome'.","ok":[{"do":"say","has":["print\\(['\\x22]welcome['\\x22]\\)"],"not":["tree","elms"]}]},
+ {"id":"4","kind":"fresh","lang":"en","say":"Make a numbered list of three ways to get around town.","ok":[{"do":"say","has":["1[.)]","2[.)]","3[.)]"],"not":["coffee","boxes"]}]},
+ {"id":"5","kind":"fresh","lang":"en","say":"Which is larger, 83 or 38?","ok":[{"do":"say","has":["\\b83\\b"],"not":["camera","frame","38 is (larger|greater|bigger)"]}]},
+ {"id":"6","kind":"fresh","lang":"en","say":"Alphabetize rose, daisy, aster.","ok":[{"do":"say","has":["aster.*daisy.*rose"],"not":["frost","tomato"]}]},
+ {"id":"7","kind":"follow","lang":"en","before":[{"who":"owner","text":"Suggest a subject line for the spring fundraiser"},{"who":"wingman","text":"Help our school garden grow"}],"say":"Copy that","ok":[{"do":"copy","text":"^help our school garden grow$"}]},
+ {"id":"8","kind":"follow","lang":"en","before":[{"who":"owner","text":"Name a sailboat"},{"who":"wingman","text":"Wild Harbor"}],"say":"Copy it to the clipboard","ok":[{"do":"copy","text":"^wild harbor$"}]},
+ {"id":"9","kind":"follow","lang":"en","before":[{"who":"owner","text":"Suggest three books"},{"who":"wingman","text":"1. Dune 2. Emma 3. Frankenstein"}],"say":"What was the second one?","ok":[{"do":"say","has":["emma"],"not":[]}]},
+ {"id":"10","kind":"follow","lang":"en","before":[{"who":"owner","text":"Plan a menu for a brunch"},{"who":"wingman","text":"Try waffles with a pear salad."}],"say":"Make it gluten free.","ok":[{"do":"say","has":["gluten|almond|rice flour"],"not":[]}]},
+ {"id":"11","kind":"follow","lang":"en","before":[{"who":"owner","text":"Which is greater, 4 or 7?"},{"who":"wingman","text":"7 is greater."}],"say":"What about 36 and 19?","ok":[{"do":"say","has":["\\b36\\b"],"not":[]}]},
+ {"id":"12","kind":"follow","lang":"en","before":[{"who":"owner","text":"What is the capital of Austria?"},{"who":"wingman","text":"Vienna."}],"say":"And Portugal?","ok":[{"do":"say","has":["lisbon"],"not":[]}]}
+]

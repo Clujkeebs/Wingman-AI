@@ -119,11 +119,28 @@ struct ModelRow: View {
         case .loading(let part):
             ProgressView(value: part).tint(Palette.accent)
             Text(far(part)).font(.footnote).foregroundStyle(Palette.ink2)
-            if models.waits(model) == .wifi { MobileKey(model: model) { Text("Use mobile data").font(.footnote.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 32).contentShape(Rectangle()) }.buttonStyle(.plain) }
+            if models.recovering.contains(model.id) {
+                Text("Saving each section. Keep Wingman open.").font(.footnote).foregroundStyle(Palette.ink2)
+            } else if models.waits(model) == .wifi { MobileKey(model: model) { Text("Use mobile data").font(.footnote.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 32).contentShape(Rectangle()) }.buttonStyle(.plain) }
         case .checking: Text("One last check").font(.footnote).foregroundStyle(Palette.ink2)
-        case .failed(let why): Text(why).font(.footnote).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
+        case .failed(let why):
+            Text(why).font(.footnote).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
+            if own && able { recovery }
+        case .none:
+            if own && able { recovery }
         default: EmptyView()
         }
+    }
+    private var recovery: some View {
+        let saved = ModelTransfer.size(model.pieces)
+        return Menu {
+            Button(saved > 0 ? "Resume on Wi-Fi" : "Download in parts on Wi-Fi") { models.recover(model) }
+            Link("Download in Safari instead", destination: model.url)
+            Text("Keep Wingman open for sections. For a Safari download, use Import GGUF from Files in the Qwen and import menu.")
+        } label: {
+            Label(saved > 0 ? "Resume · " + ByteCountFormatter.string(fromByteCount: saved, countStyle: .file) + " saved" : "Download options", systemImage: "arrow.down.circle")
+                .font(.subheadline.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 44)
+        }.buttonStyle(.borderless)
     }
     private func far(_ part: Double) -> String {
         let done = "\(Int((min(1, max(0, part)) * 100).rounded()))%"
@@ -176,7 +193,13 @@ struct MiniOffer: View {
         VStack(alignment: .leading, spacing: 14) {
             switch models.states[one.id] ?? LocalModels.State.none {
             case .none: offer
-            case .failed(let why): words(one.short, why, Palette.bad); HStack(spacing: 10) { get("Try again"); aside }
+            case .failed(let why):
+                words(one.short, why, Palette.bad)
+                HStack(spacing: 10) { get("Try again"); aside }
+                if MiniRules.supports(one.id) {
+                    Button(ModelTransfer.size(one.pieces) > 0 ? "Resume on Wi-Fi" : "Download in parts on Wi-Fi") { models.recover(one) }
+                        .font(.body.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 44)
+                }
             case .loading(let part): loading(part)
             case .checking: line(false)
             case .ready: Label("\(one.short) is ready", systemImage: "checkmark").font(.body.weight(.medium))
@@ -205,7 +228,8 @@ struct MiniOffer: View {
     @ViewBuilder private func loading(_ part: Double) -> some View {
         line(true)
         ProgressView(value: part).tint(Palette.accent)
-        if models.waits(one) == .wifi { MobileKey(model: one) { QuietLabel(text: "Use mobile data") } }
+        if models.recovering.contains(one.id) { Text("Keep Wingman open. Each section is saved.").font(.footnote) }
+        else if models.waits(one) == .wifi { MobileKey(model: one) { QuietLabel(text: "Use mobile data") } }
     }
     private func line(_ stops: Bool) -> some View {
         HStack(spacing: 12) {

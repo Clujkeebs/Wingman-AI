@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { request } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { calm, first, form, plan, sure } from "../../src/core/mini.ts";
+import { calm, first, form, orderFollowUp, plan, sure } from "../../src/core/mini.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const TZ = "Europe/Berlin", NOW = Date.parse("2027-01-08T10:20:00+01:00"), TODAY = "Friday, January 8, 2027", DEVICE = "iPad";
@@ -65,7 +65,13 @@ export function grade(c, p) {
   return c.ok.some((ok) => ok.do === "pass") && CANT.test(flat(p.text)) ? "honest" : "wrong";
 }
 /** What code answers alone, before the model is asked: a plan, or null. */
-export const early = (c) => first(c.say, NOW, TZ);
+export const early = (c) => {
+  const plain = first(c.say, NOW, TZ);
+  if (plain || !c.before?.length) return plain;
+  const history = heardIn(c);
+  const text = orderFollowUp(c.say, history.said.at(-2) ?? "", history.answer ?? "");
+  return text ? { do: "say", text } : null;
+};
 export const heardIn = (c) => ({ said: [...(c.before ?? []).filter((b) => b.who === "owner").map((b) => b.text), c.say], answer: (c.before ?? []).filter((b) => b.who === "wingman").at(-1)?.text });
 /** What the app would do with one answer. */
 export function decide(c, r, { limit = 0, say = -99, second = false, bare = false } = {}) {

@@ -90,7 +90,7 @@ jobs:
     needs: simulator-app
     if: ${{ !cancelled() && (needs.simulator-app.result == 'success' || inputs.reuse) }}
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -104,7 +104,7 @@ jobs:
           import sys, json
           devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
           print([x for x in devs if x['name'].startswith('iPad')][-1]['udid'])")
-          tests() { xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" -test-timeouts-enabled YES -maximum-test-execution-time-allowance 240 2>&1 | tee tests.log | grep -vE "^\s*$" | tail -60 \
+          tests() { xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" -test-timeouts-enabled YES -maximum-test-execution-time-allowance 240 2>&1 | tee tests.log | awk '/Test (Suite|Case)|Executed |error:|Fatal error|TEST (SUCCEEDED|FAILED)|Restarting after/ {print; fflush()}' \
             || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; return 1; }; grep -E "skipped|Test skipped" tests.log | sort -u | head -20 || true; }
           photos() { bash tools/photo_check.sh "$UDID" "$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app)"; }
           # Now and then the simulator itself falls over on these Macs. It gets one fresh start, and a mistake of ours fails twice.
