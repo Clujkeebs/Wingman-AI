@@ -1,6 +1,6 @@
 # How Winglet is made
 
-Winglet Beta 1 is the small model available for download in Wingman. It runs on the iPad or iPhone itself, costs nothing and works without the internet.
+Winglet Beta 2 adds a second training pass to Beta 1. The original adapter is kept for reproduction. The release workflow merges tasks.safetensors. It runs on the iPad or iPhone itself, costs nothing and works without the internet.
 It does one thing: it reads what the owner says and writes one short order for the app, or an answer, or "this is not for me".
 The app checks every order against the owner's own words before anything happens (`src/core/mini.ts`).
 
@@ -35,3 +35,18 @@ The base in the workflow is pinned. For generation and calibration use the Q4_K_
 The first run considered 371 questions. 48 were time-sensitive and skipped generation. Of 323 graded triples, 48 passed the automated filters. Manual review retained 33. The final training set had 3,572 examples (312,432 tokens, including 60,196 target tokens). The overlap check found no near matches to the 105 held cases.
 
 Raise release/winglet to build, evaluate and publish. The workflow uses the prompt, grammar and confidence limits in setup.json. It requires every held case, at most eight errors and at least 50 correct overall. An honest handoff counts separately. After publication, copy the measured settings and exact release metadata into src/core/mini.json and the iOS catalogue. Regenerate the bundle with node tools/mini/bundle.mjs.
+
+## Winglet Quick
+
+Quick starts from the Qwen team's [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B/tree/c1899de289a04d12100db370d81485cdf75e47ca), Apache 2.0. It uses the same 3,572 training examples and the credits above. Its tokenizer gives 317,278 tokens, including 59,354 target tokens. The adapter in quick.safetensors was fitted from layer 10 for 533 updates. Final sampled validation loss was 0.1268. The workflow winglet-quick.yml merges the adapter and uses Q4_K_M without an importance matrix. Increase release/winglet-quick to publish a new version.
+
+    python tools/mini/train/train.py "$WINGLET/quick" "$WINGLET/set.json" "$WINGLET/quick-out" --from 10 --every 200 --threads 4
+
+## Winglet Beta 2
+
+Start with the first adapter from commit 226e943. work.py mixes 420 examples from the first lesson with 414 authored examples covering task lists, priorities, short snippets and when to defer. No user data is included. The added code examples teach text responses only. This is another fine-tuning pass with fresh optimizer state.
+
+    python tools/mini/train/work.py "$WINGLET/set.json" "$WINGLET/work.json"
+    python tools/mini/train/train.py "$WINGLET/base" "$WINGLET/work.json" "$WINGLET/work-out" --resume tools/mini/train/winglet.safetensors --lr 0.00008 --every 200 --threads 4
+
+Use the work-check.json cases separately from the original held split. Both sets now include examples that informed deterministic app rules. The overlap check found zero near matches to either training set on the 26 new prompts.

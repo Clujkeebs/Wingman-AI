@@ -206,7 +206,7 @@ final class Prefs: ObservableObject {
 
     func load() async { await run { try await SharedConfig.get("/v1/prefs") as? [String: Any] } }
     func set(_ key: String, _ value: Any) { Task { await keep(key, value) } }
-    func saveChoices(_ values: [String: Any]) async -> Bool { await run { try await SharedConfig.post("/v1/prefs", values) } }
+    func saveChoices(_ values: [String: Any]) async -> Bool { await run { try await SharedConfig.post("/v1/prefs", values, timeout: 15) } }
     /// False when the server doesn't have it.
     @discardableResult func keep(_ key: String, _ value: Any) async -> Bool { await run { try await SharedConfig.post("/v1/prefs", [key: value]) } }
 

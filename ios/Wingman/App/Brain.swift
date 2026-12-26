@@ -709,7 +709,7 @@ final class Brain: ObservableObject {
                 if let out = await MiniAnswer.known(text) { settle(id, out); return }
                 guard LocalAnswer.ready else {
                     let models = LocalModels.shared
-                    complete(id, ["ok": false, "say": ModelWords.missing(coming: models.coming?.short, fits: models.fits(LocalModels.mini), device: UIDevice.word)])
+                    complete(id, ["ok": false, "say": ModelWords.missing(coming: models.coming?.short, fits: models.fits(models.suggested), device: UIDevice.word)])
                     return
                 }
                 let source = await LocalAnswer.source()

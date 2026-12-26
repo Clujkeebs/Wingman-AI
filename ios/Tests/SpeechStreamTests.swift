@@ -3,6 +3,13 @@ import XCTest
 
 @MainActor
 final class SpeechStreamTests: XCTestCase {
+    func testSetupNeverEnablesHandsFreeFollowUp() {
+        let now = Date()
+        XCTAssertLessThan(Voice.followUpDeadline(setup: true, heard: "yes please", at: now), now)
+        XCTAssertLessThan(Voice.followUpDeadline(setup: true, heard: "", at: now), now)
+        XCTAssertGreaterThan(Voice.followUpDeadline(setup: false, heard: "read my calendar", at: now), now)
+    }
+
     func testSentencesComeOutAsTheyFinish() {
         var feed = SentenceFeed()
         XCTAssertEqual(feed.add("It is 3"), [])

@@ -1,0 +1,80 @@
+name: winglet-quick
+# Puts Winglet, the small model on the device, together out of its open base and what it learned (tools/mini/train/quick.safetensors),
+# makes it small, asks it every held-back sentence with the engine that is in the app, and publishes the file.
+# To publish, raise the number in release/winglet-quick and push.
+on:
+  push:
+    branches: [main, claude/determined-maxwell-bofife]
+    paths: ["release/winglet-quick"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    permissions:
+      contents: write
+    concurrency: winglet-quick
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: Qwen/Qwen3-0.6B
+      COMMIT: c1899de289a04d12100db370d81485cdf75e47ca
+      ENGINE: b10373   # the llama.cpp release inside the app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Get the base, the engine and the tools
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc   # room for the files
+          npm ci --ignore-scripts
+          git clone -q --depth 1 -b "$ENGINE" https://github.com/ggml-org/llama.cpp ../llama.cpp
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q safetensors transformers sentencepiece protobuf ../llama.cpp/gguf-py
+          pip install -q huggingface_hub
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download(os.environ["BASE"], revision=os.environ["COMMIT"], local_dir="../base",
+                            allow_patterns=["*.json", "*.safetensors", "*.jinja", "merges.txt"])
+          PY
+          for f in config.json tokenizer.json tokenizer_config.json model.safetensors merges.txt; do
+            test -s "../base/$f" || { echo "::error::Missing base file $f"; exit 1; }
+          done
+          echo 'f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b  ../base/model.safetensors' | sha256sum -c -
+          curl -fsSL -o ../engine.tgz "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz"
+          mkdir -p ../engine && tar xzf ../engine.tgz -C ../engine --strip-components 1
+      - name: Put it together and make it small
+        run: |
+          set -euo pipefail
+          python tools/mini/train/merge.py ../base tools/mini/train/quick.safetensors ../merged
+          python ../llama.cpp/convert_hf_to_gguf.py ../merged --outtype bf16 --outfile ../winglet-full.gguf --model-name "Winglet Quick"
+          rm -rf ../merged ../base
+          mkdir -p out
+          ../engine/llama-quantize ../winglet-full.gguf out/winglet-quick.gguf Q4_K_M
+          SIZE=$(stat -c %s out/winglet-quick.gguf); echo "$SIZE bytes"
+          [ "$SIZE" -lt 550000000 ] || { echo "::error::bigger than 550 MB"; exit 1; }
+          sha256sum out/winglet-quick.gguf | cut -d' ' -f1 > out/winglet-quick.sha256
+          { echo "file=winglet-quick.gguf"; echo "bytes=$SIZE"; echo "sha256=$(cat out/winglet-quick.sha256)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Ask it every held-back sentence
+        run: |
+          set -euo pipefail
+          npx tsx tools/mini/bench.mjs --bin ../engine --model out/winglet-quick.gguf --name quick --setup tools/mini/train/setup.json --split held --wrong 8 --out out/held.json | tee out/held.txt
+          awk -F'|' '/^\| all / { ok = ($3 + 0 >= 50) } END { exit !ok }' out/held.txt
+          npx tsx tools/mini/bench.mjs --bin ../engine --model out/winglet-quick.gguf --name quick --setup tools/mini/train/setup.json --cases tools/mini/work-check.json --wrong 0 --out out/work.json | tee out/work.txt
+          { echo '```'; cat out/held.txt out/work.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: quick-measured, path: "out/held.*" }
+      - name: Publish it
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          N=$(tr -d '[:space:]' < release/winglet-quick); [[ "$N" =~ ^[0-9]+$ ]] || { echo "::error::release/winglet-quick must hold a number"; exit 1; }
+          TAG="winglet-quick-$N"
+          gh release view "$TAG" >/dev/null 2>&1 && { echo "::error::$TAG is out already. A published file never changes: raise the number."; exit 1; }
+          cp tools/mini/train/README.md out/README.md
+          gh release create "$TAG" tools/mini/train/LICENSE.txt out/winglet-quick.gguf out/winglet-quick.sha256 out/README.md out/held.txt out/work.txt --prerelease --title "Winglet Quick Beta $N" \
+            --notes-file tools/mini/train/QUICK.md --target "$GITHUB_SHA"

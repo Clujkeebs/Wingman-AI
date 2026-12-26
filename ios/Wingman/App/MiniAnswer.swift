@@ -5,7 +5,7 @@ import UIKit
 @MainActor
 enum MiniAnswer {
     enum Outcome { case said(String), failed(String), beyond(String) }
-    static var here: Bool { LocalModels.shared.current?.id == MiniRules.model && MiniRules.shared.setup != nil }
+    static var here: Bool { MiniRules.supports(LocalModels.shared.current?.id) && MiniRules.shared.setup != nil }
 
     /// What it did last, to take it back.
     private static var last: (at: Date, back: [(what: String, args: [String: Any])], names: String)?
@@ -17,12 +17,10 @@ enum MiniAnswer {
         let system = setup.system.replacingOccurrences(of: "{device}", with: device).replacingOccurrences(of: "{today}", with: Date().formatted(Date.FormatStyle(date: .complete, time: .omitted, locale: Locale(identifier: "en_US"))))
         // Only what was talked about lately goes along, its own answers in the form it writes in.
         let turns = LocalAnswer.turns(rules: system, before: before.prefix(3).map { (asked: $0.asked, answer: rules.form($0.answer)) }, now: text)
-        let written = try await LocalModels.shared.act(turns, grammar: setup.grammar) { raw in
-            let words = rules.sofar(raw)
-            if !words.isEmpty { onText(words) }
-        }
+        // A partial sentence can be rejected when confidence and the full request are checked.
+        let written = try await LocalModels.shared.act(turns, grammar: setup.grammar) { _ in }
         switch rules.plan(written, said: before.prefix(2).reversed().map(\.asked) + [text], answer: before.first?.answer ?? "") {
-        case .say(let words), .ask(let words): return .said(words)
+        case .say(let words), .ask(let words): onText(words); return .said(words)
         case .pass(let why): return .beyond(why)
         case .run(let steps): return await run(steps)
         }

@@ -8,6 +8,8 @@ final class MiniRules {
     static let shared = MiniRules()
     /// Winglet, the model all of this was measured with.
     nonisolated static let model = "winglet"
+    nonisolated static let quick = "winglet-quick"
+    nonisolated static func supports(_ id: String?) -> Bool { id == model || id == quick }
 
     struct Setup: Decodable { let system: String; let grammar: String; let limit: Double; let sayLimit: Double? }
     struct Step: Codable, Equatable { let `do`: String; let tool: String }

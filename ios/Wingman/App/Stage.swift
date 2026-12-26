@@ -314,7 +314,7 @@ struct ShellView: View {
 
     private func roomMost(_ page: Page) -> CGFloat {
         switch stage.at {
-        case .agent(let slug): return AgentChat.open(slug).mine ? page.height * 0.62 : min(page.height * 0.52, 610)
+        case .agent(let slug): return AgentChat.open(slug).mine ? page.height * 0.62 : min(page.height / 3, 440)
         default: return min(page.height * 0.46, 540)
         }
     }

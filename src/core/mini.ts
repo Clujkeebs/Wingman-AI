@@ -70,14 +70,27 @@ export const undoes = (s: string): boolean => new RegExp(`${START}(?:undo(?: (?:
  *  server, right every time and at once. Null: it is something else, or not certain. */
 export function first(said: string, now: number, tz: string): Plan | null {
   const own = plainly(said), t = own.replace(/[.!?]+$/, "").trim(), u = t.toLowerCase().replace(/’/g, "'"), say = (text: string | null): Plan | null => text ? { do: "say", text } : null, run = (...steps: Step[]): Plan => ({ do: "run", steps }), does = (d: string, tool: string, args: Record<string, unknown>, more: Partial<Step> = {}): Step => ({ do: d, tool, args, changes: false, ...more });
-  if (!u || u.length > 200 || textTask(said)) return null; const sum = sums(u); if (sum) return say(sum); if (/^what(?:'s| is) the time$|^what time is it$|^time$|^wie spat ist es$|^que hora es$|^quelle heure est il$/.test(plain(u).replace(/[-']/g, m => m === "'" ? m : " "))) return say(`It’s ${new Date(now).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" })}.`);
+  if (!u || u.length > 200 || textTask(said) || NOT.test(plain(u))) return null;
+  // Subtract explicit minute amounts locally. Only a single activity and budget fit this form.
+  const fit = u.match(/^(?:a |an |the |my )?[a-z ]{1,36} takes (\d{1,4}) minutes?[.,] i have (\d{1,4}) minutes?[.,] (?:will|does|can) (?:it|that) fit$/);
+  if (fit) {
+    const spare = Number(fit[2]) - Number(fit[1]);
+    const amount = Math.abs(spare) + (Math.abs(spare) === 1 ? " minute" : " minutes");
+    return say(spare < 0 ? `No, you’re ${amount} short.` : spare ? `Yes, with ${amount} to spare.` : "Yes, it fits exactly.");
+  }
+  const greeting = u.match(/^(hi|hello|hey|good morning|good afternoon|good evening)(?:,? (?:there|wingman|winglet))?$/);
+  if (greeting) return say(`${Title(greeting[1]!)}! What would you like to work on?`);
+  if (/^(?:thanks|thank you)(?: so much| a lot)?$/.test(u)) return say("You’re welcome!");
+  if (/^(?:(?:show|read|list)(?: me)? (?:all )?(?:my |the )?alarms|(?:do i have|are there)(?: any)? alarms(?: set)?|what alarms (?:do i have|are set)|which alarms are (?:on|set|enabled))$/.test(u))
+    return run(does("alarms", "alarm", { do: "list" }));
+  const sum = sums(u); if (sum) return say(sum); if (/^what(?:'s| is) the time$|^what time is it$|^time$|^wie spat ist es$|^que hora es$|^quelle heure est il$/.test(plain(u).replace(/[-']/g, m => m === "'" ? m : " "))) return say(`It’s ${new Date(now).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" })}.`);
   if (/^what(?:'s| is) (?:the |today'?s )?(?:date|day)(?: (?:is it )?today)?$|^what day is (?:it|today)$/.test(u)) return say(`It’s ${new Date(now).toLocaleDateString("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" })}.`); const c = clock(u, figures); if (c) { if (c.what === "time") { const z = zoneOf(c.place); return z ? say(tellTime(c.place, z, tz, now)) : null; } return c.what === "until" || c.what === "weekday" ? say(tellDay(c, tz, now)) : null; }
   if (/\b(?:lights?|lamps?|colou?rs?) (?:in|of) (?:the|my)\b|\b(?:new|email) contact\b|^play (?:twenty questions|a game)\b/.test(u)) return null; const d = dial(u); if (d) return run(does("dial", "dial", d.what === "sound" ? { turn: "sound", play: d.play } : d.what === "light" ? { turn: "light", on: d.on } : { turn: d.what, ...(d.to != null ? { to: d.to } : {}), ...(d.by != null ? { by: d.by } : {}), ...(d.mute != null ? { mute: d.mute } : {}) }, { ask: d })); const m = tune(u, t); if (m) return run(does("music", "music", { ...m }, { ask: m }));
   const o = around(u); if (o) return o.what === "device" ? run(does("device", "around", { do: "device" }, { ask: o })) : o.what === "near" && !o.go ? run(does("find", "around", { do: "near", what: o.of, nearest: o.nearest })) : o.what === "way" && o.to ? run(does("way", "around", { do: "way", to: o.to, walking: o.walk }, { ask: o })) : null;
   const open = u.match(/^(?:open|launch|start|go to) (?:up )?(?:the |my )?(.{2,40}?)(?: app)?$/), urls = open ? appLinks(open[1]!) : []; if (urls.length) return run(does("open", "open", { urls, name: t.slice(-open![1]!.length - (/ app$/i.test(t) ? 4 : 0)).replace(/ app$/i, "") }));
   const long = t.match(/^(?:(?:set|start|make|give me|begin)(?: me)?(?: an?| the)? )?(?:(.{4,40}?) timer|timer (?:for|of|on) (.{4,40}))$/i) ?? t.match(/^(?:set|start|make|give me)(?: me)? (?:a|the) timer (?:for|of|on) ()(.{4,40})$/i), ms = long ? duration(figures((long[1] || long[2])!.toLowerCase().replace(/-/g, " "))) : null; if (ms) return run(does("alarm", "alarm", { do: "set", at: iso(now + ms), title: "" }, { changes: true, at: now + ms }));
   const wake = t.match(/^(?:wake me(?: up)?|(?:set|make)(?: me)?(?: an?| the)? alarm)(?: for)? (.{1,40})$/i); if (wake) { const p = plan(JSON.stringify({ do: "alarm", when: wake[1], title: "" }), { said: [t] }, now, tz); return p.do === "run" ? p : null; }
-  const mind = t.match(/^remind me (?:to |about |of |that )?(.{2,160})$/i); if (mind && !/\b(?:every|each|daily|when|if|after|before|until|unless|and (?:then )?(?:set|wake|call|text|open|play|add|put|remind))\b/i.test(mind[1]!)) { const at = when(mind[1]!, now, tz), title = Title(at ? at.rest : mind[1]!); return title.length < 2 || at && when(title, now, tz) || !at && WHENS_IN.test(mind[1]!) || /^(?:this|that|it|these|those)\b(?: \w+)?$|^(?:i|how|what|who|why|where|(?:the |my )?(?:reminders|alarms))\b/i.test(title) ? null : run(does("todo", "add_todo", { title, ...(at ? { due: iso(at.at) } : {}) }, { changes: true, ...(at ? { at: at.at } : {}) })); }
+  const mind = t.match(/^(?:remind me|i need a reminder|set (?:me )?a reminder) (?:to |about |of |that )?(.{2,160})$/i); if (mind && !/\b(?:every|each|daily|when|if|after|before|until|unless|and (?:then )?(?:set|wake|call|text|open|play|add|put|remind))\b/i.test(mind[1]!)) { const at = when(mind[1]!, now, tz), title = Title(at ? at.rest : mind[1]!); return title.length < 2 || at && when(title, now, tz) || !at && WHENS_IN.test(mind[1]!) || /^(?:this|that|it|these|those)\b(?: \w+)?$|^(?:something|a thing|one thing)$|^(?:i|how|what|who|why|where|(?:the |my )?(?:reminders|alarms))\b/i.test(title) ? null : run(does("todo", "add_todo", { title, ...(at ? { due: iso(at.at) } : {}) }, { changes: true, ...(at ? { at: at.at } : {}) })); }
   const a = agenda(u, t); if (!a) return null;
   if (a.what === "agenda") { const s = days(a, now, tz), look = does("events", "events", { from: iso(s.from), to: iso(s.to) }, { ask: { ...a, s } }); return a.todo ? run({ ...look, ask: { ...look.ask, todo: false } }, does("todos", "todos", {}, { ask: { what: "todos" } })) : run(look); }
   if (a.what === "next") return run(does("events", "events", { from: iso(now), to: iso(now + 7 * 86_400_000) }, { ask: a })); if (a.what === "todos") return run(does("todos", "todos", {}, { ask: a })); if (a.what === "list") return run(does("todos", "todos", { list: a.on }, { ask: a }));
@@ -93,6 +106,9 @@ export function plan(raw: string, heard: Heard, now: number, tz: string): Plan {
   if (a.do === "pass") return pass(/^(?:web|person|screen|files|hard|other)$/.test(a.why) ? a.why : "other");
   if (textTask(heard.said.at(-1) ?? "")) return pass("unsure");
   const list: any[] = a.do === "steps" ? Array.isArray(a.list) ? a.list : [] : [a]; if (!list.length || list.length > 4 || list.some(x => !x || typeof x !== "object" || /^(?:steps|ask|pass|say)$/.test(x.do))) return pass("unsure");
+  const request = plain(heard.said.at(-1) ?? "");
+  if (/^(?:please )?(?:open|launch) .+ and (?:then )?(?:add|put|set|remind|play|start)\b/.test(request)
+      && (list.length < 2 || list[0]?.do !== "open")) return pass("unsure");
   const steps: Step[] = []; for (const x of list) { const s = step(x, heard, now, tz, list.length === 1); if ("tool" in s) steps.push(s); else return s.do === "say" && list.length > 1 ? pass("other") : s; }
   // The same twice, or a sentence with one thing in it that became several, is a slip.
   if (new Set(steps.map(s => JSON.stringify([s.tool, s.args]))).size < steps.length) return pass("unsure"); return { do: "run", steps };
@@ -101,6 +117,7 @@ export function plan(raw: string, heard: Heard, now: number, tz: string): Plan {
 function step(a: any, heard: Heard, now: number, tz: string, only: boolean): Step | Plan {
   const pass = (why: Why): Plan => ({ do: "pass", why }), ask = (t: string): Plan => ({ do: "ask", text: t }), said = heard.said.at(-1) ?? "", all = heard.said.slice(-3).join(" . "), title = text(a.title), what = text(a.what), place = text(a.place), list = text(a.list, 60).replace(/^(?:my|the) | list$/gi, "");
   if ([title, /^(?:music|open|find)$/.test(a.do) ? what : "", place, list].some(s => s && !theirs(s, all))) return pass("unsure"); const does = (tool: string, args: Record<string, unknown>, more: Partial<Step> = {}): Step => ({ do: String(a.do), tool, args, changes: false, ...more });
+  if (/^(?:open|copy|music|dial)$/.test(a.do) && (NOT.test(plain(said)) || ASKS.test(plain(said)))) return pass("unsure");
   if (/^(?:todo|event|alarm|done)$/.test(a.do) && (NOT.test(plain(said)) || ASKS.test(plain(said)) || WORDS_WORK.test(plain(said)) || said.length > 400 || /\n/.test(said.trim()))) return pass("unsure");
   // The time: their words, read by the clock here. The whole sentence has to give the same one, or something was left out.
   let t: Time | null = null; const w = text(a.when, 80), alarm = a.do === "alarm";
@@ -126,6 +143,18 @@ function step(a: any, heard: Heard, now: number, tz: string, only: boolean): Ste
     if (companion && !plain(title + " " + place).split(/[^\p{L}'-]+/u).includes(companion)) return ask("What full title should I put on the calendar?");
   }
   const name = Title(title && t ? stripped(title, now, tz) : title);
+  if (a.do === "event" && (/^(?:for|on|at|in|the|an? event|appointment|calendar entry)$/i.test(name) || when(name, now, tz)?.rest === ""))
+    return ask("What should I call the event?");
+  if (a.do === "todo") {
+    if (/\b(?:in|on|to) (?:my |the )?calendar\b/i.test(said) && !/\b(?:remind|reminder|to-?do|task)\b/i.test(said)) return pass("unsure");
+    if (/^(?:something|a thing|one thing|this|that|it|una cosa|algo|une chose|quelque chose|etwas)$/i.test(flat(name))) return ask("What should I remind you of?");
+  }
+  // Closing a task changes existing data. A paraphrase may select a different reminder.
+  if (a.do === "done" && !inOrder(title, all)) return ask("Which exact reminder should I check off?");
+  if (a.do === "todos" && list) {
+    const named = flat(said).match(/\b(?:on|in|from) (?:the |my )?([a-z0-9-]+) list\b/);
+    if (named && flat(list) !== named[1]) return pass("unsure");
+  }
   switch (a.do) {
     case "todo": return name ? does("add_todo", { title: name, ...(t ? { due: iso(t.at) } : {}), ...(list && !/^reminders?$/i.test(list) ? { list } : {}) }, { changes: true, ...(t ? { at: t.at } : {}) }) : ask("What should I remind you of?");
     case "todos": return does("todos", list && !/^(?:reminders?|to ?dos?|tasks?)$/i.test(list) ? { list } : {});
@@ -135,7 +164,10 @@ function step(a: any, heard: Heard, now: number, tz: string, only: boolean): Ste
     case "alarm": { if (!t) return ask("For what time?"); const day = DAYS[new Date(t.at).getUTCDay()]!, repeat = t.every === "day" ? DAYS : t.every === "weekday" ? DAYS.slice(1, 6) : t.every === "week" ? [localDay(t.at, tz) ?? day] : []; return does("alarm", { do: "set", at: iso(t.at), title: name && !/^(?:alarm|timer|wecker|alarma|reveil)$/i.test(plain(name)) ? name : "", ...(repeat.length ? { repeat } : {}) }, { changes: true, at: t.at, ...(t.every ? { every: t.every } : {}) }); }
     case "alarms": return does("alarm", { do: "list" });
     case "music": return a.turn === "play" && what && !/^(?:music|some music|musik|musica|musique|song|the music)$/i.test(plain(what)) ? does("music", { do: "play", what }) : /^(?:play|pause)$/.test(a.turn) ? does("dial", { turn: "sound", play: a.turn === "play" }) : /^(?:next|back|now)$/.test(a.turn) ? does("music", { do: a.turn }, a.turn === "now" ? { ask: { do: "now" } } : {}) : pass("unsure");
-    case "dial": { const to = text(a.to, 10).toLowerCase(), n = /^\d{1,3}$/.test(to) ? Number(to) : null; if (!/^(?:volume|brightness|light)$/.test(a.what) || n !== null && (n > 100 || !theirs(to, said) && !(n === 50 && /\b(?:half|halb|halbe|mitad|moitie)\b/.test(plain(said))))) return pass("unsure");
+    case "dial": {
+      // A request about playback or pairing does not authorize changing the system volume.
+      if (a.what === "volume" && !/\b(?:volume|sound|louder|loud|quieter|softer|mute|unmute|silent|laut(?:er|starke)?|leiser|ton|stumm|volumen|sonido|silencio|son|fort|sourdine)\b/.test(plain(said))) return pass("unsure");
+      const to = text(a.to, 10).toLowerCase(), n = /^\d{1,3}$/.test(to) ? Number(to) : null; if (!/^(?:volume|brightness|light)$/.test(a.what) || n !== null && (n > 100 || !theirs(to, said) && !(n === 50 && /\b(?:half|halb|halbe|mitad|moitie)\b/.test(plain(said))))) return pass("unsure");
       if (a.what === "light") return /^(?:on|off)$/.test(to) ? does("dial", { turn: "light", on: to === "on" }) : pass("unsure"); const by = to === "up" ? 0.15 : to === "down" ? -0.15 : null; return does("dial", { turn: a.what, ...(by !== null ? { by } : n !== null ? { to: n / 100 } : to === "max" || to === "on" && a.what === "brightness" ? { to: 1 } : to === "off" ? a.what === "volume" ? { mute: true } : { to: 0 } : to === "on" ? { mute: false } : { by: 0 }) }); }
     case "open": { const name = plain(what).replace(/^(?:the|my|l|die|das|den|der|meine?|la|el|le|les|los|mis?|mon|mes) /, "").replace(/ app$/, ""), set = /\b(?:settings?|einstellungen|ajustes|reglages)$|^(?:bluetooth|wi ?-?fi|wlan|airplane mode|flugmodus|notifications|battery|screen time|vpn)$/.test(name), urls = appLinks(OWN_NAMES[name] ?? (set ? "settings" : name)); return !what ? ask("Which app?") : urls.length ? does("open", { urls, name: set ? "Settings" : what }) : pass("screen"); }
     case "find": return what ? does("around", { do: "near", what, nearest: true }) : ask("What are you looking for?");
@@ -160,7 +192,17 @@ function asked(w: string, said: string, now: number, tz: string): [number, numbe
 
 /** The one of these they mean by its name. Two that fit as well are none. */
 export function match(title: string, rows: { id: string; title: string }[]): { id: string; title: string } | null {
-  const t = flat(title), exact = rows.filter(r => flat(r.title) === t); if (exact.length) return exact[0]!; const words = t.split(" ").filter(w => w.length > 2), fit = rows.filter(r => { const x = flat(r.title); return x.includes(t) || t.includes(x) && x.length > 3 || words.length > 0 && words.every(w => SMALL.has(w) || x.includes(w.slice(0, 4))); }); return fit.length === 1 ? fit[0]! : null;
+  const t = flat(title);
+  if (!t) return null;
+  const exact = rows.filter(r => flat(r.title) === t);
+  if (exact.length) return exact.length === 1 ? exact[0]! : null;
+  const words = t.split(" ").filter(w => !SMALL.has(w)).map(w => w.replace(/(?<=.{4})ing$/, ""));
+  if (!words.length) return null;
+  const fit = rows.filter(r => {
+    const have = flat(r.title).split(" ");
+    return words.every(w => have.includes(w) || have.includes(w + "ing"));
+  });
+  return fit.length === 1 ? fit[0]! : null;
 }
 const and = (l: string[]) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`;
 /** What happened, from what the device answered. The model has no part in this. */

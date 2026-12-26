@@ -121,8 +121,10 @@ struct TableData: Equatable {
 }
 
 extension AgentChat {
-    func lockIn(_ what: String, until: Date?) async -> String? {
+    func lockIn(_ what: String, until: Date?, launch: Bool = false, review: Bool = false) async -> String? {
         var body: [String: Any] = ["what": what]
+        if launch { body["launch"] = true }
+        if review { body["review"] = true }
         if let until { body["until"] = until.ISO8601Format() }
         guard !Fixture.on else { return nil }
         return await run {
@@ -224,6 +226,8 @@ private struct GoalField: View {
     let done: () -> Void
     @State private var text = ""
     @State private var until: Date?
+    @State private var launch = false
+    @State private var review = false
     @State private var picking = false
     @State private var busy = false
     @State private var why = ""
@@ -232,6 +236,8 @@ private struct GoalField: View {
     var body: some View {
         PanelCard(title: "Lock in on something") {
             TextField("What it should get done", text: $text, prompt: Text("What should it get done?").foregroundStyle(Palette.ink2), axis: .vertical).lineLimit(1...5).focused($typing).padding(16)
+            RowLine()
+            options
             RowLine()
             time
             if picking { DatePicker("Until", selection: Binding(get: { until ?? Date().addingTimeInterval(7200) }, set: { until = $0 }), in: Date().addingTimeInterval(300)...).font(.callout).padding(.horizontal, 16).padding(.bottom, 10) }
@@ -245,6 +251,24 @@ private struct GoalField: View {
             if !why.isEmpty { Text(why).font(.footnote).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 12) }
         }
         .onAppear { typing = true }
+    }
+    private var options: some View {
+        DisclosureGroup("Plan and approvals") {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle("Launch an app", isOn: $launch)
+                if launch {
+                    Text("Track eight steps from the brief and build to testing, search, social posts, ads and outreach. Drafts stay separate from published work.")
+                        .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                Toggle("Review actions", isOn: $review)
+                Text(review ? "Ask me again for sensitive actions during this goal, even where I gave permission earlier." : "Use this agent’s usual permissions. Spending still needs my OK.")
+                    .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(launch ? "Up to 24 rounds over two days unless you set an earlier deadline." : "Up to 12 rounds over two days unless you set an earlier deadline.")
+                    .font(.footnote).foregroundStyle(Palette.ink2)
+            }
+            .padding(.top, 10)
+        }
+        .font(.callout).tint(Palette.accent).padding(16)
     }
     private var time: some View {
         Menu {
@@ -271,7 +295,7 @@ private struct GoalField: View {
     private func send() {
         busy = true; why = ""
         Task {
-            let wrong = await chat.lockIn(clean, until: until)
+            let wrong = await chat.lockIn(clean, until: until, launch: launch, review: review)
             busy = false
             if let wrong { why = wrong } else { Haptics.tick(); done() }
         }

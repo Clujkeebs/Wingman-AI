@@ -121,6 +121,7 @@ struct RowLine: View { var body: some View { Palette.line.frame(height: 1).paddi
 /// One field with its button, under the rows it adds to. What goes wrong stands under it, and your words stay in it.
 struct AddField: View {
     let hint: String, label: String
+    var starters: [String] = []
     let add: (String) async -> String?
     @State private var text = ""
     @State private var busy = false
@@ -136,6 +137,14 @@ struct AddField: View {
                         .foregroundStyle(clean.isEmpty ? Palette.ink2 : Palette.buttonText).frame(width: 32, height: 32).background(clean.isEmpty ? Palette.line : Palette.button, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(Pressed()).disabled(clean.isEmpty || busy).accessibilityLabel(label)
+            }
+            if !starters.isEmpty && clean.isEmpty {
+                Menu {
+                    ForEach(starters, id: \.self) { sentence in
+                        Button(sentence) { text = sentence; why = "" }
+                    }
+                } label: { Label("Start with an example", systemImage: "sparkles") }
+                .font(.callout).padding(.horizontal, 16).padding(.bottom, 12)
             }
             if !why.isEmpty { Text(why).font(.footnote).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16).padding(.bottom, 10) }
         }
@@ -170,13 +179,20 @@ struct AgentDetails: View {
             if chat.routines == nil, chat.notes == nil { Text("Tell \(agent.name) in the talk when it should work and what to keep in mind.").font(.callout).foregroundStyle(Palette.ink2).multilineTextAlignment(.center) }
         }
     }
+    private var examples: [String] {
+        var lines = ["When a new email arrives, draft a reply if one is needed", "Check my calendar every Monday at 9"]
+        for other in HomeFeed.shared.agents where other.slug != agent.slug && !other.own {
+            lines.append("When \(other.name) finishes, review the result and flag anything missing")
+        }
+        return lines
+    }
     private func list(_ routines: [Routine]) -> some View {
         PanelCard(title: "Routines") {
             ForEach(routines) { r in
                 RoutineRow(routine: r, set: { on in Task { await chat.tell(chat.set(r, ["on": on])) } }, open: { open = .routine(r) })
                 RowLine()
             }
-            AddField(hint: "Add a routine: check prices every Monday at 9", label: "Add this routine") { await chat.add(routine: $0) }
+            AddField(hint: "Add a routine: check prices every Monday at 9", label: "Add this routine", starters: examples) { await chat.add(routine: $0) }
         }
     }
     private func list(_ notes: [AgentNote]) -> some View {

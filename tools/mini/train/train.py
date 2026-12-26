@@ -4,7 +4,7 @@ import argparse, json, math, os, random, sys, time
 import torch, torch.nn as nn, torch.nn.functional as F
 from safetensors.torch import save_file
 from transformers import AutoModelForCausalLM, AutoTokenizer
-p = argparse.ArgumentParser(); p.add_argument("base"); p.add_argument("data"); p.add_argument("out"); p.add_argument("--from", dest="lo", type=int, default=12); p.add_argument("--rank", type=int, default=16); p.add_argument("--lr", type=float, default=2e-4); p.add_argument("--epochs", type=float, default=1); p.add_argument("--tokens", type=int, default=640); p.add_argument("--steps", type=int, default=0); p.add_argument("--threads", type=int, default=4); p.add_argument("--every", type=int, default=50); a = p.parse_args()
+p = argparse.ArgumentParser(); p.add_argument("base"); p.add_argument("data"); p.add_argument("out"); p.add_argument("--from", dest="lo", type=int, default=12); p.add_argument("--rank", type=int, default=16); p.add_argument("--lr", type=float, default=2e-4); p.add_argument("--epochs", type=float, default=1); p.add_argument("--tokens", type=int, default=640); p.add_argument("--steps", type=int, default=0); p.add_argument("--threads", type=int, default=4); p.add_argument("--every", type=int, default=50); p.add_argument("--resume", help="Adapter for the same base, layers and rank"); a = p.parse_args()
 torch.set_num_threads(a.threads); torch.manual_seed(3); random.seed(3); os.makedirs(a.out, exist_ok=True)
 S = json.load(open(a.data)); system = S["system"]
 tok = AutoTokenizer.from_pretrained(a.base); model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.bfloat16, attn_implementation="sdpa"); model.config.use_cache = False
@@ -19,6 +19,17 @@ for i, l in enumerate(layers):
     if i < a.lo: continue
     for part, names in ((l.self_attn, ("q_proj", "v_proj", "o_proj")), (l.mlp, ("up_proj", "down_proj"))):
         for n in names: m = Low(getattr(part, n), a.rank); setattr(part, n, m); low[f"model.layers.{i}.{'self_attn' if part is l.self_attn else 'mlp'}.{n}"] = m
+if a.resume:
+    from safetensors import safe_open
+    with safe_open(a.resume, framework="pt") as saved, torch.no_grad():
+        expected = {f"{key}.{name}": getattr(layer, name) for key, layer in low.items() for name in "AB"}
+        if set(saved.keys()) != set(expected) or float(saved.metadata()["k"]) != 2.0:
+            raise ValueError("Adapter layers or scale differ")
+        for key, target in expected.items():
+            value = saved.get_tensor(key)
+            if value.shape != target.shape:
+                raise ValueError(f"Adapter shape differs at {key}")
+            target.copy_(value)
 work = [q for m in low.values() for q in (m.A, m.B)]; full = [q.detach().float().clone().requires_grad_(True) for q in work]
 opt = torch.optim.AdamW(full, lr=a.lr, betas=(0.9, 0.99), weight_decay=0.01)
 def example(e):

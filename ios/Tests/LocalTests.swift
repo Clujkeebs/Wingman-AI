@@ -82,11 +82,15 @@ final class LocalTests: XCTestCase {
 
     func testEveryListedModelIsPinned() {
         let list = LocalModels.catalogue
-        XCTAssertEqual(list.count, 5)
+        XCTAssertEqual(list.count, 6)
         XCTAssertEqual(Set(list.map(\.id)).count, list.count)
         for m in list {
             XCTAssertNotNil(m.sha256.wholeMatch(of: /[0-9a-f]{64}/), m.id)
-            if m.id == MiniRules.model {
+            if m.id == MiniRules.quick {
+                XCTAssertEqual(m.url.absoluteString, "https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-quick-1/winglet-quick.gguf")
+                XCTAssertTrue(MiniRules.supports(m.id))
+                XCTAssertLessThan(m.bytes, 550_000_000)
+            } else if m.id == MiniRules.model {
                 XCTAssertNotNil(m.url.absoluteString.wholeMatch(of: /https:\/\/github\.com\/Clujkeebs\/Wingman-AI\/releases\/download\/winglet-[1-9][0-9]*\/winglet\.gguf/))
             } else {
                 XCTAssertNotNil(m.url.absoluteString.wholeMatch(of: /https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[0-9a-f]{40}\/[\w.-]+\.gguf/), m.id)
@@ -102,7 +106,7 @@ final class LocalTests: XCTestCase {
     func testWingletComesFirst() throws {
         let mini = try XCTUnwrap(LocalModels.catalogue.first)
         XCTAssertEqual(mini, LocalModels.mini)
-        XCTAssertEqual(mini.id, MiniRules.model, "the rules are only asked for this one")
+        XCTAssertEqual(mini.id, MiniRules.model, "the task model is listed first")
         XCTAssertTrue(mini.maker.hasPrefix("Built on "), "whose model it is, is said")
         XCTAssertLessThanOrEqual(mini.bytes, 2_050_000_000)
         XCTAssertTrue(LocalModels.fits(mini, memory: 6_000_000_000))
@@ -115,6 +119,11 @@ final class LocalTests: XCTestCase {
         let said = js.evaluateScript("JSON.stringify(Mini.SETUP.model)")?.toString() ?? ""
         let model = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(said.utf8)) as? [String: Any])
         let sum = model["sha256"] as? String ?? "", mini = LocalModels.mini
+        let quickJSON = js.evaluateScript("JSON.stringify(Mini.SETUP.quick)")?.toString() ?? ""
+        let quick = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(quickJSON.utf8)) as? [String: Any])
+        XCTAssertEqual(quick["sha256"] as? String, LocalModels.quick.sha256)
+        XCTAssertEqual((quick["bytes"] as? NSNumber)?.int64Value, LocalModels.quick.bytes)
+        XCTAssertEqual(quick["file"] as? String, LocalModels.quick.url.lastPathComponent)
         XCTAssertFalse(sum.isEmpty)
         XCTAssertEqual(mini.sha256, sum.lowercased())
         XCTAssertEqual(mini.bytes, (model["bytes"] as? NSNumber)?.int64Value)
@@ -148,7 +157,7 @@ final class LocalTests: XCTestCase {
     }
 
     func testWhatItIsCalled() {
-        XCTAssertEqual([LocalModels.mini.name, LocalModels.mini.short], ["Winglet Beta 1", "Winglet"])
+        XCTAssertEqual([LocalModels.mini.name, LocalModels.mini.short], ["Winglet Beta 2", "Winglet"])
         XCTAssertEqual(LocalModels.catalogue.last?.short, LocalModels.catalogue.last?.name)
     }
 
@@ -202,10 +211,10 @@ final class LocalTests: XCTestCase {
         // What iOS reports on devices sold with 3, 4, 6 and 8 GB.
         func able(_ gb: Double) -> [String] { LocalModels.catalogue.filter { LocalModels.fits($0, memory: UInt64(gb * 1_073_741_824)) }.map(\.id) }
         XCTAssertEqual(able(1.9), [])
-        XCTAssertEqual(able(2.8), ["qwen3.5-0.8b"])
+        XCTAssertEqual(able(2.8), ["winglet-quick", "qwen3.5-0.8b"])
         // Winglet is measured by its own size, whatever model that is.
-        XCTAssertEqual(able(3.7).filter { $0 != MiniRules.model }, ["qwen3.5-0.8b", "qwen3.5-2b"])
-        XCTAssertEqual(able(5.6), ["winglet", "qwen3.5-0.8b", "qwen3.5-2b"])
+        XCTAssertEqual(able(3.7).filter { !MiniRules.supports($0) }, ["qwen3.5-0.8b", "qwen3.5-2b"])
+        XCTAssertEqual(able(5.6), ["winglet", "winglet-quick", "qwen3.5-0.8b", "qwen3.5-2b"])
         XCTAssertEqual(able(7.5), LocalModels.catalogue.map(\.id))
         XCTAssertGreaterThan(LocalModels.needs(12_000_000_000), 16)
     }

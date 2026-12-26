@@ -60,13 +60,13 @@ struct Question: Identifiable {
     }
     @MainActor static func confirm(_ c: PendingConfirm, _ brain: Brain, _ feed: HomeFeed) -> Question {
         let agent = feed.agents.first { $0.slug == c.agent && !c.agent.isEmpty }
-        return Question(id: c.id, from: agent?.name ?? (c.from.isEmpty ? "Wingman" : c.from), agent: agent, text: Answer.asked(c.plain), detail: c.because.joined(separator: " "),
+        return Question(id: c.id, from: agent?.name ?? (c.from.isEmpty ? "Wingman" : c.from), agent: agent, text: Answer.asked(c.plain), detail: c.because.joined(separator: "\n"),
                         yes: Answer.yes(c.plain), no: "Not yet", expires: c.lasting ? nil : c.expiresAt, accept: { brain.answer(c, true) }, refuse: { brain.answer(c, false) },
                         always: c.always.isEmpty ? nil : { brain.answer(c, true, always: true) }, place: c.always)
     }
 }
 
-/// Something that needs you, on a card in the light colour of who asks. The first one is large, the others wait as one line each.
+/// Something that needs you, on a card in the light colour of who asks. Approval details always stay above their buttons.
 struct QuestionBlock: View {
     let q: Question
     var large = true
@@ -76,7 +76,7 @@ struct QuestionBlock: View {
     private var kin: Kin { q.agent.map { Faces.kin($0) } ?? .wing }
 
     var body: some View {
-        Group { if large { big } else { small } }
+        Group { if large || q.options.isEmpty { big } else { small } }
             .foregroundStyle(Palette.ink).background(kin.tint, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             .transition(.scale(scale: 0.96, anchor: .bottom).combined(with: .opacity))
     }
@@ -96,6 +96,7 @@ struct QuestionBlock: View {
             }
             ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
                 .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
+            if tall > limit { Label("Scroll to read the full request", systemImage: "arrow.down").font(.footnote).foregroundStyle(Kin.quiet) }
             if q.options.isEmpty { HStack(spacing: 8) { yes(44); no(44) } } else { picks }
             if let always = q.always {
                 Button { Haptics.tick(); withAnimation(Spring.answer) { always() } } label: {
@@ -120,7 +121,7 @@ struct QuestionBlock: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(q.text).headline3().accessibilityAddTraits(.isHeader)
-            if !q.detail.isEmpty { Text(q.detail).font(.callout).foregroundStyle(Kin.quiet) }
+            if !q.detail.isEmpty { Text(q.detail).font(.callout).foregroundStyle(Kin.quiet).textSelection(.enabled) }
         }
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -129,17 +130,17 @@ struct QuestionBlock: View {
             face(30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(q.from).font(.footnote.weight(.medium)).foregroundStyle(Kin.quiet)
-                Text(q.text).font(.body.weight(.medium)).lineLimit(2)
+                Text(q.text).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if q.options.isEmpty { no(44, short: true); yes(44) } else if let a = q.agent { Button { Stage.shared.go(.agent(a.slug)) } label: { QuietLabel(text: "Answer", filled: true) }.buttonStyle(Pressed()) }
+            if let a = q.agent { Button { Stage.shared.go(.agent(a.slug)) } label: { QuietLabel(text: "Answer", filled: true) }.buttonStyle(Pressed()) }
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
     }
     private func yes(_ h: CGFloat) -> some View {
         Button { Haptics.tick(); withAnimation(Spring.answer) { q.accept() } } label: {
             Text(q.yes).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Palette.buttonText).padding(.horizontal, 18)
-                .frame(maxWidth: large ? .infinity : nil, minHeight: h).background(Palette.button, in: Capsule()).contentShape(Capsule())
+                .frame(maxWidth: .infinity, minHeight: h).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed())
     }
@@ -539,7 +540,7 @@ struct SetupBlock: View {
     private var wanted: Service? { services.list.first { $0.id == feed.wants && $0.state != "connected" } }
 
     var body: some View {
-        let think = ThinkNote.of(bare: feed.needsAi, alone: Alone.on, ready: LocalAnswer.ready, coming: models.coming != nil, fits: models.fits(LocalModels.mini), later: later)
+        let think = ThinkNote.of(bare: feed.needsAi, alone: Alone.on, ready: LocalAnswer.ready, coming: models.coming != nil, fits: models.fits(models.suggested), later: later)
         if think == .bring { NoteLine(text: "Wingman needs an AI to think with. Bring one you have.", button: "Choose") { Stage.shared.settings("ais") } }
         else if think != .none { mini }
         else if feed.paused { NoteLine(text: "Everything is paused, your agents too.", button: "Resume") { feed.resume() } }

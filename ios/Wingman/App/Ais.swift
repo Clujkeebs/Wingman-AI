@@ -112,6 +112,7 @@ struct AisView: View {
     private func here(_ alone: Bool) -> some View {
         Section {
             ModelRow(model: LocalModels.mini)
+            ModelRow(model: LocalModels.quick)
             NavigationLink("Other models and my computer") { LocalModelsView() }
         } header: { Text("On this \(UIDevice.word)") } footer: {
             Footnote(alone ? "Claude, ChatGPT and other large AIs come with a server." : "Once it’s here, it steps in by itself when your server can’t be reached.")
@@ -123,7 +124,6 @@ struct AisView: View {
         if let now = usage.now, !now.empty { Section { UsageBars(info: now).padding(.vertical, 6) } header: { Text(now.plan.isEmpty ? "Used" : "Used of \(now.plan)") } }
         Section {
             role("Answers questions", "answers", ais.list.filter { $0.preset != "elevenlabs" })
-            role("Works in my apps", "screen", ais.list.filter { $0.preset != "elevenlabs" })
             role("Runs my agents", "agents", ais.list.filter(\.agents))
         } header: { Text("Who does what") } footer: { Footnote("Or say it: “use Gemini for questions”, “run Scout on DeepSeek”. If one of yours fails, Wingman’s own model answers and tells you.") }
         Section {

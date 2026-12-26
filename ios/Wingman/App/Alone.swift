@@ -34,7 +34,7 @@ final class Alone: ObservableObject {
     nonisolated static func has(_ place: Place) -> Bool { place == .wingman || place == .settings }
     nonisolated static func has(_ corner: Corner) -> Bool { corner == .day || corner == .today }
     /// The pages of Settings, with those behind them.
-    nonisolated static func has(page: String) -> Bool { ["ais", "voice", "voices", "use", "updates", "server"].contains(page) }
+    nonisolated static func has(page: String) -> Bool { ["ais", "voice", "voices", "use", "appearance", "updates", "server"].contains(page) }
 }
 
 /// When a server is cleared, this device forgets the same things, once. The server's own number says whether that has happened.
@@ -54,12 +54,12 @@ enum Fresh {
 struct AloneSetup: View {
     let start: () -> Void, back: () -> Void
     @ObservedObject private var models = LocalModels.shared
-    private var fits: Bool { models.fits(LocalModels.mini) }
+    private var fits: Bool { models.fits(models.suggested) }
     /// Timers need a newer system than Wingman does.
     private var can: String { "Reminders, your calendar, \(Alarms.here ? "timers, " : "")sums and opening apps" }
 
     var body: some View {
-        FirstPage(title: "On this \(UIDevice.word) alone", text: "\(can): right here, for free, and what you say stays on this \(UIDevice.word). For agents, the web and larger work you connect a server later.") {
+        FirstPage(title: "On this \(UIDevice.word) alone", text: "\(can): right here, for free, and what you say stays on this \(UIDevice.word). For agents and larger jobs, go to Settings → Connect a server → Paste my Wingman link.") {
             if fits { mini } else { quiet("This \(UIDevice.word) has too little memory for Winglet, the small model for questions. The rest works.") }
             Button { Haptics.tick(); start() } label: { FirstKey(text: "Start") }.buttonStyle(Pressed())
             VStack(alignment: .leading, spacing: 4) {
@@ -69,7 +69,7 @@ struct AloneSetup: View {
         }
     }
     private var mini: some View {
-        MiniOffer(title: "Winglet", text: "Wingman’s own small model, for questions and for saying things in your own words. It works right here too, and arrives while you start.")
+        MiniOffer(title: models.suggested.short, text: "An optional download for everyday requests. Works offline. Choose your model later in Settings → Your AIs.")
     }
     private func quiet(_ text: String) -> some View { Text(text).font(.subheadline).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
 }

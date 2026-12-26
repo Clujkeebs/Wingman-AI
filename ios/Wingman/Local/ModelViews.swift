@@ -79,7 +79,7 @@ struct ModelRow: View {
     let model: LocalModel
     @ObservedObject private var models = LocalModels.shared
     private var state: LocalModels.State { models.states[model.id] ?? LocalModels.State.none }
-    private var own: Bool { model.id == MiniRules.model }
+    private var own: Bool { MiniRules.supports(model.id) }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -148,7 +148,7 @@ struct MiniOffer: View {
     var other: (name: String, act: () -> Void)?
     var ground = Palette.card
     @ObservedObject private var models = LocalModels.shared
-    private var one: LocalModel { models.coming ?? LocalModels.mini }
+    private var one: LocalModel { models.coming ?? models.suggested }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

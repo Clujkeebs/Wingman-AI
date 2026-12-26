@@ -120,6 +120,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var staysOpen: Bool { UserDefaults.standard.object(forKey: "followUp") as? Bool ?? true }
     /// Words right after a command was sent belong to it: you only stopped to think.
     private var carryOnUntil = Date.distantPast
+    static func followUpDeadline(setup: Bool, heard: String, at: Date) -> Date {
+        setup || heard.isEmpty ? .distantPast : at.addingTimeInterval(1.8)
+    }
     /// How the last command was heard, in numbers, so a bad one can be explained afterwards. Never the words.
     private(set) var lastHeard: [String: Any] = [:]
     private var commandAt = Date()
@@ -581,6 +584,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             problem = "Local speech recognition isn’t available here. Tap a choice or type instead."
             return
         }
+        carryOnUntil = .distantPast
         choice = reply
         beginTalk()
         if mode != .command { choice = nil }
@@ -826,8 +830,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         let reply = choice
         choice = nil
         raw = ""; guesses = []; spoken = SpokenCommand()
-        if !t.isEmpty {
-            carryOnUntil = Date().addingTimeInterval(1.8)
+        carryOnUntil = Self.followUpDeadline(setup: reply != nil, heard: t, at: Date())
+        if reply == nil && !t.isEmpty {
             lastHeard = ["via": commandVia, "ms": Int(Date().timeIntervalSince(commandAt) * 1000), "waited": Int(ending.sinceVoice * 1000),
                          "patience": Int(Endpointer.patience(t) * 1000), "words": t.split(separator: " ").count, "guesses": others.count,
                          "floor": Int(ending.floor * 1000), "headphones": headphones]

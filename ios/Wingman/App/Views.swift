@@ -54,6 +54,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
         SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
         SettingsEntry(id: "use", title: "What Wingman can use", icon: "checklist"),
+        SettingsEntry(id: "appearance", title: "Appearance", icon: "moon.stars"),
         SettingsEntry(id: "updates", title: "Updates", icon: "arrow.down.circle"),
         SettingsEntry(id: "server", title: "Connect a server", icon: "point.3.connected.trianglepath.dotted"),
     ]
@@ -160,6 +161,7 @@ struct SettingsPage: View {
         case "brain": BrainPage()
         case "typing": TypingPage()
         case "server": ServerPage()
+        case "appearance": Listing { LightSettings() }.titled("Appearance")
         case "updates": UpdatesPage()
         default: MorePage()
         }
@@ -191,9 +193,21 @@ struct SettingsPage: View {
     }
 }
 
+private struct LightSettings: View {
+    @AppStorage("lightMode") private var light = "system"
+    var body: some View {
+            Section {
+                Picker("Light", selection: $light) {
+                    Text("System").tag("system")
+                    Text("Day").tag("day")
+                    Text("Dim").tag("dim")
+                }.pickerStyle(.segmented)
+            } header: { Text("Appearance") } footer: { Footnote("Dim brings out the night landscape and softer colors.") }
+    }
+}
+
 /// Updates, the other screen, and starting over.
 struct MorePage: View {
-    @AppStorage("lightMode") private var light = "system"
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var bubble = Bubble.shared
     @State private var wiping = false
@@ -203,13 +217,7 @@ struct MorePage: View {
 
     var body: some View {
         Listing {
-            Section {
-                Picker("Light", selection: $light) {
-                    Text("System").tag("system")
-                    Text("Day").tag("day")
-                    Text("Dim").tag("dim")
-                }.pickerStyle(.segmented)
-            } header: { Text("Appearance") } footer: { Footnote("Dim brings out the night landscape and softer colors.") }
+            LightSettings()
             Section { ForEach(SettingsEntry.more, id: \.id) { row($0.id, $0.title, $0.detail) } }
             Section {
                 Toggle("Small window over other apps", isOn: Binding(get: { bubble.bubbleEnabled }, set: { $0 ? bubble.start() : bubble.stop() }))

@@ -75,19 +75,7 @@ enum Fixture {
         #endif
     }
 
-    /// The outline of a conversation in Messages, as the server sends it.
-    private static var messages: [Aim.Box] {
-        func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ kind: Int) -> Aim.Box { Aim.Box(frame: CGRect(x: x, y: y, width: w, height: h), kind: kind) }
-        var all = [box(0.03, 0.09, 0.2, 0.05, 0), box(0.02, 0.16, 0.29, 0.05, 1), box(0.61, 0.03, 0.05, 0.07, 2), box(0.59, 0.11, 0.09, 0.03, 0), box(0.4, 0.89, 0.5, 0.06, 1), box(0.35, 0.895, 0.035, 0.05, 1), box(0.91, 0.895, 0.035, 0.05, 1)]
-        for i in 0..<7 {
-            let y = 0.24 + Double(i) * 0.105
-            all += [box(0.015, y, 0.3, 0.095, 1), box(0.025, y + 0.02, 0.035, 0.055, 2), box(0.07, y + 0.015, 0.1, 0.03, 0), box(0.07, y + 0.05, 0.22 - Double(i % 3) * 0.04, 0.025, 0)]
-        }
-        for (y, w, mine) in [(0.2, 0.26, false), (0.3, 0.2, true), (0.39, 0.33, false), (0.52, 0.17, true), (0.62, 0.28, true), (0.74, 0.22, false)] {
-            all.append(box(mine ? 0.97 - w : 0.35, y, w, 0.07, 1)); all.append(box((mine ? 0.97 - w : 0.35) + 0.015, y + 0.02, w - 0.03, 0.03, 0))
-        }
-        return all
-    }
+
 
     /// Where the app opens for this picture.
     static let tries: [[String: Any]] = [
@@ -187,8 +175,8 @@ enum Fixture {
         }
         let dentist = done("c", "Move my dentist appointment to Thursday at 3", "Done. It’s on Thursday at 3 PM, and the clinic confirmed.", 420, steps: [at(-420, "Opened the clinic’s page"), at(-415, "Picked Thursday, 3 PM"), at(-412, "Confirmed")])
         let paper = done("d", "Order more printer paper", "The store asked for a password, so I stopped. Nothing was ordered.", 9000, failed: true)
-        let late = Brain.Request(id: "a", text: "Go to my texts with Matt and tell him I’m running ten minutes late", codex: false, spoken: true, task: 1, progress: "Tapping Send",
-                                 heard: "Go to my texts with math and tell him I’m running ten minutes late", started: t.addingTimeInterval(-9), steps: [at(-7, "Opened Messages"), at(-5, "Opened Matt’s texts"), at(-2, "Typed it in")])
+        let late = Brain.Request(id: "a", text: "Go to my texts with Matt and tell him I’m running ten minutes late", codex: false, spoken: true, task: 1, progress: "Checking the draft",
+                                 heard: "Go to my texts with math and tell him I’m running ten minutes late", started: t.addingTimeInterval(-9), steps: [at(-7, "Found Matt"), at(-5, "Prepared a draft"), at(-2, "Checked the name")])
         let ready = PendingConfirm(["id": "a5", "text": "Shop page: Put the new product page live", "agent": "shop-page", "from": "Shop page"])
         let buy = PendingConfirm(["id": "a6", "text": "Scout: Buy the iPad Air for $479 at Northgate", "agent": "scout", "from": "Scout"])
         switch scene {
@@ -203,9 +191,8 @@ enum Fixture {
         case "crew": brain.requests = [done("k", "What did everybody get done?", "Three of them were busy. Two things need you.", 60, task: 90)]
             Cards.shared.take(cards(1, ["kind": "crew", "title": "Since yesterday", "rows": [["slug": "inbox", "did": "Sorted 41 mails and drafted 3 answers", "needs": "Read 2 drafts"], ["slug": "scout", "did": "Compared five stores. The iPad Air is down to $479", "needs": NSNull()], ["slug": "shop-page", "did": "Made the product page load in 0.9 seconds and added a size guide", "needs": "A yes to put it live"], ["slug": "trips", "did": "Nothing. It is paused", "needs": NSNull()]]]))
         case "agentpage": brain.confirms = [PendingConfirm(["id": "a8", "text": "Scout: Send to cardfan22: “I can do 200 for the Luka.”", "agent": "scout", "from": "Scout", "always": "on ebay.com"])].compactMap { $0 }
-        case "acting", "full":
+        case "full":
             brain.requests = [late, dentist]
-            brain.aim = Aim(x: 0.93, y: 0.92, aspect: 1180.0 / 820, pressed: true, boxes: messages)
             if scene == "full" { brain.confirms = [PendingConfirm(id: "c1", text: "Send “Running ten minutes late, sorry” to Matt", because: ["You haven’t texted Matt before."])] }
         case "cards": brain.requests = [done("z", "Find me three quiet dishwashers under $900 and show me what the best one cost this year", "The Quiet 45 Plus fits best. It’s down to $749 this week.", 60, task: 90)]
             [cards(1, ["kind": "choices", "title": "Three that fit", "button": "Order it", "items": [["title": "Quiet 45 Plus", "note": "42 dB, dries well, third rack", "value": "$749"], ["title": "Slim 45", "note": "44 dB, the cheapest, dries badly", "value": "$689"], ["title": "Compact Pro", "note": "46 dB, best build, 8 settings", "value": "$879"]]]),

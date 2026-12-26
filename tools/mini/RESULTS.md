@@ -23,3 +23,23 @@ The additional six requests in content-check.json exercise ordinary opening, an 
 Run the extra check with the same engine and released file using
 
     npx tsx tools/mini/bench.mjs --bin ../engine --model winglet.gguf --setup tools/mini/train/setup.json --cases tools/mini/content-check.json --wrong 0 --show
+
+## Winglet Beta 2 and Quick Beta 1
+
+CPU measurements using the compressed downloads, llama.cpp b10373 and four threads. Both models share the same grammar and limits. Time is median generation request time on this cloud host, with the model loaded, excluding app-only requests. No iPad timings yet.
+
+| 105 regression cases | App rules right | Model plus checks right | Deferred | Wrong | Median |
+|---|---:|---:|---:|---:|---:|
+| First beta | 11 | 43 | 51 | 0 | 1.0 s |
+| Task beta 2 | 11 | 56 | 38 | 0 | 1.1 s |
+| Quick beta 1 | 11 | 44 | 50 | 0 | 0.3 s |
+
+| 26 additional English work checks | App rules right | Model plus checks right | Deferred | Wrong |
+|---|---:|---:|---:|---:|
+| First beta | 9 | 6 | 10 | 1 |
+| Task beta 2 | 9 | 12 | 5 | 0 |
+| Quick beta 1 | 9 | 5 | 12 | 0 |
+
+These are replays with revised app checks. Before reviewing failures Quick scored 53/48/4 on the original set and 12/12/2 on work. The task model was measured after the first fixes at 67/34/4 and 20/6/0 respectively. The checks now reject spurious volume changes, incomplete compound requests, missing event titles and ambiguous reminders. Simple time comparisons use arithmetic in the app. Zero wrong in a replay does not establish real-world safety. Right includes appropriate refusals and questions.
+
+The task model passed four short code examples by pattern matching. No generated code was executed. All four original reasoning requests deferred, including an incorrect comparison that the confidence check caught. The app now handles one of those cases itself. Quick deferred all four coding prompts. Use a larger connected model for substantial work. The 26 checks were screened for training overlap, then used for debugging. Use new material to estimate generalization.

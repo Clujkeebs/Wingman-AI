@@ -12,7 +12,7 @@ struct LocalModelsView: View {
     var body: some View {
         Listing {
             Section {
-                ForEach(models.all.filter { $0.id != MiniRules.model }) { ModelRow(model: $0) }
+                ForEach(models.all.filter { !MiniRules.supports($0.id) }) { ModelRow(model: $0) }
             } header: { Text("On this \(UIDevice.word)") } footer: { Footnote("They answer without the internet, and what you ask stays here. They work while Wingman is on the screen.") }
             Section {
                 HStack {

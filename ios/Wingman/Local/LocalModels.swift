@@ -104,20 +104,30 @@ final class LocalModels: NSObject, ObservableObject {
     /// Wingman’s own: the model the rules in mini.js were measured with. Base, maker, licence, version, file, bytes and checksum are those of
     /// `model` in src/core/mini.json (LocalTests compares them).
     nonisolated static let mini = LocalModel(
-        id: MiniRules.model, name: "Winglet Beta 1", maker: "Built on MiniCPM5-2B by OpenBMB",
-        about: "Our small model for everyday requests. After download it works offline on this {device}. Check important details.",
+        id: MiniRules.model, name: "Winglet Beta 2", maker: "Built on MiniCPM5-2B by OpenBMB",
+        about: "For reminders, task lists and short code examples. Works offline. Check important details.",
         license: "Apache 2.0", bytes: 1561314880,
-        sha256: "03a679fa2cb75a231ffd59ba56f7b4d8f857af619af3abc63fbf8b69a8c0aae9",
-        url: URL(string: "https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-1/winglet.gguf")!,
+        sha256: "f0c4ccd789147ccabd80917c081402ec2484fc56e3879a6f231b23f0a6501d56",
+        url: URL(string: "https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-2/winglet.gguf")!,
         memory: needs(1561314880))
 
     /// What Winglet was called before it had its name. Whoever has it keeps it.
     nonisolated static let once = "wingman-mini"
     nonisolated static func named(_ id: String?) -> String? { id == once ? mini.id : id }
 
+    nonisolated static let quick = LocalModel(
+        id: MiniRules.quick, name: "Winglet Quick", maker: "Built on Qwen3-0.6B by the Qwen team",
+        about: "A smaller download for everyday requests. Works offline. Choose Winglet for more involved tasks.",
+        license: "Apache 2.0", bytes: 484219680,
+        sha256: "7eff8b9aba57fc45700851a9228f4bc95108d8a4d8363248723a77902b3e1ead",
+        url: URL(string: "https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-quick-1/winglet-quick.gguf")!,
+        memory: 3)
+
+    var suggested: LocalModel { fits(Self.mini) ? Self.mini : Self.quick }
+
     /// All free to use (Apache 2.0). Each address names one exact version of the file.
     nonisolated static let catalogue: [LocalModel] = [
-        mini,
+        mini, quick,
         listed("qwen3.5-0.8b", "Qwen 3.5 Small", "Alibaba", "Quick replies and short rewrites. Runs on anything.",
                "unsloth/Qwen3.5-0.8B-GGUF", "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0", "Qwen3.5-0.8B-Q4_K_M.gguf",
                532_517_120, "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"),
@@ -483,7 +493,7 @@ extension LocalModels: URLSessionDownloadDelegate {
                 again(m, "The download stopped. Get it again to carry on from there.")
             } else if let why = refused.removeValue(forKey: m.id) {
                 // The address of a stopped download runs out after a while. Then it starts over, once.
-                if resumed.remove(m.id) != nil { begin(m) } else { states[m.id] = .failed("Hugging Face refused the download (\(why)). Try again later.") }
+                if resumed.remove(m.id) != nil { begin(m) } else { states[m.id] = .failed("The model host refused the download (\(why)). Try again later.") }
             } else if has(m.part) { check(m) }
         }
     }

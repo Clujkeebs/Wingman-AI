@@ -16,11 +16,21 @@ struct WelcomeChoices: View {
         "When you ask me to send or delete something, should I check with you again?",
         "When would you like things quiet?"
     ]
-    private let choices = [
+    private let quietOptions = ["22-8", "21-7", "0-9", "off"]
+    private var choices: [[String]] { [
         ["Look ahead and suggest things", "Wait for me to ask"],
         ["Do what I clearly asked", "Check every time"],
-        ["10 PM to 8 AM", "9 PM to 7 AM", "Midnight to 9 AM", "No quiet hours"]
-    ]
+        ["10 PM to 8 AM", "9 PM to 7 AM", "Midnight to 9 AM", "No quiet hours", "Keep my current hours"]
+    ] }
+    private var current: Int? {
+        guard ready else { return nil }
+        switch step {
+        case 0: return prefs.proactive ? 0 : 1
+        case 1: return prefs.ask == "big" ? 0 : 1
+        case 2: return quietOptions.firstIndex(of: prefs.quiet)
+        default: return nil
+        }
+    }
     private let detail = [
         "I can check for useful next steps and offer a morning update. You can turn this off anytime.",
         "I can open apps and prepare drafts either way. Payments and access changes still need your OK. Your rules apply throughout.",
@@ -59,6 +69,7 @@ struct WelcomeChoices: View {
             .navigationTitle("How we’ll work").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Keep current settings", action: done).disabled(saving) } }
         }
+        .tint(Palette.accent)
         .task { await load() }
         .onDisappear { stopAnswer() }
     }
@@ -73,10 +84,16 @@ struct WelcomeChoices: View {
             Text("You can delete iCTRL Runner now. I use native actions, Shortcuts and my browser. I can’t tap inside other apps.")
         }
         Text(detail[step]).foregroundStyle(.secondary)
-        ForEach(choices[step].indices, id: \.self) { i in
+        ForEach(0..<(step == 2 ? 4 : 2), id: \.self) { i in
             Button { choose(i) } label: {
-                Text(choices[step][i]).frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                HStack {
+                    Text(choices[step][i]).frame(maxWidth: .infinity, alignment: .leading)
+                    if i == current { Text("Current").font(.footnote).foregroundStyle(Palette.ink2) }
+                }.padding(8)
             }.buttonStyle(.bordered).controlSize(.large)
+        }
+        if step == 2 && ready && current == nil {
+            Button("Keep my hours · " + Prefs.night(prefs.quiet)) { choose(4) }
         }
         HStack {
             Button {
@@ -110,7 +127,7 @@ struct WelcomeChoices: View {
         let phrases = [
             [["yes", "yeah", "yes please", "sure", "please do", "look ahead", "be proactive", "suggest things"], ["no", "only when i ask", "wait for me"]],
             [["no", "no thanks", "just do it", "no just do it", "only big things"], ["yes", "yes please", "always ask", "ask me first", "every time"]],
-            [["10 to 8", "10 pm to 8 am", "10 p m to 8 a m", "ten to eight"], ["9 to 7", "9 pm to 7 am", "9 p m to 7 a m", "nine to seven"], ["midnight to nine", "12 to 9"], ["none", "off", "no"]]
+            [["10 to 8", "10 pm to 8 am", "10 p m to 8 a m", "ten to eight"], ["9 to 7", "9 pm to 7 am", "9 p m to 7 a m", "nine to seven"], ["midnight to nine", "12 to 9"], ["none", "off", "no"], ["keep my hours", "keep my current hours"]]
         ]
         for i in choices[step].indices {
             if phrases[step][i].contains(input) || choices[step][i].lowercased() == input { choose(i); return }
@@ -122,8 +139,8 @@ struct WelcomeChoices: View {
         if answers[0] == 0 { Text("I’ll look for useful next steps in your connected accounts and ongoing work.") }
         Text("You can change these in Settings under What it may do alone.")
         Button {
-            let settings: [String: Any] = ["proactive": answers[0] == 0, "lookNow": answers[0] == 0, "ask": answers[1] == 0 ? "big" : "everything",
-                                           "quiet": ["22-8", "21-7", "0-9", "off"][answers[2]]]
+            var settings: [String: Any] = ["proactive": answers[0] == 0, "lookNow": answers[0] == 0, "ask": answers[1] == 0 ? "big" : "everything"]
+            if quietOptions.indices.contains(answers[2]) { settings["quiet"] = quietOptions[answers[2]] }
             saving = true
             Task {
                 let saved = await prefs.saveChoices(settings)

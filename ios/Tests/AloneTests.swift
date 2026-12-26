@@ -6,7 +6,7 @@ import XCTest
 final class AloneTests: XCTestCase {
     func testOnlyWhatWorksIsShown() {
         let pages = SettingsEntry.all(guest: false, alone: true).map(\.id)
-        XCTAssertEqual(pages, ["ais", "voice", "use", "updates", "server"])
+        XCTAssertEqual(pages, ["ais", "voice", "use", "appearance", "updates", "server"])
         for p in pages + ["voices"] { XCTAssertTrue(Alone.has(page: p), p) }
         for p in ["connections", "vault", "people", "me", "alone", "advanced", "memory", "whens", "computers", "activity", "screen", "lock", "typing", "brain", ""] { XCTAssertFalse(Alone.has(page: p), p) }
         XCTAssertTrue(pages.contains(SettingsEntry.first(alone: true)))

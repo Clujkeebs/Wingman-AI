@@ -667,16 +667,16 @@ struct BubbleAnchor: UIViewRepresentable {
 
 /// Every state of the bubble side by side, for the screenshots.
 struct BubbleGallery: View {
-    private static let task = "Go to my texts with Matt and tell him I’m running late"
+    private static let task = "Draft a message to Matt that I’m running late"
     private static let faces: [BubbleFace.Now] = [
         .init(),
         .init(state: "listening", heard: "Go to my texts with Matt and tell him", level: 0.6),
-        .init(state: "working", live: "Opening Messages", request: task, beat: 3),
-        .init(state: "working", live: "Tapping Matt", request: task, map: .init(x: 0.22, y: 0.4, aspect: 1180.0 / 820, pressed: true), acting: true, beat: 6),
-        .init(state: "working", live: "Typing the message", request: task, map: .init(x: 0.6, y: 0.9, aspect: 820.0 / 1180), acting: true, beat: 10),
-        .init(state: "working", confirm: "Send “Running 10 minutes late, sorry” to Matt in Messages"),
-        .init(state: "done", request: task, answer: "Sent. Matt knows you’re running late."),
-        .init(state: "needs-you", request: task, status: "I couldn’t find Matt in Messages."),
+        .init(state: "working", live: "Finding Matt", request: task, beat: 3),
+        .init(state: "working", live: "Writing a draft", request: task, beat: 6),
+        .init(state: "working", live: "Checking the address", request: task, beat: 10),
+        .init(state: "working", confirm: "Send “Running 10 minutes late, sorry” to Matt?"),
+        .init(state: "done", request: task, answer: "Your draft is ready."),
+        .init(state: "needs-you", request: task, status: "Which Matt did you mean?"),
         .init(micOff: true),
     ]
     var body: some View {

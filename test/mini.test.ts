@@ -71,3 +71,32 @@ test("a request about quoted words never runs the actions inside, even as a sequ
   no("add an event tomorrow", { do: "event", title: "Event", when: "tomorrow" }, "ask");
   no("lunch with Ada tomorrow at noon", { do: "event", title: "Lunch", when: "tomorrow at noon" }, "ask");
 });
+
+test("Greetings and simple alarm questions work with no model, and a refusal never opens an app", () => {
+  assert.deepEqual(first("Good morning!", NOW, TZ), { do: "say", text: "Good morning! What would you like to work on?" });
+  for (const said of ["Show me all my alarms", "Do I have any alarms set?", "Which alarms are on?"]) {
+    assert.deepEqual(first(said, NOW, TZ), { do: "run", steps: [{ do: "alarms", tool: "alarm", args: { do: "list" }, changes: false }] });
+  }
+  for (const said of ["Please don’t open Maps", "Why did you open Maps?", "Never launch Maps"]) {
+    assert.equal(first(said, NOW, TZ), null);
+    no(said, { do: "open", what: "Maps" });
+  }
+});
+
+test("short titles cannot silently change the wrong reminder or calendar", () => {
+  const a = { title: "Pay rent", id: "1" };
+  assert.equal(match("pay rent", [a, { ...a, id: "2" }]), null);
+  assert.equal(match("rent", [{title: "Rental application", id:"3"}]), null);
+  assert.equal(match("the", [a]), null);
+  no("Create an event on Monday", {do:"event", title:"On Monday", when:"", place:""}, "ask");
+  no("Put checkup on my calendar", {do:"todo", title:"checkup", when:"", list:""});
+  no("Remind me of something", {do:"todo", title:"something", when:"", list:""}, "ask");
+  no("Mark preparing slides done", {do:"done", title:"prepare slides"}, "ask");
+});
+
+test("playback is separate from volume and partial compound requests defer", () => {
+  no("Stop playing this song", {do:"dial", what:"volume", to:"off"});
+  no("Bring up Bluetooth", {do:"dial", what:"volume", to:"up"});
+  no("Launch Maps and add lunch to my list", {do:"todo",title:"lunch",when:"",list:""});
+  assert.deepEqual(first("A lesson takes 40 minutes. I have 39 minutes. Will it fit?", NOW, TZ), { do:"say",text:"No, you’re 1 minute short." });
+});

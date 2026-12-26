@@ -6,8 +6,15 @@
  "model": {
   "file": "winglet.gguf",
   "bytes": 1561314880,
-  "sha256": "03a679fa2cb75a231ffd59ba56f7b4d8f857af619af3abc63fbf8b69a8c0aae9",
-  "version": "winglet-1",
+  "sha256": "f0c4ccd789147ccabd80917c081402ec2484fc56e3879a6f231b23f0a6501d56",
+  "version": "winglet-2",
+  "license": "Apache 2.0"
+ },
+ "quick": {
+  "file": "winglet-quick.gguf",
+  "bytes": 484219680,
+  "sha256": "7eff8b9aba57fc45700851a9228f4bc95108d8a4d8363248723a77902b3e1ead",
+  "version": "winglet-quick-1",
   "license": "Apache 2.0"
  }
 }

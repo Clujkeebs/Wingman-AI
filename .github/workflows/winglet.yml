@@ -1,5 +1,5 @@
 name: winglet
-# Puts Winglet, the small model on the device, together out of its open base and what it learned (tools/mini/train/winglet.safetensors),
+# Puts Winglet, the small model on the device, together out of its open base and what it learned (tools/mini/train/tasks.safetensors),
 # makes it small, asks it every held-back sentence with the engine that is in the app, and publishes the file.
 # To publish, raise the number in release/winglet and push.
 on:
@@ -48,8 +48,8 @@ jobs:
       - name: Put it together and make it small
         run: |
           set -euo pipefail
-          python tools/mini/train/merge.py ../base tools/mini/train/winglet.safetensors ../merged
-          python ../llama.cpp/convert_hf_to_gguf.py ../merged --outtype bf16 --outfile ../winglet-full.gguf --model-name "Winglet Beta 1"
+          python tools/mini/train/merge.py ../base tools/mini/train/tasks.safetensors ../merged
+          python ../llama.cpp/convert_hf_to_gguf.py ../merged --outtype bf16 --outfile ../winglet-full.gguf --model-name "Winglet Beta 2"
           rm -rf ../merged ../base
           mkdir -p out
           ../engine/llama-quantize --imatrix tools/mini/train/winglet.imatrix.gguf ../winglet-full.gguf out/winglet.gguf Q4_K_M
@@ -62,6 +62,7 @@ jobs:
           set -euo pipefail
           npx tsx tools/mini/bench.mjs --bin ../engine --model out/winglet.gguf --name winglet --setup tools/mini/train/setup.json --split held --wrong 8 --out out/held.json | tee out/held.txt
           awk -F'|' '/^\| all / { ok = ($3 + 0 >= 50) } END { exit !ok }' out/held.txt
+          npx tsx tools/mini/bench.mjs --bin ../engine --model out/winglet.gguf --name winglet --setup tools/mini/train/setup.json --cases tools/mini/work-check.json --wrong 0 --out out/work.json | tee out/work.txt
           { echo '```'; cat out/held.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -74,5 +75,5 @@ jobs:
           TAG="winglet-$N"
           gh release view "$TAG" >/dev/null 2>&1 && { echo "::error::$TAG is out already. A published file never changes: raise the number."; exit 1; }
           cp tools/mini/train/README.md out/README.md
-          gh release create "$TAG" tools/mini/train/LICENSE.txt out/winglet.gguf out/winglet.sha256 out/README.md out/held.txt --prerelease --title "Winglet Beta $N" \
+          gh release create "$TAG" tools/mini/train/LICENSE.txt out/winglet.gguf out/winglet.sha256 out/README.md out/held.txt out/work.txt --prerelease --title "Winglet Beta $N" \
             --notes-file tools/mini/train/RELEASE.md --target "$GITHUB_SHA"
