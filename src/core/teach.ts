@@ -24,7 +24,7 @@ export class TeachSession {
       if (Date.now() - this.newAt > this.quietMs || Date.now() - this.since > 6 * this.quietMs) { this.stop(); return; }
       this.busy = true;
       // Quietly: a look that comes twice a second must not ask for the helper each time.
-      try { this.capture((await quietly(() => this.hands.read())).screen); } catch { /* iPad hiccup; keep watching */ } finally { this.busy = false; }
+      try { const { screen } = await quietly(() => this.hands.read()); if (this.watching) this.capture(screen); } catch { /* iPad hiccup; keep watching */ } finally { this.busy = false; }
     }, this.everyMs);
     return this;
   }

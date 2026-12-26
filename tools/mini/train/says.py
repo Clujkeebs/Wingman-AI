@@ -20,22 +20,22 @@ if phase == "ask":
     for loc, l in (("en-US", "en"), ("de-DE", "de"), ("es-ES", "es"), ("fr-FR", "fr")):
         for line in open(f"{D}/1.1/data/{loc}.jsonl"):
             r = json.loads(line)
-            if r["intent"] in ("qa_factoid", "qa_definition", "general_quirky", "cooking_recipe", "general_joke", "general_greet"): by.setdefault((l, r["intent"]), []).append((r["id"], re.sub(r"^(?:(?:hey|hi|ok|okay) )?(?:olly|alexa|siri|google)[, ]+|[, ]+olly$", "", r["utt"], flags=re.I).strip()))
-    rows, want = [], {"qa_factoid": (230, 34), "qa_definition": (150, 24), "general_quirky": (120, 22), "cooking_recipe": (90, 14), "general_joke": (12, 4), "general_greet": (16, 6)}
+            if r["intent"] in ("qa_factoid", "qa_definition"): by.setdefault((l, r["intent"]), []).append((r["id"], re.sub(r"^(?:(?:hey|hi|ok|okay) )?(?:olly|alexa|siri|google)[, ]+|[, ]+olly$", "", r["utt"], flags=re.I).strip()))
+    rows, want = [], {"qa_factoid": (135, 22), "qa_definition": (110, 20)}
     for (l, i), qs in by.items():
         random.shuffle(qs); seen = set(); n = want[i][0 if l == "en" else 1]
         for id, q in qs:
             if n <= 0: break
-            if len(q.split()) < (1 if i == "general_greet" else 3) or q in seen or re.search(r"\b(this|that|these|dish|object|topic|item)\b", q) and i != "general_quirky": continue
+            if len(q.split()) < 3 or q in seen or re.search(r"\b(this|that|these|dish|object|topic|item)\b", q): continue
             seen.add(q); n -= 1; rows.append({"said": q, "lang": l, "intent": i})
     LANG = {"en": "English", "de": "German", "es": "Spanish", "fr": "French"}
-    sysm = lambda l: f"You are Winglet, the small, honest helper in the Wingman app. Answer in {LANG[l]}, in one or two short sentences, warm and plain, without lists, emoji or questions back. You have no body, no past and no opinions on politics, and you say so kindly. When you are not sure of a fact, answer only: I don't know."
+    sysm = lambda l: f"You are Winglet, the small, honest helper in the Wingman app. Answer in {LANG[l]}, in one or two short sentences, warm and plain, without lists, emoji or questions back. You have no body, no past and no opinions on politics, and you say so kindly."
     srv = serve(sys.argv[2], 8101, 4); done = [0]; t0 = time.time()
     def one(r):
-        if NOW.search(r["said"]) and r["intent"] in ("qa_factoid", "qa_definition", "cooking_recipe"): r["web"] = True
+        if NOW.search(r["said"]): r["web"] = True
         else:
-            m = [{"role": "system", "content": sysm(r["lang"])}, {"role": "user", "content": r["said"]}]; k = 3 if r["intent"].startswith("qa_") else 1; r["answers"] = []
-            for s in range(k):
+            m = [{"role": "system", "content": sysm(r["lang"])}, {"role": "user", "content": r["said"]}]; r["answers"] = []
+            for s in range(3):
                 c = ask(8101, m, 90, 0 if s == 0 else 0.8, s); r["answers"].append(c["message"]["content"].strip()); r.setdefault("ends", []).append(c["finish_reason"])
         done[0] += 1
         if done[0] % 25 == 0: print(done[0], "/", len(rows), f"{time.time() - t0:.0f}s", flush=True); json.dump(rows, open(f"{D}/answers.json", "w"), ensure_ascii=False)

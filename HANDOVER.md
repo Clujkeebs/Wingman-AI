@@ -2,7 +2,7 @@
 
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
-The public site now includes /demo, /features, /winglet, /animals and /how-it-works. The demo runs locally with sample data. The app changes and trained model are in progress. The owner is discussing the name separately.
+The public site now includes /demo, /features, /winglet, /animals and /how-it-works. The demo runs locally with sample data. Winglet finished training. Publication waits on the held cases. The iPad update is in progress. The owner is discussing the name separately.
 
 
 ## What the owner wants (in their words, newest first)
@@ -105,7 +105,7 @@ The public site now includes /demo, /features, /winglet, /animals and /how-it-wo
 
 | What | Where | What is left |
 |---|---|---|
-| **Winglet**, the small model on the device | `src/core/mini.ts` (what code answers alone, and every check on what the model writes), `src/core/abroad.ts` (times in German, Spanish, French), `src/core/mini.json`, bundled for the iPad by `node tools/mini/bundle.mjs`; screens in `ios/Wingman/Local`, `ios/Wingman/App/MiniAnswer.swift`, `Alone.swift`; contract `handover/contract-mini.md` | The model itself: train (`tools/mini/train/README.md`), let `.github/workflows/winglet.yml` publish it (raise `release/winglet`), put file, size and sum into `src/core/mini.json` and `LocalModels.mini`. Until then the model entry is a stand-in. Untrained, the base got 28 of 48 orders right, 12 honestly passed on, 8 wrong (`tools/mini/FIRST.md`). Training needs a machine with nothing else running: about 3,500 sentences; prompt without examples; grammar in letters (`tools/mini/grammar.gbnf`). Not done yet: `says.py` has never run to the end, `train.py` has never been started, `winglet.imatrix.gguf` and `RELEASE.md` that the workflow names don't exist, and the workflow should pass `--wrong` to `bench.mjs` |
+| **Winglet**, the small model on the device | `src/core/mini.ts` (what code answers alone, and every check on what the model writes), `src/core/abroad.ts` (times in German, Spanish, French), `src/core/mini.json`, bundled for the iPad by `node tools/mini/bundle.mjs`; screens in `ios/Wingman/Local`, `ios/Wingman/App/MiniAnswer.swift`, `Alone.swift`; contract `handover/contract-mini.md` | Trained on 3,572 examples. Final validation loss 0.1076 after 523 steps, best of three checkpoints. No overlap with the 105 held cases at the benchmark threshold. The release workflow builds, measures and publishes the file only after it clears the error and coverage thresholds. Next pin that file and the tested settings in the app, replacing the stand-in. |
 | Connectors for 2,200 services | `tools/directory.mjs` makes `src/brain/directory.ts` from Composio's public list; `GET /v1/services/find`, `/v1/partner-links`, `joining` in `wingman.ts` | The owner applies for the Maxfusion partner link and pastes it |
 | iPad app: the above, and the second round (board, goal, tables, logins, card with a pay sheet, online pages, Install) | merged into `ios/`; type check on Linux is clean; the simulator build and the app's tests passed in run 51841518473 before the newest part | Push without `[skip actions]`, look at the pictures, put the run id into `release/ipad-run`. Card, Face ID and Winglet can only be tried on a real iPad |
 | Files in a group, and which agent made a file by slug instead of by name | `src/brain/groups.ts`, `shelf.ts` | Not begun |

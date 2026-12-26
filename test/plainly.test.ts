@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { begun, hushed, plainly } from "../src/core/plainly.ts";
 import { route } from "../src/core/router.ts";
 
-const ctx: any = { agents: [{ slug: "scout", name: "Scout" }], dials: true, day: true, reach: true, around: true, photos: "there", lock: { on: false, rest: false, mine: [], now: Date.now(), tz: "America/New_York" }, knownApp: (n: string) => /^(ebay|youtube)$/i.test(n) }, go = (s: string) => route(s, ctx) as any;
+const ctx: any = { agents: [{ slug: "scout", name: "Scout" }], dials: true, day: true, reach: true, around: true, photos: "there", lock: { on: false, rest: false, mine: [], now: Date.parse("2026-12-25T12:00:00-05:00"), tz: "America/New_York" }, knownApp: (n: string) => /^(ebay|youtube)$/i.test(n) }, go = (s: string) => route(s, ctx) as any;
 test("what is meant comes out, and nothing else changes", () => {
   const same: Record<string, string> = { "um so can you like make me an agent that uh checks eBay for charizards and like tells me": "make me an agent that checks eBay for charizards and tells me", "can you set like a five minute timer real quick": "set a five minute timer", "I need you to I need you to open eBay": "open eBay", "what's um what's the date today": "what's the date today", "find me like a pizza place, you know": "find me a pizza place", "ok ok so basically open YouTube bro": "open YouTube" };
   for (const [s, r] of Object.entries(same)) assert.equal(plainly(s), r, s);

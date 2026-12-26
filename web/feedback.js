@@ -15,7 +15,7 @@ function look(to) {
     api(`/v1/feedback?tasks=${w.tasks.join(",")}&msgs=${w.msgs.join(",")}`).then(r => { let n = 0; for (const [p, l] of [["t", r.tasks], ["m", r.msgs]]) for (const [id, v] of Object.entries(l ?? {})) if (!marks.has(p + id)) { marks.set(p + id, { ...v, sent: true }); n++; } if (n) changed("feedback"); }, () => {}); }, 60);
 }
 /** For the list that decides what is drawn again. */
-export const markOf = to => { const m = of(to); return [m.good, m.sent, m.open, (m.why ?? []).join()].join("|"); };
+export const markOf = to => { const m = of(to); return m.open ? "editing" : [m.good, m.sent, m.open, (m.why ?? []).join()].join("|"); };
 
 /** `to`: { task } for an answer of Wingman, { agent, msg } for one of an agent's. Two words among the others under an answer. */
 export function judge(to) {
@@ -27,7 +27,7 @@ export function judge(to) {
 export function why(to) {
   const m = of(to); if (!m.open) return m.sent && m.good === false && m.why?.length ? h("p", { class: "judged" }, `Noted: ${m.why.map(w => SHORT[w].toLowerCase()).join(", ")}`) : null; const set = p => marks.set(keyOf(to), { ...of(to), ...p }), have = new Set(m.why ?? []);
   const words = h("input", { value: m.words ?? "", maxlength: 500, "aria-label": "In your words", oninput: () => set({ words: words.value }) }), hint = () => { words.placeholder = have.has("wrong") ? "What would have been right?" : "Anything else? You don’t have to"; }; hint();
-  const send = async (fix, b) => { b.disabled = true; try { const text = words.value.trim(), l = [...have], body = { ...to, good: false, why: l, ...(text ? have.has("wrong") ? { right: text } : { words: text } : {}), ...(fix ? { fix: true } : {}) }, r = await api("/v1/feedback", { body }); marks.set(keyOf(to), { good: false, sent: true, why: l, open: false }); changed("feedback"); note(r.say); if (r.redo) void say(r.redo); else homeNow(); } catch (e) { note(e.message); b.disabled = false; } };
+  const send = async (fix, b) => { b.disabled = true; try { const text = (of(to).words ?? words.value).trim(), l = [...have], body = { ...to, good: false, why: l, ...(text ? have.has("wrong") ? { right: text } : { words: text } : {}), ...(fix ? { fix: true } : {}) }, r = await api("/v1/feedback", { body }); marks.set(keyOf(to), { good: false, sent: true, why: l, open: false }); changed("feedback"); note(r.say); if (r.redo) void say(r.redo); else homeNow(); } catch (e) { note(e.message); b.disabled = false; } };
   const form = h("form", { class: "whybox", onsubmit: e => { e.preventDefault(); void send(false, form.querySelector(".only")); } }, h("div", { class: "whys", role: "group", "aria-label": "What was not good" }, WHYS.map(([k, t]) => h("button", { class: "pill quiet", type: "button", "aria-pressed": String(have.has(k)), onclick: e => { have.has(k) ? have.delete(k) : have.add(k); e.currentTarget.setAttribute("aria-pressed", String(have.has(k))); set({ why: [...have] }); hint(); } }, t))), words,
     h("div", { class: "row" }, h("button", { class: "pill main quiet", type: "button", onclick: e => void send(true, e.currentTarget) }, "Do it again"), h("button", { class: "pill quiet only", type: "submit" }, "Only note it"))); return form;
 }

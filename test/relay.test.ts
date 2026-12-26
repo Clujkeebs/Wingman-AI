@@ -110,14 +110,18 @@ test("hands: only a step that never left the brain counts as not sent", async ()
 /** A brain whose iPad is a fake runner behind an in-memory relay socket. */
 async function rig(t: any) {
   const runner = new FakeRunner(), host = await runner.listen(), d = mkdtempSync(join(tmpdir(), "wm-"));
-  t.after(() => runner.close());
   const w = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) });
   let mute = false, down = false;
+  let inFlight = 0;
+  t.after(async () => { down = true; await until(() => inFlight === 0); await runner.close(); });
   const answer = async (m: any) => {
     if (down) return { error: "runner unreachable: Could not connect to the server. (-1004)" };
-    const res = await fetch(`http://${host.replace(/^http:\/\//, "")}${m.path}`, { method: m.method, headers: { "content-type": "application/json" }, body: m.body ? JSON.stringify(m.body) : undefined });
-    const body = await res.json();
-    return mute && m.path === "/rpc" ? undefined : { status: res.status, body, device: res.headers.get("x-ictrl-device") ?? undefined };
+    inFlight++;
+    try {
+      const res = await fetch(`http://${host.replace(/^http:\/\//, "")}${m.path}`, { method: m.method, headers: { "content-type": "application/json" }, body: m.body ? JSON.stringify(m.body) : undefined });
+      const body = await res.json();
+      return mute && m.path === "/rpc" ? undefined : { status: res.status, body, device: res.headers.get("x-ictrl-device") ?? undefined };
+    } finally { inFlight--; }
   };
   const connect = () => { const s = new Sock(answer); w.relay.attach(s as any); s.say({ type: "runner", up: true }); return s; };
   const sock = connect();

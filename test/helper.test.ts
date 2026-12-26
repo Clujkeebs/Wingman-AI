@@ -168,7 +168,7 @@ test("stop while a second request waits leaves nothing that holds the helper", a
 test("a lesson ends with stop and with letting go, and asks for the helper once", async t => {
   for (const word of ["never mind", "stop everything", "let go of my iPad"]) {
     const { w, st } = await rig(t);
-    await w.handle("watch me order coffee"); await wait(450); assert.ok(w.teaching, word);
+    await w.handle("watch me order coffee"); await until(() => !!w.teaching?.frames.length); assert.ok(w.teaching, word);
     await w.handle(word); await wait(20); assert.equal(w.teaching, null, word);
     const reads = w.hands.stats.calls; await wait(450); assert.equal(w.hands.stats.calls, reads, `${word}: it looks no more`);
     await w.rest(Date.now() + DAY); assert.equal(st.stops, 1, word); assert.equal(st.starts.length, 0, word);
