@@ -43,3 +43,17 @@ CPU measurements using the compressed downloads, llama.cpp b10373 and four threa
 These are replays with revised app checks. Before reviewing failures Quick scored 53/48/4 on the original set and 12/12/2 on work. The task model was measured after the first fixes at 67/34/4 and 20/6/0 respectively. The checks now reject spurious volume changes, incomplete compound requests, missing event titles and ambiguous reminders. Simple time comparisons use arithmetic in the app. Zero wrong in a replay does not establish real-world safety. Right includes appropriate refusals and questions.
 
 The task model passed four short code examples by pattern matching. No generated code was executed. All four original reasoning requests deferred, including an incorrect comparison that the confidence check caught. The app now handles one of those cases itself. Quick deferred all four coding prompts. Use a larger connected model for substantial work. The 26 checks were screened for training overlap, then used for debugging. Use new material to estimate generalization.
+
+## New prompts after freezing the candidate
+
+After pushing e464096, I wrote 24 more English prompts in transfer.json. No near overlaps with either training set were detected. These results are the first runs, with no changes to the models or app checks. Five prompts were handled by the app alone. The six restraint cases count as correct for a question or a handoff. The sample is small and written by the developer, and does not measure device operations.
+
+| Model | Everyday | Tasks | Code | Reasoning | Restraint | Correct | Deferred | Wrong | Median model request |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Task beta 2 | 3/6 | 5/6 | 2/3 | 0/3 | 6/6 | 16 | 8 | 0 | 1.1 s |
+| Quick beta 1 | 2/6 | 4/6 | 0/3 | 0/3 | 6/6 | 12 | 12 | 0 | 0.3 s |
+
+For example, the task model suggested four boxes to pack 17 cups at four per box. The app rejected the answer on confidence. Neither model is reliable for open-ended reasoning. Timings are for these small requests on the same four-thread CPU, with no network or actual device action included.
+
+    npx tsx tools/mini/bench.mjs --cases tools/mini/transfer.json --bin "$LLAMA" --model "$WINGLET/work.gguf" --out "$WINGLET/work-transfer.json" --show
+    npx tsx tools/mini/bench.mjs --cases tools/mini/transfer.json --bin "$LLAMA" --model "$WINGLET/quick.gguf" --out "$WINGLET/quick-transfer.json" --show

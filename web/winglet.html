@@ -18,13 +18,16 @@
 <main id="main" class="wide leaf">
 <div class="walk">
 <h1>Winglet on your device</h1>
-<p class="lead">Coming in the next app update. After a one-time download, Winglet runs offline on an iPad or iPhone with at least 5 GB of memory.</p>
-<div class="examples"><article><h2>“Remind me at five”</h2><p>Winglet turns your request into a short instruction. The app checks it against your words and uses the device’s own tools.</p></article>
-<article><h2>When it needs help</h2><p>Live prices, account changes and complex jobs need more than the local model. Wingman can ask a question or offer to pass the request on.</p></article>
-<article><h2>How it learns</h2><p>We trained Winglet on public assistant requests and written examples in English, German, French and Spanish. Your account isn’t part of it.</p></article></div>
-<h2>How did it do?</h2>
-<p>On 105 test cases, some used earlier to improve the app’s rules, Winglet and the app got 51 requests right. They asked for help or passed 51 more on, and got three wrong. We added checks for missing calendar details and commands inside quoted text. Keep the full assistant handy for writing and general questions.</p>
-<p>Winglet Beta 1 is a 1.56 GB download based on MiniCPM5-2B by OpenBMB. <a href="https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-1/held.txt">Read the test results</a>. The browser demo uses scripted examples.</p>
+<p class="lead">Choose a model in Settings → Your AIs. Download it once and use it offline.</p>
+<div class="examples">
+<article><h2>Winglet</h2><p>For reminders, lists and short code examples. Try “Put spare batteries on my camping list.”</p><p>Beta 2 · 1.56 GB download · 5 GB device memory. Based on OpenBMB’s MiniCPM5-2B.</p></article>
+<article><h2>Winglet Quick</h2><p>For short everyday requests on a smaller device. Try “Show my alarms.”</p><p>Beta 1 · 484 MB download · 3 GB device memory. Based on the Qwen team’s Qwen3-0.6B.</p></article>
+<article><h2>What stays here</h2><p>Both run on your device. The app checks requests before using your tools. For complex work or current information, connect a server.</p></article></div>
+<h2>How well do they work?</h2>
+<p>We tried 24 new requests. Winglet got 16 right and deferred 8. Quick got 12 right and deferred 12. Five were handled by the app alone. Both knew to pause on six sensitive or unwanted actions. Both deferred all three reasoning questions.</p>
+<p>On our test computer, the median model request took 1.1 seconds with Winglet and 0.3 seconds with Quick. Your device may differ. <a href="https://github.com/Clujkeebs/Wingman-AI/blob/claude/determined-maxwell-bofife/tools/mini/RESULTS.md">Read the measurements</a>.</p>
+<h2>What did they learn from?</h2>
+<p>We fine-tuned open models with public assistant requests and written examples in English, German, French and Spanish. No private Wingman conversations were used. The browser demo uses sample replies.</p>
 <div class="next"><a class="pill dark" href="/demo">Try in your browser</a></div></div>
 </main>
 <!--foot-->

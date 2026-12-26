@@ -32,7 +32,7 @@
     "proof": [["docs/SETUP.md", "No paid Apple Developer account is needed"], ["docs/SETUP.md", "Apps last 7 days"], ["TODO.md", "Refresh All"], ["tools/ios_source.py", "source"]] },
   { "id": "automation-running", "q": "Why does my iPad say “Automation Running”?", "a": [
     "Older builds could use a separate app to tap inside other apps. Apple shows this notice during automation.",
-    "After the next update you can remove the old runner. Wingman can open apps, use Shortcuts and work through its browser or a connected account."],
+    "With build 86 you can remove the old runner. Wingman can open apps, use Shortcuts and work through its browser or a connected account."],
     "proof": [["HANDOVER.md", "Never hide, cover or defeat it"], ["test/taps.test.ts", "test("], ["docs/AGENTS.md", "without the screen"]] },
   { "id": "offline", "q": "Does it work without internet?", "a": [
     "Partly: a small model on the iPad can still talk, explain and write.",
@@ -53,7 +53,8 @@
     "They come by way of Kilo. That’s why Wingman never gives this AI your mail, notes, contacts, calendar or what it knows about you, and tells you when a job needs another one. About 200 questions an hour are the limit."],
     "proof": [["src/core/ais.ts", "may keep what is written there and train with it"], ["src/core/ais.ts", "about 200 questions an hour are the limit"], ["src/core/ais.ts", "never gives it your mail, notes, contacts, calendar"]] },
   { "id": "winglet", "q": "What is Winglet?", "a": [
-    "Winglet is Wingman’s small offline assistant. In the next iPad and iPhone update, look under Your AIs. The optional download is 1.56 GB and needs a device with at least 5 GB of memory.",
+    "Winglet is Wingman’s small offline assistant. Choose a model in Settings → Your AIs.",
+    "Use Winglet for tasks (1.56 GB download, 5 GB device memory) or Quick for short requests (484 MB download, 3 GB device memory). Both are optional.",
     "Try a reminder or an alarm. The model can miss details, so check important requests. [See Winglet’s results](/winglet)."],
     "proof": [["tools/mini/RESULTS.md", "105 held requests"], ["ios/Wingman/Local/LocalModels.swift", "needs(1561314880)"]] }
  ] },
