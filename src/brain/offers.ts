@@ -39,7 +39,7 @@ export function offers(w: Wingman): Offer[] {
   if (app) add("Lists and small apps", `Add something to ${app.spec.title}`, "Say it the way it comes to your mind");
   add("Lists and small apps", app ? "Make me an app for my workouts, with a chart" : "Make me an app for my card sales, with the profit", "It's there a moment later, and you just talk to fill it");
   if (helpers[0]) add("Agents", `What did ${helpers[0].name} find?`, "Ask any of your agents by name");
-  add("Agents", "Make an agent that tells me what's new in trading cards every morning", "It works on its own computer, also while your iPad is off");
+  add("Agents", "Make an agent that tells me what's new in trading cards every morning", "It works on its own computer, even while your device is off");
   if (w.has("web", "ipad") || w.has("web", "iphone")) add("Agents", "Make an agent that answers my buyers on eBay", "It writes the replies and asks before it sends, until you say that it needn't");
   const stock = w.minis.list().find(m => /card|sale|sell|stock|inventor|shop/i.test(m.spec.title) && m.spec.fields.some(f => f.type === "money"));
   if (stock && (w.has("web", "ipad") || w.has("web", "iphone"))) add("Agents", `Make an agent that lists everything in ${stock.spec.title} on eBay`, "One after the other, with the pictures you took. It asks before the first one goes up");

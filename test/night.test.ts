@@ -173,3 +173,18 @@ test("the morning brief and the report are one notification", async t => {
   at(EVENING); const { w, say, beat, rang, state } = rig(t, async (_n, _r, _k, w) => { w.goals.end(w.agents.get("scout"), "done", "the page is there and opens"); return "The page is online."; }); w.makeAgent({ name: "Scout", role: "x y z" }); w.world.warn = async () => "It rains from noon."; kvSet(w.db, "brief:on:morning", "1"); kvSet(w.db, "brief:at:morning", "daily 07:00"); await beat();
   await say("Scout, build a page for the shop tonight"); await say("good night"); await until(() => state("page").state === "done"); at("2027-01-13T07:00:20-05:00"); await beat(); await until(() => rang.length > 0); await beat(); at("2027-01-13T07:05:00-05:00"); await beat(); assert.equal(rang.length, 1); assert.match(rang[0].body, /^One thing is done\.\nScout: The page is online\.\nToday: It rains from noon/);
 });
+
+test("a partial night share waits when only a paid key is available and usage is unknown", async t => {
+  at(EVENING);
+  const { w, beat, heard, state } = rig(t, () => "Unexpected");
+  w.smallProvider = () => "anthropic-api";
+  w.makeAgent({ name: "Scout", role: "Research" });
+  w.night.add({ what: "Compare bike helmets", agent: w.agents.get("scout") });
+  w.night.start("words");
+  await beat();
+  assert.equal(state("helmets").hold, "unmeasured");
+  assert.equal(heard.length, 0);
+  w.smallProvider = () => "claude-plan";
+  await beat();
+  await until(() => heard.length > 0);
+});

@@ -2583,6 +2583,11 @@ export class Wingman {
   /** They want it to hear that now, between two steps. */
   hearNow(a: Agent) { if (!nudge(a.id) && this.agents.hasNew(a.id)) this.startAgent(a, "message"); this.emit({ type: "agents" }); }
   /** The AI an agent runs on, by its name. Null for the usual one. */
+  /** A plan percentage cannot bound a pay-per-use key. */
+  meteredNight(a: Agent | null): boolean {
+    const selected = a ? this.agentOn(a) : null;
+    return selected ? !!selected.key && !this.ais.leaky(selected) : this.smallProvider() === "anthropic-api";
+  }
   onAi(a: Agent): string | null { return this.agentOn(a)?.name ?? null; }
   private askedPlan = 0;
   /** What is used up, of the plan and of everything else, and who used it. */

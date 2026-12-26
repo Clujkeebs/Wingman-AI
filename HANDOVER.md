@@ -2,6 +2,7 @@
 
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
+The practice desk at /app?sample=1 runs locally with sample conversations, editable tasks, a team board and draft approval. No session, WebSocket or live actions. A partial night share holds paid key jobs if usage is unknown.
 The public site now includes /demo, /features, /winglet, /animals and /how-it-works. The demo runs locally with sample data. Winglet Beta 1 shipped as winglet-1. See tools/mini/RESULTS.md. Build 85 passed all 222 simulator tests. Check the remaining screenshots before publication. The owner is keeping Wingman and Winglet.
 
 

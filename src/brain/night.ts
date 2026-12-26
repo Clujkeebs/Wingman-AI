@@ -22,7 +22,7 @@ import type { Wingman } from "./wingman.js";
  *  done, and the rest needs a yes or an answer. done, stuck, over (its time or rounds were up), left (never begun), dropped (they took it off). */
 type State = "listed" | "next" | "on" | "asks" | "done" | "stuck" | "over" | "left" | "dropped";
 /** Why nothing goes on with it right now. */
-type Hold = "computer" | "limit" | "trouble" | "busy" | "paused" | null;
+type Hold = "unmeasured" | "computer" | "limit" | "trouble" | "busy" | "paused" | null;
 interface Item { id: number; at: number; what: string; words: string; agent: number | null; place: Place; long: number; src: "owner" | "offer"; night: number | null; state: State; hold: Hold; began: number | null; ended: number | null; tries: number; rounds: number; still: number; open: number; kicks: number; /** Rounds in a row that broke off with an error, and when the next one may begin. */ fails: number; wait: number; run0: number; said: string; proof: string; why: string; odd: number; tokens: number; files: string }
 interface Shift { id: number; began: number; ended: number | null; how: string; tz: string; share: number; plan: string | null; after: string | null; rang: number | null; seen: number | null; full: number | null; note: string }
 interface PieceRow { id: number; key: string; at: number; kind: PieceKind; args: string; device: string | null; given: number | null; tries: number; done: number | null; got: number | null; ok: number; value: string | null; error: string | null; until: number; agent: number | null }
@@ -142,10 +142,18 @@ export class Night {
   /** The night's share is used up, so this one should go on with another AI, or wait. */
   spent(a: Agent): boolean { const s = this.shift; return !!s && !!this.items("night=? and agent=? and state in ('on','asks')", s.id, a.id).length && !this.room(s).ok; }
   private missing(it: Item): boolean { return it.place !== "here" && !this.w.computers.near(it.place); }
-  private holdOf(it: Item, s: Shift): Hold { const a = it.agent ? this.w.agents.byId(it.agent) : null; return this.missing(it) ? "computer" : it.wait > Date.now() ? "trouble" : a?.status === "paused" && it.state === "on" ? "paused" : !this.room(s).ok && !(a && this.w.onAi(a)) ? "limit" : null; }
+  private holdOf(it: Item, s: Shift): Hold {
+    const a = it.agent ? this.w.agents.byId(it.agent) : null;
+    if (this.missing(it)) return "computer";
+    if (it.wait > Date.now()) return "trouble";
+    if (a?.status === "paused" && it.state === "on") return "paused";
+    const room = this.room(s);
+    if (!room.known && s.share < 100 && this.w.meteredNight(a)) return "unmeasured";
+    return !room.ok && !(a && this.w.onAi(a)) ? "limit" : null;
+  }
   /** Agents whose next round has to wait: their computer is away, the share is used up, or the last round broke off just now. A word of the owner to them never waits. */
-  held(): number[] { const s = this.shift; return s ? this.items("night=? and state='on'", s.id).filter(it => it.agent && /^(?:computer|limit|trouble)$/.test(this.holdOf(it, s) ?? "")).map(it => it.agent!) : []; }
-  private held_(it: Item, s: Shift): string { const pc = it.place === "mac" ? "Mac" : it.place === "pc" ? "PC" : "computer"; return it.hold === "computer" ? `Your ${pc} wasn't there: it was off, asleep or offline.` : it.hold === "limit" ? `The night's share of your AI plan was used up${s.full ? ` at ${this.clock(s.full)}` : ""}.${this.w.auto.on ? "" : " With Auto on, another AI could have gone on."}` : it.hold === "trouble" ? `It broke off ${it.fails === 1 ? "once" : `${it.fails} times`}${it.why ? `: ${it.why}` : "."}` : it.hold === "busy" ? `${this.name(it)} was still on something else.` : it.hold === "paused" ? `${this.name(it)} was paused.` : this.w.paused ? "Everything was paused." : ""; }
+  held(): number[] { const s = this.shift; return s ? this.items("night=? and state='on'", s.id).filter(it => it.agent && /^(?:computer|limit|trouble|unmeasured)$/.test(this.holdOf(it, s) ?? "")).map(it => it.agent!) : []; }
+  private held_(it: Item, s: Shift): string { const pc = it.place === "mac" ? "Mac" : it.place === "pc" ? "PC" : "computer"; return it.hold === "unmeasured" ? "I couldn’t verify the plan share for a paid API key, so I waited." : it.hold === "computer" ? `Your ${pc} wasn't there: it was off, asleep or offline.` : it.hold === "limit" ? `The night's share of your AI plan was used up${s.full ? ` at ${this.clock(s.full)}` : ""}.${this.w.auto.on ? "" : " With Auto on, another AI could have gone on."}` : it.hold === "trouble" ? `It broke off ${it.fails === 1 ? "once" : `${it.fails} times`}${it.why ? `: ${it.why}` : "."}` : it.hold === "busy" ? `${this.name(it)} was still on something else.` : it.hold === "paused" ? `${this.name(it)} was paused.` : this.w.paused ? "Everything was paused." : ""; }
   private openOf(it: Item): string { const l = it.agent ? this.w.runs.items(it.agent) : []; return l.length ? `${l.length === 1 ? "One thing is" : `${words[l.length] ?? l.length} things are`} still open on its list: ${line(l[0]!.what, 80)}.` : ""; }
 
   // ---------- the work ----------

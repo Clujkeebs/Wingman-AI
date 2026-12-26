@@ -14,6 +14,7 @@ group.value = BIRDS[shape].family;
 const grid = h("div", {class:"critters"}), canvas = h("div", {class:"portrait"}), status = h("p", {"aria-live":"polite"});
 function pick(name) { shape = name; draw(); }
 function draw() {
+  try { sessionStorage.setItem("sample-companion", JSON.stringify({shape, kin})); } catch {}
   canvas.innerHTML = bird(shape, kin, {size:144});
   status.textContent = title(kin) + " " + title(shape);
   grid.replaceChildren(...groups.get(group.value).map(name => {

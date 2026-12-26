@@ -30,6 +30,7 @@ export function night(_r, act) {
         x.state === "listed" ? button("Leave out", () => send("/" + x.id, undefined, "DELETE")) : null)),
       d.offers.map(x => box(h("b", {}, x.what), dim(x.quote), line(button("Add", () => send("/offers/" + x.id, { ok: true })), button("Skip", () => send("/offers/" + x.id, { ok: false }))))),
       h("h3", {}, "Hours and limits"),
+      dim("Plan share is a percentage of reported subscription usage. It cannot cap an API bill. With a partial share and unknown usage, paid key jobs wait."),
       box(line(h("label", {}, "Start ", from), h("label", {}, "End ", to), h("label", {}, "Plan share (%) ", share)),
         button("Save hours and limit", () => send("/settings", { from: from.value, to: to.value, share: Number(share.value) }))),
       d.computers.map(c => box(toggle("Keep " + c.name + " awake while plugged in", c.allowed, on => tryIt(async () => { try { await send("/settings", { awake: { door: c.door, on } }); } catch (e) { await again(); throw e; } }), c.awake ? "Staying awake" : !c.here ? "Offline" : !c.can ? "Update needed" : "Connected"))),

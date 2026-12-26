@@ -2,6 +2,7 @@
 // the browser. The key of this computer is a cookie that no script can read, this one included.
 import { plain } from "./dom.js";
 
+export const sample = typeof location !== "undefined" && location.pathname === "/app" && new URLSearchParams(location.search).get("sample") === "1";
 export const S = { ready: false, online: false, home: null, turns: [], agents: new Map(), /** null: this brain knows no groups. */ groups: null, /** Who does what. null: not known, or this brain has no board. */ board: null, talks: new Map(), confirms: [], rules: [], live: new Map(), steps: new Map(), minis: [], guest: false, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
 const hears = new Set(); let due = 0;
 /** Called after anything changed, once for many changes. */
@@ -11,6 +12,12 @@ const soon = what => { if (!due) due = requestAnimationFrame(() => { due = 0; ch
 
 export class Out extends Error {}
 export async function api(path, { method, body, raw, headers, signal } = {}) {
+  if (sample) {
+    const { sampleData } = await import("./sample.js");
+    const result = structuredClone(sampleData(path, method ?? (body !== undefined || raw ? "POST" : "GET"), body));
+    if (path === "/v1/confirm") { await loadHome(); await loadAgent("posy"); await loadBoard(); }
+    return result;
+  }
   let r; try { r = await fetch(path, { method: method ?? (body !== undefined || raw ? "POST" : "GET"), credentials: "same-origin", signal, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers }, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) }); }
   catch (e) { if (e.name === "AbortError") throw e; throw new Error("Wingman can't be reached. Check the internet connection."); }
   if (r.status === 401) { out(); throw new Out("This computer is signed out."); }
@@ -47,7 +54,7 @@ let watching = {}; export const watch = who => { watching = who ?? {}; }; const 
 
 export async function say(text, { pictures, voice = false } = {}) {
   const ref = crypto.randomUUID(), t = { id: ref, ts: Date.now(), text, reply: "", ok: true, running: true, steps: [], cards: [], voice, pictures: pictures?.map(p => p.url), here: true }; S.turns.push(t); changed("sent");
-  try { const r = await api("/v1/say", { body: { text, ack: true, ref, desk: true, tz: S.tz, ...(pictures?.length ? { pictures: pictures.map(p => p.data) } : {}) } }); const early = S.turns.find(x => x.id === r.id); if (early) S.turns = S.turns.filter(x => x !== early); t.id = r.id; if (early) Object.assign(t, { reply: early.reply, running: early.running, steps: early.steps, cards: early.cards }); /* What came in before its number was known here. */ if (!t.steps.length && S.steps.has(r.id)) t.steps = S.steps.get(r.id); if (!t.reply && S.live.has(r.id)) t.reply = S.live.get(r.id); if (S.done?.has(r.id)) finish(S.done.get(r.id)); soon("talk"); return t; }
+  try { const r = await api("/v1/say", { body: { text, ack: true, ref, desk: true, tz: S.tz, ...(pictures?.length ? { pictures: pictures.map(p => p.data) } : {}) } }); const early = S.turns.find(x => x.id === r.id); if (early) S.turns = S.turns.filter(x => x !== early); t.id = r.id; if (sample) finish({ task: r.id, say: r.reply, ok: true }); if (early) Object.assign(t, { reply: early.reply, running: early.running, steps: early.steps, cards: early.cards }); /* What came in before its number was known here. */ if (!t.steps.length && S.steps.has(r.id)) t.steps = S.steps.get(r.id); if (!t.reply && S.live.has(r.id)) t.reply = S.live.get(r.id); if (S.done?.has(r.id)) finish(S.done.get(r.id)); soon("talk"); return t; }
   catch (e) { Object.assign(t, { running: false, ok: false, reply: e.message }); soon("talk"); return t; }
 }
 function finish(e) {
@@ -90,6 +97,7 @@ function hear(e) {
 }
 export function send(m) { if (ws?.readyState === 1) { ws.send(JSON.stringify(m)); return true; } return false; }
 export function connect() {
+  if (sample) { S.online = true; S.ready = true; return; }
   clearTimeout(beat); if (ws) { ws.onclose = null; ws.close(); }
   const sock = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/dot?device=computer`);
   sock.onopen = () => { const again = S.ready; S.online = true; S.ready = true; wait = 500; sock.send(JSON.stringify({ type: "hello", notifies: false })); if (again) void refresh(); soon("online"); };

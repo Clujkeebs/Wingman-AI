@@ -82,3 +82,32 @@ test("who does what, what an agent is locked in on, a message that waits, and a 
   await p.click(".cog"); await p.click('.page .line:has-text("Logins and cards")'); await p.click('.page .line:has-text("Add a login")'); const f = p.locator(".page form"); await f.locator("input").nth(0).fill("shop.example"); await f.locator("input").nth(1).fill("me@example.com"); await f.locator("input[type=password]").first().fill("a-very-secret-one"); await f.locator(".pill.main").click(); await p.waitForSelector('.page b:has-text("shop.example")');
   assert.equal(sent.filter(x => x[2]?.includes("a-very-secret-one")).length, 1); assert.ok(!(await p.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage, ...sessionStorage }) + [...document.querySelectorAll("input")].map(i => i.value).join())).includes("a-very-secret-one")); assert.deepEqual(wrong, []);
 });
+
+test("practice desk runs locally even without a session", { skip, timeout: 45_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wm-desk-")), w: any = new Wingman({ dataDir: dir, db: openDb(join(dir, "w.db")) }), srv = startServer(w, 0); await new Promise<void>(r => srv.listening ? r() : srv.once("listening", () => r())); const at = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  const b = await chromium.launch({ headless: true, chromiumSandbox: false, ...(process.env.WINGMAN_CHROMIUM ? { executablePath: process.env.WINGMAN_CHROMIUM } : {}) }), ctx = await b.newContext({ viewport: { width: 1300, height: 860 }, acceptDownloads: true }), p = await ctx.newPage(), wrong: string[] = [];
+
+  after(async () => { await b.close(); srv.close(); srv.closeAllConnections(); });
+  p.setDefaultTimeout(6500);
+  p.on("pageerror", e => wrong.push(e.message));
+  p.on("websocket", ws => wrong.push(ws.url()));
+  p.on("request", r => { if (/^\/(?:door|v1)\//.test(new URL(r.url()).pathname)) wrong.push(r.url()); });
+  try {
+    await p.goto(at + "/app?sample=1");
+    await p.fill("textarea", "add polish the bike");
+    await p.keyboard.press("Enter");
+    await p.getByText("polish the bike", {exact:true}).first().waitFor();
+    await p.click(".who:has-text('Posy')");
+    await p.click("button:has-text('Not yet')");
+    await p.getByText(/kept the sample draft/).first().waitFor();
+    assert.match(p.url(), /sample=1/);
+    await p.reload();
+    await p.getByText("Not yet").first().waitFor();
+    await p.setViewportSize({width:375, height:720});
+    assert.equal(await p.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+    assert.deepEqual(wrong, []);
+  } catch (e) {
+    console.log(wrong, (await p.innerText("body")).slice(-750));
+    throw e;
+  }
+});

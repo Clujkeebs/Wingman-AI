@@ -1,6 +1,6 @@
 // Talking to it. The microphone is on only while you talk: click Talk, or hold the space bar. What you said goes to your own server, which
 // writes it down and keeps no sound. Answers to what was spoken are spoken too.
-import { api } from "./api.js";
+import { api, sample as practice } from "./api.js";
 import { plain } from "./dom.js";
 
 let rec = null, stream = null, ctx = null, raf = 0, at = 0;
@@ -10,6 +10,7 @@ const TYPE = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"].fi
 
 /** `quiet`: it ends by itself when nothing more is said. Resolves with the words, or null when it was thrown away. */
 export async function listen({ quiet = true, began = () => {} } = {}) {
+  if (practice) throw new Error("Type a sample request here. Voice needs a connected workspace.");
   if (V.on || V.busy) return null; hush();
   if (!navigator.mediaDevices || !TYPE) throw new Error("This browser can't record. Type instead.");
   const mine = ++at; let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
@@ -42,6 +43,7 @@ export async function allowMic() { const s = await navigator.mediaDevices.getUse
 let line = [], playing = null, turn = 0;
 const sentences = t => plain(t.replace(/^Sources?:.*$/gm, "").replace(/```[\s\S]*?```/g, " ")).match(/[^.!?…]+(?:[.!?…]+["”’)]*|$)/g)?.map(x => x.trim()).filter(Boolean).reduce((l, x) => { if (l.length && l.at(-1).length + x.length < 160 && l.length > 1) l[l.length - 1] += ` ${x}`; else l.push(x); return l; }, []) ?? [];
 export async function speak(text, { sample } = {}) {
+  if (practice) return;
   hush(); const mine = turn, all = sentences(text).slice(0, 14); if (!all.length) return; V.speaking = true; told("speak");
   const fetchOne = x => fetch("/v1/speech", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: x, ...((sample ?? V.voice) ? { voice: sample ?? V.voice } : {}) }) }).then(r => r.ok ? r.blob() : null, () => null);
   line = [fetchOne(all[0])];

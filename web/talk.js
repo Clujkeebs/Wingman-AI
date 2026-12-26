@@ -1,6 +1,6 @@
 // The talk: your words on the right, Wingman's plain on the left, news from your agents with their bird, and what needs you last, right above
 // the field, with buttons that say what they do. The same for one agent. A group's talk is in groups.js.
-import { answer, api, homeNow, loadAgent, loadTurns, S, say, shown, takeBack, tellNow, toAgent, toGroup } from "./api.js";
+import { answer, api, sample, homeNow, loadAgent, loadTurns, S, say, shown, takeBack, tellNow, toAgent, toGroup } from "./api.js";
 import { card, copy } from "./cards.js";
 import { h, icon, menu, moment, plain, pop, rich, sync } from "./dom.js";
 import { judge, markOf, question, questionLine, why } from "./feedback.js";
@@ -128,7 +128,7 @@ export function composer(where, act) {
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 220)}px`; };
   const draw = () => {
     const w = where(), text = box.value.trim() || files.length; whole.classList.toggle("on", V.on); box.placeholder = V.on ? "Listening" : V.busy ? "Writing it down" : w.hint; box.disabled = V.busy;
-    main.dataset.do = text && !V.on ? "send" : "talk"; word.textContent = V.on ? "Send" : V.busy ? "One moment" : text ? "Send" : "Talk"; main.disabled = V.busy; main.title = V.on || text ? "" : "Or hold the space bar"; main.setAttribute("aria-label", word.textContent); cancel.hidden = !V.on; halt.hidden = V.on || !act.busy();
+    main.dataset.do = text && !V.on ? "send" : "talk"; word.textContent = V.on ? "Send" : V.busy ? "One moment" : text ? "Send" : "Talk"; main.disabled = V.busy || (sample && !text); if (sample) word.textContent = "Send"; main.title = sample || V.on || text ? "" : "Or hold the space bar"; main.setAttribute("aria-label", word.textContent); cancel.hidden = !V.on; halt.hidden = V.on || !act.busy();
   };
   const level = () => { [...bars.children].forEach((b, i) => { b.style.transform = V.on ? `scaleY(${Math.max(.25, Math.min(1.6, V.level * [.8, 1.3, 1.7, 1.2, .7][i] + .25))})` : ""; }); };
   async function go(text = box.value.trim(), voice = false) {
@@ -146,7 +146,7 @@ export function composer(where, act) {
   }
   async function talk(quiet = true) { try { const t = await listen({ quiet }); if (t) await go(t, true); else if (t === null && !V.on) draw(); } catch (e) { note(e.message); draw(); } }
   const showFiles = () => shelf.replaceChildren(...files.map(f => h("span", { class: "chip" }, f.url ? h("img", { src: f.url, alt: "" }) : icon("file", 18), h("span", {}, f.file.name || "Picture"), h("button", { type: "button", "aria-label": `Leave out ${f.file.name || "the picture"}`, onclick: () => { files = files.filter(x => x !== f); showFiles(); draw(); } }, icon("close", 14)))));
-  async function take(list) { if (where().group) return note("A file goes to one agent at a time. Open the agent and drop it there."); for (const file of list.slice(0, 6)) { if (file.size > 40e6) { note(`${file.name} is larger than 40 MB.`); continue; } const f = { file }; if (/^image\//.test(file.type) && files.filter(x => x.data).length < 4) try { Object.assign(f, await jpeg(file)); } catch { /* it goes as a file */ } files.push(f); } showFiles(); draw(); box.focus(); }
+  async function take(list) { if (sample) return note("Files need a connected workspace."); if (where().group) return note("A file goes to one agent at a time. Open the agent and drop it there."); for (const file of list.slice(0, 6)) { if (file.size > 40e6) { note(`${file.name} is larger than 40 MB.`); continue; } const f = { file }; if (/^image\//.test(file.type) && files.filter(x => x.data).length < 4) try { Object.assign(f, await jpeg(file)); } catch { /* it goes as a file */ } files.push(f); } showFiles(); draw(); box.focus(); }
   box.addEventListener("input", () => { draw(); grow(); offer(); if (box.value && V.on) stop(false); });
   box.addEventListener("click", offer); box.addEventListener("blur", () => { names.hidden = true; near = []; });
   box.addEventListener("keydown", e => { if (near.length && !e.isComposing) { const n = near.length; if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); on = (on + (e.key === "ArrowDown" ? 1 : n - 1)) % n; return offer(); } if (e.key === "Enter" && !e.shiftKey || e.key === "Tab") { e.preventDefault(); return put(near[on]); } if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); left = pickAt; return offer(); } } if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } });

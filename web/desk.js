@@ -1,6 +1,6 @@
 // Wingman on a computer: who is there and what each one is doing on the left, the talk in the middle, and the details of whoever you talk
 // to on the right. The same people as on the iPad.
-import { api, changed, connect, hangUp, homeNow, loadAgent, loadBoard, loadGroup, loadHome, loadTurns, looksAtBoard, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
+import { sample, api, changed, connect, hangUp, homeNow, loadAgent, loadBoard, loadGroup, loadHome, loadTurns, looksAtBoard, onAnswer, onChange, onHeld, onOut, onSpeak, refresh, S, say, send, shown, watch } from "./api.js";
 import { tally } from "./board.js";
 import { cardsDo } from "./cards.js";
 import { anew, clock, h, icon, isPopped, menu, moment, plain, span, sync } from "./dom.js";
@@ -24,6 +24,7 @@ const LAND = { W: 1600, H: 1000, cell: 210, houses: 6, clouds: [[230, 190, 1.2],
 let knocking = 0;
 /** Six digits, said to Wingman where they are in already. */
 async function door(why = "") {
+  if (sample) return location.assign("/demo");
   hangUp(); ui?.field.off(); const mine = ++knocking, digits = h("p", { class: "digits", "aria-live": "polite" }, "… …"), left = h("p", { class: "dim" }, ""), key = h("input", { type: "password", autocomplete: "off", "aria-label": "Key", placeholder: "Key of your server" }), bad = h("p", { class: "bad", role: "alert" }, why);
   root.replaceChildren(h("main", { class: "door" }, scene(LAND, perch(CREW, 68), h("div", { class: "window in" }, mark(WING, { size: 56 }), h("h1", {}, matchMedia("(pointer: coarse)").matches ? "Your Wingman, in this browser" : "Your Wingman, on this computer"), h("p", {}, "In the Wingman app, say this and the number below"), h("p", { class: "tell" }, matchMedia("(pointer: coarse)").matches ? "Connect my browser" : "Connect my computer"), digits, left, bad,
     h("nav", { class: "explore" }, h("a", { href: "/demo" }, "Try in your browser"), h("a", { href: "/features" }, "Features"), h("a", { href: "/#early" }, "Ask for early access")),
@@ -32,12 +33,12 @@ async function door(why = "") {
   try {
     const k = await post("/door/knock", {}); if (mine !== knocking) return; digits.textContent = `${k.code.slice(0, 3)} ${k.code.slice(3)}`; digits.setAttribute("aria-label", [...k.code].join(" ")); left.textContent = "The number changes every five minutes.";
     while (mine === knocking) { await new Promise(r => setTimeout(r, 1500)); if (mine !== knocking) return; if (document.hidden) continue; const r = await post("/door/wait", { secret: k.secret }).catch(() => ({ state: "waiting" })); if (mine !== knocking) return; if (r.state === "open") return void start(); if (r.state === "over") return void door(); }
-  } catch (e) { if (mine !== knocking) return; digits.textContent = ""; left.textContent = ""; bad.textContent = e.message; setTimeout(() => { if (mine === knocking) void door(); }, 20_000); }
+  } catch (e) { if (mine !== knocking) return; digits.textContent = ""; left.textContent = ""; bad.textContent = "Can’t get a pairing code. Check your connection. We’ll retry in 20 seconds."; setTimeout(() => { if (mine === knocking) void door(); }, 20_000); }
 }
 
 // ---------- the page ----------
 let ui = null;
-const listing = () => !!ui?.app.classList.contains("listing"), address = () => at.agent ? `#agent=${at.agent}` : at.group ? `#group=${at.group}` : at.fresh ? at.fresh === "group" ? "#newgroup" : "#new" : "/app";
+const listing = () => !!ui?.app.classList.contains("listing"), address = () => at.agent ? `#agent=${at.agent}` : at.group ? `#group=${at.group}` : at.fresh ? at.fresh === "group" ? "#newgroup" : "#new" : sample ? "/app?sample=1" : "/app";
 /** In a narrower window every step is written down, so that the back key of a phone goes back one step: out of a sheet, then to the list. `over`: how
     many sheets lie on the talk. `under`: what is below. A wide window has nothing to go back from. */
 function step(push, under = "") { if (wide.matches) return history.replaceState(null, "", address()); const was = history.state, over = at.room || at.sheet ? (was?.over ?? 0) + (push ? 1 : 0) : 0, now = { agent: at.agent, group: at.group, fresh: at.fresh, room: at.room, sheet: at.sheet, list: listing(), over, under: push ? under : was?.under ?? "" }; history[push ? "pushState" : "replaceState"](now, "", address()); }
@@ -79,6 +80,7 @@ cardsDo({ say: (t, fill) => fill ? (go({}), ui.field.fill(t)) : void say(t), ope
 const find = () => { if (ui?.app.isConnected) finder(act); };
 /** Only what the server confirms is over: without its answer this computer is still in, and says so. */
 async function leave() {
+  if (sample) return location.assign("/demo");
   try { await api("/v1/doors/me", { method: "DELETE" }); } catch (e) { if (e.constructor.name !== "Out") return note("This computer is still signed in: Wingman didn’t answer. Try again in a moment."); }
   try { const reg = await navigator.serviceWorker?.getRegistration("/"); await (await reg?.pushManager.getSubscription())?.unsubscribe(); } catch { /* it had none */ }
   location.hash = ""; void door();
@@ -88,7 +90,12 @@ function build() {
   const side = h("nav", { class: "side", "aria-label": "Who is here" }), who = h("header", { class: "head" }), strip = h("div", { class: "strip" }), list = h("div", { class: "list", role: "log", "aria-label": "The talk" }), ask = h("div", { class: "asks" }), scroll = h("div", { class: "scroll" }, list), beside = h("aside", { class: "room" });
   const field = composer(() => at.fresh ? { make: true, hint: "Say what it should do" } : at.agent ? { slug: at.agent, hint: `Message ${agentOf(at.agent)?.name ?? "it"}` } : at.group ? { group: at.group, hint: "Message the group", members: () => members(groupOf(at.group)) } : { hint: narrow.matches ? "Ask Wingman" : "Ask or tell Wingman anything" }, { ...act, stop: () => stopOne(at.agent ? agentOf(at.agent) : null) });
   let low = true; scroll.addEventListener("scroll", () => { low = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80; });
-  const foot = h("div", { class: "foot" }, ask, field.el), main = h("main", { class: "talk" }, who, strip, scroll, foot), veil = h("div", { class: "veil", onclick: shutAll }), app = h("div", { class: "desk" }, side, main, veil, beside); root.replaceChildren(app); swipe(beside, () => wide.matches ? null : narrow.matches ? "y" : "x", shutAll);
+  const foot = h("div", { class: "foot" }, ask, field.el), main = h("main", { class: "talk" }, who, strip, scroll, foot), veil = h("div", { class: "veil", onclick: shutAll }), app = h("div", { class: "desk" }, side, main, veil, beside); root.replaceChildren(app);
+  if (sample) {
+    root.classList.add("practice");
+    root.prepend(h("nav", {class: "sample-bar"}, h("b", {}, "Sample · No live actions"), h("a", {href:"/app?sample=1"}, "Reset"), h("a", {href:"/demo"}, "Exit")));
+  }
+  swipe(beside, () => wide.matches ? null : narrow.matches ? "y" : "x", shutAll);
   new ResizeObserver(() => { if (low) scroll.scrollTop = scroll.scrollHeight; }).observe(list); new ResizeObserver(() => { if (low) scroll.scrollTop = scroll.scrollHeight; }).observe(scroll);
   // A file dropped anywhere is handed to whoever is being talked to.
   let over = 0; app.addEventListener("dragenter", e => { e.preventDefault(); over++; app.classList.add("over"); }); app.addEventListener("dragover", e => e.preventDefault()); app.addEventListener("dragleave", () => { if (--over <= 0) { over = 0; app.classList.remove("over"); } }); app.addEventListener("drop", e => { e.preventDefault(); over = 0; app.classList.remove("over"); const l = [...e.dataTransfer.files]; if (l.length) void field.take(l); });
@@ -151,8 +158,8 @@ function draw() {
 
 async function start() {
   try { await loadHome(); } catch (e) { if (e.constructor.name === "Out") return; root.replaceChildren(h("main", { class: "door away" }, scene(LAND, perch(CREW.slice(1, 3), 68), h("div", { class: "window in" }, mark(WING, { size: 56, state: "resting" }), h("h1", {}, "Wingman can’t be reached"), h("p", {}, e.message.replace(/^Wingman can.t be reached\. /, "")), h("p", {}, h("button", { class: "pill main", type: "button", onclick: () => void start() }, "Try again")))))); return void setTimeout(() => { if (!ui?.app.isConnected) void start(); }, 8000); }
-  knocking++; ui?.field.off(); ui = build(); connect(); void loadBoard(); const word = location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
-  const linked = location.hash.match(/^#signedin=(.+)$/); arrive(); void loadTurns().then(() => ui.bottom(true), () => {});
+  knocking++; ui?.field.off(); ui = build(); connect(); void loadBoard(); const word = !sample && location.hash.match(/^#talk=([\w-]{10,60})$/)?.[1]; if (word) { history.replaceState(null, "", location.pathname); const t = setInterval(() => { if (send({ type: "here", word })) clearInterval(t); }, 100); void heard(true, 0); }
+  const linked = !sample && location.hash.match(/^#signedin=(.+)$/); arrive(); void loadTurns().then(() => ui.bottom(true), () => {});
   if (linked) note(`${decodeURIComponent(linked[1])} is connected.`);
 }
 const hash = () => { const m = location.hash.match(/^#(agent|group)=([a-z0-9-]+)$/); return m ? { [m[1]]: m[2] } : location.hash === "#new" ? { fresh: "agent" } : location.hash === "#newgroup" && act.groups() ? { fresh: "group" } : {}; };
@@ -183,4 +190,4 @@ document.addEventListener("keydown", e => {
   else if (e.key === "Escape" && !e.defaultPrevented && !V.on && ui?.app.isConnected && (at.room || !wide.matches && at.sheet) && !document.querySelector("dialog[open]") && !isPopped()) shutAll();
 });
 for (const m of [wide, narrow]) m.addEventListener("change", () => { if (!ui?.app.isConnected) return; if (!narrow.matches) ui.app.classList.remove("listing"); if (wide.matches) at.sheet = false; step(false); draw(); });
-fetch("/door/session", { cache: "no-store" }).then(r => r.json()).then(s => s.signedIn === false ? door() : start(), () => start());
+if (sample) void start(); else fetch("/door/session", { cache: "no-store" }).then(r => r.json()).then(s => s.signedIn === false ? door() : start(), () => start());
