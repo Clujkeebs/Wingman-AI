@@ -10,7 +10,7 @@ const team = [
   ["Posy", "pelican", "lagoon", "Sort mail", "Which messages need an answer?", "The venue asked for a headcount. I found 14 confirmed guests on your list. Would you like a draft?", "Write a draft", "Draft · Hi! We have 14 confirmed guests for Friday. Thanks for checking in."]
 ];
 const root = document.querySelector("#samples"), done = new Set();
-function show(selected) {
+function show(selected, focus = "choice") {
   const list = h("nav", { "aria-label": "Sample agents" });
   const pane = h("section", { "aria-live": "polite" });
   for (const row of team) {
@@ -19,7 +19,7 @@ function show(selected) {
     face.innerHTML = bird(shape, colour, {size: 48});
     list.append(h("button", { onclick: () => show(row), "aria-pressed": String(row === selected) }, face, h("span", {}, name, h("small", {}, role))));
     if (row === selected) pane.append(h("h2", {}, name), h("p", {class:"mine"}, request), h("p", {}, answer),
-      done.has(row) ? h("p", {class:"result"}, result) : h("button", {class:"pill dark", onclick: () => { done.add(row); show(row); }}, action));
+      done.has(row) ? h("p", {class:"result"}, result) : h("button", {class:"pill dark", onclick: () => { done.add(row); show(row, "result"); }}, action));
   }
   list.append(h("button", {onclick: () => show(null), "aria-pressed": String(!selected)}, "Board · " + done.size + " of 3"));
   if (!selected) {
@@ -28,5 +28,10 @@ function show(selected) {
     pane.append(h("button", {class:"pill", onclick: () => {done.clear(); show(team[0]);}}, "Reset sample"));
   }
   root.replaceChildren(list, pane);
+  if (focus === "result") {
+    const result = pane.querySelector(".result");
+    result.tabIndex = -1;
+    result.focus();
+  } else if (focus === "choice") list.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
 }
-show(team[0]);
+show(team[0], null);

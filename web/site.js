@@ -100,7 +100,20 @@ const PEOPLE = {
 };
 function app(root) {
   const list = h("div", { class: "people", role: "group", "aria-label": "Everyone you can talk to" }), title = h("b", {}), log = h("div", { class: "log", tabindex: 0, role: "log", "aria-label": "The chat" }), about = h("aside", { class: "about", "aria-label": "Details" }), field = h("input", { "aria-label": "Your message", autocomplete: "off", enterkeyhint: "send" });
-  const more = pill("Details", () => { const on = root.classList.toggle("told"); more.textContent = on ? "Close" : "Details"; more.setAttribute("aria-expanded", String(on)); }, "tiny more"); more.setAttribute("aria-expanded", "false");
+  const more = pill("Details", () => { const on = root.classList.toggle("told"); more.textContent = on ? "Close" : "Details"; more.setAttribute("aria-expanded", String(on));
+    list.inert = log.inert = field.form.inert = on;
+  }, "tiny more"); more.setAttribute("aria-expanded", "false");
+  matchMedia("(max-width: 1180px)").addEventListener("change", () => {
+    if (root.classList.contains("told")) more.click();
+  });
+  about.id = "sample-details";
+  more.setAttribute("aria-controls", about.id);
+  root.addEventListener("keydown", e => {
+    if (e.key === "Escape" && root.classList.contains("told")) {
+      more.click();
+      more.focus();
+    }
+  });
   const face = id => id === "wingman" ? wings() : who(id, PEOPLE[id].state); let at = "wingman"; const kept = {}, rows = {};
   const row = id => { const p = PEOPLE[id], b = rows[id]; b.className = `who ${p.state}`; b.setAttribute("aria-pressed", String(id === at)); b.replaceChildren(face(id), h("span", {}, h("b", {}, p.name), h("small", {}, p.line)), p.state === "asks" || p.state === "news" ? h("span", { class: "off" }, p.state === "asks" ? "Waits for you" : "News") : ""); };
   const set = (id, line, state = "") => { Object.assign(PEOPLE[id], { line, state }); row(id); if (id === at) $(".face > :first-child", about)?.replaceWith(face(id)); };
@@ -116,13 +129,13 @@ function app(root) {
   }
   const add = el => { el.classList.add("new"); return el; };
   function open(id) {
-    const was = at; at = id; if (PEOPLE[id].state === "news") PEOPLE[id].state = ""; row(was); row(id); const p = PEOPLE[id]; title.textContent = p.name; field.placeholder = `Message ${p.name}`; field.value = "";
+    const was = at; at = id; if (PEOPLE[id].state === "news") PEOPLE[id].state = ""; row(was); row(id); const p = PEOPLE[id]; title.textContent = p.name; field.placeholder = "Try a sample message"; field.value = "";
     if (!kept[id]) { kept[id] = h("div", {}, p.talk.map(x => item(id, x))); }
     log.replaceChildren(kept[id]); log.scrollTop = log.scrollHeight;
     about.replaceChildren(h("div", { class: "face" }, face(id), h("b", {}, p.name), h("p", {}, p.job)), h("div", { class: "box" }, p.turns.map(([t, w, on], i) => turn(t, w, on, now => { p.turns[i][2] = now; if (!i && id !== "wingman") set(id, now ? "Back at it" : "Asleep", now ? "works" : "rests"); }))), h("div", { class: "box" }, h("p", { class: "fact" }, h("small", {}, p.fact[0]), p.fact[1])));
   }
-  for (const id in PEOPLE) { rows[id] = h("button", { type: "button", onclick: () => open(id) }); list.append(rows[id]); row(id); } list.append(h("p", { class: "hint" }, "This is a sample. Click around."));
-  root.append(list, h("div", { class: "talk" }, h("header", {}, title, h("small", { class: "mini" }, "A sample"), more), log, h("form", { class: "write", onsubmit: async e => { e.preventDefault(); const t = field.value.trim(), chat = kept[at], name = PEOPLE[at].name; if (!t) return; field.value = ""; chat.append(add(h("p", { class: "me" }, t))); down(); await wait(600); chat.append(add(h("p", { class: "it" }, `This is only a sample, so nobody got that. In your own Wingman, ${name} would be on it by now.`))); down(); } }, field, h("button", { class: "go", type: "submit", "aria-label": "Send" }, icon("send", 20)))), about);
+  for (const id in PEOPLE) { rows[id] = h("button", { type: "button", onclick: () => open(id) }); list.append(rows[id]); row(id); } list.append(h("p", { class: "hint" }, "Sample data only"));
+  root.append(list, h("div", { class: "talk" }, h("header", {}, title, h("small", { class: "mini" }, "A sample"), more), log, h("form", { class: "write", onsubmit: async e => { e.preventDefault(); const t = field.value.trim(), chat = kept[at], name = PEOPLE[at].name; if (!t) return; field.value = ""; chat.append(add(h("p", { class: "me" }, t))); down(); await wait(600); chat.append(add(h("p", { class: "it" }, `This is only a sample, so nobody got that. In your own Wingman, ${name} would be on it by now.`))); down(); } }, field, h("button", { class: "go", type: "submit", "aria-label": "Simulate sending a message" }, icon("send", 20)))), about);
   open("wingman");
 }
 
@@ -278,7 +291,7 @@ function landing() {
   el.animate([{ transform: "translate(-62vw, -34vh) rotate(16deg) scale(.5)" }, { transform: "translate(-20vw, -7vh) rotate(9deg) scale(.86)", offset: .5 }, { transform: "translate(-1vw, -5%) rotate(-9deg) scale(1.02)", offset: .84 }, { transform: "none" }], { duration: 1500, easing: "cubic-bezier(.32,.6,.3,1)" }).finished.then(() => pose(el, ""), () => {});
 }
 
-for (const el of $$("i.bird[data-who]")) pose(el, el.dataset.state === "working" ? "works" : "");
+for (const el of $$(".bird[data-who]")) pose(el, el.dataset.state === "working" ? "works" : "");
 for (const el of $$("i.art[data-art]")) el.append(draw(ART[el.dataset.art]()));
 for (const el of $$(".cast li")) el.classList.add("hops");
 for (const el of $$(".scene[data-land]")) { soon.observe(el); seen.observe(el); }

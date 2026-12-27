@@ -9,10 +9,19 @@ for (const name of SHAPES) {
 }
 const title = s => s === "pip" ? "Songbird" : (s[0].toUpperCase()+s.slice(1)).replace(/[A-Z]/g, " $&").trim();
 let shape = "fox", kin = "tangerine";
+try {
+  const saved = JSON.parse(sessionStorage.getItem("sample-companion"));
+  if (saved && SHAPES.includes(saved.shape) && KINS.includes(saved.kin)) ({ shape, kin } = saved);
+} catch {}
 const group = h("select", {"aria-label":"Animal group"}, [...groups.keys()].map(g => h("option", {}, g)));
-group.value = BIRDS[shape].family;
+group.value = BIRDS[shape].family ?? "Birds";
 const grid = h("div", {class:"critters"}), canvas = h("div", {class:"portrait"}), status = h("p", {"aria-live":"polite"});
-function pick(name) { shape = name; draw(); }
+function pick(name) {
+  const refocus = grid.contains(document.activeElement);
+  shape = name;
+  draw();
+  if (refocus) grid.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+}
 function draw() {
   try { sessionStorage.setItem("sample-companion", JSON.stringify({shape, kin})); } catch {}
   canvas.innerHTML = bird(shape, kin, {size:144});

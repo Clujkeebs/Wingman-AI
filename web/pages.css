@@ -27,7 +27,7 @@
 .sheetform { background: var(--card); border-radius: 28px; padding: clamp(24px, 3.4vw, 44px); max-width: 760px } .sheetform form { display: grid; gap: 20px } .sheetform label > span { display: block; font-weight: 500; margin-bottom: 8px } .sheetform label > small { display: block; color: var(--ink2); font-size: 15px; margin: -4px 0 8px } .sheetform input:not([type=checkbox]), .sheetform textarea { width: 100%; min-height: 54px; padding: 13px 20px; border-radius: 16px; border: 1.5px solid #8B8B93; background: #fff; font: inherit; color: inherit } .sheetform textarea { min-height: 132px; resize: vertical; line-height: 1.45 } .sheetform :is(input, textarea):focus { outline: 3px solid var(--accent); outline-offset: 1px; border-color: transparent } .sheetform .tick { display: flex; gap: 14px; align-items: flex-start } .sheetform .tick input { width: 24px; height: 24px; margin: 1px 0 0; flex: none; accent-color: var(--accent) } .sheetform .tick span { font-weight: 400; margin: 0 } .sheetform .linkrow { background: #fff } .sheetform .linkrow input { min-height: 44px; border: 0; padding: 0 }
 .bad { color: var(--bad) } .fine.bad { color: var(--bad); font-weight: 500 }
 .sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 22px 0 } .sums div { background: #fff; border-radius: 20px; padding: 18px 20px } .sums b { display: block; font: 500 clamp(30px, 3.4vw, 44px)/1 var(--big); letter-spacing: -.04em } .sums span { display: block; margin-top: 8px; color: var(--ink2); font-size: 15.5px; line-height: 1.3 }
-.sheetform > p + .linkrow, .sheetform > p + div { margin-top: 16px } .sheetform > table + p { margin-top: 24px } .sheetform h2 { font-size: clamp(28px, 3vw, 38px) } .sheetform h2 + p { margin-top: 12px } .sheetform h3 { font-size: 22px; margin: 28px 0 8px } .sheetform table { width: 100%; border-collapse: collapse } .sheetform td, .sheetform th { text-align: left; padding: 11px 14px 11px 0; border-top: 1px solid var(--line); font-size: 16px; line-height: 1.4; vertical-align: top } .sheetform td:last-child, .sheetform th:last-child { text-align: right; padding-right: 0; white-space: nowrap } .sheetform .pills { margin-top: 20px } .sheetform .pill { background: #E2E2DD } .sheetform .pill.dark { background: var(--ink) }
+.sheetform > p + .linkrow, .sheetform > p + div { margin-top: 16px } .sheetform > table + p { margin-top: 24px } .sheetform h2 { font-size: clamp(28px, 3vw, 38px) } .sheetform h2 + p { margin-top: 12px } .sheetform h3 { font-size: 22px; margin: 28px 0 8px } .sheetform table { width: 100%; border-collapse: collapse } .sheetform td, .sheetform th { text-align: left; padding: 11px 14px 11px 0; border-top: 1px solid var(--line); font-size: 16px; line-height: 1.4; vertical-align: top } .sheetform td:last-child, .sheetform th:last-child { text-align: right; padding-right: 0; white-space: nowrap } .sheetform .pills { margin-top: 20px }
 .next { display: flex; flex-wrap: wrap; gap: 10px; margin-top: clamp(56px, 7vw, 96px) }
 
 .gone404 { min-height: 52vh; align-content: center }
@@ -69,3 +69,48 @@
 [data-light=dim] #samples .mine {background:#364c73}
 @media(max-width:760px){#studio {grid-template-columns:1fr}#studio section {padding:12px}.portrait svg {width:90px;height:90px}.swatches {max-width:100%}.critters {grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){.swatches {max-width:180px}}
+
+.walk h1 {line-height:1.08;font-weight:550}
+.walk > p {max-width:66ch}
+.walk > h2 {margin:36px 0 12px}
+.walk > p + p {margin-top:14px}
+.walk > .lead + .pill {margin-top:18px}
+.walk > .pill + .pill {margin-left:6px}
+.tasks, .models {grid-template-columns:repeat(2,minmax(0,1fr))}
+.examples .bird {font-size:54px;margin-bottom:18px;display:block}
+.tasks article {display:grid;grid-template-columns:60px 1fr;gap:0 18px;align-content:start}
+.tasks .bird {grid-row:span 2}
+.tasks article:nth-child(-n+2), .models article:last-child {background:var(--wash)}
+.models article:last-child {grid-column:1/-1}
+.models article:last-child p {max-width:72ch}
+.tour {max-width:1020px;margin:auto}
+#samples {border:1px solid var(--line);margin:26px 0}
+#samples nav button[aria-pressed=true] {background:var(--wash);box-shadow:inset 0 0 0 1.5px var(--brand);color:var(--brand)}
+#samples section button:not(.pill) {background:var(--side);width:100%}
+#samples section button:not(.pill):hover {background:var(--wash)}
+#samples section {min-width:0;justify-content:center}
+#samples .result {font-weight:550}
+.continue {display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line);padding:10px 0 24px}
+.continue p,.real {color:var(--ink2);margin-top:8px}
+.continue .pill {flex-shrink:0}
+.real {margin-top:24px}
+.real a,.tour .next a {color:var(--brand);text-underline-offset:4px}
+.tour .next {margin-top:12px;gap:24px}
+.tour .next a {display:inline-flex;align-items:center;min-height:44px}
+.critters button {overflow-wrap:anywhere;min-width:0}
+.critters button:hover,.swatches button:hover {background:var(--wash)}
+@media(max-width:760px){
+  .tasks,.models {grid-template-columns:1fr}
+  .tasks article {padding:20px;gap:0 12px;grid-template-columns:42px minmax(0,1fr)}
+  .tasks .bird {font-size:42px}
+  .tasks h2 {font-size:22px}
+  .continue {flex-direction:column;align-items:start}
+  .continue .pill {width:100%}
+  #samples {margin:18px -6px;padding:8px;gap:10px}
+  #samples nav {gap:4px}
+  #samples section {gap:14px;padding:18px}
+  .walk > .pill {width:100%}
+  .walk > .pill + .pill {margin-left:0}
+}
+[data-light=dim] .sheetform :is(input:not([type=checkbox]),textarea,select) {background:#19253b;color:var(--ink)}
+[data-light=dim] .sheetform :is(input,textarea)::placeholder {color:var(--ink2)}
