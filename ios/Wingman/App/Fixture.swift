@@ -263,7 +263,15 @@ enum Fixture {
              "browser": ["url": "https://preview.example/shop", "title": "A preview only you can see"],
              "role": "Make the product page load faster and add a size guide.", "last": last("The page now loads in 0.9 seconds instead of 3.4. The size guide is in, and all 48 tests pass.", 6)],
         ]
-        feed.agents = rows.compactMap(AgentItem.init)
+        feed.agents = rows.compactMap { row in
+            var item = row
+            if scene == "pick", row["slug"] as? String == "trips" {
+                item["status"] = "waiting"
+                item["asks"] = ["id": "train-choice", "q": "Which train on Friday?",
+                                "options": ["09:12, direct, $48", "10:40, one change, $31", "Neither, look at Saturday"]] as [String: Any]
+            }
+            return AgentItem(item)
+        }
         let busy = ["group", "groupsheet"].contains(scene)
         feed.groups = [["slug": "mugs", "name": "Mug launch", "about": "The new mugs go on sale on Saturday.", "answers": "lead", "lead": "shop-page", "members": ["shop-page", "inbox", "scout"], "status": busy ? "working" : "idle",
                         "step": busy ? "Shop page: Checking the page on a phone" : NSNull(), "last": ["who": "agent", "agent": "inbox", "text": "One mail is drafted for 14 people.", "ts": now - 4 * minute], "unseen": busy ? 0 : 2, "at": now - 4 * minute] as [String: Any]].compactMap(GroupItem.init)

@@ -32,14 +32,23 @@ enum ScreenLink {
     static var covered: Bool { SharedConfig.defaults.bool(forKey: "visualPrivacyClosed") }
     static func cover(_ close: Bool) {
         SharedConfig.defaults.set(close, forKey: "visualPrivacyClosed")
+        if close, broadcasting { pause(); _ = begin() }
         if close, let picture { try? FileManager.default.removeItem(at: picture) }
     }
     static var broadcasting: Bool { !disconnected && mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
     static var marked: Bool { !covered && broadcasting }
+    static var session: Data? {
+        guard marked, let mark, let data = try? Data(contentsOf: mark), !data.isEmpty else { return nil }
+        return data
+    }
+    static func pause() {
+        if let mark { try? FileManager.default.removeItem(at: mark) }
+        if let picture { try? FileManager.default.removeItem(at: picture) }
+    }
     static func begin() -> Bool {
         guard let folder, let mark else { return false }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return (try? Data().write(to: mark)) != nil
+        return (try? Data(UUID().uuidString.utf8).write(to: mark, options: .atomic)) != nil
     }
     /// The picture goes with it.
     static func clear() { if let folder { try? FileManager.default.removeItem(at: folder) } }

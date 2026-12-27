@@ -39,10 +39,31 @@ export const ROOMS = {
     return page("What you can ask", act, null, load("/v1/offers", l => [...new Set(l.map(o => o.group))].map(g => [h("h2", {}, g), h("ul", { class: "rows" }, l.filter(o => o.group === g).map(o => h("li", {}, h("button", { class: "line", type: "button", onclick: () => act.fill(o.say) }, h("span", { class: "w" }, h("b", {}, o.say), h("small", {}, o.what))))))])));
   },
   today(_r, act) {
-    const l = (S.home?.reminders ?? []).filter(r => r.kind !== "lock").sort((a, b) => a.at - b.at), off = r => tryIt(async () => { await api(`/v1/reminders/${r.id}`, { method: "DELETE" }); homeNow(); });
-    return page(new Date().toLocaleDateString(undefined, { weekday: "long" }), act, THINGS, S.home?.sky ? h("p", { class: "sky" }, S.home.sky) : null,
-      l.length ? h("ul", { class: "todo" }, l.map(r => { const once = r.kind === "reminder" && !r.schedule; return h("li", {}, once ? h("button", { class: "tick", type: "button", "aria-label": `Done: ${r.text}`, onclick: () => off(r) }) : icon(r.kind === "timer" ? "timer" : "bell"), h("span", { class: "w" }, h("b", {}, r.text || (r.kind === "timer" ? "Timer" : "Alarm")), h("small", {}, r.kind === "timer" ? r.at - Date.now() < 60_000 ? "Less than a minute left" : `${span(r.at - Date.now())} left` : moment(r.at) + (r.schedule ? ", again and again" : ""))), once ? null : h("button", { class: "round", type: "button", "aria-label": "Turn it off", onclick: () => off(r) }, icon("close", 16))); })) : dim("Nothing is set. Say “remind me to…” and it stands here."),
+    const off = r => tryIt(async () => { await api(`/v1/reminders/${r.id}`, { method: "DELETE" }); homeNow(); });
+    const sky = h("p", { class: "sky" }), list = h("ul", { class: "todo" });
+    const empty = dim("Nothing is set. Say “remind me to…” and it stands here.");
+    const day = () => new Date().toLocaleDateString(undefined, { weekday: "long" });
+    const panel = page(day(), act, THINGS, sky, list, empty,
       dim("Your calendar and Apple’s Reminders are on your iPad. Ask “what do I have today” and Wingman looks there."));
+    const reminder = r => { const once = r.kind === "reminder" && !r.schedule; return h("li", {}, once ? h("button", { class: "tick", type: "button", "aria-label": `Done: ${r.text}`, onclick: () => off(r) }) : icon(r.kind === "timer" ? "timer" : "bell"), h("span", { class: "w" }, h("b", {}, r.text || (r.kind === "timer" ? "Timer" : "Alarm")), h("small", {}, r.kind === "timer" ? r.at - Date.now() < 60_000 ? "Less than a minute left" : `${span(r.at - Date.now())} left` : moment(r.at) + (r.schedule ? ", again and again" : ""))), once ? null : h("button", { class: "round", type: "button", "aria-label": "Turn it off", onclick: () => off(r) }, icon("close", 16))); };
+    // Preserve the page and the exact focused button across socket and background refreshes.
+    panel.style.overflowAnchor = "none";
+    panel.refreshHome = () => {
+      const rows = (S.home?.reminders ?? []).filter(r => r.kind !== "lock").sort((a, b) => a.at - b.at);
+      const title = day();
+      panel.setAttribute("aria-label", title);
+      panel.querySelector("h1").textContent = title;
+      sky.textContent = S.home?.sky ?? "";
+      sky.hidden = !sky.textContent;
+      list.hidden = !rows.length;
+      empty.hidden = !!rows.length;
+      sync(list, rows.map(r => ({
+        key: String(r.id), sig: JSON.stringify([r, r.kind === "timer" ? Math.floor((r.at - Date.now()) / 60000) : moment(r.at)]),
+        make: () => reminder(r)
+      })));
+    };
+    panel.refreshHome();
+    return panel;
   },
   mail(_r, act) {
     // What is being written in stays as it is, whatever comes in: `writes` has how it looked when they began.

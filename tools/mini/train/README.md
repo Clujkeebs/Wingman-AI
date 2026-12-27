@@ -1,7 +1,7 @@
 # How Winglet is made
 
 Winglet Beta 2 adds a second training pass to Beta 1. The original adapter is kept for reproduction. The release workflow merges tasks.safetensors. It runs on the iPad or iPhone itself, costs nothing and works without the internet.
-It does one thing: it reads what the owner says and writes one short order for the app, or an answer, or "this is not for me".
+For action requests it proposes a structured command, an answer or a handoff. For writing, build 95 can ask either model for text with the action decoder disabled. See [the experiments](../RESULTS.md) for the separate tests.
 The app checks every order against the owner's own words before anything happens (`src/core/mini.ts`).
 
 **Base:** [MiniCPM5-2B](https://huggingface.co/openbmb/MiniCPM5-2B) by OpenBMB, Apache 2.0. Winglet is that model with a small learned addition

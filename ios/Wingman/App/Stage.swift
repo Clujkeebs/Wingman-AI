@@ -3,7 +3,7 @@
 // list. When that is over the room is gone again.
 import SwiftUI
 
-enum Place: Hashable { case wingman, agent(String), group(String), new, newGroup, lock, settings }
+enum Place: Hashable, Codable { case wingman, agent(String), group(String), new, newGroup, lock, settings }
 
 @MainActor
 final class Stage: ObservableObject {
@@ -87,7 +87,10 @@ final class Stage: ObservableObject {
     var correcting: String?
     /// What you typed on each page and have not sent, kept while you look elsewhere or turn the iPad. Not published: only the
     /// field draws it, so a key press redraws nothing else.
-    var drafts: [Place: String] = [:]
+    var drafts: [Place: String] {
+        get { DraftBook.shared.words }
+        set { DraftBook.shared.words = newValue }
+    }
     /// The photo that goes with your words to ChatGPT, kept the same way.
     var photo: Data?
     /// The field under the talk is open.
@@ -112,7 +115,15 @@ final class Stage: ObservableObject {
     }
     /// Opens the service's sign-in over whatever you are looking at.
     func connect(_ id: String) { Task { await Services.shared.link(id) } }
-    func edit(_ text: String, heard: String? = nil) { correcting = heard; go(.wingman); draft = text }
+    func edit(_ text: String, heard: String? = nil) {
+        if let current = drafts[.wingman], !current.isEmpty, current != text {
+            Brain.shared.notice = "Finish or clear your current draft before editing another message."
+            return
+        }
+        correcting = heard
+        go(.wingman)
+        draft = text
+    }
 
     // MARK: Who your spoken words are for. That belongs to one recording, never to the page you happen to be on.
 

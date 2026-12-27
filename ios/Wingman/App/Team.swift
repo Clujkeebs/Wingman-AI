@@ -8,7 +8,7 @@ extension AgentItem {
         if working { return OwnerStep.shown(step) ?? "Working" }
         if paused { return pause }
         if failed { return "Stopped: " + Speech.plain(last.replacingOccurrences(of: "I stopped: ", with: "")).replacing("\n", with: " ") }
-        if !last.isEmpty, !lastMine { return "Done: " + Speech.plain(last).replacing("\n", with: " ") }
+        if !last.isEmpty, !lastMine { return Speech.plain(last).replacing("\n", with: " ") }
         if let next { return "Next: " + (Calendar.current.isDateInToday(next) ? "" : next.formatted(.dateTime.weekday(.wide)) + ", ") + next.formatted(date: .omitted, time: .shortened) }
         return "Nothing to do right now"
     }
@@ -118,7 +118,11 @@ final class AgentChat: ObservableObject {
     private var screenTask: Task<Void, Never>?
     func closeGuide() { screenTask?.cancel(); screenReply = "" }
 
-    func say(_ text: String, spoken: Bool = false) async {
+    func say(_ text: String, spoken: Bool = false, reference: String? = nil) async {
+        let book = DraftBook.shared
+        let ref = reference ?? UUID().uuidString
+        var dispatched = false
+        defer { if !dispatched && reference != nil { book.finish(ref) } }
         guard !Fixture.on else { return }
         if VisualPrivacy.shared.handle(text) { return }
         if ScreenLink.covered && ScreenGuide.requested(text, sharing: true) {
@@ -130,6 +134,10 @@ final class AgentChat: ObservableObject {
         if ScreenShare.shared.available, ScreenGuide.stops(text) {
             ScreenShare.shared.disconnect()
             Brain.shared.notice = "Screen access is off. Tap the red indicator to stop the iPadOS broadcast."
+            return
+        }
+        if !ScreenShare.shared.available && ScreenGuide.requiresFrame(text) {
+            screenReply = ScreenGuide.missing
             return
         }
         if ScreenGuide.requested(text, sharing: ScreenShare.shared.available) {
@@ -157,10 +165,18 @@ final class AgentChat: ObservableObject {
         pending += 1
         defer { pending -= 1 }
         do {
-            _ = try await SharedConfig.post(path + "/say", ["text": text])
+            dispatched = true
+            let response = try await SharedConfig.post(path + "/say", ["text": text, "ref": ref])
+            guard response["ok"] as? Bool == true else { throw SharedConfig.APIError.invalid }
+            if reference != nil { book.finish(ref) }
             await load()
             if spoken { LiveCall.shared.listenForReply(self, slug: slug, after: last, question: text, hush: hush) }
-        } catch { back(text, "That didn’t reach \(name ?? "your agent"), so your words are back in the field. " + error.localizedDescription) }
+        } catch {
+            if reference != nil {
+                book.hold(ref, rejected: DraftBook.rejected(error))
+                Brain.shared.notice = "Check delivery before sending again. " + error.localizedDescription
+            } else { back(text, "Delivery unconfirmed. Check the conversation before sending again. " + error.localizedDescription) }
+        }
     }
     private func back(_ text: String, _ why: String) {
         unsent = unsent.isEmpty ? text : unsent + " " + text

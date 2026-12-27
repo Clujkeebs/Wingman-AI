@@ -34,6 +34,7 @@ struct AgentItem: Identifiable, Equatable {
     let since: Date?
     /// What it asks, with answers to pick from.
     let question: String, options: [String]
+    let questionID: String
     /// The bird it is. Nil from an older server: then one is picked here (see Faces).
     var bird: Bird?
     var id: String { slug }
@@ -71,6 +72,7 @@ struct AgentItem: Identifiable, Equatable {
         at = moment(row["at"]) ?? .distantPast
         next = moment(row["next"]); since = moment(row["since"]); until = moment(row["until"])
         let asks = row["asks"] as? [String: Any]
+        questionID = asks?["id"] as? String ?? ""
         question = words(asks?["q"]); options = asks?["options"] as? [String] ?? []
         bird = Bird(row["bird"])
     }

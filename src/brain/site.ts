@@ -23,7 +23,7 @@ const CARD = (t: string) => `“${t}” on a white card with a small bird, above
 export const PAGES: Record<string, Page> = {
   "/": { file: "site.html", name: "Wingman", about: "What Wingman is, with samples to click through.", card: "/og.png", alt: "Say it. Done. A small round bird stands between the words, above bright fields seen from the air." },
   "/animals": { file: "animals.html", name: "Animals", about: "Choose from 220 animal designs and eight colors, then see how your agent will look in Wingman on the web, iPad and iPhone.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
-  "/winglet": { file: "winglet.html", name: "Winglet", about: "Meet Winglet, a small model for everyday requests on iPhone and iPad. Learn how it works offline and when it hands a request on.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
+  "/winglet": { file: "winglet.html", name: "Winglet", about: "Meet Winglet Quick and Winglet. Write, plan and use device tools offline on iPhone and iPad.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
   "/how-it-works": { file: "how-it-works.html", name: "How Wingman works", about: "Explore interactive examples of ongoing tasks, connected accounts and approvals, from your first request to a finished job.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
   "/demo": { file: "demo.html", name: "Try Wingman", about: "Choose a sample agent and see what happens when you answer a question.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
   "/features": { file: "features.html", name: "Features", about: "What you can ask Wingman to do on your devices.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },

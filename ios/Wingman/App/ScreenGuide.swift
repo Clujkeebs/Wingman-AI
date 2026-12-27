@@ -22,8 +22,14 @@ enum ScreenGuide {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         return clean.range(of: #"(?i)^(?:please )?(?:(?:stop|end) (?:sharing|broadcasting)(?: (?:my |the )?screen)?|(?:turn off|stop|end|disable) (?:my |the )?screen shar(?:e|ing)|stop looking at (?:my |the )?screen)$"#, options: .regularExpression) != nil
     }
+    static let missing = "I haven’t received a screen frame. Tap Share screen and confirm Start Broadcast, or attach a screenshot."
+    static func requiresFrame(_ text: String) -> Bool {
+        guard !stops(text) else { return false }
+        return text.range(of: #"(?i)\b(?:on (?:my |the |this )?screen|(?:see|check|read|look at|showing on|visible on|view|watch) (?:my |the |this )?screen|what (?:can |do )?you see(?: now)?[?.! ]*$)"#, options: .regularExpression) != nil
+    }
     static func requested(_ text: String, sharing: Bool) -> Bool {
         guard sharing, !stops(text) else { return false }
+        if requiresFrame(text) { return true }
         let q = text.lowercased()
         if q.range(of: #"\b(?:stop|end|start|turn off|don't|do not|don’t|disable) (?:looking at |sharing |broadcasting )?(?:my |the )?screen\b|\b(?:stop sharing|share my screen|take a screenshot|lock (?:the |my )?screen)\b"#, options: .regularExpression) != nil { return false }
         return q.range(of: #"\b(?:(?:my|the|this|your) screen|on[ -]?screen|screen shar(?:e|ing)|can you see(?! if)|do you see|what (?:are you looking at|am i looking at|should i (?:tap|press|click|do next))|where (?:do|should|can) i (?:tap|click|press)|walk me through (?:this|it)|what(?:’s|'s| is) (?:this|here)(?=[?!. ]*$)|look at (?:this|it)|what (?:about|do you see) now|what do you see|what are you seeing|what (?:is|does) this (?:app|page|button|error|menu|message|chart)|what do i (?:do|tap|click) (?:now|next)|which (?:button|one) (?:do|should) i (?:tap|click|press)|where (?:is|are) (?:the |my )?(?:button|settings|menu|swap|save|done)|what am i (?:on|seeing)|look (?:now|again)|read (?:this|that)|help me with this|swap (?:these|this)|my (?:crypto )?wallet)\b"#, options: .regularExpression) != nil
@@ -79,11 +85,16 @@ enum ScreenGuide {
 
 extension ScreenShare {
     @MainActor func guide(_ text: String, privateOnly: Bool, advice: Bool, agent: String? = nil) async throws -> ScreenGuide.Reply {
+        let generation = VisualPrivacy.shared.generation
+        let session = ScreenLink.session
         let shot = try await frame()
+        func stillShared() -> Bool {
+            session != nil && session == ScreenLink.session && generation == VisualPrivacy.shared.generation
+        }
         try Task.checkCancellation()
         let labels = await ScreenGuide.labels(shot.jpeg)
         try Task.checkCancellation()
-        guard ScreenLink.marked else { throw CancellationError() }
+        guard stillShared() else { throw CancellationError() }
         let local = ScreenGuide.local(text, labels)
         guard !privateOnly, !LocalAnswer.on, SharedConfig.configured,
               !ScreenGuide.sensitive(text + " " + labels.map(\.text).joined(separator: " ")) else { return local }
@@ -91,18 +102,19 @@ extension ScreenShare {
               text.range(of: #"(?i)^can you see (?:my screen|it)(?: now)?[?.!]*$"#, options: .regularExpression) == nil,
               let packed = try? await Self.pack(shot.jpeg, at: shot.at) else { return local }
         try Task.checkCancellation()
-        guard on, ScreenLink.marked, !LocalAnswer.on, let image = packed["image"] as? String else { return local }
+        guard stillShared() else { throw CancellationError() }
+        guard on, !LocalAnswer.on, let image = packed["image"] as? String else { return local }
         do {
             var payload: [String: Any] = ["text": String(text.prefix(2000)), "image": image, "advice": advice]
             if let agent { payload["agent"] = agent }
             let data = try await SharedConfig.post("/v1/screen/guide", payload, timeout: 11)
             try Task.checkCancellation()
-            guard ScreenLink.marked, !LocalAnswer.on else { throw CancellationError() }
+            guard stillShared(), !LocalAnswer.on else { throw CancellationError() }
             guard let answer = data["answer"] as? String, !answer.isEmpty else { return local }
             return ScreenGuide.Reply(text: answer, source: "Screen · " + (data["source"] as? String ?? "Server"), local: false)
         } catch {
             try Task.checkCancellation()
-            guard ScreenLink.marked else { throw CancellationError() }
+            guard stillShared() else { throw CancellationError() }
             return local
         }
     }

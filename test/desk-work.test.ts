@@ -57,7 +57,12 @@ test("what is being written beside the talk stays while others work, and a list 
   // A form of a small app, while somebody writes into another app, and into this one.
   await p.click(".things"); await p.click('.mini:has-text("Card sales")'); await p.click(".add summary"); await p.fill(".add input", "Charizar"); const add = (slug: string, name: string) => { w.minis.add(w.minis.get(slug), { name }); w.emit({ type: "minis" }); }; add("shopping", "Milk"); add("card-sales", "Mew"); await sees(".page .todo b", /^Mew$/); await p.keyboard.type("d"); assert.equal(await p.inputValue(".add input"), "Charizard"); await p.keyboard.press("Enter"); await sees(".page .todo b", /^Charizard$/); assert.equal(await p.isVisible(".add form"), false, "written down, and closed again"); assert.equal(await p.inputValue(".add input"), "");
   // Today, read further down.
-  await p.click(".things"); await page("Today"); await p.waitForSelector(".tick"); await p.locator('[aria-label="Done: Thing 12"]').focus(); await p.locator(".page").evaluate((e: any) => { e.scrollTop = 300; }); w.addReminder("One more", Date.now() + 60_000 * 90); await sees(".page .todo b", /^One more$/); assert.equal(await p.locator(".page").evaluate((e: any) => e.scrollTop), 300); assert.equal(await p.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Done: Thing 12");
+  await p.click(".things"); await page("Today"); await p.waitForSelector(".tick"); const reminder = await p.locator('[aria-label="Done: Thing 12"]').elementHandle();
+  await reminder.focus();
+  assert.equal(await p.locator(".page").evaluate((e: any) => { e.scrollTop = 300; return e.scrollTop; }), 300);
+  w.addReminder("One more", Date.now() + 60_000 * 90); await sees(".page .todo b", /^One more$/);
+  assert.ok(await reminder.evaluate((e: any) => e.isConnected && e === document.activeElement), "keep the original focused reminder in place");
+  assert.equal(await p.locator(".page").evaluate((e: any) => e.scrollTop), 300); assert.equal(await p.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Done: Thing 12");
   // Its name and job, while it starts to work.
   await p.click('.who:has-text("Scout")'); await p.click('.tabs button:has-text("More")'); await page("Change its name and job"); await p.fill(".fold textarea", "Watch prices, and tell me at n"); w.agents.set(w.agents.get("scout").id, { status: "paused" }); w.emit({ type: "agents" }); await sees(".person .line", /^Carry on$/); await p.keyboard.type("ine"); assert.equal(await p.inputValue(".fold textarea"), "Watch prices, and tell me at nine"); await p.click('.fold button:has-text("Save")'); await sees(".hero .job", /at nine$/); assert.equal(await p.locator(".fold textarea").count(), 0); assert.deepEqual(wrong, []);
 });

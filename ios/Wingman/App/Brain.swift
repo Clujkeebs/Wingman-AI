@@ -129,7 +129,9 @@ final class Brain: ObservableObject {
         /// The model at home that answers this one. Empty when your server does.
         var here = ""
         var answeredBy = ""
+        var onComputer = false
         var needsModel = false
+        var needsScreen = false
         var draftOnly = false
         /// Asked while private mode was on: nothing about it goes out later either.
         var kept = false
@@ -504,7 +506,7 @@ final class Brain: ObservableObject {
         setState("idle", "New ChatGPT conversation")
     }
 
-    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = []) {
+    func say(_ text: String, codex: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = [], reference: String? = nil) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let t = WakeWords.strip(text)
         guard !t.isEmpty else { // only the name was said
@@ -513,14 +515,23 @@ final class Brain: ObservableObject {
         }
         if VisualPrivacy.shared.handle(t) { return }
         if ["stop", "cancel", "stop talking", "stop now"].contains(t.lowercased().trimmingCharacters(in: .punctuationCharacters)), requests.contains(where: { !$0.finished }) || Voice.shared.speaking {
-            cancelCurrent()
+            stop()
             return
         }
         if ScreenLink.covered && (LiveCall.wantsScreen(t) || ScreenGuide.requested(t, sharing: true)) {
             notice = "Eyes closed. Tap Open eyes to allow screen access."
             return
         }
-        if !Fixture.on, LiveCall.shared.active, LiveCall.wantsScreen(t) || (!ScreenShare.shared.available && t.lowercased().contains("my screen") && ScreenGuide.requested(t, sharing: true)) {
+        if !Fixture.on, pictures.isEmpty, jpeg == nil, !Eyes.shared.open,
+           !ScreenShare.shared.available, ScreenGuide.requiresFrame(t) {
+            requests.insert(Request(id: reference ?? UUID().uuidString, text: t, codex: false, spoken: spoken,
+                                    progress: "No frame", here: "Screen", needsScreen: true, kept: true,
+                                    reply: ScreenGuide.missing, finished: true, failed: true, ended: Date()), at: 0)
+            if let reference { DraftBook.shared.finish(reference) }
+            if spoken { onSpeak?(ScreenGuide.missing, true) }
+            return
+        }
+        if !Fixture.on, pictures.isEmpty, jpeg == nil, LiveCall.wantsScreen(t) {
             Task {
                 do { _ = try await ScreenShare.shared.ask() }
                 catch { notice = error.localizedDescription; if spoken { onSpeak?(notice, true) } }
@@ -535,7 +546,7 @@ final class Brain: ObservableObject {
         if !spoken, Notes.shared.takes(t) { return } // spoken ones were looked at before
         let was = heard.map(WakeWords.strip).flatMap { $0 == t || $0.isEmpty ? nil : $0 }, rest = others.map(WakeWords.strip).filter { !$0.isEmpty && $0 != t }
         if pictures.isEmpty, jpeg == nil, !Fixture.on, ScreenGuide.requested(t, sharing: ScreenShare.shared.available) {
-            guide(t, spoken: spoken, advice: codex)
+            guide(t, spoken: spoken, advice: codex, reference: reference)
             return
         }
         // The camera is open: what you say is about what it sees.
@@ -546,7 +557,7 @@ final class Brain: ObservableObject {
             }
             return
         }
-        deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: was, others: rest, pictures: pictures)
+        deliver(t, codex: codex, jpeg: jpeg, spoken: spoken, heard: was, others: rest, pictures: pictures, reference: reference)
     }
 
     func closeSight() {
@@ -567,10 +578,10 @@ final class Brain: ObservableObject {
     }
 
     private var screenTask: Task<Void, Never>?
-    private func guide(_ text: String, spoken: Bool, advice: Bool) {
+    private func guide(_ text: String, spoken: Bool, advice: Bool, reference: String?) {
         quieten(all: true)
         screenTask?.cancel()
-        let id = UUID().uuidString, local = staysHere
+        let id = reference ?? UUID().uuidString, local = staysHere
         requests.insert(Request(id: id, text: text, codex: false, spoken: spoken, progress: "Checking the shared screen…", here: "Screen", kept: true), at: 0)
         if requests.count > 40, let old = requests.lastIndex(where: { $0.finished }) { requests.remove(at: old) }
         setState("working", "Checking the shared screen…")
@@ -595,10 +606,10 @@ final class Brain: ObservableObject {
     /// Answered by a model here: you turned that on, your server is away, or nothing there can answer yet.
     private var staysHere: Bool { LocalAnswer.on || (LocalAnswer.ready && ((offline && !connected) || HomeFeed.shared.needsAi)) }
 
-    private func deliver(_ t: String, codex wanted: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = []) {
+    private func deliver(_ t: String, codex wanted: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = [], reference: String? = nil) {
         quieten(all: true)
         let codex = wanted && !LocalAnswer.on
-        let id = UUID().uuidString
+        let id = reference ?? UUID().uuidString
         var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
         if let heard { payload["heard"] = heard }
         if !codex, !pictures.isEmpty { payload["pictures"] = pictures.prefix(4).map { $0.base64EncodedString() } }
@@ -618,20 +629,31 @@ final class Brain: ObservableObject {
         setState("working", codex ? "Asking ChatGPT" : "Working")
         if Alone.on, Self.stops(t) { hereTask?.cancel(); complete(id, ["ok": true, "say": "Stopped."]); return }
         if !codex, !Self.stops(t), staysHere || (offline && !connected && MiniAnswer.knows(t)) { answerHere(id, t); return }
+        let book = DraftBook.shared
         // One POST owns delivery. The socket supplies progress, never a second attempt.
         let window = codex ? nil : CommandWindow()
         Task {
             defer { window?.finish() }
             guard requests.contains(where: { $0.id == id && !$0.finished }) else { return }
-            do { complete(id, try await SharedConfig.post(codex ? "/v1/codex/ask" : "/v1/say?json=1", payload)) }
+            do {
+                guard book === DraftBook.shared else { throw SharedConfig.APIError.rejected }
+                let receipt = try await SharedConfig.post(codex ? "/v1/codex/ask" : "/v1/say?json=1", payload)
+                guard receipt["ok"] is Bool else { throw SharedConfig.APIError.invalid }
+                complete(id, receipt)
+            }
             catch {
                 guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
-                if let error = error as? SharedConfig.APIError {
+                book.hold(id, rejected: DraftBook.rejected(error))
+                if let error = error as? SharedConfig.APIError, DraftBook.rejected(error) {
                     complete(id, ["ok": false, "say": error.localizedDescription])
                     return
                 }
+                if DraftBook.rejected(error) {
+                    complete(id, ["ok": false, "say": "Offline. Your message is saved for review."], speak: false)
+                    return
+                }
                 requests[i].uncertain = true
-                requests[i].progress = "This may not have arrived. Look in Settings, More, Everything it did, before you ask again."
+                requests[i].progress = "Delivery unconfirmed. Check for a receipt before sending again."
                 setState("needs-you", error.localizedDescription)
                 await recover()
             }
@@ -640,6 +662,7 @@ final class Brain: ObservableObject {
 
     private func complete(_ id: String, _ e: [String: Any], speak: Bool = true) {
         guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }), let ok = e["ok"] as? Bool else { return }
+        if ok { DraftBook.shared.finish(id) } else { DraftBook.shared.hold(id) }
         let say = e["say"] as? String ?? ""
         requests[i].task = e["task"] as? Int ?? requests[i].task
         requests[i].answeredBy = ReplyName.label(e["model"] as? String ?? "")
@@ -700,8 +723,9 @@ final class Brain: ObservableObject {
                   (row["ts"] as? Double ?? 0) > clearedAt else { continue }
             if let id = row["id"] as? Int, tasks.contains(id) { continue }
             known.insert(ref)
+            if ok == 1 { DraftBook.shared.finish(ref) }
             if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int) }
-            older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: "Done", answeredBy: ReplyName.label(row["model"] as? String ?? ""),
+            older.append(Request(id: ref, text: text, codex: lane == "codex", task: row["id"] as? Int, progress: ok == 1 ? "Done" : "Needs attention", answeredBy: ReplyName.label(row["model"] as? String ?? ""),
                                  reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: (row["ts"] as? Double ?? 0) / 1000)))
         }
         requests += older
@@ -775,12 +799,22 @@ final class Brain: ObservableObject {
     }
     /// Words while you are still talking. In private mode they stay here like everything else.
     func partial(_ text: String) { if !LocalAnswer.on && !ScreenShare.shared.available && !ScreenLink.covered && !Eyes.shared.open && !LiveCall.shared.active { send(["type": "partial", "text": text]) } }
+    private var answeringIDs = Set<String>()
     func answer(_ c: PendingConfirm, _ ok: Bool, always: Bool = false) {
+        guard confirms.contains(c), answeringIDs.insert(c.id).inserted else { return }
+        if let expires = c.expiresAt, expires <= Date() {
+            answeringIDs.remove(c.id)
+            notice = "That approval expired. Checking for a new request."
+            confirms.removeAll { $0.id == c.id }
+            Task { await HomeFeed.shared.load() }
+            return
+        }
         Task {
+            defer { answeringIDs.remove(c.id) }
             do {
                 let response = try await SharedConfig.post("/v1/confirm", ["id": c.id, "ok": ok, "always": always])
                 confirms.removeAll { $0.id == c.id }
-                if response["ok"] as? Bool != true { notice = "That approval already expired or was answered." }
+                if response["ok"] as? Bool != true { notice = "That approval already expired or was answered."; await HomeFeed.shared.load() }
             } catch { notice = "Approval not confirmed. " + error.localizedDescription }
         }
     }
@@ -818,7 +852,7 @@ final class Brain: ObservableObject {
                 let history = recent.prefix { source == .device || $0.here == LocalAnswer.name(.computer) }
                 let before = LocalAnswer.related(history.map { (asked: $0.text, answer: $0.reply) }, to: text)
                 let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
-                if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name(source) }
+                if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name(source); requests[i].onComputer = source == .computer }
                 if source == .device, MiniAnswer.here, let model = LocalModels.shared.resolve(text, followUp: !before.isEmpty) {
                     if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = model.short }
                     if let last = before.first, let value = MiniRules.shared.followUp(text, asked: last.asked, answer: last.answer) {
@@ -871,23 +905,29 @@ final class Brain: ObservableObject {
     }
 
     /// Stop the task in hand. Other work and Autopilot are left alone.
-    func stop() { cancelCurrent() }
+    func stop() {
+        guard let turn = requests.first(where: \.running) ?? requests.first(where: { !$0.finished }) else { return }
+        cancelCurrent(only: turn.id)
+    }
 
     /// Retire the local rows synchronously. Late HTTP replies, deltas and reconnects cannot restart them.
-    func cancelCurrent() {
+    func cancelCurrent(only id: String? = nil) {
         quieten(all: true)
-        screenTask?.cancel()
-        hereTask?.cancel()
-        let remote = requests.filter { !$0.finished && $0.here.isEmpty }.map(\.id)
-        for i in requests.indices where !requests[i].finished {
+        let turns = requests.filter { !$0.finished && (id == nil || $0.id == id) }
+        if id == nil || turns.contains(where: { $0.here.hasPrefix("Screen") }) { screenTask?.cancel() }
+        if id == nil || turns.contains(where: { !$0.here.isEmpty && !$0.here.hasPrefix("Screen") }) { hereTask?.cancel() }
+        let remote = turns.filter { $0.here.isEmpty }.map(\.id)
+        for i in requests.indices where !requests[i].finished && (id == nil || requests[i].id == id) {
             requests[i].finished = true
             requests[i].ended = Date()
             requests[i].uncertain = false
             requests[i].failed = true
+            DraftBook.shared.hold(requests[i].id)
             requests[i].progress = "Stopped"
             requests[i].reply = requests[i].here.isEmpty ? "Stopped waiting." : "Stopped."
         }
-        setState("idle", "")
+        if let next = requests.first(where: \.running) { setState("working", next.progress) }
+        else { setState("idle", "") }
         guard !remote.isEmpty, !Alone.on else { return }
         Task {
             do {

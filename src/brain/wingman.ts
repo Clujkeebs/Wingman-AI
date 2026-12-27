@@ -605,6 +605,10 @@ export class Wingman {
   private closeConfirm(id: string, answer: Answer): boolean {
     const c = this.confirms.get(id);
     if (!c) return false;
+    if ((answer === "approved" || answer === "declined") && Date.now() >= c.expiresAt) {
+      this.closeConfirm(id, "timeout");
+      return false;
+    }
     this.confirms.delete(id);
     this.emit({ type: "confirm-closed", id });
     this.audit.log(answer === "timeout" ? "wingman" : "owner", `confirm.${answer === "approved" ? "yes" : answer === "declined" ? "no" : answer}`, id);
@@ -2637,6 +2641,8 @@ export class Wingman {
     // "Tell Scout yes" answers what Scout asked.
     const word = who === "owner" ? text.trim().match(/^(?:(yes|yeah|yep|ok|okay|sure|go ahead|do it|approved?)|(no|nope|don't|do not|stop that))[.!]?$/i) : null, asked = word ? this.agents.openAsks().filter(x => x.agent === a.id) : [];
     if (word && asked.length === 1) { this.answerAsk(asked[0]!.id, !!word[1]); return; }
+    // A free-form answer supersedes the choices still visible on another device.
+    if (who === "owner" && a.status === "waiting") kvSet(this.db, "agent:options:" + a.id, "null");
     const msg = this.agents.say(a.id, who, text);
     // "Thanks" is kept, and is no job.
     if (who === "owner" && a.status !== "waiting" && /^(?:(?:ok|okay|great|cool)[, ]+)?(?:thanks|thank you|thx|good job|great job|nice(?: work| job| one)?|good work|well done|perfect|awesome|amazing|love it|great)(?: (?:so much|a lot|man|buddy))?[.!]*$/i.test(text.trim())) { this.agents.read(msg); this.emit({ type: "agents" }); return; }
@@ -2805,13 +2811,23 @@ export class Wingman {
   /** Once under an answer, however often it was told something there. */
   showAgent(slug: string, task: number | null) { if (task == null || this.shelf.ofTask(task).some(c => c.card.kind === "agent" && c.card.slug === slug)) return; this.show({ kind: "agent", slug }, { task }); }
   /** What the app shows: who they are, what they are doing, and what they said last. */
+  private currentOptions(a: Agent) {
+    if (a.status !== "waiting") return null;
+    const key = "agent:options:" + a.id, stored = safeJson(kvGet(this.db, key));
+    if (stored?.q && Array.isArray(stored.options) && !stored.id) {
+      // Keep an existing question answerable across an upgrade and all later reads.
+      stored.id = randomBytes(16).toString("hex");
+      kvSet(this.db, key, JSON.stringify(stored));
+    }
+    return stored;
+  }
   agentView(a: Agent) {
     const last = this.agents.messages(a.id, 12).filter(m => m.who !== "note").at(-1), q = this.db.prepare("select id, ts from queue where lane='agent' and status='running' and json_extract(task,'$.agent')=? order by id desc limit 1").get(a.id) as any;
     // Set to work and next in line is not "nothing to do".
     const soon = !q && a.status === "idle" && !this.paused && !!(this.smallProvider() || this.agentOn(a)) && !!this.db.prepare("select 1 from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=?").get(a.id);
     const step = q ? this.nowOn.get(q.id) ?? (this.db.prepare("select text from steps where qid=? order by id desc limit 1").get(q.id) as any)?.text ?? null : soon ? this.autopilotActive < Number(process.env.WINGMAN_PARALLEL ?? 4) ? "Getting started" : "Starting as soon as another one is done" : null;
     const next = (this.db.prepare("select min(next_at) t from jobs where kind='agent' and active=1 and json_extract(spec,'$.agent')=?").get(a.id) as any)?.t ?? null;
-    return { slug: a.slug, name: a.name, kind: a.kind, bird: this.birdOf(a), role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, hours: a.schedule ? sayHours(a.schedule) : null, next: this.paused || a.status === "paused" ? null : next, until: a.status === "paused" ? Number(kvGet(this.db, `agent:until:${a.id}`)) || null : null, failed: !q && last?.who === "agent" && last.text.startsWith("I stopped: "), browser: (this.pad.has(`agent-${a.slug}`) ? { ...this.pad.where(`agent-${a.slug}`)!, pad: true } : null) ?? this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: [...a.may, ...this.agents.free(a.id).map(x => `${x.kind} ${placeName(x.place)}`)], ai: this.ais.get(a.ai)?.name ?? null, aiId: a.ai, lessons: this.lessons.list(a.id).length, status: soon ? "working" as const : a.status, run: q?.id ?? null, since: q?.ts ?? null, step, unseen: this.agents.unseen(a.id), asks: a.status === "waiting" ? safeJson(kvGet(this.db, `agent:options:${a.id}`)) : null,
+    return { slug: a.slug, name: a.name, kind: a.kind, bird: this.birdOf(a), role: OWN_JOBS[a.slug] ?? a.role, repo: a.repo, branch: a.branch, schedule: a.schedule, hours: a.schedule ? sayHours(a.schedule) : null, next: this.paused || a.status === "paused" ? null : next, until: a.status === "paused" ? Number(kvGet(this.db, `agent:until:${a.id}`)) || null : null, failed: !q && last?.who === "agent" && last.text.startsWith("I stopped: "), browser: (this.pad.has(`agent-${a.slug}`) ? { ...this.pad.where(`agent-${a.slug}`)!, pad: true } : null) ?? this.web.where(`agent-${a.slug}`) ?? (a.status === "waiting" && this.web.last.get(`agent-${a.slug}`) ? { ...this.web.last.get(`agent-${a.slug}`)!, closed: true } : null), may: [...a.may, ...this.agents.free(a.id).map(x => `${x.kind} ${placeName(x.place)}`)], ai: this.ais.get(a.ai)?.name ?? null, aiId: a.ai, lessons: this.lessons.list(a.id).length, status: soon ? "working" as const : a.status, run: q?.id ?? null, since: q?.ts ?? null, step, unseen: this.agents.unseen(a.id), asks: this.currentOptions(a),
       last: last ? { ts: last.ts, who: last.who, text: forEyes(last.text).slice(0, 280) } : null, at: a.last_at ?? a.created, own: a.origin === "wingman" };
   }
   agentList() { return this.agents.list().filter(a => a.slug !== LOOKOUT && (this.testing || a.origin !== "test")).map(a => this.agentView(a)); }
@@ -3186,7 +3202,7 @@ export class Wingman {
         if (NOT_NEEDED.test(text)) { text = text.replace(NOT_NEEDED, "").trim(); for (const x of this.agents.openAsks()) if (x.agent === a!.id && !/^(?:ship:|trust$)/.test(x.key)) this.closeAsks(a!, x.key); }
         if (grp) { answer = text; this.groups.answered(grp, a!, text); return; } // it stands in the group, and nowhere else
         const q = text.match(/^QUESTION:\s*(.+)$/m)?.[1]?.trim(), options = q ? (text.match(/^OPTIONS:\s*(.+)$/m)?.[1] ?? "").split("|").map(o => o.trim()).filter(Boolean).slice(0, 4) : [], plain = text.replace(/^QUESTION:\s*/m, "").replace(/^OPTIONS:.*$/m, "").trim();
-        kvSet(this.db, `agent:options:${a!.id}`, JSON.stringify(q ? { q, options } : null));
+        kvSet(this.db, `agent:options:${a!.id}`, JSON.stringify(q ? { id: randomBytes(16).toString("hex"), q, options } : null));
         if (NOTHING.test(text)) { none = true; return; }
         none = false; answer = plain; asked = q ?? "";
         this.agents.say(a!.id, "agent", plain);

@@ -106,16 +106,16 @@ final class ScreenShare: ObservableObject {
     }
 
     enum Next: Equatable { case take, wait, over }
-    /// `age`: of the picture that is there. `answered`: what the sharing part said, nil before it was asked. An old picture is only good when
-    /// sharing still goes on: then nothing has moved since.
+    /// An extension heartbeat cannot make an old frame current.
     nonisolated static func next(age: TimeInterval?, answered: Bool?) -> Next {
         if answered == false { return .over }
         guard let age else { return .wait }
-        return age < 5 || answered == true ? .take : .wait
+        return age >= 0 && age < 5 ? .take : .wait
     }
 
     private func look() async throws -> [String: Any] {
         guard !LocalAnswer.on else { throw DeviceTools.Problem("Private is on, so no picture of your screen leaves this device.") }
+        guard let session = ScreenLink.session else { throw off }
         let generation = VisualPrivacy.shared.generation
         let shot = try await frame()
         let labels = await ScreenGuide.labels(shot.jpeg)
@@ -123,14 +123,14 @@ final class ScreenShare: ObservableObject {
             throw DeviceTools.Problem("I couldn’t safely share this view. Ask about the screen in Wingman for on-device guidance.")
         }
         let packed = try await Self.pack(shot.jpeg, at: shot.at)
-        guard generation == VisualPrivacy.shared.generation, !LocalAnswer.on, ScreenLink.marked else { throw off }
+        guard generation == VisualPrivacy.shared.generation, !LocalAnswer.on, session == ScreenLink.session else { throw off }
         return packed
     }
 
     func frame() async throws -> (jpeg: Data, at: Date) {
         guard !ScreenLink.covered else { throw DeviceTools.Problem("Eyes closed. Tap Open eyes first.") }
         guard Self.can else { throw DeviceTools.Problem("This install has no working screen extension. Update in place and keep the screen extension.") }
-        guard ScreenLink.marked else { set(false); throw off }
+        guard let session = ScreenLink.session else { set(false); throw off }
         // Flush the pending last movement before reading, even when the previous JPEG is young.
         let before = heard
         ScreenLink.send(.fresh)
@@ -138,17 +138,17 @@ final class ScreenShare: ObservableObject {
         var answered: Bool? = heard == before ? nil : true
         for _ in 0..<12 {
             try Task.checkCancellation()
-            guard ScreenLink.marked else { set(false); throw off }
+            guard session == ScreenLink.session else { throw off }
             let shot = ScreenLink.read()
             switch Self.next(age: shot.map { Date().timeIntervalSince($0.at) }, answered: answered) {
-            case .take: if let shot { set(true); lastFrame = Date(); return shot }
+            case .take: if let shot, session == ScreenLink.session { set(true); lastFrame = shot.at; return shot }
             case .over: set(false); throw DeviceTools.Problem("The broadcast didn’t respond. Stop it in Control Center, then start Wingman again.")
             case .wait: if answered == nil { answered = await answers() } else { try? await Task.sleep(for: .milliseconds(300)) } // the first one is on its way
             }
         }
-        throw DeviceTools.Problem("No picture of your screen has come yet. Ask me again in a moment.")
+        throw DeviceTools.Problem("No recent frame. Scroll slightly and check again, or attach a screenshot.")
     }
-    private var off: DeviceTools.Problem { .init("You aren’t sharing your screen with me right now.") }
+    private var off: DeviceTools.Problem { .init("No screen frame. Tap Share screen and confirm Start Broadcast, or attach a screenshot.") }
 
     /// Small enough to send, with its size.
     nonisolated static func pack(_ jpeg: Data, at: Date, most: Int = 260_000) async throws -> [String: Any] {

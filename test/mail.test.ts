@@ -82,6 +82,11 @@ test("cards, files and sharing: shown under the answer, handed over from its own
 test("a question with clear answers comes with them", async () => {
   const r = rig(() => reply()); process.env.CLAUDE_CODE_OAUTH_TOKEN = "x"; (r.w as any).runAgent = async (_w: any, _a: any, run: any) => { run.onAnswer("Three looks are ready.\nQUESTION: Which one do you want?\nOPTIONS: Calm | Bold | Classic"); return { text: "", ok: true, ms: 1, tokensIn: 0, tokensOut: 0 }; };
   const a = r.w.makeAgent({ name: "Nora", role: "design" }, "make three looks"); for (let i = 0; i < 100 && !r.w.notices.list().length; i++) await wait(20);
-  const n = r.w.notices.list()[0]!; assert.equal(n.body, "Which one do you want?"); assert.deepEqual(JSON.parse(n.options!), ["Calm", "Bold", "Classic"]); assert.deepEqual(r.w.agentView(r.w.agents.byId(a.id)!).asks, { q: "Which one do you want?", options: ["Calm", "Bold", "Classic"] }); assert.doesNotMatch(r.w.agents.messages(a.id).at(-1)!.text, /OPTIONS/);
+  const n = r.w.notices.list()[0]!; assert.equal(n.body, "Which one do you want?"); assert.deepEqual(JSON.parse(n.options!), ["Calm", "Bold", "Classic"]);
+  const current = () => r.w.agentView(r.w.agents.byId(a.id)!).asks;
+  const { id } = current();
+  assert.match(id, /^[a-f0-9]{32}$/);
+  assert.deepEqual(current(), { id, q: "Which one do you want?", options: ["Calm", "Bold", "Classic"] });
+  assert.doesNotMatch(r.w.agents.messages(a.id).at(-1)!.text, /OPTIONS/);
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 });

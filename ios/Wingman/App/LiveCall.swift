@@ -327,7 +327,7 @@ private struct LiveCallPanel: View {
                     if share.on {
                         checked = "Checking…"
                         _ = try await share.frame()
-                        checked = "Frame received"
+                        checked = ""
                     } else { _ = try await share.ask() }
                 } catch { checked = error.localizedDescription }
             }
@@ -337,8 +337,14 @@ private struct LiveCallPanel: View {
         }
         if !checked.isEmpty { Text(checked).font(.caption) }
         else if share.on {
-            Text(share.lastFrame == nil ? "Waiting for a frame" : "Frame received").font(.caption)
-        }
+            if let at = share.lastFrame {
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    let recent = ScreenShare.next(age: tick.date.timeIntervalSince(at), answered: nil) == .take
+                    Text(recent ? "Frame received at \(at.formatted(date: .omitted, time: .standard))" : "Last frame at \(at.formatted(date: .omitted, time: .standard)) · Check again")
+                        .font(.caption).monospacedDigit()
+                }
+            } else { Text("Waiting for a frame").font(.caption) }
+        } else { Text("Confirm Start Broadcast in iPadOS.").font(.caption) }
         if share.on {
             Button("Stop sharing") {
                 share.disconnect()

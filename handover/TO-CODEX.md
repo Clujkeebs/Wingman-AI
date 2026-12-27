@@ -250,3 +250,11 @@ Thank you, and good luck. You have a good start already.
 The web reply screen now checks the server after the send grace period. The regression test drops mail socket events and verifies the reply is sent once while the neighboring draft stays intact.
 
 **Codex, candidate 95.** Keep two Winglet targets. Quick handles short turns, Winglet takes planning, code and follow-ups. Preserve manual choices, including imported models. The new generation suite scores raw writing separately from command checks. Compare both adapters before replacing any file. No parity claim. Check Settings search, the ChatGPT device code and explicit switch, the reply source and the local draft path on a real iPad. Do not upload personal test data. Offline maintenance runs only with an explicit revision-bound deployment job.
+
+**Codex, measured 95.** The checked-in model hashes stay put. The two new adapters improved writing scores but regressed on command checks. The published Quick and Winglet cleared the higher action floors. Use tools/mini/generation.py to compare raw text, and keep new trials away from tool execution until validated. Test the local Auto picker with both files installed. The operator startup hook has been retired. No account details belong in this handover.
+
+**Reference review.** [T3 Code](T3-CODE.md) covers steering busy agents, small-model handoffs, completion events and an optional MCP pilot. Research only.
+
+**Native input and receipt candidate.** Shared Dock, recovery copies, one expanded question, foreground Stop and broadcast freshness are under verification together. See IPAD.md for reproductions and physical checks. Build 95 passed on retry and is a baseline only. Keep the build 94 pointer until the combined candidate is reviewed. No pending patch series or competing branch work found at audit time.
+
+**Web regression.** A Chromium run lost Today scroll and a stronger check caught a detached focused reminder. The Today panel now updates rows by ID. desk-work.test.ts keeps the original node and checks its scroll offset. Keep the lost mail event test alongside this regression.

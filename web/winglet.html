@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Winglet on your device · Wingman</title>
-<meta name="description" content="Meet Winglet, a small model for everyday requests on iPhone and iPad. Learn how it works offline and when it hands a request on.">
+<meta name="description" content="Meet Winglet Quick and Winglet. Write, plan and use device tools offline on iPhone and iPad.">
 <!--head-->
 <link rel="stylesheet" href="/desk/site.css">
 <link rel="stylesheet" href="/desk/pages.css">
@@ -18,14 +18,16 @@
 <main id="main" class="wide leaf">
 <div class="walk">
 <h1>Winglet on your device</h1>
-<p class="lead">Choose a model in Settings → Your AIs. Download it once and use it offline.</p>
+<p class="lead">Two models, both offline. Choose one in Settings → Your AIs, or install both and select Winglet Auto in chat.</p>
 <div class="examples">
-<article><h2>Winglet</h2><p>For reminders, lists and short code examples. Try “Put spare batteries on my camping list.”</p><p>Beta 2 · 1.56 GB download · 5 GB device memory. Based on OpenBMB’s MiniCPM5-2B.</p></article>
-<article><h2>Winglet Quick</h2><p>For short everyday requests on a smaller device. Try “Show my alarms.”</p><p>Beta 1 · 484 MB download · 3 GB device memory. Based on the Qwen team’s Qwen3-0.6B.</p></article>
-<article><h2>What stays here</h2><p>Both run on your device. The app checks requests before using your tools. For complex work or current information, connect a server.</p></article></div>
+<article><h2>Winglet</h2><p>For planning, follow-ups and code. Try “Write a Python function to add two numbers.”</p><p>Beta 2 · 1.56 GB download · 5 GB device memory. Based on OpenBMB’s MiniCPM5-2B.</p></article>
+<article><h2>Winglet Quick</h2><p>For short requests and quick edits. Try “Summarize this in one sentence” and paste a paragraph.</p><p>Beta 1 · 484 MB download · 3 GB device memory. Based on the Qwen team’s Qwen3-0.6B.</p></article>
+<article><h2>How Auto chooses</h2><p>Short requests go to Quick. Plans, code and follow-ups go to Winglet. Pick either model to keep using it. You can see which one answered in chat.</p></article></div>
 <h2>How well do they work?</h2>
-<p>We tried 24 new requests. Winglet got 16 right and deferred 8. Quick got 12 right and deferred 12. Five were handled by the app alone. Both knew to pause on six sensitive or unwanted actions. Both deferred all three reasoning questions.</p>
-<p>On our test computer, the median model request took 1.1 seconds with Winglet and 0.3 seconds with Quick. Your device may differ. <a href="https://github.com/Clujkeebs/Wingman-AI/blob/claude/determined-maxwell-bofife/tools/mini/RESULTS.md">Read the measurements</a>.</p>
+<p>In 265 command tests, the app with Winglet got 210 right and deferred 55. With Quick it got 173 right and deferred 92. Neither made a wrong decision in this test set. The app handles some commands on its own.</p>
+<p>We also tested the models without the app’s help. Winglet passed 12 of 16 writing, reasoning and coding checks. Quick passed 6. Both can miss details, so check dates and numbers before relying on a draft. <a href="https://github.com/Clujkeebs/Wingman-AI/blob/claude/determined-maxwell-bofife/tools/mini/RESULTS.md">Read the measurements</a>.</p>
+<h2>What stays on my device?</h2>
+<p>Local chat and device tools work offline. A draft stays a draft until you act on it. Background agents, connected accounts and live information still need a server.</p>
 <h2>What did they learn from?</h2>
 <p>We fine-tuned open models with public assistant requests and written examples in English, German, French and Spanish. No private Wingman conversations were used. The browser demo uses sample replies.</p>
 <div class="next"><a class="pill dark" href="/demo">Try in your browser</a></div></div>

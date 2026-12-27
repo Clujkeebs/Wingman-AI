@@ -10,7 +10,7 @@ final class WhoTests: XCTestCase {
         XCTAssertEqual(agent(["status": "working", "step": "Comparing three stores"]).line, "Comparing three stores")
         XCTAssertEqual(agent(["status": "waiting"]).line, "Waits for your answer")
         XCTAssertEqual(agent(["status": "paused"]).line, "Paused")
-        XCTAssertEqual(agent(["last": ["who": "agent", "text": "It is down\nto $479."]]).line, "Done: It is down to $479.")
+        XCTAssertEqual(agent(["last": ["who": "agent", "text": "It is down\nto $479."]]).line, "It is down to $479.")
         XCTAssertEqual(agent([:]).line, "Nothing to do right now")
         let next = Calendar.current.date(byAdding: .minute, value: 1, to: Date())!
         XCTAssertTrue(agent(["last": ["who": "owner", "text": "Look again"], "next": next.timeIntervalSince1970 * 1000]).line.hasPrefix("Next: "))
@@ -55,7 +55,7 @@ final class WhoTests: XCTestCase {
     /// A run that ended without a result never reads as done.
     func testStoppedIsNotDone() {
         var row: [String: Any] = ["slug": "scout", "name": "Scout", "status": "idle", "last": ["who": "agent", "text": "I stopped: the page did not load.", "ts": 1.0]]
-        XCTAssertTrue(AgentItem(row)!.line.hasPrefix("Done: "))
+        XCTAssertEqual(AgentItem(row)!.line, "I stopped: the page did not load.")
         row["failed"] = true
         XCTAssertEqual(AgentItem(row)!.line, "Stopped: the page did not load.")
     }

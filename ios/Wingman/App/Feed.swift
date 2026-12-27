@@ -77,6 +77,9 @@ final class HomeFeed: ObservableObject {
                storage.string(forKey: "ownerSetupReset") != fresh {
                 storage.set(fresh, forKey: "ownerSetupReset")
                 storage.set(fresh, forKey: Fresh.key)
+                DraftBook.shared.erase()
+                Hand.shared.reset()
+                Stage.shared.photo = nil
                 forgetHistory()
                 SharedConfig.useChatGPT = false
                 SharedConfig.flowMode = false

@@ -139,12 +139,22 @@ struct Handed: Identifiable, Equatable {
 /// What goes along with your next words, for each page on its own.
 @MainActor
 final class Hand: ObservableObject {
-    static let shared = Hand()
+    private static var current: Hand?
+    private let owner = DraftBook.shared
+    static var shared: Hand {
+        if let current, current.owner === DraftBook.shared { return current }
+        let hand = Hand()
+        current = hand
+        return hand
+    }
     @Published private(set) var held: [Place: [Handed]] = [:]
     @Published private(set) var sending: Set<Place> = []
+    @Published private var reading: [Place: Int] = [:]
+    func pending(_ p: Place) -> Bool { sending.contains(p) || reading[p, default: 0] > 0 }
     /// Something is being dragged over the app.
     @Published var over = false
 
+    func reset() { held.removeAll(); sending.removeAll() }
     func of(_ p: Place) -> [Handed] { held[p] ?? [] }
     func add(_ h: Handed, to p: Place) {
         guard of(p).count < 10 else { Brain.shared.notice = "Ten things at once is the most."; return }
@@ -155,7 +165,9 @@ final class Hand: ObservableObject {
     /// Dropped or pasted. Reading it takes a moment for a large one.
     func take(_ things: [NSItemProvider], for p: Place) {
         for one in things.prefix(10) {
+            reading[p, default: 0] += 1
             Task {
+                defer { reading[p, default: 0] -= 1 }
                 if let h = await Self.read(one) { add(h, to: p) } else { Brain.shared.notice = "I couldn’t read what you dropped. Files up to 40 MB, pictures, links and text work." }
             }
         }
@@ -167,53 +179,90 @@ final class Hand: ObservableObject {
         add(h, to: p)
     }
     func take(photo: PhotosPickerItem, for p: Place) {
+        reading[p, default: 0] += 1
         Task {
+            defer { reading[p, default: 0] -= 1 }
             guard let data = try? await photo.loadTransferable(type: Data.self), let small = await Task.detached(priority: .userInitiated, operation: { WingmanPhoto.jpeg(data) }).value else { Brain.shared.notice = "I couldn’t read that photo."; return }
             add(Handed(name: "Photo.jpg", what: .file(small), small: Self.tiny(small)), to: p)
         }
     }
 
     /// Sends it with your words. False when there is nothing to send along.
-    func give(_ words: String, on p: Place, spoken: Bool = false) -> Bool {
+    func give(_ words: String, on p: Place, spoken: Bool = false, accepted: @escaping () -> Void = {}) -> Bool {
         let things = of(p)
-        guard !things.isEmpty, !sending.contains(p) else { return false }
+        guard owner === DraftBook.shared else { return true }
+        guard !pending(p) else { return true }
+        guard !things.isEmpty else { return false }
         guard !LocalAnswer.on else { Brain.shared.notice = "Private is on, so files stay on this device."; return true }
+        func received() {
+            withAnimation(Spring.answer) { held[p]?.removeAll { things.contains($0) } }
+            accepted()
+        }
         // Pictures for Wingman itself go with your words, like something you hold up. It answers right here.
         if p == .wingman, things.count <= 4, things.allSatisfy(\.isPicture) {
             let files = things.compactMap { if case .file(let d) = $0.what { return d } else { return nil } }
+            let book = DraftBook.shared
+            sending.insert(p)
             Task {
+                defer { sending.remove(p) }
                 let small = await Task.detached(priority: .userInitiated) { files.compactMap { WingmanPhoto.jpeg($0) } }.value
                 guard small.count == files.count else { Brain.shared.notice = "I couldn’t read that picture."; return }
-                withAnimation(Spring.answer) { held[p] = nil }
-                Brain.shared.say(words.isEmpty ? "What is this?" : words, spoken: spoken, pictures: small)
+                guard !LocalAnswer.on else { Brain.shared.notice = "Private is on. Your pictures are still here."; return }
+                let id = UUID().uuidString
+                guard book === DraftBook.shared, book.begin(id, place: p, text: words, mode: "Photos", photos: small) else { return }
+                Brain.shared.say(words.isEmpty ? "What is this?" : words, spoken: spoken, pictures: small, reference: id)
+                if !Brain.shared.requests.contains(where: { $0.id == id }) { book.finish(id) }
+                received()
             }
             return true
         }
+        guard words.count <= 2000 else { Brain.shared.notice = "Use up to 2,000 characters with files. Your message is still here."; return true }
+        let ref = UUID().uuidString, book = DraftBook.shared
+        guard book.begin(ref, place: p, text: words, mode: "Files", attachments: things) else { return true }
         sending.insert(p)
         Task {
             defer { sending.remove(p) }
+            var submitted = false
             do {
                 var files: [Int] = [], links: [String] = [], texts: [String] = []
                 for t in things {
                     switch t.what {
-                    case .file(let data): if let id = try await SharedConfig.upload("/v1/share/file", data, name: t.name)["id"] as? Int { files.append(id) }
+                    case .file(let data):
+                        guard book === DraftBook.shared, !LocalAnswer.on, let id = try await SharedConfig.upload("/v1/share/file", data, name: t.name)["id"] as? Int else { throw SharedConfig.APIError.invalid }
+                        files.append(id)
                     case .link(let url): links.append(url.absoluteString)
                     case .text(let s): texts.append(s)
                     }
                 }
-                var body: [String: Any] = ["say": String(words.prefix(2000)), "files": files]
+                var body: [String: Any] = ["say": words, "files": files, "ref": ref]
                 if case .agent(let slug) = p { body["to"] = slug }
                 if let first = links.first { body["link"] = first }
                 let rest = (texts + links.dropFirst()).joined(separator: "\n\n")
-                if !rest.isEmpty { body["text"] = String(rest.prefix(40_000)) }
+                guard rest.count <= 40_000 else { throw SharedConfig.APIError.said("The attached text is too long.") }
+                guard book === DraftBook.shared, !LocalAnswer.on else { throw SharedConfig.APIError.said("Check the active account and privacy mode.") }
+                if !rest.isEmpty { body["text"] = rest }
+                submitted = true
                 let r = try await SharedConfig.post("/v1/share", body)
-                withAnimation(Spring.answer) { held[p] = nil }
+                guard r["agent"] is String || r["notes"] is String else { throw SharedConfig.APIError.invalid }
+                book.finish(ref)
+                guard book === DraftBook.shared else { return }
+                received()
                 await HomeFeed.shared.load()
                 if let id = r["notes"] as? String { await Notes.shared.load(); Stage.shared.show(.note(id)); return } // a recording
                 if let slug = r["agent"] as? String { Stage.shared.go(.agent(slug)); await AgentChat.open(slug).load() }
             } catch {
-                Brain.shared.notice = "That didn’t go through, so it is still here. " + error.localizedDescription
-                Stage.shared.drafts[p] = words
+                book.hold(ref, rejected: !submitted || DraftBook.rejected(error))
+                guard book === DraftBook.shared else { return }
+                if submitted && !DraftBook.rejected(error) {
+                    // Only the immutable copy can be restored after checking the original receipt.
+                    received()
+                    Brain.shared.notice = "Delivery unconfirmed. Review the saved message before trying again."
+                } else {
+                    // Leave any typed words and newer attachments alone. The original files
+                    // can be recovered even after the device restarts.
+                    held[p]?.removeAll { things.contains($0) }
+                    Brain.shared.notice = "Message not sent. Review to restore the files. " + error.localizedDescription
+                }
             }
         }
         return true
@@ -297,7 +346,7 @@ struct GiveKey: View {
     var body: some View {
         Menu {
             Button("Photo", systemImage: "photo") { photos = true }
-            Button("File", systemImage: "folder") { files = true }
+            Button("File", systemImage: "folder") { files = true }.keyboardShortcut("o", modifiers: [.command, .shift])
             Button("Scan a page", systemImage: "doc.viewfinder") { do { try Paper.shared.open(for: place) } catch { Brain.shared.notice = error.localizedDescription } }
             if place == .wingman {
                 Button("Skill market", systemImage: "square.grid.2x2") { Stage.shared.skills = true }
@@ -307,7 +356,7 @@ struct GiveKey: View {
             Button("What I copied", systemImage: "doc.on.clipboard") { Hand.shared.take(UIPasteboard.general.itemProviders, for: place) }
             if learns { Button("Learn from a post", systemImage: "lightbulb") { learning = true } }
         } label: { Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 44, height: 58).contentShape(Rectangle()) }
-        .accessibilityLabel("Add something")
+        .accessibilityLabel("Add something").help("Add something · ⇧⌘O for a file").hoverEffect(.highlight)
         .sheet(isPresented: $learning) { LearnSheet(agent: agent) { learning = false } }
         .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: 5, matching: .images)
         .onChange(of: picked) { _, now in now.forEach { Hand.shared.take(photo: $0, for: place) }; if !now.isEmpty { picked = [] } }

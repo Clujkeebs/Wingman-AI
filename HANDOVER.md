@@ -3,7 +3,11 @@
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
 
-Candidate 95 adds Winglet Auto when both models are installed, tool-free drafting on either model, more local commands, settings search and clearer ChatGPT sign-in and selection. See tools/mini/RESULTS.md. Keep both pins. Test the two paths separately. The simulator needs to finish the real Quick generation test including a short Python function. Offline owner maintenance is an explicit single-use operation scoped to one service, environment and revision. It keeps the owner login and other users. Never put its contents in the repository.
+iPad candidate under review. See handover/IPAD.md for the case matrix. Hardware Return is handled in the focused shared Dock. Failed deliveries can be reviewed without retrying. Agent options use one-time question IDs. Group, agent and main chat share the compact inbox. Stop targets the foreground chat turn. ReplayKit requires a recent authorized frame and checks session changes. Validate on an iPad before claiming hardware behavior. Keep the existing release pointer until the new run is fully green and its screenshots are inspected.
+
+Build 95 baseline from run 52135862928 on a848851. The device and simulator builds and 251 tests passed, including real Quick code generation. Preserve the bundle, app data and extensions on an in-place update. Two 48-step trials improved the aggregate generation scores but failed the action release checks. Keep both installed model versions. The workflows now check four writing categories and nine command suites. Results are in tools/mini/RESULTS.md. Verify real microphone, Bluetooth, screen sharing and completed user sign-ins on hardware. The standard Docker startup runs only the server. Offline maintenance is a separate command and is never needed during normal setup.
+
+Build 95 adds Winglet Auto when both models are installed, tool-free drafting on either model, more local commands, settings search and clearer ChatGPT sign-in and selection. See tools/mini/RESULTS.md. Keep both pins. Test the two paths separately. The simulator verified Quick generation including a short Python function. Offline owner maintenance is an explicit single-use operation scoped to one service, environment and revision. It keeps the owner login and other users. Never put its contents in the repository.
 
 Wingman Web refreshes the Replies list after the server’s send deadline if the live event is lost. The fallback never sends mail.
 

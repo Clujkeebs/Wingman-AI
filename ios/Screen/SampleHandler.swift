@@ -15,6 +15,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     private var last = -10.0
     /// A screen that stands still sends nothing more, so the last picture of a movement waits here until its second is over.
     private var spare: CVPixelBuffer?
+    private var spareSession: Data?
     private var way = CGImagePropertyOrientation.up
     private var waits = false
     private var paused = false
@@ -36,12 +37,13 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             paused = true
             spare = nil
             waits = false
-            if let picture = ScreenLink.picture { try? FileManager.default.removeItem(at: picture) }
+            ScreenLink.pause()
+            ScreenLink.send(.ended)
         }
     }
 
     override func broadcastResumed() {
-        work.sync { last = -10; paused = false }
+        work.sync { last = -10; paused = false; if !ScreenLink.disconnected { _ = ScreenLink.begin() } }
         if ScreenLink.marked { ScreenLink.send(.began) }
     }
 
@@ -59,10 +61,11 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     }
 
     private func take(_ frame: CVPixelBuffer, _ way: CGImagePropertyOrientation) {
-        guard !paused, !ScreenLink.covered, !ScreenLink.disconnected else { spare = nil; waits = false; return }
+        guard !paused, let session = ScreenLink.session else { spare = nil; waits = false; return }
         let gone = now - last
-        if gone >= Self.pause { waits = false; keep(frame, way); return }
+        if gone >= Self.pause { waits = false; keep(frame, way, session); return }
         guard copy(frame) else { return }
+        spareSession = session
         self.way = way
         guard !waits else { return }
         waits = true
@@ -71,7 +74,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     private func late(asked: Bool = false) {
         guard waits, let spare, asked || now - last >= Self.pause - 0.05 else { return }
         waits = false
-        keep(spare, way)
+        if let spareSession { keep(spare, way, spareSession) }
     }
     /// Wingman was asked about the screen.
     private func hurry() {
@@ -82,8 +85,8 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         }
     }
 
-    private func keep(_ frame: CVPixelBuffer, _ way: CGImagePropertyOrientation) {
-        guard !ScreenLink.disconnected, !ScreenLink.covered, let picture = ScreenLink.picture else { return }
+    private func keep(_ frame: CVPixelBuffer, _ way: CGImagePropertyOrientation, _ session: Data) {
+        guard session == ScreenLink.session, let picture = ScreenLink.picture else { return }
         last = now
         autoreleasepool {
             let whole = CIImage(cvPixelBuffer: frame).oriented(way), size = whole.extent.size
@@ -91,11 +94,10 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             let small = whole.transformed(by: CGAffineTransform(scaleX: k, y: k), highQualityDownsample: true)
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
             guard let jpeg = painter.jpegRepresentation(of: small, colorSpace: colours, options: [quality: 0.6]) else { return }
-            // Wingman took it for ended, because it didn't answer in time.
-            if !ScreenLink.broadcasting, ScreenLink.begin() { ScreenLink.send(.began) }
+            guard session == ScreenLink.session else { return }
             // A new one takes the place of the old one in one step. Nobody can read it while the device is locked.
             try? jpeg.write(to: picture, options: [.atomic, .completeFileProtection])
-            if ScreenLink.disconnected || ScreenLink.covered { try? FileManager.default.removeItem(at: picture) }
+            if session != ScreenLink.session { try? FileManager.default.removeItem(at: picture) }
         }
     }
 

@@ -30,7 +30,7 @@ import { z } from "zod";
 import { deviceFromText, forEyes, Wingman, Event, DEVICE_NAME } from "./wingman.js";
 import { buildHandsMcp } from "../hands/mcp.js";
 import { kvGet, kvSet } from "../core/db.js";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { COOKIE, named, type Door } from "./doors.js";
 import { lines, script } from "./helper.js";
 import { whichOnes } from "./tips.js";
@@ -73,6 +73,27 @@ async function rawBody(req: IncomingMessage, limit = 25 * 1024 * 1024): Promise<
   return Buffer.concat(chunks);
 }
 const json = (res: ServerResponse, code: number, obj: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+
+// Older clients have no reference. For new clients claim the ID before the first
+// await. Never retry an uncertain side effect just because the connection died.
+async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target: string, input: unknown, send: () => Promise<object>) {
+  if (ref == null) return json(res, 200, await send());
+  if (typeof ref !== "string" || !/^[\w-]{8,80}$/.test(ref)) return json(res, 400, { error: "Invalid message reference." });
+  const key = "delivery:" + ref;
+  const digest = createHash("sha256").update(JSON.stringify([target, input])).digest("hex");
+  const old = kvGet(w.db, key);
+  if (old) {
+    const saved = JSON.parse(old);
+    if (saved.digest !== digest) return json(res, 409, { error: "This reference belongs to a different message." });
+    if (!saved.result) return json(res, 409, { error: "Delivery is unconfirmed. Check the conversation before sending again." });
+    return json(res, 200, saved.result);
+  }
+  const at = Date.now();
+  kvSet(w.db, key, JSON.stringify({ digest, at }));
+  const result = await send();
+  if (kvGet(w.db, key)) kvSet(w.db, key, JSON.stringify({ digest, at, result }));
+  return json(res, 200, result);
+}
 
 function wingmanConnector(w: Wingman): McpServer {
   const s = new McpServer({ name: "wingman", version: "0.1.0" });
@@ -537,7 +558,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/share/file" && req.method === "POST") { try { const name = decodeURIComponent(String(req.headers["x-name"] ?? "file")); const f = w.shelf.take(name, await rawBody(req, 40 * 1024 * 1024)); return json(res, 200, f); } catch (e: any) { return json(res, 400, { error: e.message }); } }
       if (p === "/v1/share" && req.method === "POST") {
         const b = z.object({ to: z.string().max(40).optional(), say: z.string().max(2000).default(""), text: z.string().max(40_000).optional(), link: z.string().url().max(2000).optional(), files: z.array(z.number().int()).max(10).default([]), ref: z.string().max(80).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "That can't be shared." });
-        try { return json(res, 200, await w.shared(b.data)); } catch (e: any) { return json(res, 409, { error: e.message }); }
+        try { return await deliverOnce(w, res, b.data.ref, "share", b.data, () => w.shared(b.data)); } catch (e: any) { return json(res, 409, { error: e.message }); }
       }
       // The owner's own AIs. A key goes in here and never comes out again.
       if (p === "/v1/ais/reply" && req.method === "POST") {
@@ -598,7 +619,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const g = w.groups.get(m[1]!); if (!g) return json(res, 404, { error: "That group is gone." });
         if (m[2]) {
           if (req.method !== "POST") return json(res, 405, { error: "not that way" }); if (m[2] === "seen") w.groups.see(g); if (m[2] === "stop") w.groups.stop(g);
-          if (m[2] === "say") { const text = String(JSON.parse(await body(req)).text ?? "").trim(); if (!text) return json(res, 400, { error: "Say what to do." }); w.groups.say(g, text.slice(0, 8000)); } return json(res, 200, { ok: true });
+          if (m[2] === "say") {
+            const b = JSON.parse(await body(req)), text = String(b.text ?? "").trim();
+            if (!text || text.length > 8000) return json(res, 400, { error: "Use 1 to 8,000 characters." });
+            return await deliverOnce(w, res, b.ref, "group:" + g.id, text, async () => { w.groups.say(g, text); return { ok: true }; });
+          }
+          return json(res, 200, { ok: true });
         }
         if (req.method === "GET") return json(res, 200, w.groups.full(g, Math.min(400, Math.max(1, Number(url.searchParams.get("n") ?? 60) || 60)))); if (req.method === "DELETE") { w.groups.remove(g); return json(res, 200, { ok: true }); }
         if (req.method === "PATCH") { const b = z.object({ name: z.string().max(40).optional(), about: z.string().max(4000).optional(), members: z.array(z.string().max(60)).max(8).optional(), answers: z.enum(["lead", "all", "named"]).optional(), lead: z.string().max(60).nullable().optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "That can't be changed." }); try { return json(res, 200, w.groups.view(w.groups.change(g, b.data))); } catch (e: any) { return json(res, 400, { error: e.message }); } }
@@ -668,7 +694,35 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       } }
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen))?$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
-        if (m[2] === "say" && req.method === "POST") { const t = String(JSON.parse(await body(req)).text ?? "").trim(); if (!t) return json(res, 400, { error: "Say something." }); const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null; if (o && which) { w.agents.read(w.agents.say(a.id, "owner", t)); w.agents.say(a.id, "agent", w.tips.keep(o.id, which)); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); } if (!w.replyWhileBusy(a, t) && !await w.crew.here(a, t)) w.tellAgent(a, t); return json(res, 200, { ok: true }); }
+        if (m[2] === "say" && req.method === "POST") {
+          const b = JSON.parse(await body(req)), t = String(b.text ?? "").trim();
+          if (!t) return json(res, 400, { error: "Say something." });
+          try {
+            return await deliverOnce(w, res, b.ref, "agent:" + a.id, [t, b.question], async () => {
+              if (b.question != null) {
+                // A choice belongs to one question. It cannot approve a different pending tool.
+                const key = "agent:options:" + a.id, q = JSON.parse(kvGet(w.db, key) || "null");
+                if (w.paused || w.agents.byId(a.id)?.status !== "waiting" || typeof b.question !== "string" || !b.question || b.question !== q?.id ||
+                    !Array.isArray(q.options) || !q.options.includes(t)) throw new Error("stale");
+                kvSet(w.db, key, "null");
+                w.agents.say(a.id, "owner", t);
+                w.startAgent(a, "message");
+                w.emit({ type: "agents" });
+                return { ok: true };
+              }
+              const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null;
+              if (o && which) {
+                w.agents.read(w.agents.say(a.id, "owner", t));
+                w.agents.say(a.id, "agent", w.tips.keep(o.id, which));
+                w.emit({ type: "agents" });
+              } else if (!w.replyWhileBusy(a, t) && !await w.crew.here(a, t)) w.tellAgent(a, t);
+              return { ok: true };
+            });
+          } catch (err) {
+            if (err instanceof Error && err.message === "stale") return json(res, 409, { error: "That question changed or was answered. Refresh to see what is still open." });
+            throw err;
+          }
+        }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
         if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), ...w.fileChoices(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
@@ -746,7 +800,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         return res.end();
       }
       if (p === "/v1/prefetch" && req.method === "POST") { w.prefetch(String(JSON.parse(await body(req)).partial ?? "")); return json(res, 202, { ok: true }); }
-      if (p === "/v1/confirm" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { ok: w.answerConfirm(String(b.id), !!b.ok, b.always === true) }); }
+      if (p === "/v1/confirm" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { ok: typeof b.ok === "boolean" && w.answerConfirm(String(b.id), b.ok, b.always === true) }); }
       if (p === "/v1/numbers") return json(res, 200, w.numbers());
       if (p === "/v1/status") return json(res, 200, { status: w.statusLine() });
       if (p === "/v1/reports") return json(res, 200, { ...w.autopilot.open(), brief: w.autopilot.brief("evening") });
@@ -796,6 +850,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/changelog") return json(res, 200, w.changelog());
       { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { await w.core.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
+      const delivery = p.match(/^\/v1\/deliveries\/([\w-]{8,80})$/);
+      if (delivery && req.method === "GET") {
+        const ref = delivery[1]!, entry = kvGet(w.db, "delivery:" + ref);
+        const task = w.db.prepare("select id,ok from tasks where client_ref=? order by id limit 1").get(ref) as { id: number; ok: number | null } | undefined;
+        return json(res, 200, { received: !!task || !!(entry && JSON.parse(entry).result), task: task?.id, ok: task?.ok });
+      }
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id), back: w.back.ofTask(r.id) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.
       if (p === "/v1/services") { const all = await w.services(); return json(res, 200, url.searchParams.get("v") === "2" ? all : all.map(s => s.id === "tact" ? { ...s, id: TACT_ROW } : s)); }
@@ -886,7 +946,7 @@ function onDot(w: Wingman, ws: WebSocket, from: string, app: boolean, door?: num
     if (m.type === "sites") return w.keepSites(m.hosts, from);
     if (m.type === "sharing") return w.native.shares(from, m.on === true);
     if (m.type === "display") return w.deviceFor(from).relay.sawDisplay(m);
-    if (m.type === "confirm") return w.answerConfirm(String(m.id), !!m.ok, m.always === true);
+    if (m.type === "confirm") return typeof m.ok === "boolean" && w.answerConfirm(String(m.id), m.ok, m.always === true);
     if (m.type === "rule") return w.approveRule(Number(m.id), !!m.ok);
     if (m.type === "dictate") {
       // Flow from a dot: the text goes to the field on the device named, else the one this dot runs on.

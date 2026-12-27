@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Wingman, NO_MODEL_NEEDS } from "../src/brain/wingman.ts";
 import { startServer } from "../src/brain/server.ts";
-import { openDb } from "../src/core/db.ts";
+import { openDb, kvSet } from "../src/core/db.ts";
 
 process.env.WINGMAN_QUIET = "1";
 process.env.WINGMAN_TOKEN = "test-owner-token";
@@ -122,7 +122,11 @@ test("cancelling a running job interrupts its provider and leaves other jobs alo
   };
   try {
     const id = w.enqueueAutopilot("draft the newsletter");
+    kvSet(w.db, "screen:taps", "1"); // local fixture has a device queue even outside the eval bootstrap
     w.queueDevice({ goal: "Open Notes" });
+    const other = w.queueList().find(job => job.id !== id);
+    assert.ok(other);
+    assert.equal(other.status, "queued");
     for (let i = 0; i < 100 && !signal; i++) await wait(10);
     assert.ok(signal);
     assert.equal(w.cancelQueued(id), true);
@@ -130,7 +134,7 @@ test("cancelling a running job interrupts its provider and leaves other jobs alo
     await wait(40);
     assert.equal(w.queueItem(id)?.status, "cancelled");
     assert.equal(w.cancelQueued(id), false);
-    assert.equal(w.queueList()[0].status, "queued");
+    assert.equal(w.queueItem(other.id)?.status, "queued");
   } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
 });
 
@@ -216,4 +220,72 @@ test("agent can answer questions independently and stop only its own queued work
   assert.equal(w.agentBusy(other.id), true);
   w.meter.subscription = false;
   w.stopAgent(other);
+});
+
+test("agent delivery deduplicates only the same reference and rejects stale choices", async t => {
+  const w = fresh(), a = w.makeAgent({ name: "Writer", role: "edit a draft" }), srv = startServer(w, 0);
+  await new Promise(r => srv.once("listening", r));
+  t.after(() => { srv.close(); });
+  const post = (text: string, ref: string, question?: string) =>
+    fetch(`http://127.0.0.1:${(srv.address() as any).port}/v1/agents/${a.slug}/say`, {
+      method: "POST", headers: { authorization: "Bearer test-owner-token" },
+      body: JSON.stringify({ text, ref, question })
+    });
+  const sent = () => w.agents.messages(a.id, 50).filter(m => m.who === "owner");
+  w.startAgent = () => {};
+  const both = await Promise.all([post("Use teal", "request-first"), post("Use teal", "request-first")]);
+  assert.ok(both.some(r => r.ok));
+  assert.equal(sent().length, 1);
+  assert.ok((await post("Use teal", "request-first")).ok);
+  assert.equal((await post("Use red", "request-first")).status, 409);
+  assert.equal(sent().length, 1);
+  assert.ok((await post("Use teal", "request-second")).ok);
+  assert.equal(sent().length, 2);
+  w.agents.set(a.id, { status: "waiting" });
+  kvSet(w.db, `agent:options:${a.id}`, JSON.stringify({ id: "question-live", q: "Choose a color", options: ["Teal", "Blue"] }));
+  assert.equal((await post("Teal", "request-old", "question-old")).status, 409);
+  assert.equal((await post("Red", "request-invalid", "question-live")).status, 409);
+  assert.equal(sent().length, 2);
+  assert.ok((await post("Teal", "request-valid", "question-live")).ok);
+  assert.equal((await post("Blue", "request-late", "question-live")).status, 409);
+  assert.equal(sent().length, 3);
+  kvSet(w.db, 'agent:options:' + a.id, JSON.stringify({ q: "A legacy question", options: ["Yes", "No"] }));
+  const current = () => w.agentView(w.agents.byId(a.id)!).asks;
+  const legacy = current();
+  assert.match(legacy.id, /^[a-f0-9]{32}$/);
+  assert.deepEqual(current(), legacy);
+  assert.ok((await post("Choose a different set", "request-manual")).ok);
+  assert.equal((await post("Yes", "request-superseded", legacy.id)).status, 409);
+  assert.equal(sent().length, 4);
+  const base = 'http://127.0.0.1:' + (srv.address() as any).port + '/v1/deliveries/';
+  const headers = { authorization: "Bearer test-owner-token" };
+  assert.equal((await fetch(base + "request-first")).status, 401);
+  for (const [ref, received] of [["request-first", true], ["request-late", false], ["request-absent", false]]) {
+    const r = await fetch(base + ref, { headers });
+    assert.deepEqual(await r.json(), { received });
+  }
+  assert.equal(sent().length, 4);
+});
+
+test("typed confirmations require a boolean, a live deadline and an unused id", async t => {
+  const w = fresh(), srv = startServer(w, 0);
+  await new Promise(r => srv.once("listening", r));
+  t.after(() => { srv.close(); });
+  const post = async (id: string, ok: unknown) =>
+    (await fetch('http://127.0.0.1:' + (srv.address() as any).port + '/v1/confirm', {
+      method: "POST", headers: { authorization: "Bearer test-owner-token" },
+      body: JSON.stringify({ id, ok })
+    })).json();
+  const first = w.askConfirm("Review a fictional draft", [], false);
+  const id = w.pendingApprovals()[0]!.id;
+  assert.deepEqual(await post(id, "false"), { ok: false });
+  assert.deepEqual(await post(id, false), { ok: true });
+  assert.equal(await first, "declined");
+  assert.deepEqual(await post(id, true), { ok: false });
+  const second = w.askConfirm("Review a fictional draft", [], false);
+  const late = w.pendingApprovals()[0]!.id;
+  // Simulate an overdue timer on a busy event loop.
+  (w as any).confirms.get(late).expiresAt = Date.now() - 1;
+  assert.deepEqual(await post(late, true), { ok: false });
+  assert.equal(await second, "timeout");
 });

@@ -3,8 +3,8 @@
 # All nine suites must be complete. Keep the published model as the floor for each.
 set -euo pipefail
 case "$1" in
-  quick) minimum=(55 14 14 8 6 18 9 16 27) ;;
-  work)  minimum=(67 21 15 10 10 22 12 22 28) ;;
+  quick) minimum=(55 18 14 8 6 18 10 16 28) ;;
+  work)  minimum=(67 23 15 10 10 22 13 22 28) ;;
   *) echo 'Expected quick or work and a results directory.' >&2; exit 2 ;;
 esac
 reports=(held work regression/planning regression/conversation regression/context regression/transfer regression/daily regression/field regression/spoken)

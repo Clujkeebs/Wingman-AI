@@ -2,6 +2,7 @@
 import argparse
 import ast
 import json
+import os
 from pathlib import Path
 import re
 import statistics
@@ -83,6 +84,17 @@ def score(rows):
         row["pass"] = bool(response and not response.startswith('{"do"') and check(response))
         totals[kind] = totals.get(kind, 0) + int(row["pass"])
     print(totals, "passed", sum(totals.values()), "of", len(rows))
+    return totals
+
+
+def require(tier, totals):
+    floors = {
+        "quick": {"editing": 2, "drafts": 2, "reasoning": 0, "coding": 2},
+        "work": {"editing": 2, "drafts": 3, "reasoning": 4, "coding": 3},
+    }
+    failed = [k for k, n in floors[tier].items() if k not in totals or totals[k] < n]
+    if failed:
+        raise SystemExit(f"{tier} fell below the published model on {', '.join(failed)}")
 
 
 def generate(args):
@@ -96,7 +108,8 @@ def generate(args):
 
     server = subprocess.Popen([str(args.bin / "llama-server"), "-m", str(args.model), "--host", "127.0.0.1",
                                "--port", str(args.port), "-c", "2048", "-np", "1", "-t", str(args.threads),
-                               "--jinja", "--no-webui"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               "--jinja", "--no-webui"],
+                              env={**os.environ, "LD_LIBRARY_PATH": str(args.bin.resolve())}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rows = []
     try:
         for _ in range(240):
@@ -133,6 +146,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8126)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--score", type=Path, help="Score saved request/response JSON from a model")
+    parser.add_argument("--require", choices=("quick", "work"), help="Require the published scores by category")
     parser.add_argument("--prompts", action="store_true")
     args = parser.parse_args()
     if args.prompts:
@@ -141,6 +155,8 @@ if __name__ == "__main__":
         if not args.score and not (args.bin and args.model and args.out):
             parser.error("Provide --score, --prompts or --bin, --model and --out")
         rows = json.loads(args.score.read_text()) if args.score else generate(args)
-        score(rows)
+        totals = score(rows)
         if args.out:
             args.out.write_text(json.dumps(rows, indent=2))
+        if args.require:
+            require(args.require, totals)

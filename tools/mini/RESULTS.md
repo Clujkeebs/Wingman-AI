@@ -168,3 +168,18 @@ python tools/mini/generation.py --bin engine --model candidate.gguf --out trial.
 Use the publication workflow to merge each adapter into its own base and quantize locally before scoring. Keep trials out of the release pins until both action and writing regressions have been reviewed. The synthetic data emphasizes producing a draft immediately, preserving constraints, simple arithmetic and short functions. No private chats, contacts or mail are included.
 
 The 16 generation probes test raw text with a 180-token budget and the writing prompt. They are separate from the nine command suites. Use `--prompts` to export them, and `--score replies.json` for an ordered array of objects with request and response strings. The same checks apply to every model. They test specific constraints, can miss acceptable alternatives and can accept poor prose. Read the responses too. The code checks parse syntax without executing model output. These cases are too few to establish general parity or device speed.
+
+### Measured on December 27, 2026
+
+We ran two 48-step CPU training experiments, one per tier. The lowest sampled development loss occurred at step 32 for Quick and step 16 for Winglet. We merged each selected adapter, quantized to Q4_K_M and ran each file through both test paths. Neither passed the action gate. Both installed models stay at their original hashes.
+
+| Model | Correct decisions | Deferred | Wrong | Editing / 4 | Drafts / 4 | Reasoning / 4 | Coding / 4 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Quick, published | 173 | 92 | 0 | 2 | 2 | 0 | 2 |
+| Quick, trial | 172 | 89 | 4 | 2 | 3 | 0 | 3 |
+| Winglet, published | 210 | 55 | 0 | 2 | 3 | 4 | 3 |
+| Winglet, trial | 203 | 62 | 0 | 3 | 3 | 4 | 4 |
+
+The Quick trial confused reminders and alarms with calendar events, misread a volume and music request, and shortened a task name before marking it complete. It also lost a translation. The Winglet trial improved at writing a polite request, drafting a reply and naming a function. It lost points on a camera request that was phrased as a statement, and still omitted the day from an office closure. Its action scores fell on context, transfer, held and field cases. A sensible next experiment is to keep writing adapters isolated from action inference.
+
+Release workflows check the new action minimum for each suite with zero wrong decisions, plus a minimum for each writing category. Inspect the generated responses in the measurement artifact for individual regressions. Scores on this small fixed sample do not measure general reasoning ability or compare the models to commercial assistants.

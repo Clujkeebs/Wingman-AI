@@ -137,7 +137,7 @@ function drawRoom() {
   const again = ui.open === key; if (again && !ui.stale) return ui.panel?.redraw?.(); const same = again || now && r?.kind === "agent" && now.slug === r.slug, top = again ? ui.panel?.scrollTop : 0; ui.open = key; ui.stale = false; ui.panel = r ? ROOMS[r.kind]?.(r, act) ?? null : null; if (!same) ui.beside.classList.remove("in"); const l = ui.panel ? [ui.panel] : []; if (again) anew(ui.beside, ...l); else ui.beside.replaceChildren(...l); ui.beside.scrollTop = 0; if (top) ui.panel.scrollTop = top; if (r && !same) requestAnimationFrame(() => ui.beside.classList.add("in"));
 }
 /** There is news for the page on the right. One that asks the server asks again and changes only what is new; the others are built again, where they stand. */
-function redraw() { const l = ui.beside.querySelector(".inside > .loads"); if (l?.again) void l.again(); else ui.stale = true; }
+function redraw() { if (ui.panel?.refreshHome) return ui.panel.refreshHome(); const l = ui.beside.querySelector(".inside > .loads"); if (l?.again) void l.again(); else ui.stale = true; }
 /** The board is kept up to date only while it is in sight, or while nobody is on it yet: then it is what says that there is somebody now. */
 let looked = false; const looksAt = () => { const now = looksAtBoard.now(); if (now && !looked) void loadBoard(); looked = now; };
 looksAtBoard.now = () => !!ui?.app.isConnected && (at.room?.kind === "board" || !at.room && !at.fresh && !at.agent && !at.group && (!board() || detailed()));

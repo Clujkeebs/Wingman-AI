@@ -72,11 +72,13 @@ jobs:
             echo "### $(basename "$report" .txt)"
             cat "$report"
           done >> "$GITHUB_STEP_SUMMARY"
+      - name: Check writing, reasoning and code without app rules
+        run: python tools/mini/generation.py --bin ../engine --model out/winglet.gguf --out out/generation.json --require work
       - name: Require complete scores and no regressions against work
         run: bash tools/mini/check-scores.sh work out
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: winglet-measured, path: "out/held.*\nout/work.*\nout/regression/" }
+        with: { name: winglet-measured, path: "out/held.*\nout/work.*\nout/generation.json\nout/regression/" }
       - name: Publish it
         if: github.event_name == 'push'
         run: |

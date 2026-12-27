@@ -77,8 +77,7 @@ struct GroupTalk: View {
                 .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-        .onChange(of: chat.messages.last?.id) { _, _ in if chat.messages.last?.who == .owner { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
-        .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
+        .modifier(ChatPosition(position: $place, newest: chat.messages.last.map { String($0.id) }, questions: questions.map(\.id)))
     }
     @ViewBuilder private var said: some View {
         if chat.messages.isEmpty { empty }
@@ -87,7 +86,7 @@ struct GroupTalk: View {
         }
         if let group, group.working { now(group).padding(.top, 14) }
         if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad).padding(.top, 14) }
-        ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in QuestionBlock(q: q, large: i == 0, limit: page.decision).padding(.top, 16) }
+        QuestionInbox(questions: Question.unique(questions), limit: page.decision).padding(.top, 16)
     }
     private var empty: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -114,7 +113,7 @@ struct GroupTalk: View {
     }
 
     private var dock: some View {
-        Dock(prompt: "Talk to the group", hint: "Message the group", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level,
+        Dock(prompt: "Talk to the group", hint: "Message the group", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level, preparing: chat.sending, destination: .group(slug),
              talk: { typing = false; stage.listen(for: Stage.ear(slug)) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {}, send: send) { offer }
             .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
@@ -140,9 +139,16 @@ struct GroupTalk: View {
     private func send() {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !chat.sending else { return }
+        let id = UUID().uuidString
+        let book = DraftBook.shared
+        guard !LocalAnswer.on else { Brain.shared.notice = "Private chat is on. This draft is still here."; return }
+        guard book.begin(id, place: .group(slug), text: typed, mode: "Group") else { return }
         typed = ""; typing = false; stage.drafts[.group(slug)] = ""
         Haptics.tick()
-        Task { await chat.say(text) } // what does not arrive comes back into the field
+        Task {
+            guard book === DraftBook.shared else { book.hold(id, rejected: true); return }
+            await chat.say(text, reference: id)
+        }
     }
     private func follow() async {
         while !Task.isCancelled {

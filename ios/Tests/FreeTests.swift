@@ -108,7 +108,9 @@ final class FreeTests: XCTestCase {
 
     func testAnOldPictureIsWaitedFor() {
         XCTAssertEqual(ScreenShare.next(age: 1, answered: nil), .take); XCTAssertEqual(ScreenShare.next(age: 5, answered: nil), .wait); XCTAssertEqual(ScreenShare.next(age: nil, answered: nil), .wait)
-        XCTAssertEqual(ScreenShare.next(age: 90, answered: true), .take, "nothing has moved since"); XCTAssertEqual(ScreenShare.next(age: nil, answered: true), .wait, "the first one is on its way")
+        XCTAssertEqual(ScreenShare.next(age: 90, answered: true), .wait, "a heartbeat does not refresh a capture"); XCTAssertEqual(ScreenShare.next(age: nil, answered: true), .wait, "the first one is on its way")
+        XCTAssertEqual(ScreenShare.next(age: -1, answered: true), .wait)
+        XCTAssertEqual(ScreenShare.next(age: 1, answered: false), .over)
         XCTAssertEqual(ScreenShare.next(age: 90, answered: false), .over, "it ended without a word")
     }
     func testAPictureIsSmallEnoughToSend() async throws {

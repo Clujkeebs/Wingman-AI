@@ -147,7 +147,11 @@ final class GroupChat: ObservableObject {
             if group?.unseen ?? 0 > 0 { _ = try? await SharedConfig.post(path + "/seen") }
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
-    func say(_ text: String) async {
+    func say(_ text: String, reference: String? = nil) async {
+        let book = DraftBook.shared
+        let ref = reference ?? UUID().uuidString
+        var dispatched = false
+        defer { if !dispatched && reference != nil { book.finish(ref) } }
         if VisualPrivacy.shared.handle(text) { return }
         guard !Fixture.on else { return }
         let name = group?.name ?? "the group"
@@ -155,9 +159,17 @@ final class GroupChat: ObservableObject {
         sending = true
         defer { sending = false }
         do {
-            _ = try await SharedConfig.post(path + "/say", ["text": text])
+            dispatched = true
+            let response = try await SharedConfig.post(path + "/say", ["text": text, "ref": ref])
+            guard response["ok"] as? Bool == true else { throw SharedConfig.APIError.invalid }
+            if reference != nil { book.finish(ref) }
             await load()
-        } catch { back(text, "That didn’t reach \(name), so your words are back in the field. " + error.localizedDescription) }
+        } catch {
+            if reference != nil {
+                book.hold(ref, rejected: DraftBook.rejected(error))
+                Brain.shared.notice = "Check delivery before sending again. " + error.localizedDescription
+            } else { back(text, "Delivery unconfirmed. Check the conversation before sending again. " + error.localizedDescription) }
+        }
     }
     private func back(_ text: String, _ why: String) {
         unsent = unsent.isEmpty ? text : unsent + " " + text

@@ -21,6 +21,21 @@ final class BasicFlowTests: XCTestCase {
         XCTAssertTrue(Voice.canTakeTurn(live: false, followUp: true, text: "please continue"))
     }
 
+    func testExplicitScreenQuestionWithoutBroadcastStaysLocal() {
+        for question in ["What can you see on my screen?", "What’s on screen?", "Can you see my screen?", "Read my screen"] {
+            XCTAssertTrue(ScreenGuide.requiresFrame(question), question)
+        }
+        for other in ["Can you see if the build finished?", "Lock my screen", "Share my screen", "Design a settings screen"] {
+            XCTAssertFalse(ScreenGuide.requiresFrame(other), other)
+        }
+        let brain = Brain()
+        guard !ScreenShare.shared.available, !ScreenLink.covered, !Fixture.on else { return }
+        brain.say("What is on my screen?")
+        XCTAssertTrue(brain.requests.first?.needsScreen == true)
+        XCTAssertTrue(brain.requests.first?.finished == true)
+        XCTAssertNil(brain.requests.first?.task)
+    }
+
     func testScreenQuestionsNeedAnActiveBroadcast() {
         for question in ["Can you see my screen?", "What's on screen?", "What should I tap?", "What about now?", "Swap these coins", "Can you see it now?"] {
             XCTAssertTrue(ScreenGuide.requested(question, sharing: true), question)

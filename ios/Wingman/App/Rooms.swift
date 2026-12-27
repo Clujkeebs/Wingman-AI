@@ -346,8 +346,8 @@ struct AgentTalk: View {
     private var agent: AgentItem? { feed.agents.first { $0.slug == slug } ?? chat.agent }
     private var questions: [Question] {
         let open = brain.confirms.filter { $0.lasting && $0.agent == slug }.map { Question.confirm($0, brain, feed) }
-        guard open.isEmpty, let agent, agent.waiting, !agent.options.isEmpty else { return open }
-        return [Question.pick("asks" + slug, agent, agent.question, agent.options)]
+        guard let agent, agent.waiting, !agent.options.isEmpty else { return Question.unique(open) }
+        return Question.unique(open) + [Question.pick("asks" + slug, agent, agent.question, agent.options)]
     }
     private var listening: Bool { voice.mode == .command && stage.hearing == slug }
     private var live: [StepLine] {
@@ -387,9 +387,7 @@ struct AgentTalk: View {
             .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-        // Your own words and its questions come into sight. What it writes by itself never pulls you away from what you read.
-        .onChange(of: chat.messages.last?.id) { _, _ in if chat.messages.last?.mine == true { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
-        .onChange(of: questions.first?.id) { _, now in if now != nil { withAnimation(Spring.room) { place.scrollTo(edge: .bottom) } } }
+        .modifier(ChatPosition(position: $place, newest: chat.messages.last.map { String($0.id) }, questions: questions.map(\.id)))
     }
     @ViewBuilder private var said: some View {
         if alone, let agent, agent.browserURL != nil, !typing { screen(agent) }
@@ -398,7 +396,7 @@ struct AgentTalk: View {
         if let agent, agent.working { working(agent) }
         SignInAsk(slug: slug)
         if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
-        ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in QuestionBlock(q: q, large: i == 0, limit: page.decision) }
+        QuestionInbox(questions: questions, limit: page.decision)
     }
     private func screen(_ a: AgentItem) -> some View {
         let width = min(page.width, Page.column) - 2 * page.gutter
@@ -462,12 +460,23 @@ struct AgentTalk: View {
     }
     private func send() {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        if Hand.shared.give(text, on: .agent(slug)) { typed = ""; typing = false; stage.drafts[.agent(slug)] = ""; Haptics.tick(); return }
+        let words = typed
+        if Hand.shared.give(words, on: .agent(slug), accepted: {
+            if typed == words { typed = "" }
+            if stage.drafts[.agent(slug)] == words { stage.drafts[.agent(slug)] = "" }
+        }) { Haptics.tick(); return }
         guard !text.isEmpty else { return }
+        let id = UUID().uuidString
+        let book = DraftBook.shared
+        guard !LocalAnswer.on else { Brain.shared.notice = "Private chat is on. This draft is still here."; return }
+        guard book.begin(id, place: .agent(slug), text: typed, mode: "Agent") else { return }
         typed = ""; typing = false
         stage.drafts[.agent(slug)] = "" // here too: the page may be gone before the field says so
         Haptics.tick()
-        Task { await chat.say(text) } // what does not arrive comes back into the field
+        Task {
+            guard book === DraftBook.shared else { book.hold(id, rejected: true); return }
+            await chat.say(text, reference: id)
+        }
     }
     private func follow() async {
         while !Task.isCancelled {
