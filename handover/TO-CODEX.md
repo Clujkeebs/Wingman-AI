@@ -263,3 +263,5 @@ The web reply screen now checks the server after the send grace period. The regr
 
 
 **GitHub handoffs.** Keep repository selection shared between code_session and Core.take. The former can take a project name. A lookup uses up to ten 100-item pages with a shared 10-second budget. It fails closed on ambiguous results, incomplete pages or a changed credential. No cached list survives sign-out. Account status means configured. Verify permissions on the repository itself. Three test/core.test.ts cases failed on the prior logic. The fixtures include the iPad status API and real tool registration with fake repositories. Keep the physical return from device login on the hardware checklist.
+
+**Build 97 selected.** Run 52176014589 passed at 354f9bd. Device and simulator built, 261 simulator tests passed and samples from all nine screenshot sets were reviewed. See IPAD.md for the comparison image, hash and remaining checks. Verify ios-latest after publication. Keep 94 for rollback. GitHub server follow-up 7a24a3a passed 858 tests and the full gate. No model promotion.

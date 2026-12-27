@@ -46,6 +46,21 @@ The first column describes source behavior or a reproduced failure on a848851. T
 
 ### Recovery and rollback
 
-Draft words and pending outgoing copies live in protected Application Support under an account-specific directory excluded from backup. Local screen captures never go in a recovery copy. Uploaded files can already be on the private shelf if the subsequent message fails. A receipt confirms intake only. Check the conversation and actual effects before deliberately starting a new request. Mode changes need review before sending. Attachments selected but never submitted are in memory. Old clients can ignore the new files and optional API fields. A prior server cannot check the new receipts or bind choice tokens, so roll back the client first, keep the server protections and avoid replaying ambiguous requests. Retain the prior IPA separately. The existing release pointer stays unchanged through review.
+Draft words and pending outgoing copies live in protected Application Support under an account-specific directory excluded from backup. Local screen captures never go in a recovery copy. Uploaded files can already be on the private shelf if the subsequent message fails. A receipt confirms intake only. Check the conversation and actual effects before deliberately starting a new request. Mode changes need review before sending. Attachments selected but never submitted are in memory. Old clients can ignore the new files and optional API fields. A prior server cannot check the new receipts or bind choice tokens, so roll back the client first, keep the server protections and avoid replaying ambiguous requests. Retain the prior IPA separately. Build 94 is the prior release for client rollback.
 
 Measure time from cold launch to interactive editor, keystroke to visible change, submission to first progress and usable response, peak memory, interruptions and successful tasks with the same inputs and model before and after on the same device. Use the fictional order.csv fixture, a selected reformat, an offline submit and one agent decision. No hardware performance or crash rate inferred from CI duration.
+
+
+## Build 97 · release evidence
+
+[Run 52176014589](https://github.com/Clujkeebs/Wingman-AI/actions/runs/52176014589) built 354f9bd on the default branch. The device build, simulator build, [261 simulator tests](https://github.com/Clujkeebs/Wingman-AI/actions/runs/52176014589/job/161349134435) and nine screenshot jobs passed. The separate provisioned signing job is conditional. SideStore signs on installation. Build 96 was held after the saved selection split a Unicode character. Both endpoints now need whole character boundaries.
+
+The same fictional questions in the iPad simulator on build 95 (left) and 97 (right). Three expanded cards became one with a count and selector. The lower-right arc is visible in both samples, separate from the input. These images cannot identify the original Stage Manager issue.
+
+![Before and after showing the same three pending items in the iPad simulator](ipad-97.png)
+
+Reviewed representative screens from the two phone, two portrait iPad, two landscape, two narrow and one large-text sets. Some labels shorten at large text sizes in a narrow window. Check VoiceOver, actual keyboard dispatch, IME, pointer selection, attachments, a network cut during submit, the window corner during resize, mic interruptions, re-signing and ReplayKit on hardware. In-place install over the previous app using the same account and keep the extensions. Do not uninstall to troubleshoot an update.
+
+Candidate 0.4.97 requires iOS 18.0 or newer. The 9,305,548-byte IPA has SHA-256 `5f5315002484dd094e9582ccf804de38682d6ab328a8803795ad65b1c5b5e990`. ZIP integrity passed. The embedded local runtime matched the checkout. The signed entitlements, bundle IDs, extension points and app group for the main app, broadcast, keyboard and widgets matched 94. No model weights changed.
+
+The companion server change 7a24a3a passed type checking, 858 tests with 16 skips and 314/314 gate cases. GitHub fixtures exercised the device status endpoint and project resolution with ambiguous and paginated results. A real device login still needs verification.
