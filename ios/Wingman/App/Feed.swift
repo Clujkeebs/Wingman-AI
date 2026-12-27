@@ -71,7 +71,23 @@ final class HomeFeed: ObservableObject {
         do {
             guard let home = try await SharedConfig.get("/v1/home") as? [String: Any] else { throw SharedConfig.APIError.invalid }
             func rows(_ key: String) -> [[String: Any]] { home[key] as? [[String: Any]] ?? [] }
-            startOver(home["fresh"] as? String ?? "")
+            let fresh = home["fresh"] as? String ?? ""
+            let storage = SharedConfig.defaults
+            if !fresh.isEmpty, home["setupReset"] as? String == fresh, home["guest"] as? Bool != true,
+               storage.string(forKey: "ownerSetupReset") != fresh {
+                storage.set(fresh, forKey: "ownerSetupReset")
+                storage.set(fresh, forKey: Fresh.key)
+                forgetHistory()
+                SharedConfig.useChatGPT = false
+                SharedConfig.flowMode = false
+                storage.set(false, forKey: LocalAnswer.computerKey)
+                HomeComputer.shared.address = ""
+                HomeComputer.shared.model = ""
+                UserDefaults.standard.set(false, forKey: "reviewedChoices")
+                Task { await OwnAis.shared.load(); await AssistantState.shared.refresh() }
+            } else {
+                startOver(fresh)
+            }
             agents = rows("agents").compactMap(AgentItem.init)
             let together = rows("groups").compactMap(GroupItem.init)
             if groups != together { groups = together }
@@ -133,7 +149,10 @@ final class HomeFeed: ObservableObject {
     func startOver(_ id: String) {
         guard let now = Fresh.look(id, noted: SharedConfig.defaults.string(forKey: Fresh.key)) else { return }
         SharedConfig.defaults.set(now.note, forKey: Fresh.key)
-        guard now.forget else { return }
+        if now.forget { forgetHistory() }
+    }
+
+    private func forgetHistory() {
         Brain.shared.forgetAll()
         Vocabulary.shared.forgetAll()
         TodayFeed.shared.leave()

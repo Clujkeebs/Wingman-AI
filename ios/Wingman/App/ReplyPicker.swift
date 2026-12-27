@@ -22,6 +22,7 @@ extension OwnAi {
 struct ReplyPicker: View {
     @ObservedObject private var ais = OwnAis.shared
     @ObservedObject private var models = LocalModels.shared
+    @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var assistant = AssistantState.shared
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
     @AppStorage(LocalAnswer.computerKey, store: SharedConfig.defaults) private var computer = false
@@ -37,6 +38,12 @@ struct ReplyPicker: View {
     var body: some View {
         Menu {
             Section("On this device") {
+                if models.hasPair {
+                    Button("Winglet Auto") {
+                        models.chosen = ""
+                        computer = false; advice = false; here = true
+                    }
+                }
                 ForEach(models.all.filter { models.states[$0.id] == .ready }) { model in
                     Button(model.short) {
                         models.chosen = model.id
@@ -55,8 +62,10 @@ struct ReplyPicker: View {
                 Section("Server · pinned agents keep their AI") {
                     Button("Auto") { select("auto") }
                     Button("Server default") { select("server") }
-                    if assistant.connected { Button("ChatGPT") { select("chatgpt") } }
-                    else { Button("Connect ChatGPT…") { Stage.shared.settings("ais") } }
+                    if !feed.guest {
+                        if assistant.connected { Button("ChatGPT") { select("chatgpt") } }
+                        else { Button("Connect ChatGPT…") { Stage.shared.settings("ais") } }
+                    }
                     ForEach(ais.list.filter { $0.ok && $0.preset != "elevenlabs" }) { ai in
                         Button(ai.displayModel) { select(ai.id) }
                     }
@@ -77,7 +86,7 @@ struct ReplyPicker: View {
             .font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).frame(minHeight: 40).contentShape(Rectangle())
         }
         .accessibilityLabel("Choose AI. " + current).hoverEffect(.highlight).disabled(saving)
-        .task { if !Alone.on && !Fixture.on { await ais.load(); await assistant.refresh() } }
+        .task { if !Alone.on && !Fixture.on && !here { await ais.load(); await assistant.refresh() } }
     }
     private func availability(_ state: LocalModels.State?) -> String {
         switch state {

@@ -4,6 +4,15 @@ import XCTest
 
 @MainActor
 final class AloneTests: XCTestCase {
+    func testSearchRoutesAndScopes() {
+        for (q, id) in [("ChatGPT", "ais"), ("github", "connections"), ("pause", "voice"), ("Dusk", "appearance"), ("reset", "advanced")] {
+            XCTAssertTrue(SettingsEntry.groups(guest: false, alone: false, search: q).flatMap { $0.pages }.contains { $0.id == id })
+        }
+        for group in SettingsEntry.groups(guest: false, alone: true, search: "") {
+            XCTAssertTrue(group.pages.allSatisfy { Alone.has(page: $0.id) })
+        }
+    }
+
     func testOnlyWhatWorksIsShown() {
         let pages = SettingsEntry.all(guest: false, alone: true).map(\.id)
         XCTAssertEqual(pages, ["ais", "voice", "calls", "notifications", "use", "appearance", "updates", "server"])

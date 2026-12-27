@@ -104,26 +104,46 @@ struct AisView: View {
     var body: some View {
         Listing {
             Section {
-                LabeledContent("Answering now", value: LocalAnswer.on ? (LocalAnswer.ready ? LocalAnswer.name : "Device tools") : (assistant.active ? "ChatGPT" : (ais.reply.isEmpty ? "Server" : ais.reply)))
-                if Alone.on {
-                    NavigationLink("Connect a server for ChatGPT and agents") { ServerPage() }
-                    Text("No sign-in is needed for offline tools. A server hosts your accounts and keeps agents working when you leave.").font(.footnote)
-                } else {
-                    Toggle("Use a local model for this chat", isOn: $kept)
-                        .onChange(of: kept) { _, on in if on { SharedConfig.useChatGPT = false } }
-                    if kept { Text("Local answers take priority over ChatGPT and other online services.").font(.footnote) }
-                }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        Companion(mood: models.thinking ? .thinking : .idle, size: 42, behind: Palette.raised)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Answering now").font(.caption.weight(.medium)).foregroundStyle(Palette.ink2)
+                            Text(answering).font(.title3.bold()).foregroundStyle(Palette.ink)
+                                .contentTransition(.opacity).fixedSize(horizontal: false, vertical: true)
+                        }.layoutPriority(1)
+                        Spacer(minLength: 0)
+                    }
+                    FlightRibbon().frame(height: 36)
+                    if Alone.on {
+                        NavigationLink("Connect a server for ChatGPT and agents") { ServerPage() }
+                    } else {
+                        Toggle("Keep chat local", isOn: $kept)
+                            .onChange(of: kept) { _, on in if on { SharedConfig.useChatGPT = false } }
+                    }
+                    if Alone.on || kept {
+                        Text(LocalAnswer.ready ? "Local chat uses your device or your chosen computer. Agents stay on the server." : "Device tools are ready. Install a model below for writing and questions.")
+                            .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
+                }.padding(.vertical, 6)
             }
+            if Alone.on || kept { here(Alone.on) }
             if !Alone.on && !HomeFeed.shared.guest {
                 ChatGPTSection()
                 Section { NavigationLink("Default assistant and photo settings") { BrainPage() } }
             }
-            here(Alone.on)
+            if !Alone.on && !kept { here(false) }
             if !Alone.on { there }
         }
         .titled("Your AIs")
         .task { await load() }
         .refreshable { await load() }
+    }
+    private var answering: String {
+        if LocalAnswer.on { return LocalAnswer.ready ? LocalAnswer.name : "Device tools" }
+        if SharedConfig.useChatGPT { return "ChatGPT · advice" }
+        if assistant.active { return "ChatGPT" }
+        return ais.reply.isEmpty ? "Server" : ais.reply
     }
     private func load() async {
         guard !Alone.on else { return }
@@ -133,7 +153,28 @@ struct AisView: View {
     /// On this device: Winglet first, the others behind it.
     private func here(_ alone: Bool) -> some View {
         Section {
+            if models.hasPair {
+                Button {
+                    models.chosen = ""
+                    SharedConfig.defaults.set(false, forKey: LocalAnswer.computerKey)
+                    SharedConfig.useChatGPT = false
+                    kept = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Winglet Auto").font(.headline)
+                            Text("Quick for short requests. Winglet for plans, code and follow-ups.")
+                                .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        if answering == "Winglet Auto" { Image(systemName: "checkmark") }
+                    }
+                }
+            }
             ModelRow(model: LocalModels.mini)
+            if models.states[LocalModels.mini.id] == .ready {
+                Text("Try “Draft an email” or “Write a checklist for a launch.”").font(.footnote).foregroundStyle(Palette.ink2)
+            }
             ModelRow(model: LocalModels.quick)
             ForEach(models.all.filter { !MiniRules.supports($0.id) && models.states[$0.id] == .ready }) { ModelRow(model: $0) }
             NavigationLink("Qwen, import a model or use my computer") { LocalModelsView() }

@@ -129,6 +129,8 @@ final class Brain: ObservableObject {
         /// The model at home that answers this one. Empty when your server does.
         var here = ""
         var answeredBy = ""
+        var needsModel = false
+        var draftOnly = false
         /// Asked while private mode was on: nothing about it goes out later either.
         var kept = false
         var screenReceipt: String?
@@ -817,13 +819,28 @@ final class Brain: ObservableObject {
                 let before = LocalAnswer.related(history.map { (asked: $0.text, answer: $0.reply) }, to: text)
                 let turns = LocalAnswer.turns(rules: LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"), before: before, now: text)
                 if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.name(source) }
-                if source == .device, MiniAnswer.here {
+                if source == .device, MiniAnswer.here, let model = LocalModels.shared.resolve(text, followUp: !before.isEmpty) {
+                    if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = model.short }
                     if let last = before.first, let value = MiniRules.shared.followUp(text, asked: last.asked, answer: last.answer) {
                         if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = "Device tools" }
                         settle(id, .said(value))
                         return
                     }
-                    let out = try await MiniAnswer.ask(text, before: before) { [weak self] words in
+                    if LocalAnswer.writing(text, previous: before.first?.asked) {
+                        if let i = requests.firstIndex(where: { $0.id == id }) {
+                            requests[i].draftOnly = true
+                            requests[i].progress = "Writing on this device"
+                        }
+                        let input = LocalAnswer.turns(rules: LocalAnswer.writingRules, before: before, now: text)
+                        let draft = try await LocalAnswer.ask(input, .device, writing: true, model: model) { [weak self] piece in
+                            guard let self, let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
+                            self.requests[i].reply += piece
+                        }
+                        try Task.checkCancellation()
+                        complete(id, ["ok": true, "say": draft])
+                        return
+                    }
+                    let out = try await MiniAnswer.ask(text, model: model, before: before) { [weak self] words in
                         guard let self, let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
                         self.requests[i].reply = words
                     }
@@ -846,7 +863,10 @@ final class Brain: ObservableObject {
         switch out {
         case .said(let say): complete(id, ["ok": true, "say": say])
         case .failed(let say): complete(id, ["ok": false, "say": say])
-        case .beyond(let why): complete(id, ["ok": false, "say": MiniRules.shared.sorry(why, Alone.on ? "alone" : LocalAnswer.on ? "private" : HomeFeed.shared.needsAi ? "bare" : "offline")])
+        case .beyond(let why):
+            guard let i = requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
+            requests[i].needsModel = true
+            complete(id, ["ok": false, "say": LocalAnswer.nextStep(why, request: requests[i].text)])
         }
     }
 

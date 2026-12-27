@@ -94,6 +94,25 @@ export function first(said: string, now: number, tz: string): Plan | null {
     const a = agenda(u, t);
     return a?.what === "list" ? run(does("todos", "todos", { list: a.on }, { ask: a })) : null;
   }
+  // Ordinary device commands work with either model, even when none is loaded.
+  if (/^(?:what can you do(?: offline| locally| on this (?:device|ipad|iphone))?|help me get started)$/.test(u))
+    return say("I can check your calendar, add reminders, set timers and open apps. With a model installed, I can also write drafts, plans and code.");
+  if (/^(?:which|what) (?:tasks|reminders|to-?dos|items) (?:are (?:left|open|unfinished|remaining)|remain|do i (?:still )?have)$/.test(u))
+    return run(does("todos", "todos", {}, { ask: { what: "todos" } }));
+  const under = u.match(/^(?:which|what) (?:items|tasks|reminders) (?:remain|are left) (?:under|on|in) (?:my |the )?([a-z'-]{2,36})(?: list)?$/);
+  if (under) return run(does("todos", "todos", { list: under[1] }, { ask: { what: "list", on: under[1]! } }));
+  const pair = t.match(/^(?:add|make|create) (?:two|2) (?:tasks|reminders|to-?dos)[,:]? ([^,;:!?]{2,70}) and ([^,;:!?]{2,70})$/i);
+  if (pair && !WHENS_IN.test(u) && pair[1]!.toLowerCase() !== pair[2]!.toLowerCase() &&
+      pair.slice(1).every(x => !/\b(and|then|or|if|unless|list|every|after|before|when|instead|cancel|stop|except)\b/i.test(x)))
+    return run(...pair.slice(1).map(title => does("todo", "add_todo", { title: Title(title) }, { changes: true })));
+  const single = t.match(/^(?:add|make|create|new|set) (?:me )?(?:(?:a|one) )?(?:task|reminder|to-?do)(?: (?:called|named|to|for)|:) (.{2,140})$/i);
+  if (single && !/\b(?:list|then|and|instead|cancel|delete|every|unless|if|when|after|before)\b/i.test(single[1]!)) {
+    const proposed = first("Remind me to " + single[1], now, tz);
+    if (proposed?.do === "run" && proposed.steps.length === 1 && proposed.steps[0]?.tool === "add_todo") return proposed;
+  }
+  const copy = t.match(/^copy (?:the (?:words|text) |this(?: text)?: )([^;\n]{1,160})$/i);
+  if (copy && !/\b(?:clipboard|my|from (?:the |my )?(?:screen|file|photos|notes|email)|and then|and (?:send|paste|open|post|add)|it|this|that|them|last (?:answer|message))\b/i.test(copy[1]!)
+      && !/[.!?]$/.test(own)) return run(does("copy", "copy", { text: copy[1] }, { changes: true }));
   const quantity = orderedAnswer(said) ?? quantityAnswer(u);
   if (quantity) return say(quantity);
   const greeting = u.match(/^(hi|hello|hey|good morning|good afternoon|good evening)(?:,? (?:there|wingman|winglet))?$/);

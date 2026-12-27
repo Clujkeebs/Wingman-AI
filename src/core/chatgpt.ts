@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 type AccountState = { connected: boolean; plan?: string; userCode?: string; message?: string };
 type Call = { resolve: (value: any) => void; reject: (error: Error) => void };
 const unavailable = () => new Error("Codex is unavailable. Check the Wingman server and try again.");
+const networkError = "Your Wingman server couldn't reach OpenAI. Check its internet connection and try again.";
 const loginError = "Couldn’t sign in. Enable device code login in ChatGPT Settings → Security and try again.";
 
 export class ChatGPT {
@@ -37,7 +38,11 @@ export class ChatGPT {
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
     mkdirSync(this.cwd, { recursive: true, mode: 0o700 });
     // No inherited API keys, provider settings, app secrets, or owner workspace.
-    const env = { PATH: process.env.PATH, HOME: this.home, CODEX_HOME: this.home, LANG: "C.UTF-8" };
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: this.home, CODEX_HOME: this.home, LANG: "C.UTF-8" };
+    // Keep the server's network route and trust store, never the rest of its environment.
+    for (const key of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
     const child = spawn(this.bin, args, { cwd: this.cwd, env, stdio: "pipe" });
     child.stdin.on("error", () => {}); // process exit rejects outstanding calls
     return child;
@@ -93,7 +98,12 @@ export class ChatGPT {
         this.timeout();
       } else if (!msg.method) {
         const call = this.requests.get(msg.id);
-        if (msg.error) call?.reject(unavailable());
+        if (msg.error) {
+          // Do not surface RPC messages. They can contain a code, URL or other private data.
+          const reason = String(msg.error.message ?? "");
+          call?.reject(/error sending request|network|connect error|timed out|dns|certificate|connection refused/i.test(reason)
+            ? new Error(networkError) : unavailable());
+        }
         else call?.resolve(msg.result);
       }
     });
@@ -121,10 +131,17 @@ export class ChatGPT {
         await this.rpc("account/logout");
       }
     }
-    if (this.pending) return { connected: false, userCode: this.pending.code };
-    this.timeout();
+    // A completion event can be missed while the device is in Safari.
+    // Reconcile with the actual account without extending the life of the pending code.
+    if (!this.pending) this.timeout();
     const { account } = await this.rpc("account/read", { refreshToken: false });
-    if (account?.type === "chatgpt") return { connected: true, plan: account.planType };
+    if (account?.type === "chatgpt") {
+      this.pending = undefined;
+      this.message = undefined;
+      this.timeout();
+      return { connected: true, plan: account.planType };
+    }
+    if (this.pending) return { connected: false, userCode: this.pending.code };
     if (action === "login") {
       this.message = undefined;
       try {
@@ -134,9 +151,9 @@ export class ChatGPT {
         this.pending = { id: login.loginId, code: login.userCode };
         this.timeout();
         return { connected: false, userCode: this.pending.code };
-      } catch {
+      } catch (error) {
         this.stop();
-        this.message = loginError;
+        this.message = error instanceof Error && error.message === networkError ? networkError : loginError;
       }
     }
     return { connected: false, message: this.message };

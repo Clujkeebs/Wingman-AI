@@ -149,11 +149,11 @@ actor LocalEngine {
     }
 
     /// Answers the last turn. `onText` gets each new piece of the answer, in order; the whole answer is returned.
-    func answer(_ turns: [LocalTurn], limit: Int, onText: @Sendable (String) -> Void) async throws -> String {
+    func answer(_ turns: [LocalTurn], limit: Int, writing: Bool = false, onText: @Sendable (String) -> Void) async throws -> String {
         let (l, size, limit) = try prepare(turns, limit: limit)
 
 
-        guard let sampler = LocalEngine.sampler(l.vocab) else { throw LocalProblem.noMemory }
+        guard let sampler = LocalEngine.sampler(l.vocab, writing: writing) else { throw LocalProblem.noMemory }
         defer { llama_sampler_free(sampler) }
         var reply = Reply(ends: l.format.guessed ? ChatFormat.guess : [])
         for _ in 0..<limit {
@@ -371,8 +371,13 @@ actor LocalEngine {
         return bytes
     }
 
-    private static func sampler(_ vocab: OpaquePointer) -> UnsafeMutablePointer<llama_sampler>? {
+    private static func sampler(_ vocab: OpaquePointer, writing: Bool) -> UnsafeMutablePointer<llama_sampler>? {
         guard let chain = llama_sampler_chain_init(llama_sampler_chain_default_params()) else { return nil }
+        if writing {
+            llama_sampler_chain_add(chain, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.08, 0, 0))
+            llama_sampler_chain_add(chain, llama_sampler_init_greedy())
+            return chain
+        }
         llama_sampler_chain_add(chain, llama_sampler_init_top_k(40))
         llama_sampler_chain_add(chain, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.05, 0, 0))
         llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.9, 1))

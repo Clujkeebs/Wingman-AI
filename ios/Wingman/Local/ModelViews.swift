@@ -170,7 +170,7 @@ struct ModelRow: View {
         case .loading: Button("Stop") { models.stop(model) }.modifier(SmallKey()).accessibilityLabel("Stop getting \(model.name)")
         case .checking: ProgressView().accessibilityLabel("Checking the file")
         case .ready:
-            if models.current == model && (local || Alone.on) && !computer { used }
+            if !models.automatic && models.current == model && (local || Alone.on) && !computer { used }
             else {
                 Button("Use here") {
                     models.chosen = model.id

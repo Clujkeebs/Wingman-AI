@@ -143,3 +143,28 @@ The following fresh results use the released files with two CPU threads and the 
 | Total | 167 / 98 / 0 | 207 / 58 / 0 |
 
 Quick deferred the clipboard request with a spoken number. The release checks now require the ninth suite and reject any wrong decisions.
+
+## Build 95 experiments
+
+Two model targets remain. Quick prioritizes short everyday requests and latency. Winglet prioritizes multi-step work, coding and reasoning. Haiku and Sonnet are comparison targets. There is no evidence here of equivalent performance.
+
+On the iPad, supported device commands go through the app first. With both files ready, Winglet Auto routes short independent questions to Quick and more involved requests or follow-ups to Winglet. Manual picks take priority. Recognized writing requests go through a separate text-only decoder. Generated text has no path back to the tool executor.
+
+The nine command suites on the released Quick file with the new rules gave 173 correct, 92 deferred and no wrong decisions, compared with 167, 98 and zero on 94. This measures the app and model together. The additional correct decisions come from the app rules.
+
+### Reproducing the text experiments
+
+Use the same base files and training environment as the action runs. With a training split from the existing data generator, run the following from the repository root.
+
+```sh
+python tools/mini/train/drafts.py set.json quick short.json
+python tools/mini/train/drafts.py set.json work long.json
+python tools/mini/train/train.py quick-base short.json quick-out --from 10 --resume tools/mini/train/quick.safetensors --lr 0.00008 --threads 2 --every 16 --epochs 2
+python tools/mini/train/train.py base long.json work-out --from 12 --resume tools/mini/train/tasks.safetensors --lr 0.00005 --threads 2 --every 16 --epochs 2
+python tools/mini/generation.py --bin engine --model released.gguf --out live.json
+python tools/mini/generation.py --bin engine --model candidate.gguf --out trial.json
+```
+
+Use the publication workflow to merge each adapter into its own base and quantize locally before scoring. Keep trials out of the release pins until both action and writing regressions have been reviewed. The synthetic data emphasizes producing a draft immediately, preserving constraints, simple arithmetic and short functions. No private chats, contacts or mail are included.
+
+The 16 generation probes test raw text with a 180-token budget and the writing prompt. They are separate from the nine command suites. Use `--prompts` to export them, and `--score replies.json` for an ordered array of objects with request and response strings. The same checks apply to every model. They test specific constraints, can miss acceptable alternatives and can accept poor prose. Read the responses too. The code checks parse syntax without executing model output. These cases are too few to establish general parity or device speed.

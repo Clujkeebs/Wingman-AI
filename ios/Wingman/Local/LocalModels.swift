@@ -76,6 +76,23 @@ final class LocalModels: NSObject, ObservableObject {
         return all.first { $0.id == id }
     }
     var ready: Bool { current != nil }
+    var hasPair: Bool { states[MiniRules.quick] == .ready && states[MiniRules.model] == .ready }
+    var automatic: Bool { chosen.isEmpty && hasPair }
+
+    /// Resolve once per turn. A manual choice always wins, including imported models.
+    nonisolated static func route(_ text: String, chosen: String, ready: [String], followUp: Bool) -> String? {
+        guard chosen.isEmpty, ready.contains(MiniRules.quick), ready.contains(MiniRules.model) else {
+            return pick(chosen, ready: ready)
+        }
+        let involved = #"\b(?:plan|prioriti[sz]e|compare|analy[sz]e|reason|explain|why|debug|fix|build|design|code|implement|function|script|python|javascript|swift|sql|strategy|checklist|steps|decide|calculate|solve|prove|review|tradeoffs?|then|and|if|because)\b"#
+        let complex = followUp || text.count > 100 || text.contains("\n") || text.range(of: involved, options: [.regularExpression, .caseInsensitive]) != nil
+        return complex ? MiniRules.model : MiniRules.quick
+    }
+
+    func resolve(_ text: String, followUp: Bool) -> LocalModel? {
+        let id = Self.route(text, chosen: chosen, ready: all.map(\.id).filter { states[$0] == .ready }, followUp: followUp)
+        return all.first { $0.id == id }
+    }
     /// Which one answers: yours if you chose one, else the first on the list that is here. Winglet stands first.
     nonisolated static func pick(_ chosen: String, ready: [String]) -> String? { ready.contains(chosen) ? chosen : ready.first }
     /// The one that is on its way, Winglet before any other.
@@ -315,8 +332,8 @@ final class LocalModels: NSObject, ObservableObject {
     // MARK: Asking
 
     /// `onText` gets each new piece of the answer, in order. The whole answer is returned.
-    func answer(_ turns: [LocalTurn], onText: @escaping @MainActor (String) -> Void) async throws -> String {
-        guard let m = current else { throw Problem.nothing }
+    func answer(_ turns: [LocalTurn], writing: Bool = false, model: LocalModel? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> String {
+        guard let m = model ?? current, states[m.id] == .ready else { throw Problem.nothing }
         // One you just stopped ends within a moment.
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
@@ -331,7 +348,7 @@ final class LocalModels: NSObject, ObservableObject {
         let job = Task.detached(priority: .userInitiated) {
             defer { feed.finish() }
             try await engine.load(path: path, context: context, cpuOnly: cpu)
-            return try await engine.answer(turns, limit: 1024) { feed.yield($0) }
+            return try await engine.answer(turns, limit: writing ? 512 : 1024, writing: writing) { feed.yield($0) }
         }
         self.job = job
         return try await withTaskCancellationHandler {
@@ -341,8 +358,8 @@ final class LocalModels: NSObject, ObservableObject {
     }
 
     /// The same for the model that comes with Wingman: it writes in one fixed form only. `onText` gets everything written so far.
-    func act(_ turns: [LocalTurn], grammar: String, onText: @escaping @MainActor (String) -> Void) async throws -> LocalEngine.Written {
-        guard let m = current else { throw Problem.nothing }
+    func act(_ turns: [LocalTurn], grammar: String, model: LocalModel? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> LocalEngine.Written {
+        guard let m = model ?? current, states[m.id] == .ready else { throw Problem.nothing }
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
         guard UIApplication.shared.applicationState != .background || onCall else { throw Problem.away }
@@ -569,7 +586,7 @@ final class LocalModels: NSObject, ObservableObject {
             Task { for t in await line.allTasks where t.taskIdentifier == ride.id { t.cancel() } }
         }
         checks.removeValue(forKey: m.id)?.cancel()
-        if current == m { job?.cancel(); Task { await engine.unload() } }
+        if current == m || (automatic && MiniRules.supports(m.id)) { job?.cancel(); Task { await engine.unload() } }
         for file in [m.file, m.part, m.rest, m.pieces] { try? FileManager.default.removeItem(at: file) }
         states[m.id] = nil
         if chosen == m.id { chosen = "" }

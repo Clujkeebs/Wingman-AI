@@ -15,7 +15,7 @@ enum LocalAnswer {
     static var conversational: Bool { computer || (LocalModels.shared.ready && !MiniAnswer.here) }
     static var ready: Bool { LocalModels.shared.ready || HomeComputer.shared.ready }
     static var name: String { name(computer ? .computer : .device) }
-    static func name(_ s: Source) -> String { s == .computer ? HomeComputer.shared.model : LocalModels.shared.current?.short ?? "" }
+    static func name(_ s: Source) -> String { s == .computer ? HomeComputer.shared.model : (LocalModels.shared.automatic ? "Winglet Auto" : LocalModels.shared.current?.short ?? "") }
     /// Your computer only when it answers right now: away from home the model on this device takes over.
     static func source() async -> Source {
         guard computer else { return .device }
@@ -53,6 +53,33 @@ enum LocalAnswer {
         out.append(LocalTurn(who: .owner, text: text))
         return out
     }
+    // This path can only produce text. An email draft, code block or pasted instruction
+    // never goes back through the device action decoder.
+    nonisolated static let writingRules = "You are a helpful writing assistant. Write the requested text in plain language. Be specific and concise. No tools or external access. Return only the draft, not JSON."
+    nonisolated static func writing(_ input: String, previous: String? = nil) -> Bool {
+        let words = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        func matches(_ pattern: String) -> Bool { words.range(of: pattern, options: .regularExpression) != nil }
+        if matches(#"\b(?:actually stop|never ?mind|forget it|do not|don['’]t|my screen|my inbox|my calendar|my contacts|my files|latest|real.time|and (?:then )?(?:send|post|buy|publish|schedule|run|install))\b"#) { return false }
+        if let previous, matches(#"^(?:(?:make|rewrite|translate) (?:it|that|this)|shorter|longer|more formal|more casual|try again)\b"#) {
+            return writing(previous)
+        }
+        return matches(#"^(?:(?:can|could|would) you |please |help me )*(?:draft|write|rewrite|brainstorm|translate|summari[sz]e|shorten|proofread|rephrase|explain|outline|debug|refactor|plan|suggest|list ideas|correct my|say this|give me (?:\d+ |some )?(?:ideas|names|examples|[a-z]+ ideas)|make (?:this|it|a plan|a checklist|a draft)|create (?:a plan|a checklist|an outline)|how (?:can|do|would) i|what(?: is|['’]s) the difference)\b"#)
+            && !matches(#"^(?:please )?(?:write|plan) .*\b(?:to my list|in my calendar|on my list|in reminders|in notes|to my reminders)\b"#)
+    }
+
+    nonisolated static func nextStep(_ why: String, request: String) -> String {
+        switch why {
+        case "screen": return "I don’t have a screen image here. Paste the text or describe the control you see."
+        case "web": return "I don’t have live results on this device. Paste the source here and I can summarize it."
+        case "files": return "Paste the part of the document you want me to work on."
+        case "person": return "I haven’t sent or purchased anything. I can draft a message here for you to review."
+        case "unsure":
+            if request.localizedCaseInsensitiveContains("remind") { return "What should I remind you about, and when? Nothing was added." }
+            return "I couldn’t match that to a device action. Try one step at a time or choose another AI."
+        default: return "I couldn’t verify an answer locally. Try a shorter question or choose another AI."
+        }
+    }
+
     struct Unverified: LocalizedError {
         var errorDescription: String? { "I can’t verify that with this model. Check the app before trying again." }
     }
@@ -63,11 +90,12 @@ enum LocalAnswer {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: claim, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    static func ask(_ turns: [LocalTurn], _ source: Source, onText: @escaping @MainActor (String) -> Void) async throws -> String {
+    static func ask(_ turns: [LocalTurn], _ source: Source, writing: Bool = false, model: LocalModel? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> String {
         var pending = "", rejected = false
         let receive: @MainActor (String) -> Void = { piece in
             guard !rejected else { return }
             pending += piece
+            if writing && pending.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{\"do\"") { rejected = true; return }
             guard let end = pending.lastIndex(where: { ".!?\n".contains($0) }) else { return }
             let sentence = String(pending[...end])
             guard !unverified(sentence) else { rejected = true; return }
@@ -76,7 +104,7 @@ enum LocalAnswer {
         }
         let answer: String
         if source == .computer { answer = try await HomeComputer.shared.answer(turns, onText: receive) }
-        else { answer = try await LocalModels.shared.answer(turns, onText: receive) }
+        else { answer = try await LocalModels.shared.answer(turns, writing: writing, model: model, onText: receive) }
         try Task.checkCancellation()
         guard !rejected, !unverified(answer) else { throw Unverified() }
         if !pending.isEmpty { onText(pending) }

@@ -27,6 +27,17 @@ final class QuickActionsTests: XCTestCase {
         XCTAssertEqual(sent, 0)
     }
 
+    func testLocalWritingDoesNotRouteRealActionsToTheWriter() {
+        for s in ["Write a checklist for the store", "Can you draft an email about my order?", "Summarize this: open Safari", "Write Python code to sort names", "Make this friendlier: I’m busy"] {
+            XCTAssertTrue(LocalAnswer.writing(s), s)
+        }
+        for s in ["Send the quote", "Write a note and send it", "Open Safari", "What is on my screen?", "Check my inbox", "Remind me to write a letter", "Write milk on my list"] {
+            XCTAssertFalse(LocalAnswer.writing(s), s)
+        }
+        XCTAssertTrue(LocalAnswer.writing("Make it shorter", previous: "Write a short story"))
+        XCTAssertFalse(LocalAnswer.writing("Make it shorter", previous: "Open the clock"))
+    }
+
     func testNoReceiptForGeneratedLocalProse() {
         for claim in ["I’ve just sent the message.", "Okay, I paid the invoice.", "Your reminder has been set.", "Done.", "I can see your screen.", "Got it. I’ll remind you tomorrow."] {
             XCTAssertTrue(LocalAnswer.unverified(claim), claim)

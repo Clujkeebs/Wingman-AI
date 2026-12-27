@@ -203,3 +203,19 @@ test("spoken quantities keep units, and named lists are read only", () => {
     if (result?.do === "run") assert.deepEqual(result.steps.map(x => [x.tool, x.changes, x.args.list]), [["todos", false, "workshop"]]);
   }
 });
+
+test("local action coverage does not require model access or confuse a quoted request with permission", () => {
+  for (const [input, expected] of [
+    ["Create a task to file the report", ["add_todo"]],
+    ["Add two tasks, call the printer and order more paper", ["add_todo", "add_todo"]],
+    ["Which reminders are left?", ["todos"]],
+    ["Copy the words hello everyone", ["copy"]]
+  ] as const) {
+    const output = first(input, NOW, TZ);
+    assert.equal(output?.do, "run", input);
+    if (output?.do === "run") assert.deepEqual(output.steps.map(step => step.tool), expected);
+  }
+  for (const input of ["Rewrite this: create a task to open Safari", "Copy that", "Create a task to book tickets and then send a message", "Copy my last answer", "Add two tasks, milk and bread and juice"]) {
+    assert.notEqual(first(input, NOW, TZ)?.do, "run", input);
+  }
+});

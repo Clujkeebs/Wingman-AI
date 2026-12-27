@@ -4,6 +4,21 @@ import XCTest
 @testable import Wingman
 
 final class LocalTests: XCTestCase {
+    func testWingletAutoKeepsManualPicksAndUsesOnlyReadyFiles() {
+        let quick = MiniRules.quick, work = MiniRules.model
+        func route(_ s: String, _ choice: String = "", follow: Bool = false) -> String? {
+            LocalModels.route(s, chosen: choice, ready: [work, quick, "import"], followUp: follow)
+        }
+        XCTAssertEqual(route("Rewrite: See you soon"), quick)
+        XCTAssertEqual(route("Write a Python function"), work)
+        XCTAssertEqual(route("Plan the launch"), work)
+        XCTAssertEqual(route("Make it shorter", follow: true), work)
+        XCTAssertEqual(route("Plan the launch", quick), quick)
+        XCTAssertEqual(route("Hi", "import"), "import")
+        XCTAssertEqual(LocalModels.route("Compare them", chosen: "", ready: [quick], followUp: true), quick)
+        XCTAssertNil(LocalModels.route("Hi", chosen: "", ready: [], followUp: false))
+    }
+
     func testRecoveryOnlyReducesTheWorkingSet() {
         XCTAssertEqual(LocalEngine.reducedContext(8192), 2048)
         XCTAssertEqual(LocalEngine.reducedContext(1024), 1024)
@@ -31,6 +46,11 @@ final class LocalTests: XCTestCase {
         let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.raw.utf8)) as? [String: Any])
         XCTAssertEqual(data["do"] as? String, "todos", result.raw)
         XCTAssertEqual((data["list"] as? String)?.lowercased(), "rehearsal", result.raw)
+        let draft = try await engine.answer([
+            LocalTurn(who: .system, text: LocalAnswer.writingRules),
+            LocalTurn(who: .owner, text: "Write a Python function to add two numbers")
+        ], limit: 60, writing: true) { _ in }
+        XCTAssertTrue(draft.contains("def ") && draft.contains("+"), draft)
         await engine.unload()
     }
 

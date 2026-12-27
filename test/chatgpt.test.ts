@@ -14,7 +14,7 @@ process.env.WINGMAN_QUIET = "1";
 delete process.env.TACT_MCP_URL;
 
 // A real child using the documented app-server and exec JSON lines, with no network or subscription.
-function fixture() {
+function fixture(mode: "normal" | "network" | "silent" = "normal") {
   const dataDir = mkdtempSync(join(tmpdir(), "wingman-codex-"));
   const bin = join(dataDir, "fake-cli.cjs");
   writeFileSync(bin, `#!/usr/bin/env node
@@ -30,8 +30,9 @@ if (args[0] === "app-server") {
     if (method === "account/read") result = {account:connected ? {type:"chatgpt",planType:"plus",email:"private@example.org"} : null};
     if (method === "account/login/start") {
       if (params.type !== "chatgptDeviceCode") process.exit(1);
+      if ("${mode}" === "network") return send({id,error:{message:"error sending request for url private-test-only"}});
       result = {type:params.type,loginId:"id",verificationUrl:"https://auth.openai.com/codex/device",userCode:"TEST-1234"};
-      timer = setTimeout(() => { connected = true; send({method:"account/login/completed",params:{loginId:"id",success:true}}); }, 250);
+      timer = setTimeout(() => { connected = true; if ("${mode}" !== "silent") send({method:"account/login/completed",params:{loginId:"id",success:true}}); }, 250);
     }
     if (method === "account/login/cancel") clearTimeout(timer);
     if (method === "account/logout") connected = false;
@@ -144,4 +145,22 @@ test("in-app voice uses the explicitly selected subscription for answers only an
   assert.equal(w.queueList().length,0);
   await post("codex/logout");
   assert.equal(w.meter.subscription,false);
+});
+
+test("ChatGPT reads the account after a lost completion event and never reissues the old code", async t => {
+  const w = fixture("silent");
+  t.after(() => w.chatgpt.close());
+  assert.equal((await w.gptAccount("login")).userCode, "TEST-1234");
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.deepEqual(await w.gptAccount(), { connected: true, plan: "plus" });
+  assert.equal(w.chooseReply("chatgpt").reply, "ChatGPT");
+  assert.equal(w.settings().active, true);
+});
+
+test("ChatGPT distinguishes network problems from device-code setup without leaking RPC errors", async t => {
+  const w = fixture("network");
+  t.after(() => w.chatgpt.close());
+  const r = await w.gptAccount("login");
+  assert.match(r.message!, /reach OpenAI/);
+  assert.doesNotMatch(JSON.stringify(r), /private-test-only|Enable device/);
 });

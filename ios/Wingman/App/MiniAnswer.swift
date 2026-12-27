@@ -10,7 +10,7 @@ enum MiniAnswer {
     /// What it did last, to take it back.
     private static var last: (at: Date, back: [(what: String, args: [String: Any])], names: String)?
 
-    static func ask(_ text: String, before: [(asked: String, answer: String)], onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
+    static func ask(_ text: String, model: LocalModel, before: [(asked: String, answer: String)], onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
         let rules = MiniRules.shared
         guard let setup = rules.setup else { return .beyond("other") }
         let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
@@ -18,7 +18,7 @@ enum MiniAnswer {
         // Only what was talked about lately goes along, its own answers in the form it writes in.
         let turns = LocalAnswer.turns(rules: system, before: before.prefix(3).map { (asked: $0.asked, answer: rules.form($0.answer)) }, now: text)
         // A partial sentence can be rejected when confidence and the full request are checked.
-        let written = try await LocalModels.shared.act(turns, grammar: setup.grammar) { _ in }
+        let written = try await LocalModels.shared.act(turns, grammar: setup.grammar, model: model) { _ in }
         switch rules.plan(written, said: before.prefix(2).reversed().map(\.asked) + [text], answer: before.first?.answer ?? "") {
         case .say(let words), .ask(let words):
             guard !LocalAnswer.unverified(words) else { throw LocalAnswer.Unverified() }

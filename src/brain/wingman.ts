@@ -317,6 +317,7 @@ export class Wingman {
   }
   async gptAccount(action: "status" | "login" | "cancel" | "logout" = "status") {
     const account = await this.chatgpt.account(action);
+    if (action === "logout") kvSet(this.db, "gpt:use", "0");
     this.accountConnected = account.connected;
     this.meter.subscription = account.connected && this.gptChosen;
     if (this.meter.subscription) this.refreshWarm();

@@ -337,3 +337,39 @@ struct AimMap: View {
         .accessibilityElement(children: .ignore).accessibilityLabel("A map of the screen, showing where Wingman is acting")
     }
 }
+
+
+/// The same moving flight path in the model header and over an active turn.
+/// Freeze the artwork in screenshots, in the background and for Reduce Motion.
+struct FlightRibbon: View {
+    var active = true
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !active || reduced || phase != .active || Fixture.on)) { clock in
+            let seconds = reduced || Fixture.on || !active ? 0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 12)
+            Canvas { context, size in
+                let w = size.width, h = size.height
+                let colors: [Color] = scheme == .dark ? [.indigo, .cyan, .mint] : [.indigo, .blue, .teal]
+                let t = seconds * Double.pi / 6
+                for band in 0..<7 {
+                    let row = Double(band)
+                    var curve = Path()
+                    for step in 0...64 {
+                        let f = Double(step) / 64
+                        let amplitude = 0.15 + 0.055 * cos(t * 2 + row * 0.31)
+                        let rise = sin(f * 6.28 + t + row * 0.27) * amplitude
+                        let drift = cos(f * 11 - t * 2 + row * 0.16) * 0.075
+                        let y = 0.50 + (row - 3) * 0.064 + rise + drift
+                        let p = CGPoint(x: w * CGFloat(f), y: h * CGFloat(y))
+                        if step == 0 { curve.move(to: p) } else { curve.addLine(to: p) }
+                    }
+                    context.opacity = 0.32 + 0.55 * (1 - abs(row - 3) / 3)
+                    context.stroke(curve, with: .linearGradient(Gradient(colors: colors), startPoint: .zero, endPoint: CGPoint(x: w, y: h)),
+                                   style: StrokeStyle(lineWidth: band == 3 ? 2.4 : 1.1, lineCap: .round, lineJoin: .round))
+                }
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}

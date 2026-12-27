@@ -46,8 +46,8 @@ struct SettingsEntry: Identifiable, Hashable {
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
         SettingsEntry(id: "calls", title: "Calls and meetings", icon: "phone"),
         SettingsEntry(id: "notifications", title: "Notifications", icon: "bell"),
-         SettingsEntry(id: "alone", title: "What it may do alone", icon: "hand.raised"),
-         SettingsEntry(id: "use", title: "What Wingman can use", icon: "checklist"),
+         SettingsEntry(id: "alone", title: "Autonomy & approvals", icon: "hand.raised"),
+         SettingsEntry(id: "use", title: "Device permissions", icon: "checklist"),
          guest ? SettingsEntry(id: "me", title: "My account", icon: "person.crop.circle") : SettingsEntry(id: "people", title: "People", icon: "person.2"),
          SettingsEntry(id: "advanced", title: "More", icon: "ellipsis")]
     }
@@ -57,7 +57,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
         SettingsEntry(id: "calls", title: "Calls and meetings", icon: "phone"),
         SettingsEntry(id: "notifications", title: "Notifications", icon: "bell"),
-        SettingsEntry(id: "use", title: "What Wingman can use", icon: "checklist"),
+        SettingsEntry(id: "use", title: "Device permissions", icon: "checklist"),
         SettingsEntry(id: "appearance", title: "Appearance", icon: "moon.stars"),
         SettingsEntry(id: "updates", title: "Updates", icon: "arrow.down.circle"),
         SettingsEntry(id: "server", title: "Connect a server", icon: "point.3.connected.trianglepath.dotted"),
@@ -71,31 +71,111 @@ struct SettingsEntry: Identifiable, Hashable {
     ]
 }
 
-/// The list in the middle column.
+extension SettingsEntry {
+    struct Group: Identifiable {
+        let id: String
+        var pages: [SettingsEntry]
+    }
+    static func groups(guest: Bool, alone: Bool, search: String) -> [Group] {
+        var entries = all(guest: guest, alone: alone)
+        if !alone {
+            entries += [SettingsEntry(id: "appearance", title: "Appearance", icon: "moon.stars"),
+                        SettingsEntry(id: "memory", title: "Memory", icon: "brain"),
+                        SettingsEntry(id: "typing", title: "Keyboard & dictation", icon: "keyboard")]
+        }
+        let terms = search.split(whereSeparator: \.isWhitespace).map(String.init)
+        if !terms.isEmpty && !alone {
+            for page in more where !entries.contains(where: { $0.id == page.id }) {
+                entries.append(SettingsEntry(id: page.id, title: page.title, icon: "arrow.turn.down.right"))
+            }
+            entries.append(SettingsEntry(id: "server", title: "Server", icon: "network"))
+        }
+        let keywords = ["ais":"model ChatGPT OpenAI Claude Kilo subscription sign in login private local Winglet Quick Qwen download import GGUF",
+                        "voice":"speak speech microphone language audio recognition pause", "connections":"MCP Gmail Google GitHub sign in link integration",
+                        "alone":"rules proactive look ahead payments confirm approval permissions", "use":"photos contacts calendar reminders screen microphone access",
+                        "advanced":"updates reset wipe start fresh erase server", "appearance":"light dark day dusk dim theme",
+                        "memory":"forget context about me", "calls":"talk phone share screen", "typing":"mouse shortcuts"]
+        let sections = [("Assistant", ["ais","voice","calls","alone","memory"]),
+                        ("Connections", ["connections","use","vault","people","me","server"]),
+                        ("Preferences", ["appearance","notifications","typing","updates","advanced"])]
+        var result: [Group] = []
+        var rest = entries.filter { e in
+            let text = e.title + " " + (keywords[e.id] ?? "")
+            return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+        }
+        for (name, ids) in sections {
+            let pages = ids.compactMap { id in rest.first { $0.id == id } }
+            if !pages.isEmpty { result.append(Group(id: name, pages: pages)) }
+            rest.removeAll { ids.contains($0.id) }
+        }
+        if !rest.isEmpty { result.append(Group(id: "More", pages: rest)) }
+        return result
+    }
+}
+
+private struct PreferenceLabel: View {
+    let entry: SettingsEntry
+    var active = false
+    var body: some View {
+        let color = ["voice","calls","typing"].contains(entry.id) ? Palette.good :
+            ["vault","alone","use"].contains(entry.id) ? Palette.holdText : Palette.accent
+        HStack(spacing: 11) {
+            Image(systemName: entry.icon).font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(active ? Color.white : color).frame(width: 31, height: 31)
+                .background(active ? Color.indigo : color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            Text(entry.title).font(.body.weight(active ? .semibold : .medium)).foregroundStyle(Palette.ink)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+}
+
+private struct SettingsSearch: View {
+    @Binding var query: String
+    var body: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").accessibilityHidden(true)
+            TextField("Search settings", text: $query).autocorrectionDisabled().foregroundStyle(Palette.ink)
+            if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear search") }
+        }.foregroundStyle(Palette.ink2).padding(.horizontal, 12).frame(minHeight: 44)
+         .background(Palette.ink.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
 struct SettingsIndex: View {
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
+    @State private var query = ""
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
+        let groups = SettingsEntry.groups(guest: feed.guest, alone: Alone.on, search: query)
         ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Settings").headline2().padding(.leading, 14).padding(.bottom, 14).accessibilityAddTraits(.isHeader)
-                ForEach(SettingsEntry.all(guest: feed.guest, alone: Alone.on)) { e in
-                    let on = (stage.page ?? SettingsEntry.first(alone: Alone.on)) == e.id
-                    Button { Haptics.tick(); stage.page = e.id } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: e.icon).font(.body.weight(.semibold)).foregroundStyle(on ? Palette.ink : Palette.ink2).frame(width: 26)
-                            Text(e.title).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 14).frame(minHeight: 46).background(on ? Palette.you : .clear, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous)).contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Settings").headline2().padding(.bottom, 12).accessibilityAddTraits(.isHeader)
+                SettingsSearch(query: $query)
+                if groups.isEmpty { Text("No matching settings").foregroundStyle(Palette.ink2).padding(.vertical) }
+                ForEach(groups) { group in
+                    Text(group.id).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink2)
+                        .padding(.top, 16).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+                    ForEach(group.pages) { e in
+                        let on = (stage.page ?? SettingsEntry.first(alone: Alone.on)) == e.id
+                        Button {
+                            Haptics.tick()
+                            withAnimation(reduced ? nil : Spring.snappy) { stage.page = e.id }
+                        } label: {
+                            PreferenceLabel(entry: e, active: on).padding(.horizontal, 8).padding(.vertical, 2)
+                                .background {
+                                    if on { RoundedRectangle(cornerRadius: 14).fill(Palette.accent.opacity(0.12))
+                                        .matchedGeometryEffect(id: "selected", in: selection) }
+                                }
+                        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                     }
-                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }
-                if !Alone.on { PaperLinks().padding(.leading, 14).padding(.top, 18) }
-            }
-            .padding(.horizontal, 10).padding(.top, 34).padding(.bottom, 24)
-        }
-        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+                if !Alone.on && query.isEmpty { PaperLinks().padding(.top, 18) }
+            }.padding(.horizontal, 14).padding(.top, 24).padding(.bottom, 24)
+        }.scrollDismissesKeyboard(.interactively).scrollBounceBehavior(.basedOnSize)
     }
 }
 
@@ -113,20 +193,27 @@ struct SettingsStack: View {
     var back: (() -> Void)?
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var feed = HomeFeed.shared
+    @State private var query = ""
     @State private var path: [String] = []
     var body: some View {
         NavigationStack(path: $path) {
+            let groups = SettingsEntry.groups(guest: feed.guest, alone: Alone.on, search: query)
             Listing {
-                if feed.muted {
+                SettingsSearch(query: $query).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                if groups.isEmpty { Text("No matching settings").foregroundStyle(Palette.ink2) }
+                if feed.muted && query.isEmpty {
                     NavigationLink(value: "notifications") {
                         Label { VStack(alignment: .leading, spacing: 2) { Text("Notifications are off").font(.body.weight(.medium)).foregroundStyle(Palette.ink); Text("Set up alerts for requests and reminders.").font(.subheadline).foregroundStyle(Palette.ink2) } } icon: { Image(systemName: "bell.slash.fill").foregroundStyle(Palette.signal) }
                     }
                 }
-                ForEach(SettingsEntry.all(guest: feed.guest, alone: Alone.on)) { e in
-                    let label = Label { Text(e.title).font(.body.weight(.medium)) } icon: { Image(systemName: e.icon).foregroundStyle(Palette.ink2) }
-                    NavigationLink(value: e.id) { label }
+                ForEach(groups) { group in
+                    Section(group.id) {
+                        ForEach(group.pages) { e in
+                            NavigationLink(value: e.id) { PreferenceLabel(entry: e) }
+                        }
+                    }
                 }
-                if !Alone.on { Section { PaperLinks().listRowBackground(Color.clear) } }
+                if !Alone.on && query.isEmpty { Section { PaperLinks().listRowBackground(Color.clear) } }
             }
             .titled("Settings")
             .navigationDestination(for: String.self) { SettingsPage(id: $0) }

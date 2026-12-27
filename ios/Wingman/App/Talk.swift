@@ -241,6 +241,7 @@ struct Turn: View {
     @EnvironmentObject private var brain: Brain
     @ObservedObject private var stage = Stage.shared
     @ObservedObject private var cards = Cards.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceTurnMotion
     @State private var whole = false
 
     var body: some View {
@@ -255,10 +256,29 @@ struct Turn: View {
             if request.running || (whole && !steps.isEmpty) {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(steps.suffix(whole ? 40 : 4).enumerated()), id: \.offset) { _, s in StepRow(text: s.text, state: .done) }
-                    if request.running { StepRow(text: brain.pressing.isEmpty ? shown(request.progress) : "Waiting for you", state: brain.pressing.isEmpty ? .now : .held) }
+                    if request.running {
+                        HStack(spacing: 10) {
+                            if brain.pressing.isEmpty {
+                                FlightRibbon().frame(width: 54, height: 28)
+                                Text(request.progress == "Thinking on this device" || request.draftOnly ? request.progress : shown(request.progress))
+                                    .font(.subheadline).foregroundStyle(Palette.ink2)
+                            } else { StepRow(text: "Waiting for you", state: .held) }
+                        }
+                        .transition(.opacity)
+                    }
                 }
             }
-            if !request.answer.isEmpty { answer }
+            if request.draftOnly && !request.failed {
+                Label("Draft · on device", systemImage: "pencil.line").font(.caption.bold()).foregroundStyle(Palette.accent)
+            }
+            if !request.answer.isEmpty { answer.transition(.opacity) }
+            if request.needsModel {
+                HStack {
+                    ReplyPicker()
+                    Spacer()
+                    Button("Your AIs") { Stage.shared.settings("ais") }.buttonStyle(.bordered)
+                }
+            }
             if request.finished && !request.failed {
                 let name = request.here.isEmpty ? request.answeredBy : request.here
                 if !name.isEmpty {
@@ -270,6 +290,7 @@ struct Turn: View {
             if newest, !request.running { TurnActions(request: request, steps: steps.count, whole: $whole) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceTurnMotion ? nil : Spring.snappy, value: request.finished)
     }
     private func shown(_ s: String) -> String { OwnerStep.shown(s) ?? "Thinking" }
     @ViewBuilder private var answer: some View {

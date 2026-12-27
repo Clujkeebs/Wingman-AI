@@ -7,6 +7,10 @@ struct ChatGPTSection: View {
     @Environment(\.openURL) private var openURL
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var local = false
     @State private var generation = 0
+    @State private var checked = false
+    @State private var choosing = false
+    @ObservedObject private var ais = OwnAis.shared
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var plan = ""
     @State private var code = ""
     @State private var note = ""
@@ -18,16 +22,14 @@ struct ChatGPTSection: View {
     var body: some View {
         Section {
             if connected {
-                LabeledContent("ChatGPT", value: plan.isEmpty ? "Connected" : plan.capitalized)
-                if local {
-                    Button("Switch from local answers to ChatGPT") {
-                        Task {
-                            await assistant.set("use", enabled: true)
-                            if assistant.active && assistant.error.isEmpty { local = false }
-                        }
-                    }.disabled(assistant.saving)
+                Label(plan.isEmpty ? "Connected" : "Connected · " + plan.capitalized, systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Palette.good)
+                if assistant.active && !local && !SharedConfig.useChatGPT {
+                    Button("Use the server default instead") { select("server") }
                 } else {
-                    Toggle("Use ChatGPT as default assistant", isOn: assistant.value("use")).disabled(assistant.saving)
+                    Button(local ? "Switch from local answers to ChatGPT" : "Use ChatGPT for my chats") { select("chatgpt") }
+                        .buttonStyle(.borderedProminent)
+                    if local { Text("Switching sends new questions to ChatGPT. Earlier local chats stay private.").font(.footnote) }
                 }
                 if !assistant.error.isEmpty { Text(assistant.error).foregroundStyle(Palette.bad) }
                 Button("Disconnect ChatGPT", role: .destructive) { confirming = true }
@@ -42,17 +44,24 @@ struct ChatGPTSection: View {
                 Button("Check sign-in") { run("status") }
                 Button("Cancel sign-in", role: .cancel) { run("cancel") }
             } else {
-                Button("Sign in with ChatGPT") { run("login") }
-                Text("We’ll copy a temporary code and open OpenAI. Paste it there and come back to finish.").font(.callout)
+                Button { run("login") } label: {
+                    Label("Sign in with ChatGPT", systemImage: "arrow.up.right.square").font(.body.weight(.semibold))
+                }
+                if !checked && !Fixture.on && note.isEmpty { ProgressView("Checking connection…") }
+                else { Text("We’ll copy a code and open OpenAI. Approve there, then return here to choose ChatGPT.").font(.footnote) }
             }
-            if busy { ProgressView() }
-            if !note.isEmpty { Text(note).font(.callout) }
+            if busy || choosing { ProgressView() }
+            if !note.isEmpty {
+                Text(note).font(.callout).foregroundStyle(Palette.holdText)
+                Button("Refresh connection") { run("status") }
+            }
         } header: {
             Text("ChatGPT subscription")
         } footer: {
             Footnote(connected ? "Signed in through Codex, on your plan." : "Use a plan that includes Codex. Enable device code login in ChatGPT → Settings → Security. Your sign-in stays on your Wingman server. No API key needed.")
         }
-        .disabled(busy)
+        .disabled(busy || choosing)
+        .animation(reduced ? nil : Spring.snappy, value: connected)
         .task(id: phase) {
             guard !Fixture.on, phase == .active else { return }
             if !busy { await update("status") }
@@ -63,10 +72,25 @@ struct ChatGPTSection: View {
         }
     }
 
+    private func select(_ target: String) {
+        guard !choosing else { return }
+        choosing = true
+        Task { @MainActor in
+            defer { choosing = false }
+            guard await ais.selectReply(target) else { note = ais.problem; return }
+            local = false
+            SharedConfig.useChatGPT = false
+            await assistant.refresh()
+            note = assistant.error
+        }
+    }
+
     private func openSignIn() {
         guard !code.isEmpty, phase == .active else { return }
         UIPasteboard.general.setItems([["public.utf8-plain-text": code]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
-        openURL(URL(string: "https://auth.openai.com/codex/device")!)
+        openURL(URL(string: "https://auth.openai.com/codex/device")!) { opened in
+            if !opened { note = "Open auth.openai.com/codex/device in Safari and enter this code." }
+        }
     }
 
     private func run(_ action: String) { Task { await update(action) } }
@@ -83,12 +107,17 @@ struct ChatGPTSection: View {
                 result = value
             } else { result = try await SharedConfig.post("/v1/codex/" + action, timeout: 30) }
             guard !Task.isCancelled, generation == mine else { return }
+            checked = true
             connected = result["connected"] as? Bool == true
             plan = result["plan"] as? String ?? ""
             code = result["userCode"] as? String ?? ""
             note = result["message"] as? String ?? ""
             if action == "login" && !connected { openSignIn() }
-            if code.isEmpty { await assistant.refresh() }
+            if code.isEmpty {
+                if action == "logout" { SharedConfig.useChatGPT = false }
+                await assistant.refresh()
+                await ais.load()
+            }
 
         } catch {
             if !Task.isCancelled, generation == mine { note = error.localizedDescription }

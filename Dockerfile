@@ -34,4 +34,6 @@ RUN npm i -g @openai/codex@0.179.0 --no-audit --no-fund && codex --version
 ENV NODE_ENV=production WINGMAN_DATA=/data PORT=8787 HOME=/data/home
 # Railway mounts the volume at /data as root; the brain creates its folders there at boot.
 EXPOSE 8787
-CMD ["node", "--no-warnings=ExperimentalWarning", "dist/brain/main.js"]
+# Optional, revision-bound offline maintenance runs before any request or worker.
+# Keep job data out of the server and every child it starts, even after a rejected job.
+CMD ["sh", "-c", "if [ -n \"$WINGMAN_OWNER_JOB\" ]; then node --no-warnings=ExperimentalWarning dist/brain/owner-maintenance.js; unset WINGMAN_OWNER_JOB; fi; exec \"$@\"", "wingman", "node", "--no-warnings=ExperimentalWarning", "dist/brain/main.js"]

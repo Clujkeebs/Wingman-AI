@@ -2,7 +2,7 @@
 // side is played by an in-memory socket whose helper is off, like on the evening when "open eBay" was refused in a tenth of a second.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API
 class Sock extends EventEmitter {
   OPEN = 1; readyState = 1; sent: any[] = [];
   /** Nothing answers on the helper's port. */
-  send(s: string) { const m = JSON.parse(s); this.sent.push(m); if (m.path) setImmediate(() => this.say({ id: m.id, error: "runner unreachable: Could not connect to the server. (-1004)" })); }
+  send(s: string) { const m = JSON.parse(s); this.sent.push(m); if (m.type === "start") this.emit("requestedStart"); if (m.path) setImmediate(() => this.say({ id: m.id, error: "runner unreachable: Could not connect to the server. (-1004)" })); }
   say(m: object) { this.emit("message", JSON.stringify(m)); }
   ping() {} terminate() {}
 }
@@ -51,7 +51,8 @@ test("what needs thinking goes to the model that knows other ways, and only what
 
 test("from another app it takes one tap, and that is no failure; an app nobody can open that way goes on to the screen", async t => {
   const a = rig(t, () => "waits"), r = await a.w.handle("open eBay"); assert.equal(r.ok, true); assert.match(r.say, /Tap the note at the top/); assert.equal(a.starts(), 0);
-  const b = rig(t, () => "none"); b.w.hands.client.record = { tok: "t" }; b.w.hands.client.call = () => b.w.relay.post("/rpc", {}, 1000); const p = b.w.handle("open eBay"); await new Promise(x => setTimeout(x, 60)); assert.equal(b.starts(), 1, "then the screen control is asked"); b.s.say({ type: "starting", ok: false, why: "off" });
+  const b = rig(t, () => "none"); b.w.hands.client.record = { tok: "t" }; b.w.hands.client.call = () => b.w.relay.post("/rpc", {}, 1000); const requested = once(b.s, "requestedStart", { signal: AbortSignal.timeout(1000) });
+  const p = b.w.handle("open eBay"); await requested; assert.equal(b.starts(), 1, "then the screen control is asked"); b.s.say({ type: "starting", ok: false, why: "off" });
   const said = await p; assert.equal(said.ok, false); assert.match(said.say, /Screen control is off/); const row = b.w.db.prepare("select error from tasks order by id desc limit 1").get(); assert.match(row.error, /Screen control is off/, "why it failed is kept");
   const old = rig(t, () => "opened", ["calendar"]); assert.equal(old.w.hands.byApp(), undefined, "an app from before this can't");
 });

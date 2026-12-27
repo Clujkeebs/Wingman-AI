@@ -33,7 +33,7 @@ if a.resume:
 work = [q for m in low.values() for q in (m.A, m.B)]; full = [q.detach().float().clone().requires_grad_(True) for q in work]
 opt = torch.optim.AdamW(full, lr=a.lr, betas=(0.9, 0.99), weight_decay=0.01)
 def example(e):
-    talk = [{"role": "system", "content": system.replace("{today}", e.get("today", S["today"])).replace("{device}", e.get("device", "iPad"))}] + ([{"role": "user", "content": e["before"]}, {"role": "assistant", "content": e.get("answer") or ""}] if e.get("before") else []) + [{"role": "user", "content": e["said"]}]
+    talk = [{"role": "system", "content": e.get("system", system).replace("{today}", e.get("today", S["today"])).replace("{device}", e.get("device", "iPad"))}] + ([{"role": "user", "content": e["before"]}, {"role": "assistant", "content": e.get("answer") or ""}] if e.get("before") else []) + [{"role": "user", "content": e["said"]}]
     head = tok.apply_chat_template(talk, tokenize=False, add_generation_prompt=True, enable_thinking=False); ids = tok(head, add_special_tokens=False)["input_ids"]; out = tok(e["text"] + S["end"], add_special_tokens=False)["input_ids"]; return ids, out
 rows = [example(e) for e in S["train"]]; dev = [example(e) for e in S["dev"]]
 print("examples", len(rows), "tokens", sum(len(x) + len(y) for x, y in rows), "taught", sum(len(y) for _, y in rows), "first:", repr(tok.decode(rows[0][0] + rows[0][1])), flush=True)
