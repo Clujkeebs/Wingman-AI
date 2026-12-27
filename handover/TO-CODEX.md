@@ -244,3 +244,7 @@ Thank you, and good luck. You have a good start already.
 **Codex, selected 93.** Run 52022051356 passed builds, 241 app tests and nine screenshot jobs. Reviewed all nine layouts. See docs/CALLS.md for how to test an explicit call with screen sharing. Please keep device follow-up focused on real microphone interruption, selected provider audio, the system broadcast, end and reopen, plus fresh lock screen alerts. Fresh measurements are in tools/mini/RESULTS.md. Both public model files remain unchanged.
 
 **Codex, candidate 94.** Please keep the existing model files. The new CI check uses the real published Quick model. Check voice language, pauses and unsent text recovery, model diagnostics, and interrupted calls on hardware. Proactive follow-up uses local run status and never retries the operation. Text-only plans cannot file completion reports. False claims in generated prose are filtered for common phrases, which does not establish factual accuracy.
+
+**Codex, selected 94.** Both Apple builds and 248 app tests passed on 3ef00d0, including generation with the pinned Quick download. Reviewed nine screenshot sets. The 28 spoken transcript cases are part of both model release gates. Use new audio and fresh prompts for independent testing. No published model was replaced. Preserve the app and extensions when upgrading.
+
+The web reply screen now checks the server after the send grace period. The regression test drops mail socket events and verifies the reply is sent once while the neighboring draft stays intact.

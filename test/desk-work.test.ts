@@ -45,7 +45,11 @@ test("a reply can be held back as long as it hasn't gone out, and what is writte
   // Sent, and held back within the time there is.
   await one("Cleo").locator(".pill.main").click(); await sees(".mail .pill.main:disabled", /^Sending$/); await sleep(500); assert.equal(await one("Cleo").locator("text=Hold it back").isVisible(), true, "still there after the page has heard of it"); assert.equal(await one("Cleo").locator("textarea").isDisabled(), true); await one("Cleo").locator("text=Hold it back").click(); await p.waitForFunction(() => !document.querySelector(".mail .pill.main:disabled")); assert.equal(w.mail.holds.size, 0); assert.deepEqual(sent, []); assert.equal(w.mail.get("cleo-1").state, "reply");
   // Sent for good, and it leaves the list by itself. What she writes to Anna is untouched by all of it.
+  // Lose the socket update. The UI must re-read after the actual grace period, without resending.
+  const emit = w.emit.bind(w);
+  w.emit = (e: any) => { if (e.type !== "mail") emit(e); };
   w.mail.hold = 200; await one("Cleo").locator(".pill.main").click(); await p.waitForFunction(() => document.querySelectorAll(".mail").length === 1); assert.deepEqual(sent, ["cleo-1: Hi Cleo, yes."]); assert.equal(await one("Anna").locator("textarea").inputValue(), "Hi Anna, better on Monday.");
+  w.emit = emit;
   await one("Anna").locator("form input").fill("Say dear"); await p.keyboard.press("Enter"); await p.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".mail textarea")?.value === "Dear Anna, Monday."); assert.match(said[0]!, /The draft so far:\nHi Anna, better on Monday\./, "her own words are what gets changed"); assert.deepEqual(wrong, []);
 });
 test("what is being written beside the talk stays while others work, and a list stays where it was scrolled to", { skip, timeout: 60_000 }, async () => {
