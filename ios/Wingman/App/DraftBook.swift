@@ -44,12 +44,7 @@ final class DraftBook: ObservableObject {
     private var selections: [Place: NSRange] = [:]
     func remember(_ range: NSRange, at place: Place) { selections[place] = range }
     func selection(at place: Place, in text: String) -> NSRange {
-        let end = (text as NSString).length
-        guard let range = selections[place], range.location >= 0, range.location <= end,
-              range.length <= end - range.location, Range(range, in: text) != nil else {
-            return NSRange(location: end, length: 0)
-        }
-        return range
+        ComposerIntent.selection(selections[place], in: text)
     }
 
     init(directory: URL) {

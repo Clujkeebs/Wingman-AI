@@ -12,6 +12,26 @@ enum ComposerIntent {
         return .system
     }
 
+    /// UITextView offsets count UTF-16 units. Both ends must also be Character
+    /// boundaries, even when a different draft has the same UTF-16 length.
+    static func selection(_ saved: NSRange?, in text: String) -> NSRange {
+        let end = text.utf16.count
+        let fallback = NSRange(location: end, length: 0)
+        guard let saved, saved.location >= 0, saved.location <= end,
+              saved.length >= 0, saved.length <= end - saved.location else { return fallback }
+        if saved.location == end || (saved.location == 0 && saved.length == end) { return saved }
+        var offset = 0, foundStart = saved.location == 0
+        if saved.location == 0 && saved.length == 0 { return saved }
+        for character in text {
+            offset += String(character).utf16.count
+            if offset == saved.location { foundStart = true }
+            if offset >= NSMaxRange(saved) {
+                return foundStart && offset == NSMaxRange(saved) ? saved : fallback
+            }
+        }
+        return fallback
+    }
+
     static func ready(_ text: String, files: Bool, busy: Bool) -> Bool {
         !busy && (files || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
@@ -141,11 +161,10 @@ struct ComposerField: UIViewRepresentable {
         context.coordinator.composition = { if composing != $0 { composing = $0 } }
         if view.markedTextRange == nil, view.text != text {
             let old = view.selectedRange, wasEmpty = view.text.isEmpty
-            let length = (text as NSString).length
-            let restored = place.map { DraftBook.shared.selection(at: $0, in: text) }
+            let selection = wasEmpty ? place.map { DraftBook.shared.selection(at: $0, in: text) }
+                : ComposerIntent.selection(old, in: text)
             view.text = text
-            view.selectedRange = wasEmpty || old.location > length || old.length > length - old.location
-                ? (restored ?? NSRange(location: length, length: 0)) : old
+            view.selectedRange = selection ?? NSRange(location: text.utf16.count, length: 0)
             if !view.isFirstResponder { view.undoManager?.removeAllActions(withTarget: view) }
         }
         context.coordinator.selection = { range in

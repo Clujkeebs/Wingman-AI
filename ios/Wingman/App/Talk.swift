@@ -894,6 +894,7 @@ struct Bars: View {
 /// Talking and typing to Wingman, with the modes that change what happens to your words.
 struct WingmanDock: View {
     let page: Page, prompt: String
+    @Environment(\.dynamicTypeSize) private var dockType
     /// Put in front of what you say or type, so "watch the price of…" makes a helper.
     let before: String
     @EnvironmentObject var brain: Brain
@@ -943,14 +944,25 @@ struct WingmanDock: View {
         }
         if brain.requests.contains(where: { !$0.running }) { Button("Clear this talk", systemImage: "eraser") { withAnimation(Spring.snappy) { brain.startOver() } } }
     }
+    private var quickTools: some View {
+        HStack(spacing: 8) {
+            LiveCallButton().help("Call controls")
+            Button { stage.skills = true } label: {
+                Label("Skills", systemImage: "square.grid.2x2").font(.subheadline.weight(.medium))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).hoverEffect(.highlight).foregroundStyle(Palette.ink2).help("Skills")
+        }
+    }
     @ViewBuilder private var modes: some View {
         if before.isEmpty && !listening && !dictates {
             HStack {
                 ReplyPicker()
                 Spacer(minLength: 0)
-                LiveCallButton()
-                Button { stage.skills = true } label: { Label("Skills", systemImage: "square.grid.2x2").font(.subheadline.weight(.medium)).frame(minHeight: 40) }
-                    .buttonStyle(.plain).hoverEffect(.highlight).foregroundStyle(Palette.ink2)
+                if dockType >= .xxLarge || page.width < 370 {
+                    quickTools.labelStyle(.iconOnly).fixedSize(horizontal: true, vertical: false)
+                } else {
+                    quickTools.fixedSize(horizontal: true, vertical: false)
+                }
             }
             .padding(.horizontal, 6)
             ShareStatus()

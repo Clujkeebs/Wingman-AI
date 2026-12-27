@@ -112,6 +112,15 @@ final class ComposerTests: XCTestCase {
         writer.remember(NSRange(location: 1, length: 1), at: .wingman)
         XCTAssertEqual(writer.selection(at: .wingman, in: "paste\n"), NSRange(location: 1, length: 1))
         XCTAssertEqual(writer.selection(at: .wingman, in: "👋"), NSRange(location: 2, length: 0))
+        for cluster in ["👋🏾", "e\u{301}", "👨‍👧", "🇺🇸"] {
+            let end = (cluster as NSString).length
+            writer.remember(NSRange(location: 1, length: 0), at: .wingman)
+            XCTAssertEqual(writer.selection(at: .wingman, in: cluster), NSRange(location: end, length: 0))
+            writer.remember(NSRange(location: 0, length: 1), at: .wingman)
+            XCTAssertEqual(writer.selection(at: .wingman, in: cluster), NSRange(location: end, length: 0))
+            writer.remember(NSRange(location: 0, length: end), at: .wingman)
+            XCTAssertEqual(writer.selection(at: .wingman, in: cluster), NSRange(location: 0, length: end))
+        }
         XCTAssertTrue(writer.begin(name, place: .agent("writer"), text: "old\n"))
         XCTAssertFalse(writer.begin(name, place: .agent("writer"), text: "changed"))
         XCTAssertTrue(writer.visible.isEmpty)

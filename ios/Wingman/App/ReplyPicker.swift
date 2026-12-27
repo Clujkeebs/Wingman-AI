@@ -37,6 +37,7 @@ struct ReplyPicker: View {
     }
     var body: some View {
         Menu {
+            if current != "Choose AI" { Text("Selected · " + current) }
             Section("On this device") {
                 if models.hasPair {
                     Button("Winglet Auto") {
@@ -79,13 +80,17 @@ struct ReplyPicker: View {
             Button("Your AIs and sign-in…") { Stage.shared.settings("ais") }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "cpu")
-                Text(current).lineLimit(1).truncationMode(.middle)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { Image(systemName: "cpu"); Text(current) }.fixedSize()
+                    Text(current).fixedSize()
+                    Text("AI").fixedSize()
+                    Image(systemName: "cpu")
+                }
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold))
             }
-            .font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).frame(minHeight: 40).contentShape(Rectangle())
+            .font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
-        .accessibilityLabel("Choose AI. " + current).hoverEffect(.highlight).disabled(saving)
+        .help(current).accessibilityLabel("Choose AI. " + current).hoverEffect(.highlight).disabled(saving)
         .task { if !Alone.on && !Fixture.on && !here { await ais.load(); await assistant.refresh() } }
     }
     private func availability(_ state: LocalModels.State?) -> String {

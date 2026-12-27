@@ -149,7 +149,7 @@ struct LiveCallButton: View {
             Label(call.active ? "End" : "Call", systemImage: call.active ? "phone.down.fill" : "phone.fill")
                 .font(.subheadline.weight(.semibold)).lineLimit(1)
                 .foregroundStyle(call.active ? Color.red : Palette.accent)
-                .padding(.horizontal, 9).frame(minHeight: 40).background(Palette.accent.opacity(0.09), in: Capsule())
+                .padding(.horizontal, 9).frame(minWidth: 44, minHeight: 44).background(Palette.accent.opacity(0.09), in: Capsule())
         }
         .buttonStyle(Pressed()).hoverEffect(.highlight)
         .accessibilityLabel(call.active ? "End call" : "Call " + (target?.name ?? "Wingman"))
