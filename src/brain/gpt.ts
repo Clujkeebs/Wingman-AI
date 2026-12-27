@@ -1,3 +1,4 @@
+import { CLAIMS, UNVERIFIED } from "./claims.js";
 // Host-side capabilities for Wingman's isolated Codex turns. No owner key, MCP
 // credentials or executable commands are exposed to the model.
 import { z } from "zod";
@@ -227,7 +228,7 @@ export async function runGPT(w: Wingman, job: Job) {
   }
   try {
     hands.newJob();
-    const answer = await w.chatgpt.agent({ prompt, instructions, tools: specs, onText: job.onText,
+    const answer = await w.chatgpt.agent({ prompt, instructions, tools: specs,
       timeout: background ? 900_000 : 300_000,
       invoke: async (...args) => {
         try { return await invoke(...args); }
@@ -238,6 +239,8 @@ export async function runGPT(w: Wingman, job: Job) {
     if (skippedAction && !blocker) blocker = "A requested device action did not run. Check the screen.";
     if (job.requireDevice && !observed && !blocker) blocker = background && !names.includes("read_screen")
       ? "Background device access is off. Turn it on in Settings, Brain." : "The device could not be verified. In Wingman open Settings, More, Screen control.";
+    if (!blocker && !evidence && CLAIMS.test(answer.text.trim())) blocker = UNVERIFIED;
+    if (!blocker && !signal.aborted && answer.text) job.onText?.(answer.text);
     const input = answer.input || estTokens(prompt), out = answer.output || estTokens(answer.text);
     w.meter.record("codex", answer.model, input, out);
     return { ok: !blocker, text: blocker || answer.text, model: answer.model, input, output: out, evidence };

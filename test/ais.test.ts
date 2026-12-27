@@ -53,9 +53,10 @@ test("a question goes to the AI he chose, with Wingman's tools behind the same g
 });
 
 test("an AI that only says it did something is sent back once, and then he hears the truth", async () => {
-  const claim = [{ content: "Your reminder has been set for 3 minutes." }], s = service([claim, claim]), { w } = rig(s); await w.ais.add({ preset: "openai", key: KEY }); w.ais.setRole("answers", 1);
+  const claim = [{ content: "Your reminder has been set for 3 minutes." }], s = service([claim, claim]), { w, events } = rig(s); await w.ais.add({ preset: "openai", key: KEY }); w.ais.setRole("answers", 1);
   const r = await w.handle("make sure I don't forget the pasta water, in three minutes or so please"); assert.equal(r.ok, false); assert.match(r.say, /couldn't get that done/); assert.match(s.calls[2]!.body.messages.at(-1).content, /no tool ran/); assert.equal(w.reminders().length, 0);
-  for (const x of ["I've set a timer.", "Your reminder has been set.", "Message sent.", "I'll remind you."]) assert.ok(CLAIMS.test(x), x); for (const x of ["Paris is the capital.", "The sun sets at five.", "You can set a timer in Settings."]) assert.ok(!CLAIMS.test(x), x);
+  assert.equal(events.some(e => e.type === "delta" && /has been set/.test(e.text)), false);
+  for (const x of ["I’ve just sent it.", "Done.", "I paid the invoice.", "I've set a timer.", "Your reminder has been set.", "Message sent.", "I'll remind you."]) assert.ok(CLAIMS.test(x), x); for (const x of ["Paris is the capital.", "The sun sets at five.", "You can set a timer in Settings."]) assert.ok(!CLAIMS.test(x), x);
 });
 
 const call = (name: string, args: object, id = "c") => [{ tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }] }], says = (content: string) => [{ content }];

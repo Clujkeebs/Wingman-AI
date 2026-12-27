@@ -39,6 +39,7 @@ final class MiniRules {
     private static var zone: String { TimeZone.current.identifier }
 
     /// What needs no model at all: sums, the clock, the calendar, lists, timers, sound. Nil: that is for a model.
+    func holdCommand(_ text: String) -> String? { call("holdCommand", [text]) as? String }
     func first(_ text: String) -> Plan? { (call("first", [text, Self.now, Self.zone]) as? [String: Any]).map(read) }
     func followUp(_ text: String, asked: String, answer: String) -> String? {
         call("orderFollowUp", [text, asked, answer]) as? String

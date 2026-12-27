@@ -27,6 +27,18 @@ final class QuickActionsTests: XCTestCase {
         XCTAssertEqual(sent, 0)
     }
 
+    func testNoReceiptForGeneratedLocalProse() {
+        for claim in ["I’ve just sent the message.", "Okay, I paid the invoice.", "Your reminder has been set.", "Done.", "I can see your screen.", "Got it. I’ll remind you tomorrow."] {
+            XCTAssertTrue(LocalAnswer.unverified(claim), claim)
+        }
+        for safe in ["I can't send that.", "You can set a timer.", "I wrote a draft.", "I haven't paid it.", "Try saying “I sent it” instead."] {
+            XCTAssertFalse(LocalAnswer.unverified(safe), safe)
+        }
+        let earlier = [(asked: "Plan a menu", answer: "How many people?")]
+        XCTAssertTrue(LocalAnswer.related(earlier, to: "Open Calendar").isEmpty)
+        XCTAssertEqual(LocalAnswer.related(earlier, to: "Four people").count, 1)
+    }
+
     func testRelevantHistoryForOnDeviceModels() {
         let past = [(asked: "Plan a menu", answer: "Try soup"), (asked: "Promote bass lessons", answer: "Post a flyer")]
         XCTAssertTrue(LocalAnswer.related(past, to: "How does photosynthesis work?").isEmpty)

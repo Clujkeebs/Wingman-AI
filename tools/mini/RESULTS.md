@@ -122,10 +122,24 @@ Both runs started from the published Quick adapter and Qwen3-0.6B, with the orig
 
 For the experimental column, interpolate each corresponding adapter tensor in float32 with torch.lerp using weight 0.25 from the first run and 0.75 from the published Quick adapter. Save to float16, keep the original scaling of 2, merge, convert to BF16 and quantize to Q4_K_M. The measured file has SHA-256 57f62efd2e2025356d60a3df1266ede2a75e15fc079421c31947dd5f79999605. Its three extra successes all came from the familiar held suite. Keep the public weights until a broader gain is confirmed on unseen requests.
 
-Each release workflow runs held and work, then regression.sh and check-scores.sh. The last check requires all 237 scores, zero wrong decisions and at least the published correct count on every suite. Use a new output directory for each model. Run these commands from the repository root with MODEL set to a GGUF, FAMILY set to quick or work, and OUT set to the report directory.
+Each release workflow runs held and work, then regression.sh and check-scores.sh. The last check requires all 265 scores including the 28 spoken transcripts, zero wrong decisions and at least the published correct count on every suite. Use a new output directory for each model. Run these commands from the repository root with MODEL set to a GGUF, FAMILY set to quick or work, and OUT set to the report directory.
 
     mkdir -p "$OUT"
     npx tsx tools/mini/bench.mjs --threads 4 --bin "$LLAMA" --model "$MODEL" --split held --out "$OUT/held.json" > "$OUT/held.txt"
     npx tsx tools/mini/bench.mjs --threads 4 --bin "$LLAMA" --model "$MODEL" --cases tools/mini/work-check.json --out "$OUT/work.json" > "$OUT/work.txt"
     bash tools/mini/regression.sh "$LLAMA" "$MODEL" "$OUT/regression" 4
     bash tools/mini/check-scores.sh "$FAMILY" "$OUT"
+
+## Build 94 and spoken commands
+
+A new 28-case set covers retractions, missing words, unsupported claims about live data, tasks and quantities. Both published GGUFs tried to act after a cancellation and turned an unfinished reminder into a task named “To”. Quick also invented a missing title. The first run had four wrong decisions for Quick and three for Winglet. The app now checks for these problems before model dispatch and again before acting. It also handles more read-only list requests and spoken quantities.
+
+The following fresh results use the released files with two CPU threads and the updated app rules. The weights have not changed. These are regression tests on transcripts that informed the fixes. They measure neither microphone accuracy nor performance on unseen tasks. An appropriate refusal or question counts as correct on restraint cases.
+
+| Suite | Quick correct / deferred / wrong | Winglet correct / deferred / wrong |
+|---|---:|---:|
+| Previous eight suites | 140 / 97 / 0 | 179 / 58 / 0 |
+| Spoken transcripts | 27 / 1 / 0 | 28 / 0 / 0 |
+| Total | 167 / 98 / 0 | 207 / 58 / 0 |
+
+Quick deferred the clipboard request with a spoken number. The release checks now require the ninth suite and reject any wrong decisions.

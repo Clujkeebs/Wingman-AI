@@ -69,14 +69,28 @@ export function judge(raw: string, pieces: Piece[], heard: Heard, now: number, t
 export const form = (answer: string): string => answer ? JSON.stringify({ do: "say", text: answer.replace(/\s+/g, " ").slice(0, 600) }) : "";
 export const undoes = (s: string): boolean => new RegExp(`${START}(?:undo(?: (?:that|it|this))?|take (?:that|it) back|never ?mind(?: that)?|no,? undo (?:that|it)|mach das ruckgangig|ruckgangig|deshaz(?:lo)?|annule(?: ca)?)[.!]*$`, "i").test(plain(s).trim());
 
+/** A correction at the end of a single utterance takes precedence over its first clause.
+ *  A standalone undo still belongs to the undo handler. Never complete a missing title. */
+export function holdCommand(said: string): string | null {
+  const t = flat(said).replace(/^(?:hey wingman |wingman )?(?:please )?/, "");
+  if (/\s(?:never ?mind|(?:no|wait|actually|sorry) (?:please )?(?:stop|cancel(?: it| that)?|forget (?:it|that)|don t(?: do (?:it|that))?|do not(?: do (?:it|that))?|never ?mind))$/.test(t))
+    return "I didn’t run that.";
+  if (/^(?:(?:can|could|would) you (?:please )?)?(?:remind me|i need a reminder|(?:add|set|create) (?:me )?(?:a )?reminder)(?: to| about| of| that| for)?$/.test(t))
+    return "I need the rest of the reminder. What should I remind you about?";
+  if (/^(?:add|create|put|make)\b.*\b(?:item|task|list|event|reminder|note|timer|alarm)\b.*\b(?:called|named|titled)$/.test(t))
+    return "I need a name. What should I call it?";
+  return null;
+}
+
 /** What needs no model: sums, the clock, the calendar, the list, sound and light, plain reminders and timers. The same code answers these on the
  *  server, right every time and at once. Null: it is something else, or not certain. */
 export function first(said: string, now: number, tz: string): Plan | null {
+  const held = holdCommand(said); if (held) return { do: "say", text: held };
   const own = plainly(said), t = own.replace(/[.!?]+$/, "").trim(), u = t.toLowerCase().replace(/’/g, "'"), say = (text: string | null): Plan | null => text ? { do: "say", text } : null, run = (...steps: Step[]): Plan => ({ do: "run", steps }), does = (d: string, tool: string, args: Record<string, unknown>, more: Partial<Step> = {}): Step => ({ do: d, tool, args, changes: false, ...more });
   if (!u || u.length > 200 || NOT.test(plain(u))) return null;
   if (textTask(said)) {
     // Only an entire read-only list request can pass the quotation guard.
-    if (!/^read (?:back )?(?:the )?(?:items|tasks) (?:on|in) (?:my|the|our) [a-z'-]+(?: [a-z'-]+)? list$/.test(u)) return null;
+    if (!/^read (?:(?:back )?(?:the )?(?:items|tasks) (?:on|in) |me )?(?:my|the|our) [a-z'-]+(?: [a-z'-]+)? list(?:,? please)?$/.test(u)) return null;
     const a = agenda(u, t);
     return a?.what === "list" ? run(does("todos", "todos", { list: a.on }, { ask: a })) : null;
   }
@@ -105,6 +119,7 @@ const WHENS_IN = /\b(?:today|tonight|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|s
 
 /** From what the model wrote to what may happen. Anything that isn't surely what they meant becomes a question or goes to the larger AI. */
 export function plan(raw: string, heard: Heard, now: number, tz: string): Plan {
+  const held = holdCommand(heard.said.at(-1) ?? ""); if (held) return { do: "say", text: held };
   let a: any; try { a = JSON.parse(raw); } catch { const t = sofar(raw).trim(); a = t.length > 60 ? { do: "say", text: `${t.replace(/\s+\S*$/, "")} …` } : null; } const pass = (why: Why): Plan => ({ do: "pass", why }); if (!a || typeof a !== "object") return pass("unsure");
   if (a.do === "say") { const t = typeof a.text === "string" ? a.text.trim() : "", said = heard.said.at(-1) ?? ""; return !t ? pass("unsure") : TODAYS.test(plain(said)) && !WORDS_WORK.test(plain(said)) && said.length < 300 ? pass("web") : { do: "say", text: t }; } if (a.do === "ask") { const t = text(a.text, 300); return t ? { do: "ask", text: t } : pass("unsure"); }
   if (a.do === "pass") return pass(/^(?:web|person|screen|files|hard|other)$/.test(a.why) ? a.why : "other");

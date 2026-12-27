@@ -85,6 +85,50 @@ final class LocalModels: NSObject, ObservableObject {
     @Published private(set) var updating = false
     @Published private(set) var updateMessage = ""
     private let engine = LocalEngine()
+    private var callInference = false
+    @Published private(set) var checkingModel: String?
+    @Published private(set) var checkResult: [String: String] = [:]
+
+    private var onCall: Bool { LiveCall.shared.active && !LiveCall.shared.muted }
+
+    /// Share the normal inference lock. Never evict a model that is answering.
+    func testModel(_ m: LocalModel) async {
+        guard !thinking, !updating, states[m.id] == .ready, !Fixture.on else { return }
+        let setup = MiniRules.supports(m.id) ? MiniRules.shared.setup : nil
+        if MiniRules.supports(m.id), setup == nil {
+            checkResult[m.id] = "Device tools are missing. Update Wingman and keep the model."
+            return
+        }
+        checkingModel = m.id
+        checkResult[m.id] = nil
+        thinking = true
+        ended = nil
+        defer { checkingModel = nil; thinking = false; job = nil }
+        let engine = engine, path = m.file.path
+        let system = setup?.system.replacingOccurrences(of: "{device}", with: "iPad")
+            .replacingOccurrences(of: "{today}", with: "Friday, January 8, 2027") ?? "You are a helpful assistant."
+        let grammar = setup?.grammar
+        let size = context(for: m)
+        let task = Task.detached(priority: .userInitiated) {
+            try await engine.load(path: path, context: size)
+            try await engine.probe(grammar: grammar, system: system)
+            try Task.checkCancellation()
+            let processor = await engine.usingCPU
+            return processor ? "Answered on device · CPU" : "Answered on device · Graphics enabled"
+        }
+        job = task
+        do {
+            let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            if states[m.id] == .ready { checkResult[m.id] = result }
+        } catch {
+            if states[m.id] == .ready { checkResult[m.id] = ended?.localizedDescription ?? error.localizedDescription }
+        }
+    }
+
+    private func context(for m: LocalModel) -> Int {
+        if onCall || ProcessInfo.processInfo.physicalMemory < 5_000_000_000 { return 2048 }
+        return added.contains(m) || MiniRules.supports(m.id) ? 4096 : 8192
+    }
 
     func inspectVersion() async {
         let m = Self.mini
@@ -276,15 +320,17 @@ final class LocalModels: NSObject, ObservableObject {
         // One you just stopped ends within a moment.
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
-        guard UIApplication.shared.applicationState != .background else { throw Problem.away }
+        guard UIApplication.shared.applicationState != .background || onCall else { throw Problem.away }
         thinking = true; ended = nil
-        defer { thinking = false; job = nil }
+        let cpu = onCall
+        callInference = cpu
+        defer { thinking = false; job = nil; callInference = false }
         // Models you add can need much more room for the same length, so theirs is shorter.
-        let engine = engine, path = m.file.path, context = added.contains(m) ? 4096 : 8192
+        let engine = engine, path = m.file.path, context = self.context(for: m)
         let (pieces, feed) = AsyncStream<String>.makeStream()
         let job = Task.detached(priority: .userInitiated) {
             defer { feed.finish() }
-            try await engine.load(path: path, context: context)
+            try await engine.load(path: path, context: context, cpuOnly: cpu)
             return try await engine.answer(turns, limit: 1024) { feed.yield($0) }
         }
         self.job = job
@@ -299,14 +345,16 @@ final class LocalModels: NSObject, ObservableObject {
         guard let m = current else { throw Problem.nothing }
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
-        guard UIApplication.shared.applicationState != .background else { throw Problem.away }
+        guard UIApplication.shared.applicationState != .background || onCall else { throw Problem.away }
         thinking = true; ended = nil
-        defer { thinking = false; job = nil }
-        let engine = engine, path = m.file.path
+        let cpu = onCall
+        callInference = cpu
+        defer { thinking = false; job = nil; callInference = false }
+        let engine = engine, path = m.file.path, context = self.context(for: m)
         let (pieces, feed) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let made = Task.detached(priority: .userInitiated) {
             defer { feed.finish() }
-            try await engine.load(path: path, context: 8192)
+            try await engine.load(path: path, context: context, cpuOnly: cpu)
             return try await engine.act(turns, grammar: grammar, limit: 700) { feed.yield($0) }
         }
         // Kept as one that gives words, so that stopping it works the same way.
@@ -320,6 +368,8 @@ final class LocalModels: NSObject, ObservableObject {
 
     /// Gives the memory back. iOS stops the graphics when Wingman leaves the screen, so an answer can't go on there.
     private func rest(_ why: Problem) {
+        // A CPU-only answer in an explicit call can continue while iOS allows audio.
+        if why == .away, onCall, callInference { return }
         if thinking { ended = why; job?.cancel() }
         let hold = UIApplication.shared.beginBackgroundTask(withName: "wingman.local-models", expirationHandler: nil)
         Task {
@@ -509,6 +559,7 @@ final class LocalModels: NSObject, ObservableObject {
     private func line(_ mobile: Bool) -> URLSession { mobile ? self.mobile : wifi }
 
     func remove(_ m: LocalModel) {
+        checkResult[m.id] = nil
         if m.id == Self.mini.id {
             guard !updating else { return }
             betaOne = nil; updateMessage = ""

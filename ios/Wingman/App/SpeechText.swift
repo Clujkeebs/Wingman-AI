@@ -259,10 +259,16 @@ struct Endpointer {
         return 0.85
     }
 
-    func finished(at now: Date = Date()) -> Bool {
+    static func keepListening(_ text: String, extraPause: TimeInterval) -> Bool {
+        patience(text) > 0.5 && (goesOn(text) || extraPause > 0)
+    }
+
+    func finished(at now: Date = Date(), extraPause: TimeInterval = 0) -> Bool {
         guard !words.isEmpty, let voicedAt, let changedAt else { return false }
         // The recogniser runs a little behind your voice, so its words must have settled too.
-        return now.timeIntervalSince(voicedAt) >= Endpointer.patience(words) && now.timeIntervalSince(changedAt) >= 0.3
+        let base = Endpointer.patience(words)
+        let wait = base + (base <= 0.5 ? 0 : extraPause)
+        return now.timeIntervalSince(voicedAt) >= wait && now.timeIntervalSince(changedAt) >= 0.3
     }
 }
 

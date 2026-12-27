@@ -3,6 +3,50 @@ import XCTest
 
 @MainActor
 final class SpeechStreamTests: XCTestCase {
+    func testSpeechFailureNeverSendsThePartialCommand() {
+        let v = Voice.shared, before = (v.onCommand, v.onPartial, v.problem, v.unsent)
+        defer {
+            (v.onCommand, v.onPartial, v.problem, v.unsent) = before
+            v.stopListening()
+        }
+        var sent = false
+        v.onPartial = nil
+        v.onCommand = { _, _ in sent = true }
+        v.mode = .command
+        v.hear("send the proposal")
+        v.onResult(nil, URLError(.timedOut))
+        XCTAssertFalse(sent)
+        XCTAssertEqual(v.unsent?.text, "send the proposal")
+        XCTAssertTrue(v.problem.contains("Nothing was sent"))
+    }
+
+    func testVoiceCorrectionsBeforeDispatch() {
+        XCTAssertNotNil(MiniRules.shared.holdCommand("Turn up the volume. Actually, stop."))
+        XCTAssertNotNil(MiniRules.shared.holdCommand("Remind me to"))
+        XCTAssertNil(MiniRules.shared.holdCommand("Remind me to check the volume"))
+    }
+
+    func testExtraPauseKeepsThoughtsTogetherAndStopFast() {
+        var e = Endpointer()
+        let t = Date()
+        e.begin("read my calendar", at: t)
+        XCTAssertFalse(e.finished(at: t + 1.4, extraPause: 1.1))
+        XCTAssertTrue(e.finished(at: t + 2.1, extraPause: 1.1))
+        e.begin("stop", at: t)
+        XCTAssertTrue(e.finished(at: t + 0.55, extraPause: 1.1))
+        XCTAssertTrue(Endpointer.keepListening("I want to", extraPause: 0))
+        XCTAssertFalse(Endpointer.keepListening("stop", extraPause: 1.1))
+    }
+
+    func testRecognitionHintsIncludeMyTeamAndRespectTheLimit() {
+        let phrases = Hints.withTeam(["Moss", "moss", "Bill\nMonday"], vocabulary: (1...120).map { "Person " + String($0) })
+        XCTAssertEqual(phrases.count, 100)
+        XCTAssertTrue(phrases.contains("Winglet Quick"))
+        XCTAssertTrue(phrases.contains("Moss"))
+        XCTAssertFalse(phrases.contains("moss"))
+        XCTAssertFalse(phrases.contains("Bill\nMonday"))
+    }
+
     func testSetupNeverEnablesHandsFreeFollowUp() {
         let now = Date()
         XCTAssertLessThan(Voice.followUpDeadline(setup: true, heard: "yes please", at: now), now)

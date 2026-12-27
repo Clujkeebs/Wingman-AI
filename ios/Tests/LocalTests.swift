@@ -4,6 +4,36 @@ import XCTest
 @testable import Wingman
 
 final class LocalTests: XCTestCase {
+    func testRecoveryOnlyReducesTheWorkingSet() {
+        XCTAssertEqual(LocalEngine.reducedContext(8192), 2048)
+        XCTAssertEqual(LocalEngine.reducedContext(1024), 1024)
+    }
+
+    @MainActor func testReleasedQuickGeneratesOnTheSimulator() async throws {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8155/quick.gguf"))
+        let download: (URL, URLResponse)
+        do { download = try await URLSession.shared.download(from: url) }
+        catch { throw XCTSkip("Run with the pinned Quick fixture in tools/slow_files.py") }
+        guard (download.1 as? HTTPURLResponse)?.statusCode == 200 else { throw XCTSkip("Quick fixture unavailable") }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gguf")
+        try FileManager.default.moveItem(at: download.0, to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let m = LocalModels.quick
+        XCTAssertTrue(try LocalModels.whole(file, bytes: m.bytes, sha256: m.sha256))
+        let setup = try XCTUnwrap(MiniRules.shared.setup)
+        let system = setup.system.replacingOccurrences(of: "{device}", with: "iPad")
+            .replacingOccurrences(of: "{today}", with: "Friday, January 8, 2027")
+        let engine = LocalEngine()
+        try await engine.load(path: file.path, context: 2048, cpuOnly: true)
+        try await engine.probe(grammar: setup.grammar, system: system)
+        let turns = [LocalTurn(who: .system, text: system), LocalTurn(who: .owner, text: "Show the remaining tasks on the rehearsal list")]
+        let result = try await engine.act(turns, grammar: setup.grammar, limit: 100) { _ in }
+        let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.raw.utf8)) as? [String: Any])
+        XCTAssertEqual(data["do"] as? String, "todos", result.raw)
+        XCTAssertEqual((data["list"] as? String)?.lowercased(), "rehearsal", result.raw)
+        await engine.unload()
+    }
+
     // MARK: Your own computer
 
     private func places(_ s: String) -> [String] { ((try? HomeComputer.places(s)) ?? []).map(\.absoluteString) }

@@ -302,6 +302,7 @@ private struct LiveCallPanel: View {
                     sharing
                 }
                 if !bubble.problem.isEmpty { Text(bubble.problem).font(.caption) }
+                if !voice.problem.isEmpty { Text(voice.problem).font(.caption) }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.caption) }
             }
         }

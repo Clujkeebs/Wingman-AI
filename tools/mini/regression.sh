@@ -4,7 +4,7 @@
 set -euo pipefail
 bin=$1 model=$2 out=$3 threads=${4:-4} port=${5:-8093}
 mkdir -p "$out"
-for suite in planning conversation context transfer daily field; do
+for suite in planning conversation context transfer daily field spoken; do
   cases="tools/mini/$suite-check.json"
   if [[ "$suite" == transfer ]]; then cases=tools/mini/transfer.json; fi
   npx tsx tools/mini/bench.mjs --setup tools/mini/train/setup.json --bin "$bin" --model "$model" \

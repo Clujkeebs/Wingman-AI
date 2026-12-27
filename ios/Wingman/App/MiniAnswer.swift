@@ -20,7 +20,10 @@ enum MiniAnswer {
         // A partial sentence can be rejected when confidence and the full request are checked.
         let written = try await LocalModels.shared.act(turns, grammar: setup.grammar) { _ in }
         switch rules.plan(written, said: before.prefix(2).reversed().map(\.asked) + [text], answer: before.first?.answer ?? "") {
-        case .say(let words), .ask(let words): onText(words); return .said(words)
+        case .say(let words), .ask(let words):
+            guard !LocalAnswer.unverified(words) else { throw LocalAnswer.Unverified() }
+            onText(words)
+            return .said(words)
         case .pass(let why): return .beyond(why)
         case .run(let steps): return await run(steps)
         }

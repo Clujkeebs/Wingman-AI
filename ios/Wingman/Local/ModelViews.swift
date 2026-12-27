@@ -91,6 +91,20 @@ struct ModelRow: View {
                 Text(able ? facts : "This \(UIDevice.word) has too little memory for it.").font(.footnote).foregroundStyle(Palette.ink2)
                 progress
                 if model.id == MiniRules.model && state == .ready { update }
+                if state == .ready {
+                    if models.checkingModel == model.id {
+                        HStack { ProgressView(); Text("Testing on this device…").font(.footnote) }
+                    } else {
+                        Button("Test on device", systemImage: "waveform.path.ecg") {
+                            Task { await models.testModel(model) }
+                        }.buttonStyle(.borderless).font(.footnote.weight(.semibold))
+                            .disabled(models.thinking || models.updating)
+                            .accessibilityLabel("Test " + model.name + " on this device")
+                    }
+                    if let result = models.checkResult[model.id] {
+                        Text(result).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             Spacer(minLength: 8)
             if able { side }

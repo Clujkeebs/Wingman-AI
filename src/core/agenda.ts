@@ -66,7 +66,7 @@ function lists(said: string): Agenda | null | undefined {
     const l = things(pair ? m[1]!.replace(/ (?:and|&) /i, ", ") : m[1]!);
     return l && !/\b(?:remind me|when i|tomorrow|tonight)\b/i.test(m[1]!) ? { what: "onlist", on, titles: l } : null;
   }
-  if ((m = t.match(new RegExp(`^(?:what(?:'?s| is| do i have)(?: still| left)? on|show me|read(?: me)?|(?:read(?: back)?|show me|list) (?:the )?(?:items|tasks) (?:on|in)|tell me|check|go over|go through|open) ${ON}$`, "i")))) return /^open/i.test(t) ? null : { what: "list", on: name(m[1], m[2]) };
+  if ((m = t.match(new RegExp(`^(?:what(?:'?s| is| do i have)(?: still| left)? on|show me|read(?: me)?|(?:read(?: back)?|show(?: me)?|list) (?:the )?(?:(?:unfinished|remaining|open) )?(?:items|tasks) (?:on|in)|tell me|check|go over|go through|open) ${ON}$`, "i")))) return /^open/i.test(t) ? null : { what: "list", on: name(m[1], m[2]) };
   if ((m = t.match(new RegExp(`^(?:(?:take|remove|delete|drop) (?:the )?(.{2,80}?) (?:off|from|off of)|(?:cross|check|tick) off (?:the )?(.{2,80}?) (?:from|on)|(?:cross|check|tick) (?:the )?(.{2,80}?) off(?: of)?(?: on)?) ${ON}$`, "i")))) { const which = (m[1] ?? m[2] ?? m[3])!; return vague(which) || / and |,/.test(which) ? null : { what: "done", which, off: true, on: name(m[4], m[5]) }; }
   return undefined;
 }

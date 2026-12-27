@@ -1,5 +1,5 @@
 """A slow file server with Range support, for the app's resume tests. Logs where each request started."""
-import re, sys, time
+import os, re, shutil, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SIZES = {"/small": 20_000, "/big": 6_000_000}
@@ -10,6 +10,14 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path == "/quick.gguf" and os.environ.get("WINGLET_QUICK_TEST_FILE"):
+            with open(os.environ["WINGLET_QUICK_TEST_FILE"], "rb") as src:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(os.fstat(src.fileno()).st_size))
+                self.end_headers()
+                shutil.copyfileobj(src, self.wfile, length=1024 * 1024)
+            return
         if path == "/log":
             if "reset" in self.path: LOG.clear()
             body = "\n".join(LOG).encode()

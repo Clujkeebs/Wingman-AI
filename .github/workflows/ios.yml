@@ -99,6 +99,9 @@ jobs:
         run: |
           set -o pipefail
           tar xzf sim.tgz
+          export WINGLET_QUICK_TEST_FILE="$RUNNER_TEMP/winglet-quick.gguf"
+          curl -fsSL --retry 4 --max-time 240 https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-quick-1/winglet-quick.gguf -o "$WINGLET_QUICK_TEST_FILE"
+          echo "7eff8b9aba57fc45700851a9228f4bc95108d8a4d8363248723a77902b3e1ead  $WINGLET_QUICK_TEST_FILE" | shasum -a 256 -c -
           python3 tools/slow_files.py & sleep 1
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import sys, json
@@ -111,6 +114,9 @@ jobs:
           anew() { echo "::warning::A fresh simulator, once more"; xcrun simctl shutdown "$UDID" || true; sleep 5; xcrun simctl erase "$UDID" || true; }
           PHOTOS=0; photos || { anew; photos || PHOTOS=$?; }
           if [ -z "${{ inputs.reuse }}" ]; then tests || { grep -qiE "SpringBoard|simulator.*(crash|died|quit)|failed to (launch|background)|Early unexpected exit|exceeded execution time|lost connection" tests.log || exit 1; anew; tests || exit 1; }; fi
+          if [ -z "${{ inputs.reuse }}" ]; then
+            grep -E "Test Case .*testReleasedQuickGeneratesOnTheSimulator.* passed" tests.log || { echo "::error::Quick generation did not pass"; exit 1; }
+          fi
           exit $PHOTOS
 
   screens:

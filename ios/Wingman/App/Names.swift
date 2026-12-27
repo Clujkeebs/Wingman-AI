@@ -273,6 +273,13 @@ struct NameFixer {
 
 /// The names to tell the recognizer about before you speak. Apple takes at most 100, of one or two words.
 enum Hints {
+    static func withTeam(_ names: [String], vocabulary: [String]) -> [String] {
+        var seen = Set<String>()
+        let team = names.prefix(18).filter { $0.count <= 40 && !$0.contains(where: { $0.isNewline }) }
+        let words = ["Hey Wingman", "Wingman", "Winglet", "Winglet Quick", "ChatGPT", "Qwen", "GitHub"] + Array(team) + vocabulary
+        return Array(words.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }.prefix(100))
+    }
+
     static func list(learned: [String], used: [String], own: [String], people: [String], apps: [String]) -> [String] {
         var out: [String] = [], seen = Set<String>()
         func add(_ words: [String], upTo limit: Int) {

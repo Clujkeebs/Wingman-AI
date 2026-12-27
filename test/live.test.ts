@@ -54,23 +54,25 @@ test("Autopilot with no model waits instead of failing, and says so once", async
   assert.equal(needs.length, 1);
 });
 
-test("Autopilot falls back to an OpenRouter planning pass and files its DONE/NEEDS lines", async () => {
+test("Autopilot saves a proposal but never trusts invented DONE or NEEDS lines", async () => {
   const w = fresh();
   process.env.OPENROUTER_API_KEY = "test-key";
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: any, init: any) => {
     if (!String(url).includes("openrouter.ai")) return realFetch(url, init);
-    const text = "Plan: rewrite the headline.\nDONE: Wrote three headline options | saved in the plan\nNEEDS: Pick one headline";
+    const text = "Plan: rewrite the headline.\nDONE: Published the new homepage | fake receipt\nNEEDS: Pick one headline";
     const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 300, completion_tokens: 40 } })}\n\ndata: [DONE]\n\n`;
     return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
   }) as any;
   try {
     w.enqueueAutopilot("improve the store headline");
-    for (let i = 0; i < 50 && queued(w)[0] !== "done"; i++) await wait(20);
-    assert.deepEqual(queued(w), ["done"]);
+    for (let i = 0; i < 50 && queued(w)[0] !== "failed"; i++) await wait(20);
+    assert.deepEqual(queued(w), ["failed"]);
     const { done, needs } = w.autopilot.open();
-    assert.ok(done.find(d => d.text === "Wrote three headline options" && d.proof === "saved in the plan"));
-    assert.ok(needs.find(n => n.text === "Pick one headline"));
+    assert.equal(done.length, 0);
+    assert.equal(needs.length, 1);
+    assert.match(needs[0]!.text, /Saved proposal #1 in Drafts. No actions ran/);
+    assert.equal(w.db.prepare("select body from drafts").get()?.body, "Plan: rewrite the headline.");
     assert.ok(w.meter.tokensToday("openrouter") >= 340);
   } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
 });

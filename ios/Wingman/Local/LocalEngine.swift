@@ -27,18 +27,18 @@ enum LocalProblem: LocalizedError, Equatable {
 actor LocalEngine {
     /// The model in memory. It is freed with this object.
     private final class Loaded {
-        let path: String, context: Int
+        let path: String, context: Int, cpu: Bool
         let model: OpaquePointer, ctx: OpaquePointer, vocab: OpaquePointer
         let format: ChatFormat
         /// Some models can only go forward: what they read can't be partly taken back, only put back to a copy.
         let exact: Bool
 
-        init(path: String, context: Int) throws {
+        init(path: String, context: Int, cpu: Bool) throws {
             guard Loaded.looksRight(path) else { throw LocalProblem.notAModel }
-            guard let model = Loaded.open(path, wordsOnly: false) else {
+            guard let model = Loaded.open(path, wordsOnly: false, cpu: cpu) else {
                 try Task.checkCancellation()
                 // The words are readable, so it is the size that was the trouble.
-                guard let words = Loaded.open(path, wordsOnly: true) else { throw LocalProblem.notAModel }
+                guard let words = Loaded.open(path, wordsOnly: true, cpu: true) else { throw LocalProblem.notAModel }
                 llama_model_free(words)
                 throw LocalProblem.noMemory
             }
@@ -60,7 +60,7 @@ actor LocalEngine {
                 llama_free(ctx); llama_model_free(model)
                 throw LocalProblem.notAModel
             }
-            self.path = path; self.context = context
+            self.path = path; self.context = context; self.cpu = cpu
             self.model = model; self.ctx = ctx; self.vocab = vocab
             format = ChatFormat(template: llama_model_chat_template(model, nil).map { String(cString: $0) } ?? "")
             exact = !llama_model_is_recurrent(model) && !llama_model_is_hybrid(model) && llama_model_n_swa(model) == 0
@@ -73,20 +73,18 @@ actor LocalEngine {
             return (try? file.read(upToCount: 4)) == Data("GGUF".utf8)
         }
 
-        private static func open(_ path: String, wordsOnly: Bool) -> OpaquePointer? {
+        private static func open(_ path: String, wordsOnly: Bool, cpu: Bool) -> OpaquePointer? {
             var p = llama_model_default_params()
             p.vocab_only = wordsOnly
             // Called while it loads, on the thread of the task that asked, so a stopped task stops the loading too.
             p.progress_callback = { _, _ in !Task.isCancelled }
-            #if targetEnvironment(simulator)
-            // The simulator's graphics can't do this work. An empty list of devices keeps it all on the processor.
-            p.n_gpu_layers = 0
-            var none: [ggml_backend_dev_t?] = [nil]
-            return none.withUnsafeMutableBufferPointer { p.devices = $0.baseAddress; return llama_model_load_from_file(path, p) }
-            #else
+            if cpu {
+                p.n_gpu_layers = 0
+                var none: [ggml_backend_dev_t?] = [nil]
+                return none.withUnsafeMutableBufferPointer { p.devices = $0.baseAddress; return llama_model_load_from_file(path, p) }
+            }
             p.n_gpu_layers = 999
             return llama_model_load_from_file(path, p)
-            #endif
         }
     }
 
@@ -105,11 +103,44 @@ actor LocalEngine {
     /// Where an overlong conversation was cut last time. Cutting at the same place keeps what was read.
     private var cut = 0
 
-    func load(path: String, context: Int) throws {
-        if let loaded, loaded.path == path, loaded.context == context { return }
+    private var requestedContext = 0
+    var usingCPU: Bool { loaded?.cpu == true }
+    static func reducedContext(_ requested: Int) -> Int { min(2048, requested) }
+
+    /// Try the same file with less working memory when graphics allocation fails.
+    /// Remember a successful fallback so the next prompt does not retry Metal.
+    func load(path: String, context: Int, cpuOnly: Bool = false) throws {
+        try Task.checkCancellation()
+        if let loaded, loaded.path == path, requestedContext == context, !cpuOnly || loaded.cpu { return }
         unload()
         _ = LocalEngine.started
-        loaded = try Loaded(path: path, context: context)
+        #if targetEnvironment(simulator)
+        let cpu = true
+        #else
+        let cpu = cpuOnly
+        #endif
+        do {
+            loaded = try Loaded(path: path, context: context, cpu: cpu)
+        } catch LocalProblem.noMemory {
+            try Task.checkCancellation()
+            let smaller = Self.reducedContext(context)
+            guard !cpu || smaller < context else { throw LocalProblem.noMemory }
+            loaded = try Loaded(path: path, context: smaller, cpu: true)
+        }
+        requestedContext = context
+    }
+
+    /// A real generation without tools, history or any user content.
+    func probe(grammar: String?, system: String) async throws {
+        let turns = [LocalTurn(who: .system, text: system),
+                     LocalTurn(who: .owner, text: grammar == nil ? "Reply with one word: ready." : "Show the remaining tasks on the rehearsal list")]
+        if let grammar {
+            let result = try await act(turns, grammar: grammar, limit: 100) { _ in }
+            guard let command = try? JSONSerialization.jsonObject(with: Data(result.raw.utf8)) as? [String: Any],
+                  command["do"] is String else { throw LocalProblem.silent }
+        } else {
+            _ = try await answer(turns, limit: 96) { _ in }
+        }
     }
 
     func unload() {
@@ -119,9 +150,8 @@ actor LocalEngine {
 
     /// Answers the last turn. `onText` gets each new piece of the answer, in order; the whole answer is returned.
     func answer(_ turns: [LocalTurn], limit: Int, onText: @Sendable (String) -> Void) async throws -> String {
-        guard let l = loaded else { throw LocalProblem.stopped }
-        let size = Int(llama_n_ctx(l.ctx)), limit = min(max(limit, 1), size / 2)
-        try take(turns, room: size - limit, l)
+        let (l, size, limit) = try prepare(turns, limit: limit)
+
 
         guard let sampler = LocalEngine.sampler(l.vocab) else { throw LocalProblem.noMemory }
         defer { llama_sampler_free(sampler) }
@@ -148,11 +178,9 @@ actor LocalEngine {
 
     /// Writes in the form the grammar allows and in no other, always the likeliest way. `onText` gets everything written so far.
     func act(_ turns: [LocalTurn], grammar: String, limit: Int, onText: @Sendable (String) -> Void) async throws -> Written {
-        guard let l = loaded else { throw LocalProblem.stopped }
-        let size = Int(llama_n_ctx(l.ctx)), limit = min(max(limit, 1), size / 2)
+        let (l, size, limit) = try prepare(turns, limit: limit)
         guard let form = llama_sampler_init_grammar(l.vocab, grammar, "root") else { throw LocalProblem.notAModel }
         defer { llama_sampler_free(form) }
-        try take(turns, room: size - limit, l)
         var out = Written(), bytes: [UInt8] = []
         for _ in 0..<limit {
             try Task.checkCancellation()
@@ -206,9 +234,31 @@ actor LocalEngine {
 
     // MARK: Reading
 
+    /// Retry only before producing a token. No duplicate text or tool invocation.
+    private func prepare(_ turns: [LocalTurn], limit: Int) throws -> (Loaded, Int, Int) {
+        guard let path = loaded?.path else { throw LocalProblem.stopped }
+        let cpu = usingCPU
+        do { return try prepareOnce(turns, limit: limit) }
+        catch LocalProblem.stopped where !cpu {
+            try Task.checkCancellation()
+            let original = requestedContext
+            try load(path: path, context: Self.reducedContext(original), cpuOnly: true)
+            requestedContext = original
+            return try prepareOnce(turns, limit: limit)
+        }
+    }
+
+    private func prepareOnce(_ turns: [LocalTurn], limit: Int) throws -> (Loaded, Int, Int) {
+        guard let l = loaded else { throw LocalProblem.stopped }
+        let size = Int(llama_n_ctx(l.ctx)), count = min(max(limit, 1), size / 2)
+        try take(turns, room: size - count, l)
+        return (l, size, count)
+    }
+
     /// Reads what is new in a conversation, up to where the answer starts.
     private func take(_ turns: [LocalTurn], room: Int, _ l: Loaded) throws {
         let prompt = try fit(turns, room: room, l)
+        guard !prompt.isEmpty else { throw LocalProblem.notAModel }
         let words = prompt + tokens(l.format.quiet, special: true, l)
         // The last piece is always read again: the answer starts from it.
         try read(words, from: back(to: min(shared(words), prompt.count - 1), l), upTo: prompt.count - 1, l)

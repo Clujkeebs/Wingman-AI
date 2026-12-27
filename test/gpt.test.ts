@@ -64,7 +64,9 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     goal = input.split("Current owner goal:\n").pop();
     answer = "Verified";
     if (goal.includes("WAIT_FOREVER")) return;
-    if (goal.includes("DRAFT_CASE")) {
+    if (goal.includes("FAKE_SEND")) {
+      answer = "I’ve sent the email.";
+    } else if (goal.includes("DRAFT_CASE")) {
       if (tools.includes("handoff") || tools.includes("tap")) process.exit(3);
       pending = [["save_draft",{title:"Roadmap",body:"A case-sensitive goal\n"+goal}]];
     } else if (goal.includes("NO_VERIFY")) {
@@ -303,8 +305,10 @@ test("GPT project days receive previous project results and exclude other runs",
       .run(Date.now(),"project-day",JSON.stringify({project:slug}),"done",slug+"-previous-result");
   }
   const id = w.runProjectNow("alpha")!;
-  await waitFor(() => w.queueItem(id)?.status === "done");
-  const answer = String(w.queueItem(id)?.result);
+  // The mock only echoes the prompt. Its proposal must stay a draft.
+  await waitFor(() => w.queueItem(id)?.status === "failed");
+  assert.match(String(w.queueItem(id)?.result), /No actions ran/);
+  const answer = String(w.db.prepare("select body from drafts").get()?.body);
   assert.match(answer,/alpha-previous-result/);
   assert.doesNotMatch(answer,/beta-previous-result/);
   assert.doesNotMatch(answer,/report kind=experiment/);
@@ -346,4 +350,13 @@ test("Tact MCP receives redacted starts, finishes and owner corrections over Str
   assert.equal(calls[1].arguments.run,"remote-1");
   assert.equal(calls[2].arguments.scope,"wingman");
   assert.doesNotMatch(JSON.stringify(calls),/example-only/);
+});
+
+test("a model cannot announce a send before any tool ran", async t => {
+  const { w } = await fixture(t, false), spoken: string[] = [];
+  w.on(e => { if (e.type === "delta") spoken.push(e.text); });
+  const result = await w.handle("Please help with FAKE_SEND today");
+  assert.equal(result.ok, false);
+  assert.match(result.say, /verify/);
+  assert.doesNotMatch(spoken.join(""), /sent the email/);
 });

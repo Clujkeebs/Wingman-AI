@@ -685,6 +685,7 @@ struct Dock<Above: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var opened = Date.distantPast
     @ObservedObject private var hand = Hand.shared
+    @ObservedObject private var speech = Voice.shared
     private var clean: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var holds: Bool { place.map { !hand.of($0).isEmpty } ?? false }
     private var ready: Bool { !clean.isEmpty || holds }
@@ -692,6 +693,21 @@ struct Dock<Above: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             TroubleLine()
+            if let draft = speech.unsent, draft.place == (place ?? .wingman), !listening {
+                HStack {
+                    Button {
+                        typed = [typed, draft.text].filter { !$0.isEmpty }.joined(separator: " ")
+                        speech.unsent = nil
+                        speech.problem = ""
+                        typing = true
+                        focused = true
+                    } label: {
+                        Label("Edit unsent speech", systemImage: "pencil")
+                    }
+                    Spacer()
+                    Button("Discard") { speech.unsent = nil; speech.problem = "" }
+                }.font(.subheadline).foregroundStyle(Palette.accent)
+            }
             above()
             if let place { HandLine(place: place) }
             HStack(alignment: .bottom, spacing: 10) {

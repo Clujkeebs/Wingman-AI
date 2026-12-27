@@ -556,3 +556,29 @@ test("setup starts one grounded look only when there is context and permission",
   assert.equal(w.firstLook(), false);
   await idle();
 });
+
+test("look ahead follows up once on recent unfinished work, without repeating the action", () => {
+  const { w } = rig(), a = w.agents.create({ name: "Scout", role: "research" });
+  const follow = () => w.notices.list().filter(n => n.key?.startsWith("follow:"));
+  const finish = (outcome: "failed" | "partial" | "done") => {
+    const id = w.runs.begin(a.id, "message", "private words");
+    w.runs.end(id, { outcome }); return id;
+  };
+  const minute = 60_000, now = Date.now();
+  w.notices.setQuiet("off");
+  finish("failed"); w.checkProgress(now + 11 * minute);
+  assert.equal(follow().length, 0);
+  w.setProactive(true);
+  finish("partial"); finish("done"); w.checkProgress(now + 12 * minute);
+  assert.equal(follow().length, 0);
+  const id = finish("partial");
+  w.agents.set(a.id, { status: "paused" }); w.checkProgress(now + 13 * minute);
+  assert.equal(follow().length, 0);
+  w.agents.set(a.id, { status: "idle" }); w.checkProgress(now + 14 * minute);
+  w.checkProgress(now + 50 * minute);
+  assert.equal(follow().length, 1);
+  assert.equal(follow()[0]?.agent, a.slug);
+  assert.equal(follow()[0]?.key, "follow:" + id);
+  assert.doesNotMatch(JSON.stringify(follow()), /private words/);
+  assert.equal(w.db.prepare("select count(*) n from queue where lane='agent'").get()?.n, 0);
+});

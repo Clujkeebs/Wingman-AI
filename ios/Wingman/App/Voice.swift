@@ -86,7 +86,35 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
     private var turn: Task<Void, Never>?
 
     private var engine = AVAudioEngine()
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    static let languageKey = "speechLanguage"
+    static let languageOptions = SFSpeechRecognizer.supportedLocales().map(\.identifier).sorted {
+        languageTitle($0).localizedCaseInsensitiveCompare(languageTitle($1)) == .orderedAscending
+    }
+    static func languageTitle(_ id: String) -> String {
+        Locale.current.localizedString(forIdentifier: id) ?? id
+    }
+    private static func makeRecognizer() -> SFSpeechRecognizer? {
+        let saved = UserDefaults.standard.string(forKey: languageKey) ?? ""
+        if !saved.isEmpty { return SFSpeechRecognizer(locale: Locale(identifier: saved)) }
+        return SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    }
+    private var recognizer = Voice.makeRecognizer()
+    var languageName: String { recognizer.map { Self.languageTitle($0.locale.identifier) } ?? "Unavailable" }
+    var localRecognition: Bool { recognizer?.supportsOnDeviceRecognition == true }
+    func updateLanguage() {
+        guard !live, !noting, !talkMode, mode != .command else { return }
+        stopListening()
+        recognizer = Self.makeRecognizer()
+        problem = recognizer == nil ? "Speech is unavailable in that language." : ""
+        if Self.wakeEnabled { applySettings() }
+        objectWillChange.send()
+    }
+    struct Unsent {
+        let place: Place
+        let text: String
+    }
+    @Published var unsent: Unsent?
+    private var pause: TimeInterval { UserDefaults.standard.bool(forKey: "speechExtraPause") ? 1.1 : 0 }
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var synth = AVSpeechSynthesizer()
@@ -191,7 +219,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
                 beginTask()
             } else if alwaysOn {
                 rest()
-                problem = "Hey Wingman needs on-device speech recognition. Tap to talk instead."
+                problem = "Hands-free calls need on-device recognition. Choose another speech language in Settings → Voice or tap to talk."
             }
         } catch {
             stopListening()
@@ -232,6 +260,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
             closeMic()
             // A fresh engine reads the format of the microphone in use now. An old one can crash on a changed one.
             engine = AVAudioEngine()
+            // Suppress speaker echo for a call. Headsets already separate playback and input.
+            if live && !headphones {
+                try? engine.inputNode.setVoiceProcessingEnabled(true)
+            }
             let fmt = engine.inputNode.outputFormat(forBus: 0)
             guard fmt.channelCount > 0, fmt.sampleRate > 0 else { throw URLError(.cannotDecodeRawData) }
             engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in
@@ -259,7 +291,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         ending.hear(loud)
         guard mode == .command, finishing == nil else { return }
         level = level * 0.5 + loud * 0.5
-        if ending.finished() { finishCommand() }
+        if ending.finished(extraPause: pause) { finishCommand() }
     }
 
     /// After a command with no wake phrase to wait for: the microphone goes off, unless the bubble needs it to
@@ -690,7 +722,11 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         req.shouldReportPartialResults = true
         req.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition || LocalAnswer.on
         req.taskHint = .dictation
-        req.contextualStrings = Vocabulary.shared.hints()
+        // Contact names and agent names are local hints only.
+        if req.requiresOnDeviceRecognition {
+            let names = HomeFeed.shared.agents.map(\.name)
+            req.contextualStrings = Hints.withTeam(names, vocabulary: Vocabulary.shared.hints())
+        }
         req.addsPunctuation = SharedConfig.flowMode || noting
         request = req
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
@@ -716,13 +752,26 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         }
     }
 
-    private func onResult(_ result: SFSpeechRecognitionResult?, _ error: Error?) {
-        if error != nil, result == nil {
+    private func keepUnsent(_ text: String) {
+        let place: Place
+        if live { place = LiveCall.shared.agent.map { .agent($0) } ?? .wingman }
+        else if let target = Stage.shared.hearing {
+            let prefix = Stage.ear("")
+            place = target.hasPrefix(prefix) ? .group(String(target.dropFirst(prefix.count))) : .agent(target)
+        } else { place = .wingman }
+        unsent = Unsent(place: place, text: text)
+    }
+
+    func onResult(_ result: SFSpeechRecognitionResult?, _ error: Error?) {
+        if error != nil {
             if mode == .command {
-                if raw.isEmpty {
-                    problem = "Speech stopped. Nothing was sent. Tap to try again."
-                    cancelCommand()
-                } else { deliver() } // what you said was heard
+                // A recognition error can cut a sentence off before “don't send it”.
+                // Never treat a partial command as an instruction after an error.
+                if !raw.isEmpty && !noting && !choosing && !talkMode && !SharedConfig.flowMode && Stage.shared.before.isEmpty {
+                    keepUnsent(raw)
+                }
+                problem = "Speech stopped. Nothing was sent."
+                cancelCommand()
             } else if mode == .wake {
                 let delay = min(2, 0.15 * pow(2, Double(min(misses, 5))))
                 misses += 1
@@ -775,7 +824,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
                     onListening?(true)
                     scheduleEndpoint(delay: 1600)
                     onPartial?(spoken.text)
-                    if final { deliver() }
+                    if final { finishSegment() }
                     return
                 }
                 if final { beginTask() }
@@ -810,7 +859,19 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         }
         guard final else { return }
         // Only the greeting so far: keep listening for the rest.
-        if raw.isEmpty { beginTask() } else { deliver() }
+        if raw.isEmpty { beginTask() } else { finishSegment() }
+    }
+
+    // A recognizer final can be just the first clause. Carry it across the restart
+    // until the owner has actually paused or explicitly tapped Send.
+    private func finishSegment() {
+        guard finishing == nil, !noting, !choosing, !talkMode,
+              Endpointer.keepListening(raw, extraPause: pause), !ending.finished(extraPause: pause) else {
+            deliver()
+            return
+        }
+        beginTask(after: raw)
+        scheduleEndpoint(delay: 1900)
     }
 
     private func show(_ text: String, _ others: [String]) {
@@ -822,10 +883,18 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
 
     private func scheduleEndpoint(delay: Int = 1200) {
         endpoint?.cancel()
+        let timeout = delay + (raw.isEmpty || Endpointer.patience(raw) <= 0.5 ? 0 : Int(pause * 1000))
         endpoint = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(delay)) // end of utterance
-            guard let self, !Task.isCancelled else { return }
-            self.finishCommand()
+            do { try await Task.sleep(for: .milliseconds(timeout)) } catch { return }
+            guard let self, !Task.isCancelled, self.mode == .command else { return }
+            // A long word or delayed partial must not make the fixed timer win over the microphone.
+            if !self.ending.quiet(), !self.ending.finished(extraPause: self.pause), Date().timeIntervalSince(self.commandAt) < 90 {
+                self.scheduleEndpoint(delay: 450)
+                return
+            }
+            if !self.ending.quiet(), Date().timeIntervalSince(self.commandAt) >= 90 {
+                self.onResult(nil, URLError(.timedOut))
+            } else { self.finishCommand() }
         }
     }
 
@@ -880,6 +949,13 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         }
         if let reply {
             if !t.isEmpty { reply(t) }
+            return
+        }
+        if !talkMode, !t.isEmpty, !noting, !SharedConfig.flowMode, Stage.shared.before.isEmpty,
+           let reason = MiniRules.shared.holdCommand(t) {
+            problem = reason
+            if reason.hasSuffix("?") { keepUnsent(t) }
+            say(reason, kept: LocalAnswer.on || Alone.on)
             return
         }
         if !talkMode && !t.isEmpty { onCommand?(t, others); if !live { askForNames() } }

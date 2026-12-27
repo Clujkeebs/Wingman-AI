@@ -186,11 +186,11 @@ struct SettingsPage: View {
                 .pickerStyle(.inline).labelsHidden()
             } header: { Text("Ask me first") } footer: { Footnote("Payments need your OK. For each agent, choose More to review exceptions for messages and posts.") }
             Section {
-                Toggle("Look ahead for me", isOn: Binding(get: { prefs.proactive }, set: { prefs.set("proactive", $0) }))
+                Toggle("Look ahead for me", isOn: Binding(get: { prefs.proactive }, set: { on in Task { _ = await prefs.saveChoices(["proactive": on, "lookNow": on]) } }))
                 Picker("Quiet at night", selection: Binding(get: { prefs.quiet }, set: { prefs.set("quiet", $0) })) {
                     ForEach(Prefs.nights(prefs.quiet), id: \.self) { Text(Prefs.night($0)).tag($0) }
                 }
-            } footer: { Footnote("Off, Wingman does only what you ask. On, it checks a few times a day what is going on, starts your morning with what matters, and offers to help. Reminders ring at night too.") }
+            } footer: { Footnote("Get suggestions during the day and a follow-up when work stalls. Wingman won’t retry a task from a follow-up. Reminders still ring during quiet hours.") }
             Section { NavigationLink("Rules", value: "rules") } footer: { Footnote("Things it must never do, or always ask about.") }
             if !prefs.problem.isEmpty { Text(prefs.problem).font(.callout).foregroundStyle(Palette.bad) }
         }
@@ -382,6 +382,9 @@ struct ServerPage: View {
 
 /// How it sounds, and the names it has learned to hear.
 struct VoicePage: View {
+    @AppStorage(Voice.languageKey) private var language = ""
+    @AppStorage("speechExtraPause") private var longerPause = false
+    @ObservedObject private var call = LiveCall.shared
     @AppStorage("alwaysListen") private var alwaysListen = false
     @AppStorage("followUp") private var followUp = false
     @AppStorage("speakWhen") private var speak = Speech.When.spoke
@@ -404,6 +407,19 @@ struct VoicePage: View {
                     Text("Private answers stay on this device. Choose an installed voice to hear them.").font(.callout)
                 }
                 if !voice.speechProblem.isEmpty { Text(voice.speechProblem).font(.callout).foregroundStyle(Palette.bad) }
+            }
+            Section {
+                Picker("Speech language", selection: $language) {
+                    Text("Device language").tag("")
+                    ForEach(Voice.languageOptions, id: \.self) { id in
+                        Text(Voice.languageTitle(id)).tag(id)
+                    }
+                }
+                .disabled(call.active || voice.noting || voice.talkMode || voice.mode == .command)
+                .onChange(of: language) { _, _ in voice.updateLanguage() }
+                Toggle("Give me more time to finish", isOn: $longerPause)
+            } header: { Text("Understanding you") } footer: {
+                Text(voice.localRecognition ? "\(voice.languageName) · Speech recognition runs on this device." : "\(voice.languageName) · On-device speech recognition unavailable. Private mode and calls need a supported language.")
             }
             Section {
                 Picker("Speak answers", selection: $speak) { ForEach(Speech.When.allCases) { Text($0.title).tag($0) } }

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { timeIn } from "../src/core/abroad.ts";
-import { first, match, plan, sofar, sorry, sure, theirs, told, type Piece, type Plan, type Step } from "../src/core/mini.ts";
+import { first, holdCommand, match, plan, sofar, sorry, sure, theirs, told, type Piece, type Plan, type Step } from "../src/core/mini.ts";
 
 const TZ = "America/New_York", NOW = Date.parse("2026-12-25T15:00:00Z"); // Friday, 10 in the morning there
 const go = (said: string | string[], o: object, answer?: string): Plan => plan(JSON.stringify(o), { said: [said].flat(), answer }, NOW, TZ);
@@ -181,4 +181,25 @@ test("list-first additions keep the verb, language and named destination", () =>
 test("trip capacity rounds up only for matching units", () => {
   assert.deepEqual(first("Our truck holds 8 boxes per trip. How many trips will 17 boxes take?", NOW, TZ), {do:"say",text:"3 trips."});
   assert.equal(first("Our truck holds 8 boxes per trip. How many trips will 17 people take?", NOW, TZ), null);
+});
+
+test("spoken retractions and unfinished reminders outrank even a confident generated action", () => {
+  for (const said of ["Open Maps. Actually, stop!", "Set a timer for an hour — no, forget that.", "Buy rice, wait don't", "Call the shop never mind", "Remind me to", "Set a reminder about", "Add a task to my work list called"]) {
+    const text = holdCommand(said);
+    assert.ok(text, said);
+    assert.deepEqual(first(said, NOW, TZ), { do: "say", text });
+    assert.deepEqual(go(said, { do: "todo", title: "To" }), { do: "say", text });
+  }
+  for (const allowed of ["Stop", "Never mind", "Remind me to call", "Set a reminder to check the next stop", "Start a list called work"]) assert.equal(holdCommand(allowed), null);
+});
+
+test("spoken quantities keep units, and named lists are read only", () => {
+  for (const [q, answer] of [["Four bags contain six oranges each how many oranges in total", "24 oranges."], ["How many tables for 23 guests if each table seats six?", "4 tables."], ["I have 20 pens and I sell twelve. How many pens are left?", "8 left."]] as const)
+    assert.deepEqual(first(q, NOW, TZ), { do: "say", text: answer });
+  for (const q of ["How many cars for 9 people if each car seats zero?", "I have 3 pens and I sell 8 how many are left", "Two bags hold four apples each how many oranges in all"]) assert.equal(first(q, NOW, TZ), null);
+  for (const q of ["Read me my workshop list please", "Show remaining items on my workshop list"]) {
+    const result = first(q, NOW, TZ);
+    assert.equal(result?.do, "run");
+    if (result?.do === "run") assert.deepEqual(result.steps.map(x => [x.tool, x.changes, x.args.list]), [["todos", false, "workshop"]]);
+  }
 });
