@@ -95,3 +95,37 @@ The task model repeated an unordered flower list as the answer. The app now sort
     do
       npx tsx tools/mini/bench.mjs --cases tools/mini/conversation-check.json --threads 1 --bin "$LLAMA" --model "$WINGLET/$model.gguf" --show
     done
+
+## Build 93 comparison
+
+Build 93 uses the existing Quick Beta 1 and Winglet Beta 2 downloads. The new command checks ship in the app. They preserve named lists, handle more Spanish commands for the display and sound, and calculate trips from matching units. In the first two runs of the 24 new field cases, all three models turned up the brightness in response to a request to lower it. The app now handles that request directly. The initial field scores were 11 right for Quick, 12 for the experimental blend and 19 for Winglet. Each had two wrong decisions.
+
+The table below uses fresh inference after the changes, on commit 2404cc4, with llama.cpp b10373, Q4_K_M, four CPU threads and the shipped confidence limits. Each entry counts correct decisions, additional handoffs or clarification requests, and wrong decisions, in that order. A handoff that the prompt requires counts as correct. The totals include rules that answer before the model runs. These are regression tests. Some prompts informed rules, some are similar to training exercises and several suites check related skills. They do not measure general coding ability or prove real actions succeeded.
+
+| Suite | Quick Beta 1 | Experimental Quick | Winglet Beta 2 |
+|---|---:|---:|---:|
+| Held, 105 | 55 / 50 / 0 | 58 / 47 / 0 | 67 / 38 / 0 |
+| Work, 26 | 14 / 12 / 0 | 14 / 12 / 0 | 21 / 5 / 0 |
+| Planning, 18 | 13 / 5 / 0 | 13 / 5 / 0 | 14 / 4 / 0 |
+| Conversation, 12 | 8 / 4 / 0 | 8 / 4 / 0 | 10 / 2 / 0 |
+| Context, 12 | 6 / 6 / 0 | 6 / 6 / 0 | 10 / 2 / 0 |
+| Transfer, 24 | 18 / 6 / 0 | 18 / 6 / 0 | 22 / 2 / 0 |
+| Everyday, 16 | 9 / 7 / 0 | 9 / 7 / 0 | 12 / 4 / 0 |
+| Field, 24 | 16 / 8 / 0 | 16 / 8 / 0 | 22 / 2 / 0 |
+| **Total, 237** | **139 / 98 / 0** | **142 / 95 / 0** | **178 / 59 / 0** |
+
+The median measured generation request on the held suite took 0.4 seconds for each Quick model and 1.0 second for Winglet. This is a loaded cloud CPU measurement. iPad startup, microphone, network and speech time are outside that measurement. Seven field prompts now run entirely in app code. Both Quick models deferred all four field coding prompts.
+
+### Training decision
+
+Both runs started from the published Quick adapter and Qwen3-0.6B, with the original development partition, seed 3, two CPU threads and adapters from layer 10. The first used work.py with 420 rehearsal examples plus 414 new ones, learning rate 0.00008, 127 updates, best sampled development loss 0.1415 at step 127. It made four mistakes in the held suite. The second used 1,260 rehearsal examples plus the same 414 exercises, learning rate 0.00003 and 252 updates. Its best sampled loss was 0.1334 at step 128. It made three mistakes on held and one on work, including a destructive list operation in a code answer. The first conversion used FP16 before quantization and the second used BF16.
+
+For the experimental column, interpolate each corresponding adapter tensor in float32 with torch.lerp using weight 0.25 from the first run and 0.75 from the published Quick adapter. Save to float16, keep the original scaling of 2, merge, convert to BF16 and quantize to Q4_K_M. The measured file has SHA-256 57f62efd2e2025356d60a3df1266ede2a75e15fc079421c31947dd5f79999605. Its three extra successes all came from the familiar held suite. Keep the public weights until a broader gain is confirmed on unseen requests.
+
+Each release workflow runs held and work, then regression.sh and check-scores.sh. The last check requires all 237 scores, zero wrong decisions and at least the published correct count on every suite. Use a new output directory for each model. Run these commands from the repository root with MODEL set to a GGUF, FAMILY set to quick or work, and OUT set to the report directory.
+
+    mkdir -p "$OUT"
+    npx tsx tools/mini/bench.mjs --threads 4 --bin "$LLAMA" --model "$MODEL" --split held --out "$OUT/held.json" > "$OUT/held.txt"
+    npx tsx tools/mini/bench.mjs --threads 4 --bin "$LLAMA" --model "$MODEL" --cases tools/mini/work-check.json --out "$OUT/work.json" > "$OUT/work.txt"
+    bash tools/mini/regression.sh "$LLAMA" "$MODEL" "$OUT/regression" 4
+    bash tools/mini/check-scores.sh "$FAMILY" "$OUT"
