@@ -437,7 +437,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       }
       if (p.startsWith("/v1/oauth/") || p.startsWith("/v1/services")) res.setHeader("cache-control", "no-store");
       // Cheap to poll while the owner types the GitHub code.
-      if (p === "/v1/oauth/github/status" && req.method === "GET") return json(res, 200, { connected: !!w.github.token, code: w.github.pending, error: w.github.error });
+      if (p === "/v1/oauth/github/status" && req.method === "GET") return json(res, 200, { connected: !!w.github.configured, code: w.github.pending, error: w.github.error });
       const om = p.match(/^\/v1\/oauth\/([a-z0-9_-]+)\/(start|signout)$/);
       if (om && req.method === "POST") {
         const name = om[1];

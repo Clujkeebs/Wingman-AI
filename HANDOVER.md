@@ -3,6 +3,8 @@
 Where the work stands, for whoever goes on with it. Kept up to date with every push. No names, mail addresses or keys in here: the
 repository is public.
 
+GitHub on the server. The device poll, connection prompt and agent now recognize the configured server credential as well as a CLI login. A configured account does not imply repository access. For an existing project, code_session accepts project or an explicit repo. Project lookup and Tact handoff check authorized GitHub results instead of guessing from the first page or a stale list. A conflicting match or session needs a choice. Check real device login separately. No iOS or model rebuild for this server change.
+
 Build 96 held at 262455d. The app and device compiled and 260 of 261 simulator tests passed. Recovery accepted a saved range inside an emoji. A small dark screenshot job also timed out. The next candidate validates both UTF-16 endpoints against whole characters, tests flags, accents and joined emoji, and shortens the toolbar for accessibility sizes. See handover/COSTS.md for the optional read-only meter check. The installed app remains on its previous release until a new green run is selected.
 
 iPad candidate under review. See handover/IPAD.md for the case matrix. Hardware Return is handled in the focused shared Dock. Failed deliveries can be reviewed without retrying. Agent options use one-time question IDs. Group, agent and main chat share the compact inbox. Stop targets the foreground chat turn. ReplayKit requires a recent authorized frame and checks session changes. Validate on an iPad before claiming hardware behavior. Keep the existing release pointer until the new run is fully green and its screenshots are inspected.

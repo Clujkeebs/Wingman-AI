@@ -10,6 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { Wingman } from "../src/brain/wingman.ts";
+import { buildServers } from "../src/brain/agent.ts";
 import { startServer } from "../src/brain/server.ts";
 import { openDb } from "../src/core/db.ts";
 import { projectName, Tact } from "../src/core/tact.ts";
@@ -117,4 +118,69 @@ test("signing in starts nothing and shows nothing, and what an AI noted about on
   const heard = async (q: string) => w.memory.about(q, await w.memory.recall(q, w.core.scopes(q), 6)).map(m => m.body).join("|");
   assert.equal(await heard("open my eBay store"), ""); assert.equal(await heard("open the login page"), ""); assert.match(await heard("how is the login page of Harbour doing"), /opens slowly/); assert.match(await heard("what do I sell, pottery or cards?"), /pottery/);
   b.close(); t.close();
+});
+
+test("GitHub service, device poll and agent agree about a configured server connection", async () => {
+  const t = await tact(), b = await brain(t.url);
+  try {
+    process.env.GITHUB_TOKEN = "fixture-server-connection";
+    assert.equal((await b.api("/v1/services/github")).connected, true);
+    assert.equal((await b.api("/v1/oauth/github/status")).connected, true);
+    assert.match(await b.w.askToConnect("GitHub", 0), /linked/i);
+    assert.equal(b.w.wants, "");
+    delete process.env.GITHUB_TOKEN;
+    assert.equal((await b.api("/v1/oauth/github/status")).connected, false);
+  } finally { delete process.env.GITHUB_TOKEN; b.close(); t.close(); }
+});
+
+test("project handoff checks all GitHub pages, exact owners, ambiguity and connection changes", async () => {
+  const t = await tact(), b = await brain(t.url), original = globalThis.fetch;
+  try {
+    process.env.GITHUB_TOKEN = "fixture-one";
+    let changed = false, denied = false, swap = false;
+    globalThis.fetch = async (url, init) => {
+      if (!String(url).startsWith("https://api.github.com/")) return original(url, init);
+      if (denied) return new Response("private upstream detail", { status: 401 });
+      if (swap) process.env.GITHUB_TOKEN = "fixture-new";
+      if (changed) return Response.json([{ full_name: "beta/kestrel" }]);
+      if (new URL(String(url)).searchParams.get("page") === "2") return Response.json([{ full_name: "east/kestrel" }, { full_name: "east/Ship-Desk" }]);
+      return Response.json([{ full_name: "west/kestrel" }], { headers: { link: '<https://api.github.com/user/repos?page=2>; rel="next"' } });
+    };
+    assert.equal(await b.w.core.repoFor("Ship Desk"), "east/Ship-Desk");
+    assert.equal(await b.w.core.repoFor("EAST/kestrel"), "east/kestrel");
+    assert.equal(await b.w.core.repoFor("wrong/kestrel"), null);
+    assert.equal(await b.w.core.repoFor("???"), null);
+    await assert.rejects(b.w.core.repoFor("kestrel"), /Which.*(east|west)\/kestrel.*(east|west)\/kestrel/);
+    t.asks.push({ id: "pick1", ask: "Check the release", project: "kestrel", asked: 1 });
+    await b.api("/v1/tact?fresh=1");
+    const r = await b.api("/v1/tact/take", { ask: "pick1" });
+    assert.equal(r.code, 409); assert.match(r.error, /Which/);
+    assert.equal(b.w.agents.list().length, 0);
+    changed = true; process.env.GITHUB_TOKEN = "fixture-two";
+    assert.equal(await b.w.core.repoFor("kestrel"), "beta/kestrel");
+    denied = true;
+    await assert.rejects(b.w.core.repoFor("kestrel"), /Reconnect GitHub/);
+    denied = false; swap = true;
+    await assert.rejects(b.w.core.repoFor("kestrel"), /changed/);
+  } finally { globalThis.fetch = original; delete process.env.GITHUB_TOKEN; b.close(); t.close(); }
+});
+
+test("code_session resolves a named project once per request and steers its existing session", async () => {
+  const t = await tact(), b = await brain(t.url);
+  try {
+    const turns: number[] = [];
+    b.w.tellAgent = a => { turns.push(a.id); };
+    b.w.core.repoFor = async p => p === "Ship Desk" ? "shop/Ship-Desk" : null;
+    const tool = (buildServers(b.w, "me", { on: false }) as any).wingman.instance._registeredTools.code_session;
+    const go = async (project: string) => (await tool.handler({ project, goal: "Review the tests", name: "Coder" })).content[0].text;
+    assert.match(await go("unknown"), /Not done/);
+    assert.equal(turns.length, 0);
+    assert.match(await go("Ship Desk"), /shop\/Ship-Desk/);
+    await go("Ship Desk");
+    assert.equal(b.w.agents.list().length, 1);
+    assert.deepEqual(turns, [turns[0], turns[0]]);
+    b.w.makeAgent({ name: "Second", role: "Check tests", repo: "shop/ship-desk", kind: "code" });
+    assert.match(await go("Ship Desk"), /Which existing coding session/);
+    assert.equal(turns.length, 2);
+  } finally { b.close(); t.close(); }
 });

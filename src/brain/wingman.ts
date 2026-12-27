@@ -2181,7 +2181,7 @@ export class Wingman {
     const e = custom || this.mcpAdded()[id]?.url && !CATALOG.some(c => c.id === id) ? undefined : entry(id), name = e?.id ?? id;
     try {
       let r: { url?: string; code?: string; connected?: boolean };
-      if (name === "github" && !custom) r = await this.github.start();
+      if (name === "github" && !custom) r = process.env.GITHUB_TOKEN?.trim() ? { connected: true } : await this.github.start();
       else if (e?.app) {
         const page = this.composio.linked ? await this.composio.link(e.app).catch(err => { if (/40[13]|unauthor|invalid.?token|expired/i.test(String(err.message))) return undefined; throw err; }) : undefined;
         if (page === null) { this.refreshWarm(); r = { connected: true }; }
@@ -2197,13 +2197,14 @@ export class Wingman {
   }
   /** Is this one linked now? Asked every few seconds while its sign-in page is open. */
   async accountState(id: string): Promise<{ id: string; connected: boolean }> {
+    if (id === "github") return { id, connected: !!this.github.configured };
     const e = entry(id), was = this.linkedApps();
     if (e?.app && !(e.id in this.mcpAll())) {
       const s = this.composio.linked ? (await this.composio.states([e.app], true))[e.app] : undefined, on = s?.state === "connected";
       if (on !== was.includes(e.id)) { this.linkApps(on ? [...was, e.id] : was.filter(x => x !== e.id)); this.log(`connect: ${e.id} ${on ? "linked" : "gone"}`); if (on) this.linkedNow(e.id); }
       return { id, connected: on };
     }
-    return { id, connected: id === "mailbox" ? !!this.mailbox : id === "github" ? !!this.github.token : e?.id === "tact" ? this.tact.remote : !!accessToken(this.db, id) };
+    return { id, connected: id === "mailbox" ? !!this.mailbox : e?.id === "tact" ? this.tact.remote : !!accessToken(this.db, id) };
   }
   /** A mailbox with an app password, when there is one. It goes before Gmail through Composio. */
   mailbox: Mailbox | null = null;
@@ -2258,9 +2259,9 @@ export class Wingman {
   /** "Connect my Gmail", or a job that needs it: the sign-in opens on the device, and this answers once it is linked, so
    *  whoever asked simply goes on. Only the owner can sign in. */
   async askToConnect(said: string, wait = 3 * 60_000, signal?: AbortSignal): Promise<string> {
-    const id = said === "github" ? said : MAILBOX.test(said) ? "mailbox" : named(said)?.id ?? said, e = entry(id), name = id === "github" ? "GitHub" : id === "mailbox" ? "your mail" : e?.name;
+    const id = /^github$/i.test(said.trim()) ? "github" : MAILBOX.test(said) ? "mailbox" : named(said)?.id ?? said, e = entry(id), name = id === "github" ? "GitHub" : id === "mailbox" ? "your mail" : e?.name;
     if (!name) return `There is no one-tap sign-in for "${said.slice(0, 40)}".`;
-    if ((await this.accountState(id)).connected) return `${name} is linked and answers.`;
+    if ((await this.accountState(id)).connected) return id === "github" ? "GitHub is linked. Check the requested repository for access." : `${name} is linked and answers.`;
     if (id === "github" && !(await this.github.available())) return "GitHub sign-in isn't on this brain yet.";
     if (!this.apps) { this.notices.add({ kind: "needs", title: `Sign in to ${name}`, body: "Open Wingman and it comes up.", key: `connect:${id}` }); this.wants = id; return `They have to sign in to ${name} first, and Wingman isn't open on a device. They got a notification; it opens by itself in Wingman.`; }
     if (this.hands.paired && this.hands.ownBundle()) await quietly(() => this.hands.openApp(this.hands.ownBundle())).catch(() => {}); // no reason to start the helper: he is in Wingman, or its app tells him

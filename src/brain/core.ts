@@ -143,21 +143,50 @@ export class Core {
       goal = a.ask; project = a.project;
     }
     if (scan(goal).flagged) throw new Error("That text tries to give orders, so I left it alone. Tell an agent in your own words.");
-    const repo = project ? await this.repoFor(project) : null, there = repo ? this.w.agents.list().find(a => a.repo?.toLowerCase() === repo.toLowerCase() && a.slug !== SELF) : null;
+    const repo = project ? await this.repoFor(project) : null, there = repo ? this.sessionFor(repo) : null;
     const first = `Go on with this: ${goal}${notes ? `\nAnother AI of mine worked on it and left these notes. Check what is true now before you build on them.\n${asData("notes from another AI", notes.slice(0, 6000)).text}` : ""}${o.ask ? `\nWhen it is done and checked, mark it with open_asks: id ${o.ask}, state done, and the proof.` : ""}`;
-    if (there) { this.w.tellAgent(there, first); return there; }
+    if (there) { this.w.tellAgent(there, first, "owner", "message", true); return there; }
     return this.w.makeAgent({ name: goal.replace(/^(?:please|can you|fix|build|make|add|write|create)\s+(?:the|a|an|my)?\s*/i, "").split(/\s+/).slice(0, 3).join(" ").replace(/[^\w\s-]/g, "").slice(0, 28) || "Pick-up", role: goal, ...(repo ? { kind: "code" as const, repo } : {}) }, first);
   }
-  private repos: { at: number; names: string[] } = { at: 0, names: [] };
-  /** The owner's repository that goes by this project name, when GitHub is linked. */
+  sessionFor(repo: string) {
+    const sessions = this.w.agents.list().filter(a => a.kind === "code" && a.repo?.toLowerCase() === repo.toLowerCase());
+    if (sessions.some(a => a.slug === SELF)) throw new Error("Use the Wingman improvement flow for Wingman itself.");
+    if (sessions.length > 1) throw new Error("Which existing coding session? " + sessions.map(a => a.name).join(", "));
+    return sessions[0];
+  }
+  /** Resolve only against this connection. Do not reuse a list across sign-outs or partial reads. */
   async repoFor(project: string): Promise<string | null> {
-    const token = process.env.GITHUB_TOKEN || this.w.github.token; if (!token) return null;
-    if (Date.now() - this.repos.at > 10 * 60_000) try {
-      const r = await fetch("https://api.github.com/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator", { headers: { authorization: `Bearer ${token}`, "user-agent": "wingman" }, signal: AbortSignal.timeout(10_000) });
-      if (r.ok) this.repos = { at: Date.now(), names: ((await r.json()) as any[]).map(x => String(x.full_name)) };
-    } catch { /* without a repository it is an agent's job */ }
-    const want = projectName(project), flat = (s: string) => projectName(s).replace(/[-_.]|(?:mcp|app|ai|web|site)$/g, "");
-    return this.repos.names.find(n => projectName(n) === want) ?? this.repos.names.find(n => flat(n) === flat(want)) ?? null;
+    const token = this.w.github.configured, want = project.trim().toLowerCase();
+    if (!token || !/[a-z0-9]/.test(want)) return null;
+    const full = want.includes("/"), names = new Map<string, string>(), signal = AbortSignal.timeout(10_000);
+    const check = () => {
+      if (this.w.github.configured !== token) throw new Error("The GitHub account changed. Check the connection and try again.");
+    };
+    for (let page = 1; page <= 10; page++) {
+      // Only use the presence of rel=next. Never forward credentials to a supplied link.
+      const url = "https://api.github.com/user/repos?per_page=100&sort=full_name&affiliation=owner,collaborator,organization_member&page=" + page;
+      const r = await fetch(url, { headers: { authorization: "Bearer " + token, "user-agent": "wingman" }, signal, redirect: "error" }).catch(() => null);
+      check();
+      if (r?.status === 401) throw new Error("Reconnect GitHub in Settings to check that repository.");
+      if (!r?.ok) throw new Error("I couldn't check GitHub repositories. Check access or try again later.");
+      const rows = await r.json().catch(() => null);
+      check();
+      if (!Array.isArray(rows)) throw new Error("GitHub returned an incomplete repository list.");
+      for (const row of rows) {
+        const n = row?.full_name;
+        if (typeof n !== "string" || !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(n)) throw new Error("GitHub returned an incomplete repository list.");
+        if (full && n.toLowerCase() === want) return n;
+        names.set(n.toLowerCase(), n);
+      }
+      if (!/rel="next"/i.test(r.headers.get("link") ?? "")) break;
+      if (page === 10) throw new Error("I couldn't check every repository. Give the exact GitHub owner/name.");
+    }
+    if (full) return null;
+    const flat = (s: string) => s.replace(/[ ._-]+/g, "");
+    const match = (normalize: (s: string) => string) => [...names].filter(([n]) => normalize(n.split("/")[1]) === normalize(want)).map(([, n]) => n);
+    const exact = match(s => s), found = exact.length ? exact : match(flat);
+    if (found.length > 1) throw new Error("Which GitHub repository? " + found.slice(0, 5).join(", ") + (found.length > 5 ? " or another owner/name?" : ""));
+    return found[0] ?? null;
   }
   async settle(id: string, how: "done" | "dropped"): Promise<void> {
     const s = this.state();

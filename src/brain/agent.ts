@@ -30,7 +30,7 @@ import { agentEnv } from "../core/agent-env.js";
 import { chownSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Wingman } from "./wingman.js";
-import { inOwnFolder, strange, wroteItself } from "./team.js";
+import { inOwnFolder, repoName, strange, wroteItself } from "./team.js";
 import { isSelf } from "./apart.js";
 import { publishSite, siteName, listSites } from "./sites.js";
 
@@ -119,7 +119,24 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     if (a.picture && !pictures.length) throw new Error("there is no picture here; ask them to send it once more"); const r = await w.tips.from({ link: a.link, text: a.text, about: a.about, pictures: pictures.length ? pictures : undefined }, x, agent ? null : w.warmTask ?? null, run?.signal); return `${r.say}${r.offer ? " (They see the lines with a switch each and decide; you don't have to do anything more with it.)" : ""}`; }));
   const teamTools = mine ? [
     tool("agent_create", "Make one of the owner's own agents: a worker with a name that runs in the background on its own computer, remembers its conversation and reports back. Use it for anything that takes longer than about a minute, that repeats, or that they calls an agent. Pass on everything they said about it in role, and what to do right now in first; for one that repeats, a first run now, so that they see what they get. Check agent_list first: tell an agent that already does this instead of making a second one.", { name: z.string().describe("one or two words they would say, like Scout or Reseller"), role: z.string().describe("its job, in full sentences, with every detail they gave"), first: z.string().optional().describe("what to do now, also for one that repeats; leave out only when they said not to start yet"), schedule: SCHEDULE, task: z.string().optional().describe("what each scheduled run does"), may: MAY.describe("only what they explicitly said it may do without asking") }, async a => tryIt(() => { const x = w.makeAgent({ name: a.name, role: a.role, schedule: a.schedule, task: a.task, may: allowed(a.may) }, a.first); working(x.slug); return `${x.name} exists${a.first ? " and has started" : ""}${x.schedule ? `, runs ${x.schedule}` : ""}. Tell them its name in one sentence.`; })),
-    tool("code_session", "Start a long coding session, like Claude Code: it works on one repository for as long as it takes, tests, commits and pushes its own branch, and reports back. For a new thing without a repository leave repo out. For Wingman itself use improve_wingman. If a session for this repository exists, agent_tell it instead.", { name: z.string(), repo: z.string().optional().describe("owner/name on GitHub"), goal: z.string().describe("everything they said about it") }, async a => tryIt(() => { const x = w.makeAgent({ name: a.name, kind: "code", repo: a.repo, role: a.goal }, a.goal); working(x.slug); return `${x.name} is working${x.repo ? ` on ${x.repo}` : ""}.${x.repo && !w.github.token && !process.env.GITHUB_TOKEN ? " GitHub is not linked: it can read public code but not push. The owner links it once in Settings." : ""}`; })),
+    tool("code_session", "Start or steer a coding session. For existing work use the owner's exact repo or pass their project name to check linked GitHub before asking. Never guess an owner or choose between matches. For a new project omit both. For Wingman itself use improve_wingman.", {
+      name: z.string(), repo: z.string().optional().describe("Explicit GitHub owner/name"), project: z.string().trim().min(1).max(140).optional().describe("Existing project to find on GitHub"), goal: z.string().describe("everything they said about it"),
+    }, async a => tryIt(async () => {
+      if (a.repo && a.project) throw new Error("Use the exact repository or look up a project, one at a time.");
+      const lookup = a.project || (a.repo && !a.repo.includes("/") ? a.repo : undefined);
+      if (a.repo && !lookup && !/^(?:https:\/\/github\.com\/)?[a-z0-9-]+\/[a-z0-9_.-]+\/?$/i.test(a.repo.trim())) throw new Error("Use a GitHub owner/name or a repository URL.");
+      const repo = lookup ? await w.core.repoFor(lookup) : a.repo ? repoName(a.repo) : undefined;
+      if ((a.repo || a.project) && !repo) throw new Error(w.github.configured ? "No verified match. Ask for the GitHub owner/name." : "Connect GitHub to look up the project or give its public owner/name.");
+      const there = repo ? w.core.sessionFor(repo) : undefined;
+      if (there) {
+        w.tellAgent(there, "Coding request: " + a.goal, "owner", "message", true);
+        if (there.status !== "paused") working(there.slug);
+        return there.name + " received the request for " + there.repo + (there.status === "paused" ? " and remains paused." : ".");
+      }
+      const x = w.makeAgent({ name: a.name, kind: "code", repo: repo ?? undefined, role: a.goal }, a.goal);
+      working(x.slug);
+      return x.name + " received the request" + (x.repo ? " for " + x.repo : "") + "." + (x.repo && !w.github.configured ? " GitHub is not linked. It can read public code but cannot push." : "");
+    })),
     tool("agent_tell", "Say something to an agent or coding session: a new job, a correction, an answer. It reads it at once, also while it works.", { agent: z.string(), message: z.string() }, async a => tryIt(() => { const x = pick(a.agent), off = x.status === "paused"; w.tellAgent(x, a.message, "owner", "message", true); if (!off) working(x.slug); return off ? `${x.name} is paused and stays so; it reads this when it goes on. If they want it to work now, use agent_change with paused: false.` : `told ${x.name}`; })),
     tool("agent_list", "The owner's agents and coding sessions: job, what each is doing now, and what it said last.", {}, async () => txt(w.agentList().map(x => `${x.name} (${x.kind === "code" ? `coding${x.repo ? ` on ${x.repo}` : ""}` : "agent"}, ${x.status}${x.schedule ? `, ${x.schedule}` : ""}): ${x.role.slice(0, 160)}${x.step ? `\n  now: ${x.step}` : ""}${x.last ? `\n  last (${x.last.who}): ${x.last.text}` : ""}`).join("\n") || "none yet")),
     tool("agent_read", "The conversation with one agent, newest last.", { agent: z.string(), n: z.number().optional() }, async a => tryIt(() => { const x = pick(a.agent); const said = w.agents.messages(x.id, Math.min(40, a.n ?? 12)); noteContent(taint, said.filter(m => m.who === "agent").map(m => m.text), f => w.markTaint(taint, "agent", f));

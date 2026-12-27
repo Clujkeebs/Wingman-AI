@@ -21,6 +21,8 @@ export class GitHubSignIn {
     return { HOME, PATH, LANG, GH_CONFIG_DIR, XDG_CONFIG_HOME, HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE, SSL_CERT_DIR, TMPDIR, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
   }
   get token() { return this.cached; }
+  /** Same precedence as the hosted connector and git. Presence is not a permissions check. */
+  get configured() { return process.env.GITHUB_TOKEN?.trim() || this.cached; }
   get pending() { return this.code; }
 
   async available(): Promise<boolean> { try { await run(this.bin, ["--version"], { env: this.env, timeout: 8000 }); return true; } catch { return false; } }
