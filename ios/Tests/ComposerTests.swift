@@ -409,10 +409,35 @@ final class NativeSendTests: XCTestCase {
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true }
-        try await waitFor {
-            window.layoutIfNeeded()
-            return ["window", "header", "faces", "menu", "dock", "yes", "no", "reply"].allSatisfy { frames.values[$0]?.count == 1 }
+        let keys = ["window", "header", "faces", "menu", "dock", "yes", "no", "reply"]
+        // CI filters normal print output. Include only geometry and synthetic fixture state on failure.
+        @MainActor func snapshot(_ scroll: UIScrollView?) -> String {
+            let probes = keys.map { key in
+                let rects = frames.values[key] ?? []
+                return "\(key)[\(rects.count)]=\(rects.prefix(2).map { NSStringFromCGRect($0) }.joined(separator: ","))"
+            }.joined(separator: " ")
+            let state = "alone=\(Alone.on) questions=\(b.confirms.count) selected=\(selection.selected == question.id)"
+            guard let scroll else { return state + " " + probes }
+            let rect = scroll.convert(scroll.bounds, to: window)
+            let inset = scroll.adjustedContentInset
+            return state + " " + probes + " scroll=\(NSStringFromCGRect(rect)) offset=\(scroll.contentOffset.y) contentHeight=\(scroll.contentSize.height) insets=\(inset.top),\(inset.bottom)"
         }
+        @MainActor func reached(_ stage: String, scroll: UIScrollView? = nil,
+                                file: StaticString = #filePath, line: UInt = #line,
+                                check: @MainActor () -> Bool) async throws -> Bool {
+            let initial = snapshot(scroll)
+            for _ in 0..<100 {
+                if check() { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let last = snapshot(scroll)
+            XCTFail("Compact approval timeout [\(stage)] initial=\(initial) final=\(last)", file: file, line: line)
+            return false
+        }
+        guard try await reached("initial-probes", check: {
+            window.layoutIfNeeded()
+            return keys.allSatisfy { frames.values[$0]?.count == 1 }
+        }) else { return }
         let viewport = try XCTUnwrap(frames.values["window"]?.first)
         let header = try XCTUnwrap(frames.values["header"]?.first)
         let dock = try XCTUnwrap(frames.values["dock"]?.first)
@@ -442,20 +467,28 @@ final class NativeSendTests: XCTestCase {
             }
             return nil
         }
-        let scroll = try XCTUnwrap(transcript(host.view))
+        guard let scroll = transcript(host.view) else {
+            let geometry = snapshot(nil)
+            XCTFail("Compact approval [transcript-lookup] no matching vertical scroll view. \(geometry)")
+            return
+        }
         @MainActor func visible(_ key: String) -> Bool {
             guard let r = frames.values[key]?.first else { return false }
             return r.height > 0 && r.minY >= header.maxY - 1 && r.maxY <= dock.minY + 1
         }
-        for _ in 0..<2 {
+        for pass in 1...2 {
             let reply = try XCTUnwrap(frames.values["reply"]?.first)
             let target = scroll.contentOffset.y + reply.minY - header.maxY - 4
             scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, target)), animated: false)
-            try await waitFor { visible("reply") && !visible("yes") && !visible("no") }
+            guard try await reached("history-\(pass)", scroll: scroll, check: {
+                visible("reply") && !visible("yes") && !visible("no")
+            }) else { return }
             XCTAssertEqual(frames.values["menu"], [menu])
             // Invoke the production pinned-menu action. No manual scroll back to the answers.
             selection.choose(question)
-            try await waitFor { visible("yes") && visible("no") }
+            guard try await reached("reveal-\(pass)", scroll: scroll, check: {
+                visible("yes") && visible("no")
+            }) else { return }
             XCTAssertEqual(frames.values["menu"], [menu])
         }
         XCTAssertEqual(frames.values["dock"], [dock])
