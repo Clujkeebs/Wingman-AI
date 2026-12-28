@@ -414,13 +414,13 @@ final class NativeSendTests: XCTestCase {
         @MainActor func snapshot(_ scroll: UIScrollView?) -> String {
             let probes = keys.map { key in
                 let rects = frames.values[key] ?? []
-                return "\(key)[\(rects.count)]=\(rects.prefix(2).map { NSStringFromCGRect($0) }.joined(separator: ","))"
+                return "\(key)[\(rects.count)]=\(rects.prefix(2).map { String(describing: $0) }.joined(separator: ","))"
             }.joined(separator: " ")
             let state = "alone=\(Alone.on) questions=\(b.confirms.count) selected=\(selection.selected == question.id)"
             guard let scroll else { return state + " " + probes }
             let rect = scroll.convert(scroll.bounds, to: window)
             let inset = scroll.adjustedContentInset
-            return state + " " + probes + " scroll=\(NSStringFromCGRect(rect)) offset=\(scroll.contentOffset.y) contentHeight=\(scroll.contentSize.height) insets=\(inset.top),\(inset.bottom)"
+            return state + " " + probes + " scroll=\(String(describing: rect)) offset=\(scroll.contentOffset.y) contentHeight=\(scroll.contentSize.height) insets=\(inset.top),\(inset.bottom)"
         }
         @MainActor func reached(_ stage: String, scroll: UIScrollView? = nil,
                                 file: StaticString = #filePath, line: UInt = #line,
