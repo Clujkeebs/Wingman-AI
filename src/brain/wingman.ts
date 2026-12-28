@@ -3449,6 +3449,7 @@ export class Wingman {
     if (!this.reschedule(r.id, next, schedule, long)) return null; const what = r.text.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
     this.back.note({ on: "time", id: r.id, at: r.at, schedule: r.schedule, ...(r.long ? { long: r.long } : {}) }, r.kind === "timer" ? "The timer is as it was." : `It's ${sayWhen(r.at, now, tz, true)} again.`, task); this.audit.log("owner", "reminder.time", r.text.slice(0, 80));
     if (r.kind === "timer") { const min = Math.round(long! / 60_000), h = Math.floor(min / 60), m = min % 60, one = (n: number, s: string) => `${n} ${s}${n === 1 ? "" : "s"}`; return `Timer set for ${long! < 60_000 ? one(Math.round(long! / 1000), "second") : [h && one(h, "hour"), m && one(m, "minute")].filter(Boolean).join(" and ")}${at - now < long! - 5000 ? ", counted from when it began" : ""}.`; }
+    if (r.does && schedule) return `I'll ${what}, ${this.computerSchedule(schedule, next, now, tz)}.`;
     const say = `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : "every week"}, next ` : ""}${sayWhen(next, now, tz, next - now > 20 * 60_000)}`; return r.kind === "alarm" ? `Alarm set, ${say}.` : r.does ? `I'll ${what}, ${say}.` : `I'll remind you ${say}: ${what}.`;
   }
   /** Another time for one that is set. False when it is gone, or that time has passed. */
@@ -3578,13 +3579,20 @@ export class Wingman {
       } else if (!this.eater.back && now - this.eater.at > LOCK_STAY) { this.eater.back = true; this.emit({ type: "speak", always: true, text: "Let's get back to it." }); await this.hands.home(); }
     } finally { this.looking = false; }
   }
+  private computerSchedule(schedule: string, next: number, now: number, tz: string): string {
+    const repeat = /^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : /^weekly/.test(schedule) ? "every week" : schedule;
+    const when = sayWhen(next, now, tz, true);
+    const prefix = when.startsWith("at ") ? "today" : when.startsWith("tomorrow ") ? "starting" : "next";
+    return `${repeat}, ${prefix} ${when}`;
+  }
+
   /** "Set a timer for ten minutes", "remind me to call mom at 5". Null when the time is not certain: then a model reads it. */
   /** Something that is done by itself at that time. Said back in words: "every weekday, next Monday at 9 AM". */
   remindTo(text: string, at: number, every: "day" | "weekday" | "week" | undefined, does: { ask: Timely; on?: Which }, task: number | null, fixed?: string): string {
     const now = Date.now(), tz = this.ownerZone(this.zoneSent.getStore()) ?? "America/New_York", clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at), day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(at).toLowerCase();
     const schedule = fixed ?? (every === "day" ? `daily ${clock}` : every === "weekday" ? `weekdays ${clock}` : every === "week" ? `weekly ${day} ${clock}` : null), next = schedule ? nextRun(schedule, now, tz) : at;
     this.back.note({ on: "job", id: this.addReminder(text, next, "reminder", schedule, does), active: false }, "It won't happen.", task);
-    return `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : /^weekly/.test(schedule) ? "every week" : schedule}, next ` : ""}${sayWhen(next, now, tz, schedule !== null || next - now > 20 * 60_000)}`;
+    return schedule ? this.computerSchedule(schedule, next, now, tz) : sayWhen(next, now, tz, next - now > 20 * 60_000);
   }
   private remind(kind: "timer" | "alarm" | "reminder", text: string, task: number | null, sent?: string): string | null {
     const now = Date.now(), tz = this.ownerZone(sent);

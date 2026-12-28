@@ -211,6 +211,10 @@ final class ComposerTests: XCTestCase {
     @Published var position = ScrollPosition(edge: .bottom)
 }
 
+@MainActor private final class ApprovalFrames {
+    var values: [String: [CGRect]] = [:]
+}
+
 private struct ApprovalTranscript: View {
     let items: [Question]
     let measure: (CGRect) -> Void
@@ -359,6 +363,103 @@ final class NativeSendTests: XCTestCase {
         b.handle(["type": "done", "task": 19, "ok": true, "say": "One answer"])
         XCTAssertEqual(b.requests.map(\.reply), ["One answer"])
         XCTAssertTrue(DraftBook(directory: root).visible.isEmpty)
+    }
+
+    @MainActor func testReselectingPinnedQuestionIssuesAnotherRevealWithoutAnswering() {
+        let selection = PhoneQuestionSelection()
+        let q = Question(id: "repeat", from: "Scout", agent: nil, text: "Proceed?", detail: "", yes: "Yes", no: "No",
+                         accept: { XCTFail("Unexpected approval") }, refuse: { XCTFail("Unexpected refusal") })
+        selection.choose(q)
+        let first = selection.reveal
+        XCTAssertNotNil(first)
+        selection.choose(q)
+        XCTAssertEqual(selection.selected, q.id)
+        XCTAssertNotEqual(selection.reveal, first)
+        let second = selection.reveal
+        selection.selected = nil
+        XCTAssertEqual(selection.reveal, second, "Clearing an expired selection must not move the transcript")
+    }
+
+    @MainActor func testCompactApprovalMenuClearsFacesAndSurvivesTranscriptScroll() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let b = Brain()
+        b.requests = [.init(id: "earlier", text: "Move my dentist appointment to Thursday at 3", codex: false,
+                            reply: "Done. It’s on Thursday at 3 PM, and the clinic confirmed.", finished: true)]
+        b.confirms = ["Shop page", "Scout", "Inbox"].enumerated().map { index, name in
+            var item = PendingConfirm(id: "a\(index + 5)", text: "Put the new product page live", because: [])
+            item.from = name
+            return item
+        }
+        let page = Page(width: 380, height: 480)
+        let frames = ApprovalFrames()
+        let selection = PhoneQuestionSelection()
+        let question = try XCTUnwrap(Question.all(b, HomeFeed.shared).first { $0.id == "a5" })
+        let root = PhoneDay(page: page, selection: selection)
+            .environmentObject(b).environmentObject(Voice.shared).environmentObject(Relay.shared)
+            .environment(\.dynamicTypeSize, .accessibility2)
+            .environment(\.colorScheme, .light)
+            .frame(width: page.width, height: page.height)
+            .approvalBounds("window")
+            .onPreferenceChange(ApprovalBounds.self) { value in
+                Task { @MainActor in frames.values = value }
+            }
+        let host = UIHostingController(rootView: root)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await waitFor {
+            window.layoutIfNeeded()
+            return ["window", "header", "faces", "menu", "dock", "yes", "no", "reply"].allSatisfy { frames.values[$0]?.count == 1 }
+        }
+        let viewport = try XCTUnwrap(frames.values["window"]?.first)
+        let header = try XCTUnwrap(frames.values["header"]?.first)
+        let dock = try XCTUnwrap(frames.values["dock"]?.first)
+        let faces = try XCTUnwrap(frames.values["faces"]?.first)
+        let menu = try XCTUnwrap(frames.values["menu"]?.first)
+        XCTAssertEqual(viewport.width, 380, accuracy: 1)
+        XCTAssertEqual(viewport.height, 480, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(menu.height, 44)
+        XCTAssertGreaterThanOrEqual(menu.width, 44)
+        XCTAssertTrue(viewport.contains(menu) && header.contains(menu))
+        XCTAssertTrue(viewport.insetBy(dx: -1, dy: -1).contains(dock))
+        XCTAssertGreaterThan(dock.minY - header.maxY, 44)
+        XCTAssertLessThanOrEqual(menu.maxX, faces.minX + 0.5)
+        XCTAssertLessThan(menu.maxY, dock.minY)
+        @MainActor func transcript(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, !(scroll is UITextView) {
+                let frame = scroll.convert(scroll.bounds, to: window)
+                let inset = scroll.adjustedContentInset
+                let overflow = scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height
+                if frame.minY >= header.maxY - 1, frame.maxY >= dock.minY - 1,
+                   frame.width >= viewport.width - 1, !frame.intersects(faces), overflow > 1 {
+                    return scroll
+                }
+            }
+            for child in view.subviews {
+                if let scroll = transcript(child) { return scroll }
+            }
+            return nil
+        }
+        let scroll = try XCTUnwrap(transcript(host.view))
+        @MainActor func visible(_ key: String) -> Bool {
+            guard let r = frames.values[key]?.first else { return false }
+            return r.height > 0 && r.minY >= header.maxY - 1 && r.maxY <= dock.minY + 1
+        }
+        for _ in 0..<2 {
+            let reply = try XCTUnwrap(frames.values["reply"]?.first)
+            let target = scroll.contentOffset.y + reply.minY - header.maxY - 4
+            scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, target)), animated: false)
+            try await waitFor { visible("reply") && !visible("yes") && !visible("no") }
+            XCTAssertEqual(frames.values["menu"], [menu])
+            // Invoke the production pinned-menu action. No manual scroll back to the answers.
+            selection.choose(question)
+            try await waitFor { visible("yes") && visible("no") }
+            XCTAssertEqual(frames.values["menu"], [menu])
+        }
+        XCTAssertEqual(frames.values["dock"], [dock])
+        XCTAssertEqual(b.confirms.count, 3)
     }
 
     @MainActor func testApprovalOpensAtSelectorAboveLongRequest() async throws {

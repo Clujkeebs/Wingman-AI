@@ -223,7 +223,7 @@ struct QuestionBlock: View {
             Text(q.yes).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true).foregroundStyle(Palette.buttonText).padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: h).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(Pressed())
+        .buttonStyle(Pressed()).approvalBounds("yes")
     }
     private func no(_ h: CGFloat, short: Bool = false) -> some View {
         Button { Haptics.tick(); withAnimation(reduced ? nil : Spring.answer) { q.refuse() } } label: {
@@ -233,7 +233,7 @@ struct QuestionBlock: View {
             }
             .frame(minHeight: h).background(Palette.line, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(Pressed()).accessibilityLabel(q.no)
+        .buttonStyle(Pressed()).accessibilityLabel(q.no).approvalBounds("no")
     }
 }
 
@@ -316,7 +316,7 @@ struct Turn: View {
                 Label("Draft · on device", systemImage: "pencil.line").font(.caption.bold()).foregroundStyle(Palette.accent)
             }
             if !request.answer.isEmpty {
-                answer.accessibilityIdentifier("chat.reply." + request.id).transition(.opacity)
+                answer.accessibilityIdentifier("chat.reply." + request.id).approvalBounds("reply").transition(.opacity)
             }
             if request.needsScreen && newest {
                 Button("Share screen", systemImage: "rectangle.on.rectangle") {
@@ -482,6 +482,10 @@ struct WingmanTalk: View {
     let page: Page
     /// Where the board opens. Nil: the line above this talk opens it already.
     var board: BoardPlace?
+    var phoneQuestions: [Question]? = nil
+    var sharedSelection: Binding<String?>? = nil
+    var menuInHeader = false
+    var revealQuestion: UUID? = nil
     @EnvironmentObject var brain: Brain
     @EnvironmentObject var voice: Voice
     @EnvironmentObject var relay: Relay
@@ -520,7 +524,7 @@ struct WingmanTalk: View {
     private var fresh: [Int] { phase == .active ? feed.news.filter { !$0.seen }.map(\.id) : [] }
 
     var body: some View {
-        let questions = Question.all(brain, feed)
+        let questions = phoneQuestions ?? Question.all(brain, feed)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 // While you talk your words are the page. Until then the answer stays, and a question always does: the microphone
@@ -537,7 +541,7 @@ struct WingmanTalk: View {
                     }
                     link
                     if questions.isEmpty, !brain.requests.contains(where: \.running) { SetupBlock() }
-                    if !questions.isEmpty { QuestionInbox(questions: questions).id(QuestionInbox.Target.heading) }
+                    if !questions.isEmpty { QuestionInbox(questions: questions, sharedSelection: sharedSelection, menuInHeader: menuInHeader).id(QuestionInbox.Target.heading) }
                     if listening { SpokenWords(text: voice.transcript) }
                 }
             }
@@ -549,10 +553,15 @@ struct WingmanTalk: View {
         .defaultScrollAnchor(count == 0 && questions.isEmpty ? .center : .bottom, for: .alignment)
         .scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
         .modifier(RoomArrival(destination: .wingman))
-        .modifier(ChatPosition(position: $place, newest: newest, questions: questions.map(\.id)))
+        .modifier(ChatPosition(position: $place, newest: newest, questions: questions.map(\.id), menuInHeader: menuInHeader))
+        .onChange(of: revealQuestion) { _, _ in
+            guard menuInHeader, let id = sharedSelection?.wrappedValue,
+                  questions.contains(where: { $0.id == id }) else { return }
+            place.scrollTo(id: QuestionInbox.Target.heading, anchor: .top)
+        }
         .refreshable { await brain.recover(); await feed.load() }
         .safeAreaInset(edge: .top, spacing: 0) { above }
-        .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page, questionPending: !questions.isEmpty) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page, questionPending: !questions.isEmpty).approvalBounds("dock") }
         .task(id: fresh) { await seen(fresh) }
     }
     private var above: some View {

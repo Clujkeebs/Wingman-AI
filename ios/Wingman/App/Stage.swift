@@ -752,20 +752,44 @@ struct PhoneShell: View {
                 CornerRoom(corner: stage.corner, page: page).background { Palette.room.ignoresSafeArea() }
                     .safeAreaInset(edge: .bottom, spacing: 0) { if !stage.cornerTyping || !brain.pressing.isEmpty { CornerFoot(page: page) } }
             } else {
-                VStack(spacing: 0) {
-                    PhoneTop(short: page.short)
-                    // A question needs the place more than the map does.
-                    if stage.acting, brain.pressing.isEmpty { DayRoom(page: Page(width: page.width, height: min(340, page.height * 0.42)), shape: .top).frame(height: min(340, page.height * 0.42)) }
-                    WingmanTalk(page: page)
-                }
+                PhoneDay(page: page)
             }
         }
+    }
+}
+
+/// The menu and its card share a single selection for the lifetime of this room.
+struct PhoneDay: View {
+    let page: Page
+    @EnvironmentObject private var brain: Brain
+    @Environment(\.dynamicTypeSize) private var type
+    @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var stage = Stage.shared
+    @StateObject private var selection = PhoneQuestionSelection()
+
+    init(page: Page, selection: PhoneQuestionSelection? = nil) {
+        self.page = page
+        if let selection { _selection = StateObject(wrappedValue: selection) }
+    }
+
+    var body: some View {
+        let items = Question.all(brain, feed)
+        let pinned = page.short && type.isAccessibilitySize && items.count > 1
+        VStack(spacing: 0) {
+            PhoneTop(short: page.short, picker: pinned ? QuestionMenu(questions: items, selected: $selection.selected, pinnedChoice: { selection.choose($0) }) : nil)
+                .approvalBounds("header")
+            // A question needs the place more than the map does.
+            if stage.acting, brain.pressing.isEmpty { DayRoom(page: Page(width: page.width, height: min(340, page.height * 0.42)), shape: .top).frame(height: min(340, page.height * 0.42)) }
+            WingmanTalk(page: page, phoneQuestions: items, sharedSelection: $selection.selected, menuInHeader: pinned, revealQuestion: selection.reveal)
+        }
+        .onChange(of: items.isEmpty) { _, empty in if empty { selection.selected = nil } }
     }
 }
 
 /// Everyone's face with a word on what they do, and the way to your things and Settings.
 struct PhoneTop: View {
     let short: Bool
+    var picker: QuestionMenu? = nil
     @EnvironmentObject private var brain: Brain
     @EnvironmentObject private var voice: Voice
     @ObservedObject private var stage = Stage.shared
@@ -787,7 +811,13 @@ struct PhoneTop: View {
                 .accessibilityLabel("My things and settings")
             }
             .padding(.leading, 20).padding(.trailing, 12)
-            if !Alone.on { faces }
+            if let picker {
+                // Reserve a fixed control alongside the scrolling faces, outside the transcript.
+                HStack(spacing: 0) {
+                    picker.fixedSize().padding(.leading, 16)
+                    if !Alone.on { faces.approvalBounds("faces") }
+                }
+            } else if !Alone.on { faces.approvalBounds("faces") }
         }
         .padding(.top, 6).padding(.bottom, short ? 6 : 12)
         .background { UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }

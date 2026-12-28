@@ -268,9 +268,9 @@ struct BrowserRoom: View {
     }
     private var take: some View {
         Button { Haptics.tick(); withAnimation(Spring.snappy) { chat.mine.toggle() }; if !mine { typed = "" } } label: {
-            Text(mine ? "Give it back" : "Take over").font(.subheadline.weight(.medium)).lineLimit(1).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 36).background(Paperwhite.ink, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+            Text(mine ? "Give it back" : "Take over").font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.center).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 36).background(Paperwhite.ink, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(Pressed()).accessibilityHint(mine ? "\(agent.name) goes on by itself" : "You tap and type in its browser yourself")
+        .buttonStyle(Pressed()).layoutPriority(1).accessibilityLabel(mine ? "Give it back" : "Take over").accessibilityHint(mine ? "\(agent.name) goes on by itself" : "You tap and type in its browser yourself")
     }
     @ViewBuilder private var screen: some View {
         if let picture = feed.picture, !mine {
