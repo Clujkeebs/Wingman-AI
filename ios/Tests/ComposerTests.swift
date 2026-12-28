@@ -476,11 +476,25 @@ final class NativeSendTests: XCTestCase {
             guard let r = frames.values[key]?.first else { return false }
             return r.height > 0 && r.minY >= header.maxY - 1 && r.maxY <= dock.minY + 1
         }
+        // The first preference delivery can predate the initial question jump and dock inset.
+        // Sample the UIKit offset and SwiftUI frames together across consecutive polls.
         for pass in 1...2 {
+            var previousFrames: [String: [CGRect]]?
+            var previousOffset: CGFloat?
+            guard try await reached("question-ready-\(pass)", scroll: scroll, check: {
+                window.layoutIfNeeded()
+                let current = frames.values
+                let offset = scroll.contentOffset.y
+                defer { previousFrames = current; previousOffset = offset }
+                return previousFrames == current && previousOffset == offset &&
+                    keys.allSatisfy { current[$0]?.count == 1 } && visible("yes") && visible("no")
+            }) else { return }
             let reply = try XCTUnwrap(frames.values["reply"]?.first)
             let target = scroll.contentOffset.y + reply.minY - header.maxY - 4
-            scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, target)), animated: false)
-            guard try await reached("history-\(pass)", scroll: scroll, check: {
+            let start = scroll.contentOffset.y
+            let requested = max(-scroll.adjustedContentInset.top, target)
+            scroll.setContentOffset(CGPoint(x: 0, y: requested), animated: false)
+            guard try await reached("history-\(pass) start=\(start) target=\(requested)", scroll: scroll, check: {
                 visible("reply") && !visible("yes") && !visible("no")
             }) else { return }
             XCTAssertEqual(frames.values["menu"], [menu])
