@@ -204,3 +204,236 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(sent.first, sent.last)
     }
 }
+
+#if DEBUG
+final class NativeSendTests: XCTestCase {
+    @MainActor private func waitFor(_ ready: () -> Bool) async throws {
+        for _ in 0..<100 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("Timed out waiting for native delivery")
+        throw URLError(.timedOut)
+    }
+
+    @MainActor private func camera(_ root: URL) -> Brain {
+        let b = Brain()
+        b.testBook = DraftBook(directory: root)
+        b.testCamera = { nil }
+        b.testPost = { path, _ in
+            XCTFail("Unexpected POST to \(path)")
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertFalse(Fixture.on || LocalAnswer.on || ScreenLink.covered)
+        return b
+    }
+
+    @MainActor func testCameraKeepsOriginalRefUntilOneResult() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let bytes = Data([7, 2, 9]), words = "Describe this blue label"
+        var calls = [String](), frames = 0
+        var resume: CheckedContinuation<Data?, Never>?
+        defer { resume?.resume(returning: nil) }
+        b.testCamera = {
+            frames += 1
+            return await withCheckedContinuation { resume = $0 }
+        }
+        b.testPost = { path, body in
+            XCTAssertEqual(path, "/v1/say?json=1")
+            XCTAssertEqual(body["pictures"] as? [String], [bytes.base64EncodedString()])
+            calls.append(try XCTUnwrap(body["ref"] as? String))
+            return ["ok": true, "task": 42, "say": "Blue"]
+        }
+        XCTAssertEqual(b.submitDraft(words, original: words + "\n", place: .wingman), .pending)
+        let ref = try XCTUnwrap(DraftBook(directory: root).visible.first?.id)
+        XCTAssertEqual(b.requests.map(\.id), [ref])
+        XCTAssertTrue(b.requests[0].capturing)
+        try await waitFor { resume != nil }
+        XCTAssertEqual(b.say(words, reference: ref), .pending)
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(DraftBook(directory: root).visible.first?.text, words + "\n")
+        resume?.resume(returning: bytes)
+        resume = nil
+        try await waitFor { b.requests.first?.finished == true }
+        b.handle(["type": "done", "task": 42, "ok": true, "say": "Late"])
+        XCTAssertEqual(frames, 1)
+        XCTAssertEqual(calls, [ref])
+        XCTAssertEqual(b.requests.map(\.reply), ["Blue"])
+        XCTAssertTrue(DraftBook(directory: root).visible.isEmpty)
+    }
+
+    @MainActor func testMissingCameraAndStopPreserveDraftWithoutRemoteInterrupt() async throws {
+        for stop in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let b = camera(root)
+            let text = "Read this label"
+            XCTAssertEqual(b.submitDraft(text, original: text, place: .wingman), .pending)
+            let first = try XCTUnwrap(b.requests.first)
+            if stop {
+                XCTAssertEqual(b.submitDraft("stop", original: "stop", place: .wingman), .consumed)
+            }
+            try await waitFor { b.requests.first?.finished == true }
+            await Task.yield()
+            XCTAssertEqual(b.requests.count, 1)
+            XCTAssertTrue(b.requests.first?.failed == true)
+            let saved = DraftBook(directory: root).visible
+            XCTAssertEqual(saved.map(\.id), [first.id])
+            XCTAssertTrue(saved.first?.rejected == true)
+        }
+    }
+
+    @MainActor func testLateFrameCannotCrossBooks() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("A"), other = root.appendingPathComponent("B")
+        let b = camera(a)
+        var resume: CheckedContinuation<Data?, Never>?
+        defer { resume?.resume(returning: nil) }
+        b.testCamera = { await withCheckedContinuation { resume = $0 } }
+        XCTAssertEqual(b.submitDraft("Describe this", original: "Describe this", place: .wingman), .pending)
+        try await waitFor { resume != nil }
+        let ref = try XCTUnwrap(b.requests.first?.id)
+        let replacement = DraftBook(directory: other)
+        XCTAssertTrue(replacement.begin(ref, place: .wingman, text: "Other account"))
+        let original = try XCTUnwrap(b.testBook)
+        b.testBook = replacement
+        resume?.resume(returning: Data([1]))
+        resume = nil
+        try await waitFor { original.visible.first?.id == ref }
+        XCTAssertEqual(DraftBook(directory: other).visible.first?.text, "Other account")
+        XCTAssertTrue(replacement.visible.isEmpty)
+    }
+
+    @MainActor func testLostAdviceReceiptKeepsExactPhotosAndDoesNotRepeat() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let photo = Data([1, 9, 8])
+        var calls = 0
+        b.testPost = { path, body in
+            XCTAssertEqual(path, "/v1/codex/ask")
+            XCTAssertEqual(body["jpeg"] as? String, photo.base64EncodedString())
+            calls += 1
+            throw URLError(.timedOut)
+        }
+        XCTAssertEqual(b.submitDraft("Explain", original: "Explain ", place: .wingman, codex: true, jpeg: photo), .dispatched)
+        try await waitFor { b.requests.first?.uncertain == true }
+        let saved = try XCTUnwrap(DraftBook(directory: root).visible.first)
+        XCTAssertEqual(saved.id, b.requests.first?.id)
+        XCTAssertEqual(saved.photos, [photo])
+        XCTAssertEqual(saved.mode, "ChatGPT advice")
+        XCTAssertFalse(saved.rejected)
+        await b.recover()
+        XCTAssertEqual(calls, 1)
+        b.handle(["type": "ack", "ref": saved.id, "task": 19])
+        b.handle(["type": "done", "task": 19, "ok": true, "say": "One answer"])
+        XCTAssertEqual(b.requests.map(\.reply), ["One answer"])
+        XCTAssertTrue(DraftBook(directory: root).visible.isEmpty)
+    }
+
+    @MainActor func testFocusedReturnAndSubmitYieldOneRecoverableCameraTurn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let words = "Read this blue label"
+        var draft = words, calls = 0
+        let dock = Dock(prompt: "Test", hint: "Message", typed: Binding(get: { draft }, set: { draft = $0 }),
+                        typing: .constant(true), talk: {}, cancel: {}, stop: {}, send: {
+            calls += 1
+            XCTAssertEqual(b.submitDraft(draft, original: draft, place: .wingman), .pending)
+            draft = ""
+        }) { EmptyView() }
+        let host = UIHostingController(rootView: dock.environmentObject(b)
+            .environmentObject(Voice.shared).environmentObject(Relay.shared))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive }))
+        let previous = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        func find(_ view: UIView) -> MessageEditor? {
+            if let editor = view as? MessageEditor { return editor }
+            for child in view.subviews { if let editor = find(child) { return editor } }
+            return nil
+        }
+        try await waitFor {
+            window.layoutIfNeeded()
+            guard let field = find(host.view), field.window === window, field.bounds.width > 0 else { return false }
+            return field.isFirstResponder || field.becomeFirstResponder()
+        }
+        let editor = try XCTUnwrap(find(host.view))
+        XCTAssertTrue(editor.isFirstResponder)
+        XCTAssertEqual(editor.text, words)
+        XCTAssertTrue(editor.returnDown([]))
+        editor.releaseReturn()
+        editor.submit?()
+        XCTAssertEqual(calls, 1)
+        let id = try XCTUnwrap(b.requests.first?.id)
+        XCTAssertTrue(b.requests.first?.capturing == true)
+        XCTAssertEqual(DraftBook(directory: root).visible.map(\.id), [id])
+        try await waitFor { b.requests.first?.finished == true }
+        XCTAssertEqual(b.requests.map(\.id), [id])
+        let saved = DraftBook(directory: root).visible
+        XCTAssertEqual(saved.map(\.id), [id])
+        XCTAssertEqual(saved.first?.text, words)
+        XCTAssertTrue(saved.first?.rejected == true)
+    }
+
+    @MainActor func testCloseAfterPostSuppressesLateAnswerAndRetainsUnconfirmedCopy() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        b.testCamera = { Data([4]) }
+        var resume: CheckedContinuation<[String: Any], Never>?
+        defer { resume?.resume(returning: ["ok": false]) }
+        b.testPost = { _, _ in await withCheckedContinuation { resume = $0 } }
+        XCTAssertEqual(b.submitDraft("Read this", original: "Read this", place: .wingman), .pending)
+        try await waitFor { resume != nil }
+        let id = try XCTUnwrap(b.requests.first?.id)
+        b.closeSight()
+        b.handle(["type": "ack", "ref": id, "task": 21])
+        b.handle(["type": "done", "task": 21, "ok": true, "say": "Late"])
+        resume?.resume(returning: ["ok": true, "say": "Late"])
+        resume = nil
+        await Task.yield()
+        XCTAssertTrue(b.requests.first?.failed == true)
+        XCTAssertNotEqual(b.requests.first?.reply, "Late")
+        XCTAssertNil(b.requests.first?.task)
+        XCTAssertEqual(b.testBook?.visible.first?.id, id)
+        XCTAssertEqual(b.testBook?.visible.first?.rejected, false)
+    }
+
+    @MainActor func testDeviceCodeAndAccountReadbackStaySeparate() throws {
+        let pending = try DeviceAccount(["connected": false, "verifying": true])
+        XCTAssertFalse(pending.connected)
+        XCTAssertTrue(pending.verifying)
+        XCTAssertTrue(pending.code.isEmpty)
+        XCTAssertFalse(try DeviceAccount(["connected": false, "userCode": "TEST-1234"]).connected)
+        XCTAssertTrue(try DeviceAccount(["connected": true, "plan": "plus"]).connected)
+        XCTAssertThrowsError(try DeviceAccount(["connected": true, "userCode": "TEST-1234"]))
+        XCTAssertThrowsError(try DeviceAccount(["connected": false, "userCode": "https://invalid.test/"]))
+        XCTAssertThrowsError(try DeviceAccount(["plan": "plus"]))
+    }
+
+    @MainActor func testStatusQuestionsDoNotSwallowWorkOrControls() {
+        XCTAssertTrue(AgentChat.statusQuestion("Status?"))
+        XCTAssertTrue(AgentChat.statusQuestion("Any updates?"))
+        for other in ["Status? Then send a note", "Stop", "No", "Check the website status"] {
+            XCTAssertFalse(AgentChat.statusQuestion(other))
+        }
+    }
+
+    @MainActor func testReceiptStatesAreDistinct() {
+        XCTAssertEqual(DraftBook.Receipt(nil), .unavailable)
+        XCTAssertEqual(DraftBook.Receipt(["received": false]), .missing)
+        XCTAssertEqual(DraftBook.Receipt(["received": true]), .received)
+        XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5]), .working)
+        XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5, "ok": 0]), .failed)
+        XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5, "ok": 1]), .complete)
+    }
+}
+#endif

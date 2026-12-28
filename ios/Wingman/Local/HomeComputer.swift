@@ -61,7 +61,11 @@ final class HomeComputer: ObservableObject {
     /// `onText` gets each new piece of the answer, in order. The whole answer is returned.
     func answer(_ turns: [LocalTurn], onText: @escaping @MainActor (String) -> Void) async throws -> String {
         guard let base, !model.isEmpty else { throw Problem.unset }
-        guard await awake() else { throw Problem.silent } // said at once, not after minutes
+        let selection = LocalAnswer.selection, book = DraftBook.shared
+        guard selection.source == .computer else { throw CancellationError() }
+        guard await awake() else { throw Problem.silent }
+        guard !Task.isCancelled, selection == LocalAnswer.selection, base == self.base,
+              book === DraftBook.shared else { throw CancellationError() }
         let roles: [LocalTurn.Who: String] = [.system: "system", .owner: "user", .wingman: "assistant"]
         var body: [String: Any] = ["model": model, "stream": true, "messages": turns.map { ["role": roles[$0.who]!, "content": $0.text] }]
         // Answer right away instead of thinking for minutes first.
@@ -70,6 +74,8 @@ final class HomeComputer: ObservableObject {
         do {
             var (bytes, status) = try await HomeComputer.ask(base, body)
             if status == 400 { // not every server knows that word
+                guard !Task.isCancelled, selection == LocalAnswer.selection, base == self.base,
+                      book === DraftBook.shared else { throw CancellationError() }
                 body["reasoning_effort"] = nil
                 (bytes, status) = try await HomeComputer.ask(base, body)
             }

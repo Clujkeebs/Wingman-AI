@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-type AccountState = { connected: boolean; plan?: string; userCode?: string; message?: string };
+type AccountState = { connected: boolean; verifying?: true; plan?: string; userCode?: string; message?: string };
 type Call = { resolve: (value: any) => void; reject: (error: Error) => void };
 const unavailable = () => new Error("Codex is unavailable. Check the Wingman server and try again.");
 const networkError = "Your Wingman server couldn't reach OpenAI. Check its internet connection and try again.";
@@ -21,6 +21,7 @@ export class ChatGPT {
   private server?: ChildProcessWithoutNullStreams;
   private requests = new Map<number, Call>();
   private nextID = 0;
+  private verifyUntil = 0;
   private pending?: { id: string; code: string };
   private message?: string;
   private timer?: NodeJS.Timeout;
@@ -51,6 +52,7 @@ export class ChatGPT {
   private stop(server = this.server) {
     if (!server || this.server !== server) return;
     this.server = undefined;
+    this.verifyUntil = 0;
     clearTimeout(this.timer);
     if (this.pending) this.message = "Sign-in ended. Request a new code.";
     this.pending = undefined;
@@ -93,8 +95,10 @@ export class ChatGPT {
       try { msg = JSON.parse(line); } catch { return; }
       if (msg.method === "account/login/completed" && this.pending && msg.params?.loginId === this.pending.id) {
         this.pending = undefined;
-        this.message = msg.params.success ? undefined : loginError;
-        if (msg.params.success) this.onLogin?.();
+        const approved = msg.params.success === true;
+        this.message = approved ? undefined : loginError;
+        this.verifyUntil = approved ? Date.now() + 30_000 : 0;
+        if (approved) this.onLogin?.(); // prompts a read, never selects a provider
         this.timeout();
       } else if (!msg.method) {
         const call = this.requests.get(msg.id);
@@ -122,8 +126,10 @@ export class ChatGPT {
   private async update(action: string): Promise<AccountState> {
     await this.start();
     if (action === "cancel" || action === "logout") {
-      if (this.pending) await this.rpc("account/login/cancel", { loginId: this.pending.id });
+      const attempt = this.pending;
       this.pending = undefined;
+      this.verifyUntil = 0;
+      if (attempt) await this.rpc("account/login/cancel", { loginId: attempt.id });
       this.message = undefined;
       if (action === "logout") {
         this.active.abort();
@@ -139,9 +145,15 @@ export class ChatGPT {
       this.pending = undefined;
       this.message = undefined;
       this.timeout();
+      this.verifyUntil = 0;
       return { connected: true, plan: account.planType };
     }
     if (this.pending) return { connected: false, userCode: this.pending.code };
+    if (this.verifyUntil > Date.now()) return { connected: false, verifying: true };
+    if (this.verifyUntil) {
+      this.verifyUntil = 0;
+      this.message = "Sign-in is not verified. Check the account again before starting another sign-in.";
+    }
     if (action === "login") {
       this.message = undefined;
       try {

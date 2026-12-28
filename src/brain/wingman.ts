@@ -2661,6 +2661,8 @@ export class Wingman {
   /** Whoever is locked in and ended a round while everything was paused goes on with the next. After what was just said has its place in the queue. */
   private goOn() { setImmediate(() => { if (!this.paused) for (const a of this.agents.list()) if (a.status !== "paused") this.goals.wake(a); }); }
   /** `group`: it is its turn there. */
+  // The same provider eligibility used by the queued agent lane. This is not evidence of execution.
+  agentWorkerEligible(a: Agent, text = "") { return !!this.smallProvider() || !!this.agentOn(a, text); }
   startAgent(a: Agent, why: string, group?: number) {
     // Only the free AI is there, and this is none of its business: said once, and it waits for another one.
     if (!this.smallProvider() && kvGet(this.db, `agent:private:${a.id}`) !== "1" && this.ais.all().some(x => this.ais.leaky(x)) && !this.agentOn(a)) { kvSet(this.db, `agent:private:${a.id}`, "1"); this.agents.say(a.id, "agent", "This is about things of yours, and the free AI may keep what it reads, so I don't give it to that one. Connect Claude, ChatGPT or another AI in Settings, and I start by myself."); }

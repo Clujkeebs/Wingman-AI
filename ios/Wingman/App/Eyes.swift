@@ -40,6 +40,10 @@ final class Eyes: ObservableObject {
     private var rooms = 0
     /// Asked before the camera was open: it goes out with the first good picture.
     private var asking = ""
+    private var question = UUID()
+    private weak var askingBook: DraftBook?
+    private var askingGeneration: UUID?
+    private var askingAdvice = false
     /// Something was held still while three others were still being read.
     private var missed = false
     private var guarding: Task<Void, Never>?
@@ -47,6 +51,7 @@ final class Eyes: ObservableObject {
     // MARK: Open and closed
 
     func closeNow() {
+        question = UUID()
         asking = ""
         guarding?.cancel()
         if watching != nil { stopWatching() }
@@ -96,10 +101,26 @@ final class Eyes: ObservableObject {
     }
     /// Sends what was asked before the camera was there, once it had time to find its focus.
     private func answer() async {
-        let words = asking
+        guard !asking.isEmpty, let book = askingBook, book === DraftBook.shared,
+              let generation = askingGeneration, generation == VisualPrivacy.shared.generation,
+              askingAdvice == SharedConfig.useChatGPT, !LocalAnswer.on else { asking = ""; return }
+        let words = asking, questionID = question
+        let start = round, facing = front, room = Stage.shared.at, corner = Stage.shared.corner
+        let target = LiveCall.shared.agent, active = LiveCall.shared.active
+        let advice = SharedConfig.useChatGPT, local = LocalAnswer.on
         asking = ""
+        func current() -> Bool {
+            !Task.isCancelled && generation == VisualPrivacy.shared.generation && !ScreenLink.covered &&
+            questionID == question && book === DraftBook.shared && start == round && facing == front && open && list == nil &&
+            room == Stage.shared.at && corner == Stage.shared.corner &&
+            target == LiveCall.shared.agent && active == LiveCall.shared.active &&
+            advice == SharedConfig.useChatGPT && local == LocalAnswer.on
+        }
         try? await Task.sleep(for: .milliseconds(1300))
-        guard let now = await glance() else { Brain.shared.notice = "I can’t see anything right now. Ask me again when the picture is there."; return }
+        guard current() else { return }
+        let frame = await glance()
+        guard current() else { return }
+        guard let now = frame else { Brain.shared.notice = "I can’t see anything right now. Ask me again when the picture is there."; return }
         Brain.shared.say(words, spoken: true, pictures: [now])
     }
     /// What you see right now, to go with your words. Nil when the camera isn't open.
@@ -114,22 +135,34 @@ final class Eyes: ObservableObject {
 
     func obey(_ what: String, _ a: [String: Any]) async throws {
         if what == "close" {
+            question = UUID(); asking = ""
             if watching != nil { stopWatching() } else if let l = list { list = nil; tidy(); leave(l) } else if Stage.shared.corner == .eyes { Stage.shared.show(.day) }
             return
         }
         let generation = VisualPrivacy.shared.generation
-        for _ in 0..<15 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(200)) }
+        let book = DraftBook.shared, token = UUID(), advice = SharedConfig.useChatGPT
+        question = token
+        asking = ""
+        for _ in 0..<15 where UIApplication.shared.applicationState != .active { try await Task.sleep(for: .milliseconds(200)) }
+        guard token == question, book === DraftBook.shared, !LocalAnswer.on,
+              advice == SharedConfig.useChatGPT, !Task.isCancelled else { throw CancellationError() }
         guard UIApplication.shared.applicationState == .active else { throw Lens.Problem("iOS only gives me the camera while Wingman is in front. Open Wingman and say it again.") }
         guard generation == VisualPrivacy.shared.generation, !ScreenLink.covered else { throw Lens.Problem("Eyes closed.") }
         if what == "paper" { try Paper.shared.open(); return }
         if what == "list", let l = a["list"] as? [String: Any], let id = l["id"] as? String { begin(Listing(id: id, slug: l["slug"] as? String ?? "", title: l["title"] as? String ?? "")) }
         if what == "watch", let e = a["watch"] as? [String: Any], let id = e["id"] as? String { guardOver(id, e["what"] as? String ?? "") }
+        askingBook = book
+        askingGeneration = generation
+        askingAdvice = advice
         asking = a["ask"] as? String ?? ""
         Stage.shared.show(.eyes)
-        if on { if !asking.isEmpty { Task { await answer() } }; return }
+        if on { if !asking.isEmpty { Task { if question == token { await answer() } } }; return }
         // It is only open once there is a picture. The first time iOS asks you, which takes as long as it takes.
         trouble = ""
+        defer { if !on && question == token { asking = "" } }
         for _ in 0..<270 {
+            guard !Task.isCancelled, question == token, book === DraftBook.shared,
+                  generation == VisualPrivacy.shared.generation else { throw CancellationError() }
             if on { return }
             if !trouble.isEmpty { throw Lens.Problem(trouble) }
             try? await Task.sleep(for: .milliseconds(100))

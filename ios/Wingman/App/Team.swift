@@ -23,6 +23,9 @@ extension AgentItem {
 @MainActor
 final class AgentChat: ObservableObject {
     let slug: String
+    private let scope = DraftBook.shared
+    private var supportsStatus = false
+    @Published private(set) var deliveryNote = ""
     @Published var agent: AgentItem?
     @Published var messages: [AgentMessage] = []
     @Published private(set) var target: AgentTarget?
@@ -65,7 +68,7 @@ final class AgentChat: ObservableObject {
     private static var all: [String: AgentChat] = [:]
     static func cancelPictures() { for chat in all.values { chat.closeGuide() } }
     static func open(_ slug: String) -> AgentChat {
-        if let there = all[slug] { return there }
+        if let there = all[slug], there.scope === DraftBook.shared { return there }
         let new = AgentChat(slug); all[slug] = new
         return new
     }
@@ -79,19 +82,20 @@ final class AgentChat: ObservableObject {
     var path: String { "/v1/agents/" + slug }
 
     func load() async {
-        guard !Fixture.on else { return }
+        guard !Fixture.on, scope === DraftBook.shared else { return }
         do {
             loadVersion += 1
             let version = loadVersion
-            guard let row = try await SharedConfig.get(path + "?n=80") as? [String: Any] else { throw SharedConfig.APIError.invalid }
-            guard version == loadVersion else { return }
+            let row = try await SharedConfig.readFromChat(path + "?n=80")
+            guard scope === DraftBook.shared, version == loadVersion, !Task.isCancelled else { return }
+            supportsStatus = row["directReceipt"] as? Int == 1
             agent = AgentItem(row)
             let now = (row["messages"] as? [[String: Any]] ?? []).compactMap(AgentMessage.init)
             if now != messages { messages = now }
             Cards.shared.put(row["cards"], helper: slug)
             take(row)
             problem = ""
-            if agent?.unseen ?? 0 > 0 { _ = try? await SharedConfig.post(path + "/seen") }
+            if agent?.unseen ?? 0 > 0 { _ = try? await SharedConfig.postFromChat(path + "/seen", [:]) }
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 
@@ -118,8 +122,18 @@ final class AgentChat: ObservableObject {
     private var screenTask: Task<Void, Never>?
     func closeGuide() { screenTask?.cancel(); screenReply = "" }
 
+    nonisolated static func statusQuestion(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .range(of: #"^(?:status|what['’]s the status|any updates?|how['’]s it going|how is it going|what are you working on)[.!?]*$"#,
+                   options: .regularExpression) != nil
+    }
+
     func say(_ text: String, spoken: Bool = false, reference: String? = nil) async {
         let book = DraftBook.shared
+        guard scope === book else {
+            if let reference { book.hold(reference, rejected: true) }
+            return
+        }
         let ref = reference ?? UUID().uuidString
         var dispatched = false
         defer { if !dispatched && reference != nil { book.finish(ref) } }
@@ -161,17 +175,54 @@ final class AgentChat: ObservableObject {
             back(text, "Private is on, so I didn’t send that. \(name ?? "It") works on your server. To talk to it, turn private off in Settings, Your AIs.")
             return
         }
+        let status = Self.statusQuestion(text)
+        if status && !supportsStatus {
+            await load()
+            guard book === DraftBook.shared, !Task.isCancelled, !LocalAnswer.on, supportsStatus else {
+                dispatched = true
+                if reference != nil { book.hold(ref, rejected: true) }
+                if book === DraftBook.shared { deliveryNote = "Couldn’t confirm status support. Refresh the agent or update your server. Nothing sent." }
+                return
+            }
+        }
+        deliveryNote = ""
         let last = messages.last?.id ?? 0, hush = Voice.shared.hushes
         pending += 1
         defer { pending -= 1 }
         do {
             dispatched = true
-            let response = try await SharedConfig.post(path + "/say", ["text": text, "ref": ref])
+            let response = try await SharedConfig.postFromChat(path + "/say", ["text": text, "ref": ref, "direct": true])
+            guard book === DraftBook.shared else { book.hold(ref); return }
+            if response["kind"] as? String == "blocked", response["ref"] as? String == ref {
+                if reference != nil { book.hold(ref, rejected: true) }
+                deliveryNote = response["reason"] as? String == "paused" ? "Paused. Resume explicitly before starting work." : "No eligible AI. Check this agent’s AI in Details. Nothing started."
+                return
+            }
             guard response["ok"] as? Bool == true else { throw SharedConfig.APIError.invalid }
+            if status {
+                guard response["kind"] as? String == "status", response["ref"] as? String == ref,
+                      let owner = response["ownerId"] as? Int, let reply = response["replyId"] as? Int,
+                      reply > owner else { throw SharedConfig.APIError.invalid }
+                await load()
+                guard book === DraftBook.shared else { book.hold(ref); return }
+                guard messages.contains(where: { $0.id == owner && $0.mine }),
+                      let result = messages.first(where: { $0.id == reply && !$0.mine }) else {
+                    book.hold(ref)
+                    deliveryNote = "Status received. Refresh to see the linked messages."
+                    return
+                }
+                book.finish(ref)
+                if spoken && hush == Voice.shared.hushes && Speech.When.current.allows(spoken: true) {
+                    Voice.shared.say(result.text, kept: true)
+                }
+                return
+            }
             if reference != nil { book.finish(ref) }
             await load()
+            guard book === DraftBook.shared else { return }
             if spoken { LiveCall.shared.listenForReply(self, slug: slug, after: last, question: text, hush: hush) }
         } catch {
+            guard book === DraftBook.shared else { book.hold(ref); return }
             if reference != nil {
                 book.hold(ref, rejected: DraftBook.rejected(error))
                 Brain.shared.notice = "Check delivery before sending again. " + error.localizedDescription

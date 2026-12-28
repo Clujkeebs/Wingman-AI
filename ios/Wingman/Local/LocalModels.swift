@@ -63,6 +63,8 @@ final class LocalModels: NSObject, ObservableObject {
     @Published var chosen: String { didSet { if chosen != oldValue { SharedConfig.defaults.set(chosen, forKey: "localModel") } } }
     @Published private(set) var added: [LocalModel]
     @Published private(set) var thinking = false
+    @Published private(set) var runtime = ""
+    private func loaded(_ name: String) { runtime = name + " loaded · generating" }
     /// The way to the internet costs by the gigabyte right now: mobile data, or a phone’s hotspot.
     @Published private(set) var costly = false
     /// There is no internet at all.
@@ -304,7 +306,7 @@ final class LocalModels: NSObject, ObservableObject {
             else if has(m.pieces) { states[m.id] = .failed("Part of this model is saved. Resume on Wi-Fi.") }
         }
         // Keep an explicit choice when another model finishes downloading later.
-        if !chosen.isEmpty, !all.contains(where: { $0.id == chosen }) { chosen = ""; store.removeObject(forKey: "localModel") }
+        // Keep a missing selection for recovery. Never silently replace it with another installed model.
         path.pathUpdateHandler = { [weak self] p in MainActor.assumeIsolated { self?.saw(cut: p.status != .satisfied, costly: p.isExpensive) } }
         path.start(queue: .main)
         Task {
@@ -338,16 +340,22 @@ final class LocalModels: NSObject, ObservableObject {
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
         guard UIApplication.shared.applicationState != .background || onCall else { throw Problem.away }
+        try Task.checkCancellation()
         thinking = true; ended = nil
+        let label = m.short
+        runtime = "Loading " + label
         let cpu = onCall
         callInference = cpu
-        defer { thinking = false; job = nil; callInference = false }
+        defer { runtime = ""; thinking = false; job = nil; callInference = false }
         // Models you add can need much more room for the same length, so theirs is shorter.
         let engine = engine, path = m.file.path, context = self.context(for: m)
         let (pieces, feed) = AsyncStream<String>.makeStream()
         let job = Task.detached(priority: .userInitiated) {
             defer { feed.finish() }
             try await engine.load(path: path, context: context, cpuOnly: cpu)
+            try Task.checkCancellation()
+            await self.loaded(label)
+            try Task.checkCancellation()
             return try await engine.answer(turns, limit: writing ? 512 : 1024, writing: writing) { feed.yield($0) }
         }
         self.job = job
@@ -363,15 +371,21 @@ final class LocalModels: NSObject, ObservableObject {
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
         guard UIApplication.shared.applicationState != .background || onCall else { throw Problem.away }
+        try Task.checkCancellation()
         thinking = true; ended = nil
+        let label = m.short
+        runtime = "Loading " + label
         let cpu = onCall
         callInference = cpu
-        defer { thinking = false; job = nil; callInference = false }
+        defer { runtime = ""; thinking = false; job = nil; callInference = false }
         let engine = engine, path = m.file.path, context = self.context(for: m)
         let (pieces, feed) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let made = Task.detached(priority: .userInitiated) {
             defer { feed.finish() }
             try await engine.load(path: path, context: context, cpuOnly: cpu)
+            try Task.checkCancellation()
+            await self.loaded(label)
+            try Task.checkCancellation()
             return try await engine.act(turns, grammar: grammar, limit: 700) { feed.yield($0) }
         }
         // Kept as one that gives words, so that stopping it works the same way.

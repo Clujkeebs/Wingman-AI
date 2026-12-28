@@ -4,6 +4,14 @@ import XCTest
 @testable import Wingman
 
 final class LocalTests: XCTestCase {
+    func testExplicitMissingDeviceModelCannotUseReadyComputerOrOtherModel() {
+        let route = LocalAnswer.Selection(source: .device, deviceID: "selected", address: "", computerModel: "", privateMode: true)
+        XCTAssertFalse(route.available(installed: ["different"], computerReady: true))
+        XCTAssertTrue(route.available(installed: ["selected"], computerReady: true))
+        let remote = LocalAnswer.Selection(source: .computer, deviceID: "", address: "synthetic", computerModel: "fixture", privateMode: true)
+        XCTAssertFalse(remote.available(installed: ["selected"], computerReady: false))
+    }
+
     func testWingletAutoKeepsManualPicksAndUsesOnlyReadyFiles() {
         let quick = MiniRules.quick, work = MiniRules.model
         func route(_ s: String, _ choice: String = "", follow: Bool = false) -> String? {

@@ -77,6 +77,7 @@ struct GroupTalk: View {
                 .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .modifier(RoomArrival(destination: .group(slug)))
         .modifier(ChatPosition(position: $place, newest: chat.messages.last.map { String($0.id) }, questions: questions.map(\.id)))
     }
     @ViewBuilder private var said: some View {
@@ -115,7 +116,7 @@ struct GroupTalk: View {
     private var dock: some View {
         Dock(prompt: "Talk to the group", hint: "Message the group", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level, preparing: chat.sending, destination: .group(slug),
              talk: { typing = false; stage.listen(for: Stage.ear(slug)) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {}, send: send) { offer }
-            .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
+            .padding(.horizontal, page.gutter).padding(.vertical, 8).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
     }
     /// After an @: who there is to name.

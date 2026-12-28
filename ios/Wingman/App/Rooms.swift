@@ -359,7 +359,7 @@ struct AgentTalk: View {
     var body: some View {
         talk
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let agent { AgentTop(agent: agent, page: page, alone: alone) { if panel { withAnimation(Spring.room) { stage.details.toggle() } } else { chat.details = true } } }
+                if let agent { AgentTop(agent: agent, page: page, alone: alone) { if panel { stage.details.toggle() } else { chat.details = true } } }
                 else if alone { BackToWingman().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, page.gutter).padding(.top, 6) } // not known here, or not yet
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { dock }
@@ -387,6 +387,7 @@ struct AgentTalk: View {
             .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .modifier(RoomArrival(destination: .agent(slug)))
         .modifier(ChatPosition(position: $place, newest: chat.messages.last.map { String($0.id) }, questions: questions.map(\.id)))
     }
     @ViewBuilder private var said: some View {
@@ -395,6 +396,7 @@ struct AgentTalk: View {
         CardStack(cards: cards.of(helper: slug).filter { c in chat.messages.last.map { c.at > $0.at } ?? true }, helper: slug)
         if let agent, agent.working { working(agent) }
         SignInAsk(slug: slug)
+        if !chat.deliveryNote.isEmpty { Text(chat.deliveryNote).font(.callout).foregroundStyle(Palette.holdText) }
         if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
         QuestionInbox(questions: questions, limit: page.decision)
     }
@@ -431,17 +433,15 @@ struct AgentTalk: View {
     }
     private var dock: some View {
         let name = agent?.name ?? "", code = agent?.code == true
-        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: agent?.working == true || agent?.run != nil || voice.speaking, typed: $typed, typing: $typing, level: voice.level,
+        let headerStopsRun = agent?.working == true && agent?.run != nil
+        let needsStop = voice.speaking || (!headerStopsRun && (agent?.working == true || agent?.run != nil))
+        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: needsStop, typed: $typed, typing: $typing, level: voice.level,
                     talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {
                         if voice.speaking { voice.stopSpeaking() }
                         else { Task { await chat.say("stop") } }
                     }, send: send) {
-                        HStack {
-                            LiveCallButton(target: agent)
-                            ShareStatus()
-                            Spacer()
-                            if chat.pending > 0 { ProgressView().accessibilityLabel("Sending") }
-                        }
+                        ShareStatus()
+                        if chat.pending > 0 { ProgressView("Sending…").font(.footnote) }
                         if privateAnswers && !Alone.on {
                             NoteLine(text: "This agent runs on your server. Private mode is on.", button: "Use server") { privateAnswers = false }
                         }
@@ -455,7 +455,7 @@ struct AgentTalk: View {
                             }.padding(12).background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.card))
                         }
                     }
-            .padding(.horizontal, page.gutter).padding(.top, 8).padding(.bottom, 12).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
+            .padding(.horizontal, page.gutter).padding(.vertical, 8).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
     }
     private func send() {
@@ -561,7 +561,8 @@ struct AgentTop: View {
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint("Details, routines and AI")
             Spacer(minLength: 8)
-            if agent.working { Button(action: stop) { QuietLabel(text: "Stop") }.buttonStyle(Pressed()).disabled(stopping).accessibilityLabel("Stop \(agent.name)") }
+            LiveCallButton(target: agent).labelStyle(.iconOnly)
+            if agent.working, agent.run != nil { Button(action: stop) { QuietLabel(text: "Stop") }.buttonStyle(Pressed()).disabled(stopping).keyboardShortcut(.escape, modifiers: []).accessibilityLabel("Stop \(agent.name)") }
             Button(action: more) { RoundKey(icon: "ellipsis", size: 44) }.buttonStyle(Pressed()).accessibilityLabel("More about \(agent.name)")
         }
         .modifier(TalkTop(page: page, alone: alone))

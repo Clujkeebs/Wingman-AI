@@ -160,6 +160,14 @@ enum SharedConfig {
         return try checked(data, response)
     }
 
+    @MainActor static func readFromChat(_ path: String) async throws -> [String: Any] {
+        var req = URLRequest(url: try address(path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let result = try checked(data, response) as? [String: Any] else { throw APIError.invalid }
+        return result
+    }
+
     /// A picture or a file, as it is.
     static func bytes(_ path: String, timeout: TimeInterval = 60) async throws -> Data {
         let url = try address(path)
@@ -172,11 +180,22 @@ enum SharedConfig {
 
     /// A file of yours on its way in. Its name goes in a header, encoded, so any language works.
     static func upload(_ path: String, _ data: Data, name: String) async throws -> [String: Any] {
+        try await uploadRequest(uploadHeader(path), data, name: name)
+    }
+    @MainActor static func uploadFromChat(_ path: String, _ data: Data, name: String) async throws -> [String: Any] {
+        let request = try uploadHeader(path)
+        return try await uploadRequest(request, data, name: name)
+    }
+    private static func uploadHeader(_ path: String) throws -> URLRequest {
         let url = try address(path)
         var req = URLRequest(url: url, timeoutInterval: 180)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        return req
+    }
+    private static func uploadRequest(_ request: URLRequest, _ data: Data, name: String) async throws -> [String: Any] {
+        var req = request
         req.setValue(name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file", forHTTPHeaderField: "x-name")
         let (answer, response) = try await URLSession.shared.upload(for: req, from: data)
         guard let obj = try checked(answer, response) as? [String: Any] else { throw APIError.invalid }
@@ -197,12 +216,26 @@ enum SharedConfig {
     static func post(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 330) async throws -> [String: Any] { try await send("POST", path, body, timeout) }
     /// Changes only what is in it.
     static func patch(_ path: String, _ body: [String: Any]) async throws -> [String: Any] { try await send("PATCH", path, body, 60) }
+    /// Bind the URL and owner in the same actor turn as the caller's scope check.
+    @MainActor static func postFromChat(_ path: String, _ body: [String: Any], timeout: TimeInterval = 330) async throws -> [String: Any] {
+        let request = try jsonRequest("POST", path, timeout)
+        return try await send(request, body)
+    }
+
     private static func send(_ method: String, _ path: String, _ body: [String: Any], _ timeout: TimeInterval) async throws -> [String: Any] {
+        try await send(jsonRequest(method, path, timeout), body)
+    }
+
+    private static func jsonRequest(_ method: String, _ path: String, _ timeout: TimeInterval) throws -> URLRequest {
         let url = try address(path)
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return req
+    }
+    private static func send(_ request: URLRequest, _ body: [String: Any]) async throws -> [String: Any] {
+        var req = request
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let obj = try checked(data, response) as? [String: Any] else { throw APIError.invalid }

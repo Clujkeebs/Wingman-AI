@@ -86,12 +86,14 @@ enum ScreenGuide {
 extension ScreenShare {
     @MainActor func guide(_ text: String, privateOnly: Bool, advice: Bool, agent: String? = nil) async throws -> ScreenGuide.Reply {
         let generation = VisualPrivacy.shared.generation
-        let session = ScreenLink.session
+        let session = ScreenLink.session, book = DraftBook.shared
+        let route = SharedConfig.useChatGPT
         let shot = try await frame()
         func stillShared() -> Bool {
-            session != nil && session == ScreenLink.session && generation == VisualPrivacy.shared.generation
+            book === DraftBook.shared && route == SharedConfig.useChatGPT && session != nil && session == ScreenLink.session && generation == VisualPrivacy.shared.generation
         }
         try Task.checkCancellation()
+        guard stillShared() else { throw CancellationError() }
         let labels = await ScreenGuide.labels(shot.jpeg)
         try Task.checkCancellation()
         guard stillShared() else { throw CancellationError() }
@@ -107,7 +109,7 @@ extension ScreenShare {
         do {
             var payload: [String: Any] = ["text": String(text.prefix(2000)), "image": image, "advice": advice]
             if let agent { payload["agent"] = agent }
-            let data = try await SharedConfig.post("/v1/screen/guide", payload, timeout: 11)
+            let data = try await SharedConfig.postFromChat("/v1/screen/guide", payload, timeout: 11)
             try Task.checkCancellation()
             guard stillShared(), !LocalAnswer.on else { throw CancellationError() }
             guard let answer = data["answer"] as? String, !answer.isEmpty else { return local }

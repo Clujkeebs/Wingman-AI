@@ -14,6 +14,28 @@ final class DraftBook: ObservableObject {
         var photos: [Data]
         var parts: [Part]?
     }
+    enum Receipt: Equatable {
+        case unavailable, missing, received, working, failed, complete
+
+        init(_ response: [String: Any]?) {
+            guard let response, let found = response["received"] as? Bool else { self = .unavailable; return }
+            guard found else { self = .missing; return }
+            guard response["task"] is Int else { self = .received; return }
+            guard let ok = response["ok"] as? Int else { self = .working; return }
+            self = ok == 1 ? .complete : .failed
+        }
+
+        var message: String {
+            switch self {
+            case .unavailable: return "Couldn’t check delivery. The original is saved."
+            case .missing: return "No receipt found yet. Check the conversation before sending anything new."
+            case .received: return "Received. Check the destination for the result."
+            case .working: return "Received. No final result yet."
+            case .failed: return "The server reported a failure. Check what ran before trying again."
+            case .complete: return "The server reported success. Check the conversation for the result."
+            }
+        }
+    }
     struct Part: Codable {
         let name: String
         var link: URL?
@@ -131,14 +153,32 @@ struct DraftRecovery: View {
     @Binding var typing: Bool
     @ObservedObject var book = DraftBook.shared
     @State private var review: DraftBook.Pending?
+    @State private var checking = false
+    @State private var checked: DraftBook.Receipt?
 
     var body: some View {
         if !book.problem.isEmpty { Text(book.problem).font(.footnote).foregroundStyle(Palette.bad) }
-        if let lost = book.visible.first(where: { $0.place == place }) {
-            Button { review = lost } label: {
-                Label(lost.rejected ? "Unsent message · Review" : "Delivery unconfirmed · Review", systemImage: "exclamationmark.circle")
-                    .font(.subheadline).foregroundStyle(Palette.holdText).frame(minHeight: 44)
+        let saved = book.visible.filter { $0.place == place }
+        if let lost = saved.first {
+            Group {
+                if saved.count == 1 {
+                    Button { checked = nil; review = lost } label: {
+                        Label(lost.rejected ? "Unsent message · Review" : "Delivery unconfirmed · Review", systemImage: "exclamationmark.circle")
+                    }
+                } else {
+                    Menu {
+                        ForEach(saved) { item in
+                            Button("\(item.mode) · \(item.created.formatted()) · \(item.id.prefix(6))") {
+                                checked = nil
+                                review = item
+                            }
+                        }
+                    } label: {
+                        Label("Review saved messages (\(saved.count))", systemImage: "exclamationmark.circle")
+                    }
+                }
             }
+            .font(.subheadline).foregroundStyle(Palette.holdText).frame(minHeight: 44)
             .sheet(item: $review) { item in
                 NavigationStack {
                     Form {
@@ -151,41 +191,55 @@ struct DraftRecovery: View {
                             if !item.photos.isEmpty { Text("\(item.photos.count) attached photos") }
                         }
                         Section {
-                            if !item.rejected {
-                                Text("Check the conversation first. This request may already have run. Restoring creates a draft only.")
+                            if !item.rejected && item.mode == "Screen guidance" {
+                                Text("Screen guidance has no chat receipt. Check the original result before asking again.")
+                            } else if !item.rejected {
+                                Text("This may already have run. Checking never sends it again.")
                                 Button("Check delivery") {
-                                    Task {
-                                        if let r = try? await SharedConfig.get("/v1/deliveries/" + item.id) as? [String: Any],
-                                           r["received"] as? Bool == true {
-                                            guard book === DraftBook.shared else { review = nil; return }
-                                            if r["task"] == nil || r["ok"] as? Int == 1 { book.finish(item.id) }
+                                    guard !checking, book === DraftBook.shared else { return }
+                                    checking = true
+                                    Task { @MainActor in
+                                        defer { checking = false }
+                                        guard book === DraftBook.shared, review?.id == item.id else { return }
+                                        let result = try? await SharedConfig.get("/v1/deliveries/" + item.id)
+                                        guard book === DraftBook.shared, review?.id == item.id else { return }
+                                        let status = DraftBook.Receipt(result as? [String: Any])
+                                        checked = status
+                                        if status == .complete {
                                             await Brain.shared.recover()
-                                            Brain.shared.notice = "Received by the server. Check the conversation for the result."
-                                        } else { Brain.shared.notice = "No receipt yet. Nothing was sent again." }
-                                        review = nil
+                                            guard book === DraftBook.shared, review?.id == item.id else { return }
+                                            await Brain.shared.restore()
+                                            guard book === DraftBook.shared, review?.id == item.id else { return }
+                                            Brain.shared.notice = status.message
+                                            review = nil
+                                        }
                                     }
-                                }
+                                }.disabled(checking)
+                                if let checked { Text(checked.message) }
                             }
-                            Button(item.rejected ? "Restore draft" : "I checked · Restore draft") {
-                                guard book.visible.contains(where: { $0.id == item.id }), book === DraftBook.shared else { review = nil; return }
+                            if !item.photos.isEmpty {
+                                Text("Only the text will be copied. Choose the intended model and attach the photo again. The original remains saved.")
+                            }
+                            if !item.rejected {
+                                Text("Editing creates a separate draft. Sending it could repeat the original action.")
+                            }
+                            Button(item.photos.isEmpty ? "Edit as new draft" : "Edit text only as new draft") {
+                                guard book === DraftBook.shared, book.visible.contains(where: { $0.id == item.id }),
+                                      text.isEmpty || text == item.text, Hand.shared.of(place).isEmpty else { return }
                                 guard let files = try? book.attachments(item) else {
                                     Brain.shared.notice = "Couldn’t restore all files. The recovery copy is still here."
-                                    review = nil
                                     return
                                 }
                                 for file in files { Hand.shared.add(file, to: place) }
                                 text = item.text
-                                for photo in item.photos {
-                                    Hand.shared.add(Handed(name: "Photo.jpg", what: .file(photo), small: UIImage(data: photo)?.preparingThumbnail(of: CGSize(width: 96, height: 96))), to: place)
-                                }
                                 book.words[place] = text
                                 typing = true
-                                book.finish(item.id)
                                 review = nil
-                            }.disabled(!text.isEmpty && text != item.text || !Hand.shared.of(place).isEmpty || !item.photos.isEmpty && SharedConfig.useChatGPT)
-                            if !text.isEmpty && text != item.text { Text("Keep or clear the current draft before restoring.") }
-                            if !item.photos.isEmpty && SharedConfig.useChatGPT { Text("Switch out of ChatGPT advice before restoring the photos.") }
-                            Button("Discard recovery copy", role: .destructive) { book.finish(item.id); review = nil }
+                            }.disabled(checking || (!text.isEmpty && text != item.text) || !Hand.shared.of(place).isEmpty ||
+                                       (place == .wingman && Stage.shared.photo != nil) ||
+                                       (!item.rejected && item.mode != "Screen guidance" && checked != .missing && checked != .failed))
+                            if !text.isEmpty && text != item.text { Text("Keep or clear the current draft before editing.") }
+                            Button("Discard recovery copy", role: .destructive) { if book === DraftBook.shared { book.finish(item.id) }; review = nil }.disabled(checking)
                         }
                     }.navigationTitle("Review message").toolbar { Button("Close") { review = nil } }
                 }

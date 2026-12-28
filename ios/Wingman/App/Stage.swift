@@ -101,10 +101,16 @@ final class Stage: ObservableObject {
         return at == .wingman && corner != .day && cornerTyping
     }
 
+    /// Consumed by the incoming transcript, never by the keyboard or inspector.
+    var arrival: Place?
     func go(_ to: Place) {
         guard at != to else { return }
         Haptics.tick()
-        withAnimation(Spring.room) { at = to }
+        switch to {
+        case .wingman, .agent, .group: arrival = to
+        default: arrival = nil
+        }
+        at = to
     }
     func settings(_ id: String?) { page = id; go(.settings) }
     func show(_ to: Corner) {
@@ -307,7 +313,7 @@ struct ShellView: View {
             MiddleColumn(page: Page(width: middle, height: page.height), panel: true).frame(width: middle)
             if open { RoomColumn(page: Page(width: rest - middle, height: page.height), shape: .side).frame(maxWidth: .infinity, maxHeight: .infinity).transition(.move(edge: .trailing)) }
         }
-        .animation(Spring.room, value: open)
+        .animation(nil, value: open)
     }
 
     /// An agent has its details there, whether or not there is a page to look at.
@@ -413,8 +419,8 @@ struct MiddleColumn: View {
     @ObservedObject private var stage = Stage.shared
     var body: some View {
         switch stage.at {
-        case .agent(let slug): AgentTalk(slug: slug, page: page, panel: panel).modifier(RoomArrival()).id(slug)
-        case .group(let slug): GroupTalk(slug: slug, page: page).modifier(RoomArrival()).id(slug)
+        case .agent(let slug): AgentTalk(slug: slug, page: page, panel: panel).id(slug)
+        case .group(let slug): GroupTalk(slug: slug, page: page).id(slug)
         case .new: NewTalk(page: page)
         case .newGroup: NewGroup(page: page)
         case .settings: SettingsIndex()
@@ -772,8 +778,13 @@ struct PhoneTop: View {
                 title
                 Spacer(minLength: 8)
                 key("command", "Quick actions") { stage.quickActions = true }
-                key(Yours.first.icon, Yours.first.name) { stage.show(Yours.first.corner) }
-                key("gearshape.fill", "Settings") { stage.go(.settings) }
+                ReplyPicker(compact: true)
+                LiveCallButton().labelStyle(.iconOnly)
+                Menu {
+                    Button(Yours.first.name, systemImage: Yours.first.icon) { stage.show(Yours.first.corner) }
+                    Button("Settings", systemImage: "gearshape.fill") { stage.go(.settings) }
+                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .accessibilityLabel("My things and settings")
             }
             .padding(.leading, 20).padding(.trailing, 12)
             if !Alone.on { faces }
@@ -785,7 +796,7 @@ struct PhoneTop: View {
     @ViewBuilder private var title: some View {
         let sum = BoardRow.sum(board.rows), rest = WingmanLine.mood(brain, voice) == .idle
         let words = VStack(alignment: .leading, spacing: 0) {
-            Text("Wingman").headline3().accessibilityAddTraits(.isHeader)
+            Text("Wingman").headline3().lineLimit(1).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
             HStack(spacing: 5) {
                 Text(rest && !sum.isEmpty ? sum : WingmanLine.of(brain, voice, feed)).font(.subheadline).lineLimit(1)
                 if !board.rows.isEmpty { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true) }
@@ -793,7 +804,7 @@ struct PhoneTop: View {
             .foregroundStyle(Palette.ink2)
         }
         if board.rows.isEmpty {
-            Button { stage.settings("ais") } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Your AIs and model settings")
+            words
         } else {
             Button { stage.openBoard(beside: false) } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows who does what")
         }

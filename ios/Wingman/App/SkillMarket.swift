@@ -31,7 +31,7 @@ struct SkillMarket: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Pick a skill to start a draft. You decide when to send it. Available actions depend on the selected AI.")
+                    Text("Choose a starting point for your Wingman message. Edit it before sending.")
                         .font(.subheadline).foregroundStyle(Palette.ink2)
                 }
                 ForEach(["Saved", "Everyday", "Create", "Work"], id: \.self) { group in
@@ -47,10 +47,10 @@ struct SkillMarket: View {
                         }
                     }
                 }
-                if choices.isEmpty { Text("No matching skills.") }
+                if choices.isEmpty { Text("No matching templates.") }
             }
-            .searchable(text: $search, prompt: "Search skills")
-            .navigationTitle("Skill market")
+            .searchable(text: $search, prompt: "Search templates")
+            .navigationTitle("Draft templates")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(item: $selected) { skill in detail(skill) }
         }
@@ -63,10 +63,11 @@ struct SkillMarket: View {
                 let stage = Stage.shared
                 let text = stage.draft ?? stage.drafts[.wingman] ?? ""
                 stage.show(.day)
-                stage.edit(skill.prompt + text)
+                stage.correcting = nil
+                stage.draft = skill.prompt + text
                 dismiss()
             }
-            Button(pins.contains(skill.id) ? "Remove from Saved" : "Save skill") {
+            Button(pins.contains(skill.id) ? "Remove from Saved" : "Save template") {
                 var ids = pins
                 if ids.contains(skill.id) { ids.removeAll { $0 == skill.id } } else { ids.append(skill.id) }
                 if let data = try? JSONEncoder().encode(ids) { saved = String(decoding: data, as: UTF8.self) }

@@ -85,7 +85,7 @@ struct QuickActions: View {
         var rows: [QuickItem] = [
             .init(.compose, "Write a message", "square.and.pencil", "⌘L"),
             .init(.fresh, "New conversation", "bubble.left", "Keep memory"),
-            .init(.skills, "Skill market", "square.grid.2x2", "Drafts"),
+            .init(.skills, "Draft templates", "square.grid.2x2", "Drafts"),
             .init(.home, "Wingman", "house", "⌘1"),
             .init(.today, "Today", "calendar", "⌘2"),
             .init(.models, "Your AIs", "cpu", "ChatGPT · Qwen"),

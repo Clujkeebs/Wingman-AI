@@ -11,19 +11,37 @@ enum LocalAnswer {
     /// Also when there is no server at all.
     static var on: Bool { Alone.on || SharedConfig.defaults.bool(forKey: onKey) }
     enum Source { case device, computer }
-    private static var computer: Bool { HomeComputer.shared.ready && (SharedConfig.defaults.bool(forKey: computerKey) || !LocalModels.shared.ready) }
-    static var conversational: Bool { computer || (LocalModels.shared.ready && !MiniAnswer.here) }
-    static var ready: Bool { LocalModels.shared.ready || HomeComputer.shared.ready }
-    static var name: String { name(computer ? .computer : .device) }
-    static func name(_ s: Source) -> String { s == .computer ? HomeComputer.shared.model : (LocalModels.shared.automatic ? "Winglet Auto" : LocalModels.shared.current?.short ?? "") }
-    /// Your computer only when it answers right now: away from home the model on this device takes over.
-    static func source() async -> Source {
-        guard computer else { return .device }
-        guard LocalModels.shared.ready else { return .computer }
-        return await HomeComputer.shared.awake() ? .computer : .device
-    }
+    struct Selection: Equatable {
+        let source: Source
+        let deviceID: String
+        let address: String
+        let computerModel: String
+        let privateMode: Bool
 
-    /// Only the day, not the time: a model reads everything again when its first words change.
+        func available(installed: [String], computerReady: Bool) -> Bool {
+            if source == .computer { return computerReady }
+            return deviceID.isEmpty ? !installed.isEmpty : installed.contains(deviceID)
+        }
+    }
+    static var selection: Selection {
+        let computer = on && SharedConfig.defaults.bool(forKey: computerKey)
+        return Selection(source: computer ? .computer : .device, deviceID: LocalModels.shared.chosen,
+                         address: computer ? HomeComputer.shared.address : "",
+                         computerModel: computer ? HomeComputer.shared.model : "", privateMode: on)
+    }
+    static var conversational: Bool { ready && (selection.source == .computer || !MiniAnswer.here) }
+    static var ready: Bool {
+        let models = LocalModels.shared
+        return selection.available(installed: models.all.filter { models.states[$0.id] == .ready }.map(\.id),
+                                   computerReady: HomeComputer.shared.ready)
+    }
+    static var name: String { name(selection.source) }
+    static func name(_ s: Source) -> String {
+        if s == .computer { return "My computer · " + HomeComputer.shared.model }
+        return LocalModels.shared.automatic ? "Winglet Auto" : LocalModels.shared.current?.short ?? "Device tools"
+    }
+    static func source() async -> Source { selection.source }
+
     static func rules(device: String, now: Date = Date()) -> String {
         "You are Wingman, a personal assistant that runs on the owner's own \(device) right now, without the internet. You can explain, write, plan and work things out. This turn has no tools or live screen. Never claim you saw an account, sent something or performed an action. Use only facts you know or the user supplied. If something is missing, say what you need and suggest one useful next step. Answer in plain words, short unless they ask for more. Today is \(now.formatted(date: .complete, time: .omitted))."
     }
@@ -103,9 +121,13 @@ enum LocalAnswer {
             pending.removeSubrange(...end)
         }
         let answer: String
-        if source == .computer { answer = try await HomeComputer.shared.answer(turns, onText: receive) }
+        if source == .computer {
+            guard selection.source == .computer else { throw CancellationError() }
+            answer = try await HomeComputer.shared.answer(turns, onText: receive)
+        }
         else { answer = try await LocalModels.shared.answer(turns, writing: writing, model: model, onText: receive) }
         try Task.checkCancellation()
+        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LocalProblem.silent }
         guard !rejected, !unverified(answer) else { throw Unverified() }
         if !pending.isEmpty { onText(pending) }
         return answer

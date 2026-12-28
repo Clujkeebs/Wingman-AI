@@ -75,8 +75,8 @@ struct ChatPosition: ViewModifier {
     @State private var pending = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private func jump() {
-        withAnimation(reduced ? nil : Spring.room) { position.scrollTo(edge: .bottom) }
+    private func jump(animated: Bool = false) {
+        withAnimation(reduced || !animated ? nil : .easeOut(duration: 0.18)) { position.scrollTo(edge: .bottom) }
         reading = false
         pending = false
     }
@@ -99,7 +99,7 @@ struct ChatPosition: ViewModifier {
             .onChange(of: questions) { _, now in if !now.isEmpty && !reading { jump() } }
             .overlay(alignment: .bottomTrailing) {
                 if reading {
-                    Button(action: jump) {
+                    Button(action: { jump(animated: true) }) {
                         Label(questions.isEmpty ? (pending ? "New messages" : "Latest") : "\(questions.count) pending",
                               systemImage: "arrow.down")
                             .font(.subheadline.weight(.medium)).padding(.horizontal, 14)

@@ -75,8 +75,7 @@ struct LocalModelsView: View {
                 }
                 .foregroundStyle(Palette.ink)
             }
-            // Only a question once there are two to choose from.
-            if home.ready, models.ready { Toggle("Use my computer when both are ready", isOn: $computerFirst) }
+            if home.ready || computerFirst { Toggle("Send local chat to my computer", isOn: $computerFirst) }
         } header: { Text("On my computer") } footer: { Footnote("Works with Ollama, LM Studio and llama.cpp on your Wi-Fi. In Ollama’s settings on the computer, turn on “Expose Ollama to the network”.") }
     }
 
