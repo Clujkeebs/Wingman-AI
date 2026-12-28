@@ -17,6 +17,32 @@ final class DraftBook: ObservableObject {
     enum Receipt: Equatable {
         case unavailable, missing, received, working, failed, complete
 
+        case blocked(String), snapshot(String)
+
+        static func agent(_ response: [String: Any]?, ref: String) -> Receipt {
+            guard let response, response["ref"] as? String == ref else { return .unavailable }
+            switch response["kind"] as? String {
+            case "received": return .received
+            case "blocked":
+                guard response["ok"] as? Bool == false, let reason = response["reason"] as? String,
+                      reason == "paused" || reason == "worker" else { return .unavailable }
+                return .blocked(reason)
+            case "status":
+                guard let owner = response["ownerId"] as? Int, owner > 0,
+                      let reply = response["replyId"] as? Int, reply > owner,
+                      let answer = response["answer"] as? String, !answer.isEmpty else { return .unavailable }
+                return .snapshot(answer)
+            default: return .unavailable
+            }
+        }
+
+        var canEditAsNew: Bool {
+            switch self {
+            case .missing, .failed, .blocked: return true
+            default: return false
+            }
+        }
+
         init(_ response: [String: Any]?) {
             guard let response, let found = response["received"] as? Bool else { self = .unavailable; return }
             guard found else { self = .missing; return }
@@ -27,6 +53,10 @@ final class DraftBook: ObservableObject {
 
         var message: String {
             switch self {
+            case .blocked(let reason):
+                return reason == "paused" ? "Nothing started. The agent was paused. Resume it before sending a new request."
+                    : "Nothing started. No eligible AI was available. Check this agent’s AI in Details."
+            case .snapshot(let answer): return "Status at the time you asked: " + answer
             case .unavailable: return "Couldn’t check delivery. The original is saved."
             case .missing: return "No receipt found yet. Check the conversation before sending anything new."
             case .received: return "Received. Check the destination for the result."
@@ -201,6 +231,14 @@ struct DraftRecovery: View {
                                     Task { @MainActor in
                                         defer { checking = false }
                                         guard book === DraftBook.shared, review?.id == item.id else { return }
+                                        if case .agent(let slug) = item.place, item.mode == "Agent" {
+                                            guard !LocalAnswer.on else { checked = .unavailable; return }
+                                            let row = try? await SharedConfig.readFromChat("/v1/agents/" + slug + "/deliveries/" + item.id)
+                                            guard book === DraftBook.shared, review?.id == item.id, !LocalAnswer.on,
+                                                  !Task.isCancelled else { return }
+                                            checked = DraftBook.Receipt.agent(row, ref: item.id)
+                                            return
+                                        }
                                         let result = try? await SharedConfig.get("/v1/deliveries/" + item.id)
                                         guard book === DraftBook.shared, review?.id == item.id else { return }
                                         let status = DraftBook.Receipt(result as? [String: Any])
@@ -237,7 +275,7 @@ struct DraftRecovery: View {
                                 review = nil
                             }.disabled(checking || (!text.isEmpty && text != item.text) || !Hand.shared.of(place).isEmpty ||
                                        (place == .wingman && Stage.shared.photo != nil) ||
-                                       (!item.rejected && item.mode != "Screen guidance" && checked != .missing && checked != .failed))
+                                       (!item.rejected && item.mode != "Screen guidance" && checked?.canEditAsNew != true))
                             if !text.isEmpty && text != item.text { Text("Keep or clear the current draft before editing.") }
                             Button("Discard recovery copy", role: .destructive) { if book === DraftBook.shared { book.finish(item.id) }; review = nil }.disabled(checking)
                         }

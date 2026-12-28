@@ -31,7 +31,7 @@ final class ChoiceDelivery: ObservableObject {
 /// Keep independent approvals separate even if their text is identical.
 struct QuestionInbox: View {
     let questions: [Question]
-    let limit: CGFloat
+    enum Target: Hashable { case heading }
     @State private var selected: String?
     @ObservedObject private var folded = FoldedQuestions.shared
 
@@ -52,14 +52,15 @@ struct QuestionInbox: View {
                     } label: {
                         HStack {
                             Image(systemName: "tray.full")
-                            Text("\(questions.count) need your answer").font(.subheadline.weight(.medium))
+                            Text("\(questions.count) pending").font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             Image(systemName: "chevron.up.chevron.down")
                         }.frame(minHeight: 44).contentShape(Rectangle())
                     }.foregroundStyle(Palette.signal).hoverEffect(.highlight)
                 }
-                QuestionBlock(q: current, limit: limit).id(current.id)
+                QuestionBlock(q: current, limit: nil).id(current.id)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .onChange(of: questions.first?.id) { _, _ in
                 if questions.first?.expires != nil || !questions.contains(where: { $0.id == selected }) { selected = nil }
             }
@@ -71,17 +72,24 @@ struct ChatPosition: ViewModifier {
     @Binding var position: ScrollPosition
     let newest: String?
     let questions: [String]
+    @State private var showingQuestion = false
     @State private var reading = false
     @State private var pending = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private func jump(animated: Bool = false) {
-        withAnimation(reduced || !animated ? nil : .easeOut(duration: 0.18)) { position.scrollTo(edge: .bottom) }
+        withAnimation(reduced || !animated ? nil : .easeOut(duration: 0.18)) {
+            if questions.isEmpty { position.scrollTo(edge: .bottom) }
+            else { position.scrollTo(id: QuestionInbox.Target.heading, anchor: .top) }
+        }
         reading = false
         pending = false
     }
     func body(content: Content) -> some View {
         content
+            .onScrollTargetVisibilityChange(idType: QuestionInbox.Target.self, threshold: 0.01) { ids in
+                showingQuestion = ids.contains(.heading)
+            }
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentSize.height + g.contentInsets.bottom - g.contentOffset.y - g.containerSize.height < 65
             } action: { _, near in
@@ -95,10 +103,16 @@ struct ChatPosition: ViewModifier {
                     if !reading { pending = false }
                 }
             }
-            .onChange(of: newest) { _, _ in if reading { pending = true } else { jump() } }
-            .onChange(of: questions) { _, now in if !now.isEmpty && !reading { jump() } }
+            .onChange(of: newest) { _, _ in
+                if reading { pending = true }
+                else if questions.isEmpty { jump() }
+            }
+            // Open at the selector, never at the last approval button. Keep the reader's place on refresh.
+            .onChange(of: questions.first, initial: true) { old, first in
+                if !reading && (old != nil || first != nil) { jump() }
+            }
             .overlay(alignment: .bottomTrailing) {
-                if reading {
+                if reading && !showingQuestion {
                     Button(action: { jump(animated: true) }) {
                         Label(questions.isEmpty ? (pending ? "New messages" : "Latest") : "\(questions.count) pending",
                               systemImage: "arrow.down")

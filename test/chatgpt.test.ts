@@ -209,8 +209,25 @@ test("direct agent status preserves a blocked queue across HTTP retry and restar
     const server = startServer(w, 0);
     await once(server, "listening");
     try {
-      const send = (text: string) => fetch("http://127.0.0.1:" + (server.address() as any).port + "/v1/agents/" + a.slug + "/say", {
-        method:"POST", headers:{authorization:"Bearer test-token","content-type":"application/json"},
+      const base = "http://127.0.0.1:" + (server.address() as any).port + "/v1";
+      const url = base + "/agents/" + a.slug;
+      const headers = {authorization:"Bearer test-token","content-type":"application/json"};
+      // Recover via GET alone, including after reopening the same database. Never re-submit work.
+      const denied = await fetch(url + "/deliveries/status-001");
+      assert.equal(denied.status,401);
+      const check = async (ref: string, slug = a.slug) => {
+        const r = await fetch(base + "/agents/" + slug + "/deliveries/" + ref, {headers});
+        assert.equal(r.status, 200);
+        assert.match(r.headers.get("cache-control") ?? "", /no-store/);
+        return await r.json();
+      };
+      const other = w.agents.get("other") ?? w.agents.create({name:"Other",role:"Unrelated"});
+      if (restart) {
+        assert.deepEqual(await check("no-worker-001"),{ok:false,kind:"blocked",reason:"worker",ref:"no-worker-001"});
+        assert.equal((await check("status-001") as any).replyId,receipt.replyId);
+      }
+      const send = (text: string) => fetch(url + "/say", {
+        method:"POST", headers,
         body:JSON.stringify({text,ref:"status-001",direct:true})
       });
       for (let i=0;i<2;i++) {
@@ -225,8 +242,6 @@ test("direct agent status preserves a blocked queue across HTTP retry and restar
         assert.deepEqual(reply,receipt);
       }
       assert.equal((await send("Different request")).status,409);
-      const url = "http://127.0.0.1:" + (server.address() as any).port + "/v1/agents/" + a.slug;
-      const headers = {authorization:"Bearer test-token","content-type":"application/json"};
       const view: any = await (await fetch(url + "?n=80",{headers})).json();
       assert.equal(view.directReceipt,1);
       assert.deepEqual(view.messages.map((m: any) => m.id), [receipt.ownerId,receipt.replyId]);
@@ -234,6 +249,13 @@ test("direct agent status preserves a blocked queue across HTTP retry and restar
         headers, method:"POST",body:JSON.stringify({ref:"no-worker-001",text:"Write a draft",direct:true})
       })).json();
       assert.deepEqual(refusal,{ok:false,kind:"blocked",ref:"no-worker-001",reason:"worker"});
+      const old = await fetch(base + "/deliveries/no-worker-001",{headers});
+      assert.deepEqual(await old.json(), {received:false});
+      assert.deepEqual(await check("no-worker-001"), refusal);
+      assert.deepEqual(await check("status-001"), {kind:"status",ref:"status-001",ownerId:receipt.ownerId,
+        replyId:receipt.replyId,answer:view.messages[1].text});
+      assert.deepEqual(await check("status-001",other.slug), {kind:"unknown",ref:"status-001"});
+      assert.deepEqual(await check("unknown-001"), {kind:"unknown",ref:"unknown-001"});
       const rows = w.db.prepare("select id,who,text,taken from agent_msgs where agent=? order by id").all(a.id);
       assert.deepEqual(rows.map(x => x.id),[receipt.ownerId,receipt.replyId]);
       assert.deepEqual(rows.map(x => x.who),["owner","agent"]);
@@ -242,6 +264,12 @@ test("direct agent status preserves a blocked queue across HTTP retry and restar
       assert.deepEqual(w.db.prepare("select * from queue").all(),original);
       await new Promise(r=>setImmediate(r));
       assert.equal(runs,0);
+      if (restart) {
+        w.db.prepare("delete from agent_msgs where id=?").run(receipt.replyId);
+        assert.deepEqual(await check("status-001"),{kind:"received",ref:"status-001"});
+        assert.equal(w.agents.messages(a.id,10).length,1);
+        assert.equal(runs,0);
+      }
     } finally {
       server.close(); await once(server,"close"); w.chatgpt.close();
       // Allow the real 60 ms agents-event observer to inspect SQLite before closing it.

@@ -383,7 +383,9 @@ struct AgentTalk: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if listening { SpokenWords(text: voice.transcript) } else { said }
+                if !questions.isEmpty { QuestionInbox(questions: questions).id(QuestionInbox.Target.heading) }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
@@ -398,7 +400,6 @@ struct AgentTalk: View {
         SignInAsk(slug: slug)
         if !chat.deliveryNote.isEmpty { Text(chat.deliveryNote).font(.callout).foregroundStyle(Palette.holdText) }
         if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad) }
-        QuestionInbox(questions: questions, limit: page.decision)
     }
     private func screen(_ a: AgentItem) -> some View {
         let width = min(page.width, Page.column) - 2 * page.gutter
@@ -435,7 +436,7 @@ struct AgentTalk: View {
         let name = agent?.name ?? "", code = agent?.code == true
         let headerStopsRun = agent?.working == true && agent?.run != nil
         let needsStop = voice.speaking || (!headerStopsRun && (agent?.working == true || agent?.run != nil))
-        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: needsStop, typed: $typed, typing: $typing, level: voice.level,
+        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: needsStop, typed: $typed, typing: $typing, level: voice.level, questionPending: !questions.isEmpty,
                     talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {
                         if voice.speaking { voice.stopSpeaking() }
                         else { Task { await chat.say("stop") } }

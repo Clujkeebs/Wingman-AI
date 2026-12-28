@@ -206,6 +206,33 @@ final class ComposerTests: XCTestCase {
 }
 
 #if DEBUG
+/// Real inbox and scroll coordinator with a fixed safe-area budget. No device keyboard simulation.
+@MainActor private final class ApprovalScroll: ObservableObject {
+    @Published var position = ScrollPosition(edge: .bottom)
+}
+
+private struct ApprovalTranscript: View {
+    let items: [Question]
+    let measure: (CGRect) -> Void
+    @ObservedObject var scroll: ApprovalScroll
+
+    var body: some View {
+        ScrollView {
+            VStack {
+                Color.clear.frame(height: 600)
+                QuestionInbox(questions: items)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("approval-window")) } action: { measure($0) }
+                    .id(QuestionInbox.Target.heading)
+            }.scrollTargetLayout().padding(.horizontal, 16)
+        }
+        .defaultScrollAnchor(.bottom).scrollPosition($scroll.position)
+        .modifier(ChatPosition(position: $scroll.position, newest: nil, questions: items.map(\.id)))
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 128) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 78) }
+        .coordinateSpace(name: "approval-window")
+    }
+}
+
 final class NativeSendTests: XCTestCase {
     @MainActor private func waitFor(_ ready: () -> Bool) async throws {
         for _ in 0..<100 {
@@ -334,6 +361,89 @@ final class NativeSendTests: XCTestCase {
         XCTAssertTrue(DraftBook(directory: root).visible.isEmpty)
     }
 
+    @MainActor func testApprovalOpensAtSelectorAboveLongRequest() async throws {
+        let items = ["one", "two"].map { id in
+            Question(id: id, from: "Shop page", agent: nil, text: "Put the new product page live?",
+                     detail: String(repeating: "Review this line before publishing.\n", count: 80),
+                     yes: "Publish the reviewed draft", no: "Keep as a draft",
+                     accept: { XCTFail("Unexpected approval") }, refuse: { XCTFail("Unexpected refusal") })
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for size in [CGSize(width: 380, height: 480), CGSize(width: 620, height: 680),
+                     CGSize(width: 820, height: 1180), CGSize(width: 1180, height: 820)] {
+            var frame = CGRect.zero
+            let scroll = ApprovalScroll()
+            let root = ApprovalTranscript(items: items, measure: { frame = $0 }, scroll: scroll)
+                .frame(width: size.width, height: size.height)
+                .environment(\.dynamicTypeSize, size.width <= 620 ? .accessibility3 : .large)
+                .environment(\.colorScheme, size.width == 620 || size.width == 1180 ? .dark : .light)
+            let host = UIHostingController(rootView: root)
+            host.safeAreaRegions = []
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            try await waitFor {
+                window.layoutIfNeeded()
+                return frame.height > size.height && abs(frame.minY - 128) < 3
+            }
+            XCTAssertGreaterThanOrEqual(frame.minY, 127, "Selector hidden by header at \(size)")
+            XCTAssertLessThan(frame.minY + 44, size.height - 78)
+            XCTAssertLessThanOrEqual(frame.width, size.width - 31)
+            scroll.position.scrollTo(edge: .bottom)
+            try await waitFor {
+                window.layoutIfNeeded()
+                return abs(frame.maxY - (size.height - 78)) < 3
+            }
+            XCTAssertLessThanOrEqual(frame.maxY, size.height - 75, "Actions hidden by composer")
+        }
+    }
+
+    @MainActor func testPendingQuestionKeepsReturnOutOfChat() async throws {
+        var draft = "yes"
+        let previousNotice = Brain.shared.notice
+        defer { Brain.shared.notice = previousNotice }
+        let dock = Dock(prompt: "Test", hint: "Message", typed: Binding(get: { draft }, set: { draft = $0 }),
+                        typing: .constant(true), questionPending: true, talk: {}, cancel: {}, stop: {},
+                        send: { XCTFail("Return sent a possible approval") }) { EmptyView() }
+        let host = UIHostingController(rootView: dock.environmentObject(Brain.shared)
+            .environmentObject(Voice.shared).environmentObject(Relay.shared))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive }))
+        let previous = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        func editors(_ view: UIView) -> [MessageEditor] {
+            if let field = view as? MessageEditor { return [field] }
+            return view.subviews.flatMap { editors($0) }
+        }
+        try await waitFor {
+            window.layoutIfNeeded()
+            guard let field = editors(host.view).first, field.bounds.width > 0 else { return false }
+            return field.isFirstResponder || field.becomeFirstResponder()
+        }
+        let fields = editors(host.view)
+        XCTAssertEqual(fields.count, 1)
+        let field = try XCTUnwrap(fields.first)
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertTrue(field.returnDown([]))
+        XCTAssertTrue(field.returnDown([]))
+        field.releaseReturn()
+        XCTAssertEqual(draft, "yes")
+        field.selectedRange = NSRange(location: 3, length: 0)
+        XCTAssertTrue(field.returnDown(.shift))
+        field.releaseReturn()
+        XCTAssertEqual(field.text, "yes\n")
+        field.setMarkedText("案", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(field.markedTextRange)
+        XCTAssertFalse(field.returnDown([]))
+        field.unmarkText()
+        XCTAssertFalse(field.returnDown([]))
+        field.releaseReturn()
+    }
+
     @MainActor func testFocusedReturnAndSubmitYieldOneRecoverableCameraTurn() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -425,6 +535,19 @@ final class NativeSendTests: XCTestCase {
         for other in ["Status? Then send a note", "Stop", "No", "Check the website status"] {
             XCTAssertFalse(AgentChat.statusQuestion(other))
         }
+    }
+
+    @MainActor func testAgentRecoveryNeedsOriginalReceipt() {
+        let blocked: [String: Any] = ["ref": "original", "kind": "blocked", "ok": false, "reason": "worker"]
+        XCTAssertEqual(DraftBook.Receipt.agent(blocked, ref: "original"), .blocked("worker"))
+        XCTAssertEqual(DraftBook.Receipt.agent(blocked, ref: "other"), .unavailable)
+        XCTAssertEqual(DraftBook.Receipt.agent(["received": true], ref: "original"), .unavailable)
+        var row: [String: Any] = ["ref": "original", "kind": "status", "ownerId": 4, "replyId": 5, "answer": "Queued"]
+        XCTAssertEqual(DraftBook.Receipt.agent(row, ref: "original"), .snapshot("Queued"))
+        row["replyId"] = 4
+        XCTAssertEqual(DraftBook.Receipt.agent(row, ref: "original"), .unavailable)
+        XCTAssertFalse(DraftBook.Receipt.snapshot("Queued").canEditAsNew)
+        XCTAssertTrue(DraftBook.Receipt.blocked("paused").canEditAsNew)
     }
 
     @MainActor func testReceiptStatesAreDistinct() {

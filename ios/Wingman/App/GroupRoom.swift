@@ -73,8 +73,12 @@ struct GroupTalk: View {
     }
     private var talk: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) { if listening { SpokenWords(text: voice.transcript) } else { said } }
-                .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 0) {
+                if listening { SpokenWords(text: voice.transcript) } else { said }
+                if !questions.isEmpty { QuestionInbox(questions: Question.unique(questions)).id(QuestionInbox.Target.heading).padding(.top, 16) }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, page.gutter).padding(.top, 20).padding(.bottom, 14).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom).scrollPosition($place).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
         .modifier(RoomArrival(destination: .group(slug)))
@@ -87,7 +91,6 @@ struct GroupTalk: View {
         }
         if let group, group.working { now(group).padding(.top, 14) }
         if !chat.problem.isEmpty { Text(chat.problem).font(.callout).foregroundStyle(Palette.bad).padding(.top, 14) }
-        QuestionInbox(questions: Question.unique(questions), limit: page.decision).padding(.top, 16)
     }
     private var empty: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -114,7 +117,7 @@ struct GroupTalk: View {
     }
 
     private var dock: some View {
-        Dock(prompt: "Talk to the group", hint: "Message the group", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level, preparing: chat.sending, destination: .group(slug),
+        Dock(prompt: "Talk to the group", hint: "Message the group", listening: listening, running: false, typed: $typed, typing: $typing, level: voice.level, preparing: chat.sending, destination: .group(slug), questionPending: !questions.isEmpty,
              talk: { typing = false; stage.listen(for: Stage.ear(slug)) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {}, send: send) { offer }
             .padding(.horizontal, page.gutter).padding(.vertical, 8).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }

@@ -104,12 +104,12 @@ final class FoldedQuestions: ObservableObject {
 struct QuestionBlock: View {
     let q: Question
     var large = true
-    /// How tall its words may grow before they scroll.
-    var limit: CGFloat = 220
+    /// Only standalone cards outside the transcript need an internal scroll limit.
+    var limit: CGFloat? = 220
     @State private var tall: CGFloat = 60
     @ObservedObject var folded = FoldedQuestions.shared
     @ObservedObject private var deliveries = ChoiceDelivery.shared
-    init(q: Question, large: Bool = true, limit: CGFloat = 220) {
+    init(q: Question, large: Bool = true, limit: CGFloat? = 220) {
         self.q = q
         self.large = large
         self.limit = limit
@@ -132,7 +132,7 @@ struct QuestionBlock: View {
         Button(action: toggle) {
             HStack(spacing: 10) {
                 face(24)
-                Text("Question from " + q.from).lineLimit(1)
+                Text("Question from " + q.from).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if let interval = countdown {
                     Text(timerInterval: interval, countsDown: true).monospacedDigit().frame(maxWidth: 56)
@@ -157,7 +157,7 @@ struct QuestionBlock: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 face(26)
-                Text(q.from).font(.subheadline.weight(.medium))
+                Text(q.from).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if let interval = countdown {
                     Text(timerInterval: interval, countsDown: true).font(.subheadline.monospacedDigit()).foregroundStyle(Kin.quiet).multilineTextAlignment(.trailing).frame(maxWidth: 60, alignment: .trailing)
@@ -165,15 +165,22 @@ struct QuestionBlock: View {
                 }
                 later
             }
-            ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
-                .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
-            if tall > limit { Label("Scroll to read the full request", systemImage: "arrow.down").font(.footnote).foregroundStyle(Kin.quiet) }
-            if q.options.isEmpty { HStack(spacing: 8) { yes(44); no(44) } } else { picks }
+            if let limit {
+                ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
+                    .frame(height: min(tall, limit)).scrollBounceBehavior(.basedOnSize)
+                if tall > limit { Label("Scroll to read the full request", systemImage: "arrow.down").font(.footnote).foregroundStyle(Kin.quiet) }
+            } else { words }
+            if q.options.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { yes(44); no(44) }
+                    VStack(spacing: 8) { yes(44); no(44) }
+                }
+            } else { picks }
             if let always = q.always {
                 Button { Haptics.tick(); withAnimation(reduced ? nil : Spring.answer) { always() } } label: {
                     Text("Yes, and don’t ask again \(q.place)").font(.callout.weight(.medium)).foregroundStyle(Kin.quiet).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(Pressed()).padding(.vertical, -6)
+                .buttonStyle(Pressed())
             }
         }
         .padding(14)
@@ -213,7 +220,7 @@ struct QuestionBlock: View {
     }
     private func yes(_ h: CGFloat) -> some View {
         Button { Haptics.tick(); withAnimation(reduced ? nil : Spring.answer) { q.accept() } } label: {
-            Text(q.yes).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Palette.buttonText).padding(.horizontal, 18)
+            Text(q.yes).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true).foregroundStyle(Palette.buttonText).padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: h).background(Palette.button, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(Pressed())
@@ -222,7 +229,7 @@ struct QuestionBlock: View {
         Button { Haptics.tick(); withAnimation(reduced ? nil : Spring.answer) { q.refuse() } } label: {
             Group {
                 if short { Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: h) }
-                else { Text(q.no).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 18).frame(maxWidth: .infinity) }
+                else { Text(q.no).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 18).frame(maxWidth: .infinity) }
             }
             .frame(minHeight: h).background(Palette.line, in: Capsule()).contentShape(Capsule())
         }
@@ -530,10 +537,11 @@ struct WingmanTalk: View {
                     }
                     link
                     if questions.isEmpty, !brain.requests.contains(where: \.running) { SetupBlock() }
-                    QuestionInbox(questions: questions, limit: page.decision)
+                    if !questions.isEmpty { QuestionInbox(questions: questions).id(QuestionInbox.Target.heading) }
                     if listening { SpokenWords(text: voice.transcript) }
                 }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, page.gutter).padding(.top, 14).padding(.bottom, 10)
             .frame(maxWidth: Page.column).frame(maxWidth: .infinity)
         }
@@ -544,7 +552,7 @@ struct WingmanTalk: View {
         .modifier(ChatPosition(position: $place, newest: newest, questions: questions.map(\.id)))
         .refreshable { await brain.recover(); await feed.load() }
         .safeAreaInset(edge: .top, spacing: 0) { above }
-        .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { WingmanDock(page: page, questionPending: !questions.isEmpty) }
         .task(id: fresh) { await seen(fresh) }
     }
     private var above: some View {
@@ -763,6 +771,7 @@ struct Dock<Above: View>: View {
     var level: Float = 0
     var preparing = false
     var destination: Place?
+    var questionPending = false
     var talk: () -> Void
     var cancel: () -> Void
     var stop: () -> Void
@@ -864,12 +873,20 @@ struct Dock<Above: View>: View {
         HStack(alignment: .bottom, spacing: 4) {
             if let place { GiveKey(place: place).padding(.leading, 8) }
             ComposerField(text: $typed, focused: $focused, hint: hint ?? prompt, submit: {
+                // A typed “yes” can be routed to a live approval. Require a deliberate tap here.
+                if questionPending {
+                    if ready { Brain.shared.notice = "Question open. Tap Send to send this draft." }
+                    return
+                }
                 submit()
                 if !listening { typing = true; focused = true }
-            }, composing: $composing, place: destination ?? place)
+            }, composing: $composing, place: destination ?? place, questionPending: questionPending)
                 .overlay(alignment: .leading) {
                     if typed.isEmpty {
-                        Text(hint ?? prompt).lineLimit(1).foregroundStyle(Palette.ink2)
+                        ViewThatFits(in: .horizontal) {
+                            Text(hint ?? prompt).fixedSize()
+                            Text("Message").lineLimit(1)
+                        }.foregroundStyle(Palette.ink2)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
@@ -918,6 +935,7 @@ struct Bars: View {
 
 /// Talking and typing to Wingman, with the modes that change what happens to your words.
 struct WingmanDock: View {
+    let questionPending: Bool
     let page: Page, prompt: String
     /// Put in front of what you say or type, so "watch the price of…" makes a helper.
     let before: String
@@ -942,7 +960,8 @@ struct WingmanDock: View {
     private var kept: Bool { here && !Alone.on }
 
     /// The page may be drawn anew at any time, so what you had not sent comes from the stage.
-    init(page: Page, prompt: String = "Talk to Wingman", before: String = "") {
+    init(page: Page, prompt: String = "Talk to Wingman", before: String = "", questionPending: Bool = false) {
+        self.questionPending = questionPending
         self.page = page; self.prompt = prompt; self.before = before
         let kept = Stage.shared.drafts[before.isEmpty ? .wingman : .new] ?? ""
         _typed = State(wrappedValue: kept); _typing = State(wrappedValue: !kept.isEmpty)
@@ -951,6 +970,7 @@ struct WingmanDock: View {
 
     var body: some View {
         Dock(place: before.isEmpty && !Alone.on ? .wingman : nil, prompt: dictates ? "Dictate" : asksGPT ? "Ask ChatGPT" : prompt, hint: dictates || asksGPT || !before.isEmpty ? nil : "Message Wingman", listening: listening, running: voice.speaking || brain.requests.contains(where: \.running), typed: $typed, typing: $typing, level: voice.level, preparing: picture != nil && jpeg == nil, destination: place,
+             questionPending: before.isEmpty && !dictates && !asksGPT && !here && (questionPending || !brain.pressing.isEmpty),
              talk: { typing = false; stage.listen(for: nil, before: listening ? stage.before : before) }, cancel: { voice.cancelCommand() }, stop: { Haptics.tick(); voice.stopSpeaking(); brain.stop() }, send: send) { modes }
             .padding(.horizontal, page.gutter).padding(.vertical, 8).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }

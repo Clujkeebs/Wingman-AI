@@ -113,6 +113,7 @@ struct ComposerField: UIViewRepresentable {
     let submit: () -> Void
     @Binding var composing: Bool
     var place: Place?
+    var questionPending = false
 
     final class Delegate: NSObject, UITextViewDelegate {
         var composition: ((Bool) -> Void)?
@@ -148,12 +149,12 @@ struct ComposerField: UIViewRepresentable {
         view.smartDashesType = .no
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.accessibilityIdentifier = "message-editor"
-        view.accessibilityHint = "Return sends. Shift Return starts a new line."
         view.delegate = context.coordinator
         return view
     }
     func updateUIView(_ view: MessageEditor, context: Context) {
         view.accessibilityLabel = hint
+        view.accessibilityHint = questionPending ? "Question open. Use Send. Shift Return starts a new line." : "Return sends. Shift Return starts a new line."
         view.textColor = UIColor(Palette.ink)
         view.submit = submit
         view.changed = { if text != $0 { text = $0 } }

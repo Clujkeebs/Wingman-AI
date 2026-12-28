@@ -76,7 +76,7 @@ const json = (res: ServerResponse, code: number, obj: unknown) => { res.writeHea
 
 // Older clients have no reference. For new clients claim the ID before the first
 // await. Never retry an uncertain side effect just because the connection died.
-async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target: string, input: unknown, send: () => Promise<object>, localStatus?: () => object) {
+async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target: string, input: unknown, send: () => Promise<object>, localStatus?: () => object, agentCreated?: number) {
   if (ref == null) return json(res, 200, await send());
   if (typeof ref !== "string" || !/^[\w-]{8,80}$/.test(ref)) return json(res, 400, { error: "Invalid message reference." });
   const key = "delivery:" + ref;
@@ -88,22 +88,22 @@ async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target
     if (!saved.result) return json(res, 409, { error: "Delivery is unconfirmed. Check the conversation before sending again." });
     return json(res, 200, saved.result);
   }
-  const at = Date.now();
+  const record = { digest, at: Date.now(), ...(agentCreated == null ? {} : { target, agentCreated }) };
   if (localStatus) {
     // Synchronous SQLite writes only. Do not hold a transaction across a worker or an await.
     w.db.exec("begin immediate");
     let result: object;
     try {
       result = localStatus();
-      kvSet(w.db, key, JSON.stringify({ digest, at, result }));
+      kvSet(w.db, key, JSON.stringify({ ...record, result }));
       w.db.exec("commit");
     } catch (error) { w.db.exec("rollback"); throw error; }
     w.emit({ type: "agents" });
     return json(res, 200, result);
   }
-  kvSet(w.db, key, JSON.stringify({ digest, at }));
+  kvSet(w.db, key, JSON.stringify(record));
   const result = await send();
-  if (kvGet(w.db, key)) kvSet(w.db, key, JSON.stringify({ digest, at, result }));
+  if (kvGet(w.db, key)) kvSet(w.db, key, JSON.stringify({ ...record, result }));
   return json(res, 200, result);
 }
 
@@ -755,7 +755,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
                 return { ok: false, kind: "blocked", ref: b.ref, reason: w.paused || a.status === "paused" ? "paused" : "worker" };
               } else if (!w.replyWhileBusy(a, t) && !await w.crew.here(a, t)) w.tellAgent(a, t);
               return { ok: true };
-            }, status ? report : undefined);
+            }, status ? report : undefined, a.created);
           } catch (err) {
             if (err instanceof Error && err.message === "stale") return json(res, 409, { error: "That question changed or was answered. Refresh to see what is still open." });
             throw err;
@@ -894,11 +894,30 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/changelog") return json(res, 200, w.changelog());
       { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { await w.core.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
+      // Read the original disposition without resubmitting, marking messages seen or starting a worker.
+      const direct = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/deliveries\/([\w-]{8,80})$/);
+      if (direct && req.method === "GET") {
+        res.setHeader("Cache-Control", "no-store");
+        const ref = direct[2]!, a = w.agents.get(direct[1]!);
+        const saved = JSON.parse(kvGet(w.db, "delivery:" + ref) || "null");
+        const unknown = () => json(res, 200, { kind: "unknown", ref });
+        if (!a || saved?.target !== "agent:" + a.id || saved.agentCreated !== a.created || !saved.result) return unknown();
+        const result = saved.result;
+        if (result.kind === "blocked" && result.ref === ref) return json(res, 200, result);
+        if (result.kind === "status" && result.ref === ref) {
+          const { ownerId, replyId } = result;
+          const row = w.db.prepare(`select r.text from agent_msgs o join agent_msgs r on r.agent=o.agent
+            where o.agent=? and o.id=? and o.who='owner' and r.id=? and r.who='agent' and r.id>o.id`).get(a.id, ownerId, replyId);
+          if (row) return json(res, 200, { kind: "status", ref, ownerId, replyId, answer: row.text });
+        }
+        return result.ok === true ? json(res, 200, { kind: "received", ref }) : unknown();
+      }
       const delivery = p.match(/^\/v1\/deliveries\/([\w-]{8,80})$/);
       if (delivery && req.method === "GET") {
         const ref = delivery[1]!, entry = kvGet(w.db, "delivery:" + ref);
         const task = w.db.prepare("select id,ok from tasks where client_ref=? order by id limit 1").get(ref) as { id: number; ok: number | null } | undefined;
-        return json(res, 200, { received: !!task || !!(entry && JSON.parse(entry).result), task: task?.id, ok: task?.ok });
+        const result = entry && JSON.parse(entry).result;
+        return json(res, 200, { received: !!task || (!!result && result.kind !== "blocked"), task: task?.id, ok: task?.ok });
       }
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id), back: w.back.ofTask(r.id) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.
