@@ -121,7 +121,7 @@ struct ChatGPTSection: View {
         choosing = true
         Task { @MainActor in
             defer { choosing = false }
-            func valid() -> Bool {
+            @MainActor func valid() -> Bool {
                 generation == mine && allowed && book === DraftBook.shared &&
                 previous == LocalAnswer.selection && !Task.isCancelled
             }
@@ -194,7 +194,7 @@ struct ChatGPTSection: View {
         if action == "status" { polling = true } else { busy = true }
         if action == "cancel" || action == "logout" { code = ""; verifyUntil = nil; connected = false }
         defer { if action == "status" { polling = false } else { busy = false } }
-        func valid() -> Bool { allowed && !Task.isCancelled && generation == mine && book === DraftBook.shared }
+        @MainActor func valid() -> Bool { allowed && !Task.isCancelled && generation == mine && book === DraftBook.shared }
         do {
             let result: [String: Any]
             if action == "status" { result = try await SharedConfig.readFromChat("/v1/codex/status") }
