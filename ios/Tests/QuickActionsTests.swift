@@ -2,6 +2,97 @@ import XCTest
 @testable import Wingman
 
 final class QuickActionsTests: XCTestCase {
+    func testMissionChoicesAndLegacyBody() throws {
+        let raw: [[String: Any]] = [
+            ["id":"debug","title":"Debug","detail":"Reproduce first"],
+            ["id":"debug","title":"Duplicate","detail":"duplicate"],
+            ["id":"off","title":"Off","detail":"reserved"],
+            ["id":"bad link","title":"Bad","detail":"not allowed"]
+        ]
+        let skills = MissionSkill.catalog(raw)
+        XCTAssertEqual(skills.map(\.id), ["debug"])
+        let start = Date(timeIntervalSince1970: 1_773_000_000)
+        let day = MissionSkill.day(from: start)
+        XCTAssertEqual(day.timeIntervalSince(start), 86_400)
+        let body = try XCTUnwrap(MissionSkill.request("  Fix the editor  ", until: day, launch: false, review: true, method: "debug", available: skills))
+        XCTAssertEqual(body["method"] as? String, "debug")
+        XCTAssertEqual(body["review"] as? Bool, true)
+        XCTAssertEqual(body["until"] as? String, day.ISO8601Format())
+        XCTAssertEqual(body["what"] as? String, "Fix the editor")
+        let legacy = try XCTUnwrap(MissionSkill.request("Do this", until: nil, launch: false, review: false, method: "auto", available: []))
+        XCTAssertEqual(Set(legacy.keys), ["what"])
+        for invalid in ["off", "debug", "unexpected"] {
+            XCTAssertNil(MissionSkill.request("Verify the plan", until: nil, launch: false, review: false, method: invalid, available: []))
+        }
+        XCTAssertNil(MissionSkill.request(String(repeating: "🐦", count: 301), until: nil, launch: false, review: false, method: "auto", available: skills))
+        XCTAssertEqual(AgentGoal(["what": "Check this", "state":"on", "method":"debug"])?.method, "debug")
+        XCTAssertNil(AgentGoal(["what": "Check this", "state":"on"])?.method)
+    }
+
+    func testMissionRefMatchesOnlyTheIntendedStartAndStop() throws {
+        let id = UUID()
+        let body = try XCTUnwrap(MissionSkill.request("Test the app", until: nil, launch: false, review: false, method: "auto", available: [], ref: id))
+        XCTAssertEqual(body["ref"] as? String, id.uuidString.lowercased())
+        let row: [String: Any] = ["what":"Test the app", "state":"on", "since":42]
+        let live = try XCTUnwrap(AgentGoal(row.merging(["ref":id.uuidString]) { _, b in b }))
+        let changed = AgentGoal(row.merging(["ref":UUID().uuidString]) { _, b in b })
+        XCTAssertNil(live.stopSuffix(ifCurrent: changed))
+        XCTAssertNil(live.stopSuffix(ifCurrent: nil))
+        XCTAssertNil(live.stopSuffix(ifCurrent: AgentGoal(row)))
+        XCTAssertEqual(live.stopSuffix(ifCurrent: live), "/goal/" + id.uuidString.lowercased())
+        XCTAssertNil(AgentGoal(row.merging(["ref":"invalid/path"]) { _, b in b }))
+        XCTAssertEqual(AgentGoal(row)?.stopSuffix(ifCurrent: AgentGoal(row)), "/goal")
+    }
+
+    func testAnimalStylesRoundTripWithoutChangingLegacyPayload() throws {
+        let style = ["shape":"owl", "kin":"cobalt", "accent":"sun", "motion":"calm"]
+        let bird = try XCTUnwrap(Bird(style))
+        XCTAssertEqual(bird.payload(styled: true), style)
+        XCTAssertEqual(bird.payload(styled: false), ["shape":"owl", "kin":"cobalt"])
+        XCTAssertEqual(Bird(bird.row)?.motion, .natural)
+        XCTAssertNil(Bird(["shape":"pip", "accent":"unknown"])?.accent)
+        XCTAssertEqual(Bird(["shape":"pip", "motion":"unknown"])?.motion, .natural)
+    }
+
+    func testAnimalMotionSmoothnessAndInactivity() {
+        for mode in AnimalMotion.allCases {
+            for mask in 0..<16 {
+                let current = mode.animates(active: mask & 1 > 0, working: mask & 2 > 0, reduced: mask & 4 > 0, fixture: mask & 8 > 0)
+                XCTAssertEqual(current, mode != .still && mask == 3)
+            }
+            var previous = AnimalPose.frame(0, motion: mode)
+            var blink = false
+            for tick in 1...1200 {
+                let pose = AnimalPose.frame(Double(tick) / 60, motion: mode)
+                XCTAssertTrue((-11...0).contains(pose.angle))
+                XCTAssertTrue((0...1.45).contains(pose.lift))
+                XCTAssertTrue((0...1).contains(pose.lid))
+                XCTAssertLessThan(hypot(pose.gaze.x, pose.gaze.y), 0.38)
+                XCTAssertLessThan(hypot(pose.gaze.x - previous.gaze.x, pose.gaze.y - previous.gaze.y), 0.075)
+                XCTAssertLessThan(abs(pose.angle - previous.angle), 2)
+                if mode == .still { XCTAssertEqual(pose, .focused) }
+                if pose.lid < 0.12 { blink = true }
+                previous = pose
+            }
+            XCTAssertEqual(blink, mode != .still)
+        }
+    }
+
+    func testMenuScopesAndSavedTemplates() throws {
+        let saved = try XCTUnwrap(ChatSkill.builtIns.first { $0.title == "Debug a failure" })
+        let all = ["Saved", "Work", "Everyday", "Create"].flatMap { ChatSkill.filtered("", pins: [saved.id], section: $0) }
+        XCTAssertEqual(all.count, ChatSkill.builtIns.count)
+        XCTAssertEqual(Set(all.map(\.id)), Set(ChatSkill.builtIns.map(\.id)))
+        XCTAssertEqual(ChatSkill.filtered("Failure debug", pins: [saved.id], section: "Saved").map(\.id), [saved.id])
+        let menu = [QuickItem(.models, "Models & sign-in", "cpu"), QuickItem(.board, "Team", "bird")]
+        XCTAssertEqual(QuickItem.matches(menu, "Winglet offline").map(\.id), [.models])
+        XCTAssertEqual(QuickItem.matches([QuickItem(.tact, "Tact", "brain")], "resume").map(\.id), [.tact])
+        XCTAssertEqual(QuickItem.matches(menu, "mission").map(\.id), [.board])
+        XCTAssertEqual(SettingsEntry.groups(guest: false, alone: false, search: "ChatGPT sign-in").flatMap(\.pages).map(\.id), ["ais"])
+        XCTAssertTrue(SettingsEntry.groups(guest: false, alone: true, search: "memory").isEmpty)
+        XCTAssertEqual(SettingsEntry.groups(guest: false, alone: false, search: "Tact").flatMap(\.pages).map(\.id), ["connections"])
+    }
+
     func testSearchAndKeyboard() {
         let rows = [QuickItem(.models, "Your AIs", "cpu", "ChatGPT · Qwen"), QuickItem(.calls, "Calls", "phone")]
         XCTAssertEqual(QuickItem.matches(rows, "qwen YOUR").map(\.id), [.models])

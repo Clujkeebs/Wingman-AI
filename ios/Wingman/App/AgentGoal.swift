@@ -5,15 +5,59 @@ import SwiftUI
 private func moment(_ v: Any?) -> Date? { (v as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) } }
 private func words(_ v: Any?) -> String { (v as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
+/// Only choices advertised by this server. The ID can select advice, never a tool.
+struct MissionSkill: Identifiable, Equatable {
+    let id: String, title: String, detail: String
+    static func catalog(_ value: Any?) -> [MissionSkill] {
+        var seen: Set<String> = ["auto", "off"]
+        return ((value as? [[String: Any]]) ?? []).prefix(40).compactMap { row in
+            let key = words(row["id"]), title = words(row["title"]), detail = words(row["detail"])
+            guard !key.isEmpty, key.utf8.count <= 32, key.utf8.allSatisfy({ (97...122).contains($0) }),
+                  !title.isEmpty, title.count <= 60, !detail.isEmpty, detail.count <= 400,
+                  seen.insert(key).inserted else { return nil }
+            return MissionSkill(id: key, title: title, detail: detail)
+        }
+    }
+
+    static func day(from start: Date) -> Date { start.addingTimeInterval(86_400) }
+
+    static func request(_ what: String, until: Date?, launch: Bool, review: Bool, method: String,
+                        available: [MissionSkill], ref: UUID? = nil) -> [String: Any]? {
+        let text = what.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 4, text.utf16.count <= 600 else { return nil }
+        var body: [String: Any] = ["what": text]
+        if method != "auto" {
+            guard !available.isEmpty, method == "off" || available.contains(where: { $0.id == method }) else { return nil }
+            body["method"] = method
+        }
+        if let ref { body["ref"] = ref.uuidString.lowercased() }
+        if launch { body["launch"] = true }
+        if review { body["review"] = true }
+        if let until { body["until"] = until.ISO8601Format() }
+        return body
+    }
+}
+
+
 /// The one thing it goes on with by itself, round after round.
 struct AgentGoal: Equatable {
     enum State: String { case on, done, stuck, over }
+    let ref: UUID?
+    let method: String?
     let what: String, state: State, said: String, runs: Int, most: Int, since: Date?, until: Date?, ended: Date?
     init?(_ row: [String: Any]?) {
         guard let row, let state = State(rawValue: words(row["state"])), !words(row["what"]).isEmpty else { return nil }
+        ref = (row["ref"] as? String).flatMap { UUID(uuidString: $0) }
+        if row["ref"] != nil && ref == nil { return nil }
+        method = row["method"] as? String
         self.state = state; what = words(row["what"]); said = words(row["said"])
         runs = row["runs"] as? Int ?? 0; most = row["most"] as? Int ?? 0
         since = moment(row["since"]); until = moment(row["until"]); ended = moment(row["ended"])
+    }
+    func stopSuffix(ifCurrent now: AgentGoal?) -> String? {
+        guard let now, state == .on, now.state == .on, ref == now.ref,
+              since == now.since, what == now.what else { return nil }
+        return ref.map { "/goal/" + $0.uuidString.lowercased() } ?? "/goal"
     }
     /// "Round 3 of 12, until 9:00 PM". `runs` counts those that are over.
     func line(now: Date = Date()) -> String {
@@ -121,22 +165,37 @@ struct TableData: Equatable {
 }
 
 extension AgentChat {
-    func lockIn(_ what: String, until: Date?, launch: Bool = false, review: Bool = false) async -> String? {
-        var body: [String: Any] = ["what": what]
-        if launch { body["launch"] = true }
-        if review { body["review"] = true }
-        if let until { body["until"] = until.ISO8601Format() }
+    func lockIn(_ what: String, until: Date?, launch: Bool = false, review: Bool = false, method: String = "auto", requestID: UUID) async -> String? {
+        guard isCurrentBook, !Task.isCancelled else { return "Open this agent again before starting a mission." }
+        guard goal?.state != .on else { return "This agent already has a mission." }
+        let ref = supportsMissionReceipt ? requestID : nil
+        guard let body = MissionSkill.request(what, until: until, launch: launch, review: review, method: method, available: missionSkills, ref: ref)
+        else { return "Check the mission length and select an available skill." }
         guard !Fixture.on else { return nil }
-        return await run {
-            let now = AgentGoal(try await SharedConfig.post(path + "/goal", body, timeout: 60)["goal"] as? [String: Any])
-            withAnimation(Spring.answer) { goal = now }
+        do {
+            let response = try await SharedConfig.post(path + "/goal", body, timeout: 60)
+            guard isCurrentBook, !Task.isCancelled else { return "Check the original agent for mission status." }
+            guard let now = AgentGoal(response["goal"] as? [String: Any]), ref == nil || now.ref == ref else { throw SharedConfig.APIError.invalid }
+            goal = now
             await HomeFeed.shared.load()
+            return nil
+        } catch {
+            guard isCurrentBook, !Task.isCancelled else { return "Check the original agent for mission status." }
+            await load()
+            return "Start unconfirmed. Check this agent before trying again. " + error.localizedDescription
         }
     }
-    func letGo() async -> String? {
-        withAnimation(Spring.answer) { goal = nil }
-        guard !Fixture.on else { return nil }
-        return await run { try await SharedConfig.delete(path + "/goal"); await HomeFeed.shared.load() }
+    func letGo(_ expected: AgentGoal) async -> String? {
+        guard let suffix = expected.stopSuffix(ifCurrent: goal) else { return "This mission changed. Review the current mission before stopping it." }
+        guard isCurrentBook, !Task.isCancelled else { return "Open this agent again before stopping a mission." }
+        if Fixture.on { goal = nil; return nil }
+        return await run {
+            try await SharedConfig.delete(path + suffix)
+            guard isCurrentBook, !Task.isCancelled else { return }
+            await load()
+            guard isCurrentBook, !Task.isCancelled else { return }
+            await HomeFeed.shared.load()
+        }
     }
     private func place(_ t: AgentTable) -> String { path + "/data/" + (t.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") }
     func rows(of t: AgentTable) async throws -> TableData {
@@ -168,34 +227,41 @@ struct GoalPart: View {
     @ObservedObject var chat: AgentChat
     @State private var starting = false
     @State private var leaving = false
+    @State private var stopTarget: AgentGoal?
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         if let goal = chat.goal, goal.state == .on { card(goal) } else {
             VStack(alignment: .leading, spacing: 4) {
                 if let end = chat.goal?.end() { Text(end).font(.callout).foregroundStyle(chat.goal?.state == .stuck ? Palette.holdText : Palette.ink).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16) }
-                if chat.locks { if starting { GoalField(chat: chat) { withAnimation(Spring.answer) { starting = false } } } else { begin } }
+                if chat.locks { if starting { GoalField(chat: chat) { withAnimation(reduced || Fixture.on ? nil : Spring.answer) { starting = false } } } else { begin } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !chat.items.isEmpty { PanelCard(title: "Its list") { list } }
         }
     }
     private var begin: some View {
-        Button { Haptics.tick(); withAnimation(Spring.answer) { starting = true } } label: {
-            Label("Lock in on something", systemImage: "lock").font(.callout.weight(.medium)).foregroundStyle(Palette.signal).padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
+        Button { Haptics.tick(); withAnimation(reduced || Fixture.on ? nil : Spring.answer) { starting = true } } label: {
+            Label("Start a mission", systemImage: "target").font(.callout.weight(.medium)).foregroundStyle(Palette.signal).padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityHint("\(agent.name) then goes on by itself until it is done")
+        .buttonStyle(.plain).accessibilityHint("\(agent.name) works in rounds with a time limit")
     }
     private func card(_ goal: AgentGoal) -> some View {
-        PanelCard(title: "Locked in") {
+        PanelCard(title: "Mission") {
             VStack(alignment: .leading, spacing: 4) {
                 Text(goal.what).headline3().fixedSize(horizontal: false, vertical: true)
                 Text(goal.line(now: Fixture.now ?? Date())).font(.subheadline).foregroundStyle(Palette.ink2)
+                if let id = goal.method, let used = chat.missionSkills.first(where: { $0.id == id }) {
+                    Label(used.title, systemImage: "checklist").font(.callout).foregroundStyle(Palette.ink2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
             if !chat.items.isEmpty { RowLine(); list }
             RowLine()
-            Button { leaving = true } label: { Text("Let it go").font(.callout.weight(.medium)).foregroundStyle(Palette.signal).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
+            Button { stopTarget = goal; leaving = true } label: { Text("Stop mission").font(.callout.weight(.medium)).foregroundStyle(Palette.signal).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .confirmationDialog("Let it go?", isPresented: $leaving, titleVisibility: .visible) { Button("Let it go", role: .destructive) { Task { await chat.tell(chat.letGo()) } } } message: { Text("\(agent.name) stops what it is doing for this. What it made stays.") }
+                .confirmationDialog("Stop mission?", isPresented: $leaving, titleVisibility: .visible, presenting: stopTarget) { target in
+                    Button("Stop mission", role: .destructive) { Task { await chat.tell(chat.letGo(target)) } }
+                } message: { _ in Text("Stop this mission for \(agent.name). Completed actions stay in place.") }
         }
     }
     private var list: some View {
@@ -228,29 +294,53 @@ private struct GoalField: View {
     @State private var until: Date?
     @State private var launch = false
     @State private var review = false
+    @State private var method = "auto"
+    @State private var requestID = UUID()
     @State private var picking = false
     @State private var busy = false
     @State private var why = ""
     @FocusState private var typing: Bool
     private var clean: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
-        PanelCard(title: "Lock in on something") {
+        PanelCard(title: "New mission") {
             TextField("What it should get done", text: $text, prompt: Text("What should it get done?").foregroundStyle(Palette.ink2), axis: .vertical).lineLimit(1...5).focused($typing).padding(16)
             RowLine()
+            if !chat.missionSkills.isEmpty { skillPicker; RowLine() }
             options
             RowLine()
             time
+            Text("Up to \(launch ? 24 : 12) rounds. Work can finish early or pause for approval. The deadline limits new rounds.")
+                .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16).padding(.bottom, 12)
+            if clean.utf16.count > 600 {
+                Text("Shorten the mission to fit the 600-character limit. Emoji may count twice.").foregroundStyle(Palette.bad).padding(.horizontal, 16)
+            }
             if picking { DatePicker("Until", selection: Binding(get: { until ?? Date().addingTimeInterval(7200) }, set: { until = $0 }), in: Date().addingTimeInterval(300)...).font(.callout).padding(.horizontal, 16).padding(.bottom, 10) }
             RowLine()
             HStack(spacing: 8) {
-                Button(action: send) { QuietLabel(text: busy ? "Starting" : "Lock in", filled: true) }.disabled(clean.count < 4 || busy)
+                Button(action: send) { QuietLabel(text: busy ? "Starting" : "Start mission", filled: true) }.disabled(clean.count < 4 || clean.utf16.count > 600 || busy)
                 Button(action: done) { QuietLabel(text: "Cancel") }
                 Spacer(minLength: 0)
             }
             .buttonStyle(Pressed()).padding(12)
             if !why.isEmpty { Text(why).font(.footnote).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 12) }
         }
+        .disabled(busy)
         .onAppear { typing = true }
+    }
+    private var skillPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Mission skill", selection: $method) {
+                Text("Automatic").tag("auto")
+                Text("None").tag("off")
+                ForEach(chat.missionSkills) { item in Text(item.title).tag(item.id) }
+            }
+            .pickerStyle(.menu).frame(minHeight: 44)
+            let chosen = chat.missionSkills.first { $0.id == method }
+            Text(chosen?.detail ?? (method == "off" ? "Skip the mission skill." : "Match one skill to the mission when it starts. Skills never change permissions."))
+                .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 12)
     }
     private var options: some View {
         DisclosureGroup("Plan and approvals") {
@@ -263,8 +353,6 @@ private struct GoalField: View {
                 Toggle("Review actions", isOn: $review)
                 Text(review ? "Ask me again for sensitive actions during this goal, even where I gave permission earlier." : "Use this agent’s usual permissions. Spending still needs my OK.")
                     .foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-                Text(launch ? "Up to 24 rounds over two days unless you set an earlier deadline." : "Up to 12 rounds over two days unless you set an earlier deadline.")
-                    .font(.footnote).foregroundStyle(Palette.ink2)
             }
             .padding(.top, 10)
         }
@@ -272,13 +360,14 @@ private struct GoalField: View {
     }
     private var time: some View {
         Menu {
-            Button("Until it’s done") { until = nil; picking = false }
-            Button("For an hour") { until = Date().addingTimeInterval(3600); picking = false }
+            Button("Up to 48 hours") { until = nil; picking = false }
+            Button("Up to 24 hours") { until = MissionSkill.day(from: Date()); picking = false }
+            Button("Up to an hour") { until = Date().addingTimeInterval(3600); picking = false }
             ForEach(Self.times(Date()), id: \.self) { t in Button("Until " + AgentItem.said(t)) { until = t; picking = false } }
             Button("Pick a time") { until = until ?? Date().addingTimeInterval(7200); picking = true }
         } label: {
             HStack(spacing: 8) {
-                Text(until.map { "Until " + AgentItem.said($0) } ?? "Until it’s done").font(.callout).foregroundStyle(Palette.ink)
+                Text(until.map { "Until " + AgentItem.said($0) } ?? "Up to 48 hours").font(.callout).foregroundStyle(Palette.ink)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.medium)).foregroundStyle(Palette.ink2).accessibilityHidden(true)
             }
@@ -293,9 +382,10 @@ private struct GoalField: View {
         return [evening, morning].compactMap { $0 }.filter { $0.timeIntervalSince(now) > 5400 }
     }
     private func send() {
-        busy = true; why = ""
-        Task {
-            let wrong = await chat.lockIn(clean, until: until, launch: launch, review: review)
+        guard !busy else { return }
+        busy = true; why = ""; typing = false
+        Task { [clean, until, launch, review, method, requestID] in
+            let wrong = await chat.lockIn(clean, until: until, launch: launch, review: review, method: method, requestID: requestID)
             busy = false
             if let wrong { why = wrong } else { Haptics.tick(); done() }
         }

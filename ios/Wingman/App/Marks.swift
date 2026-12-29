@@ -54,6 +54,7 @@ struct Mark: View {
     /// What it sits on, so the dot stands clear of it.
     var behind: Color = Palette.side
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scene
 
     var body: some View {
         Canvas { g, box in
@@ -63,7 +64,8 @@ struct Mark: View {
         .background(Color(hex: Wings.blue)).clipShape(Circle())
         .opacity(state == .resting ? 0.6 : 1)
         .frame(width: size, height: size)
-        .overlay { if state == .working { ring.padding(-size * 0.11) } }
+        .overlay { if state == .working { ring.padding(-size * 0.11).transition(.opacity) } }
+        .animation(reduceMotion || Fixture.on ? nil : .easeOut(duration: 0.16), value: state)
         .overlay(alignment: .bottomTrailing) { StandingDot(state: state, size: size, behind: behind) }
         .accessibilityHidden(true)
     }
@@ -72,9 +74,9 @@ struct Mark: View {
         let width: CGFloat = max(2, size * 0.06)
         return ZStack {
             Circle().stroke(Palette.accent.opacity(0.24), lineWidth: width)
-            TimelineView(.animation(minimumInterval: 1.0 / 40, paused: reduceMotion || Fixture.on)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || Fixture.on || scene != .active)) { context in
                 let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                Circle().trim(from: 0, to: 0.3).stroke(Palette.accent, style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(Fixture.on ? -60 : turn * 360))
+                Circle().trim(from: 0, to: 0.3).stroke(Palette.accent, style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(Fixture.on || reduceMotion || scene != .active ? -60 : turn * 360))
             }
         }
         .padding(width / 2)
@@ -84,12 +86,17 @@ struct Mark: View {
 /// Orange: it waits for you. Blue: there is something you have not seen.
 struct StandingDot: View {
     let state: Standing, size: CGFloat, behind: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        if state == .asks || state == .news {
-            let s = max(9, size * 0.24)
-            Circle().fill(state == .asks ? Palette.hold : Palette.accent).frame(width: s, height: s)
-                .background { Circle().fill(behind).padding(-max(2, s * 0.2)) }.offset(x: s * 0.1, y: s * 0.04)
+        Group {
+            if state == .asks || state == .news {
+                let s = max(9, size * 0.24)
+                Circle().fill(state == .asks ? Palette.hold : Palette.accent).frame(width: s, height: s)
+                    .background { Circle().fill(behind).padding(-max(2, s * 0.2)) }.offset(x: s * 0.1, y: s * 0.04)
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+            }
         }
+        .animation(reduceMotion || Fixture.on ? nil : .easeOut(duration: 0.18), value: state)
     }
 }
 

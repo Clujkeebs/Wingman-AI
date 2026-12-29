@@ -118,18 +118,23 @@ struct CallsPage: View {
 
     private func start() {
         guard !call.active, available, conversation == nil, !voice.noting, !voice.choosing, !voice.talkMode else { return }
-        let local = LocalAnswer.on
+        let local = LocalAnswer.on, route = LocalAnswer.selection, scope = DraftBook.shared
         heard = ""; said = ""
         voice.talkMode = true
         conversation = Task { @MainActor in
             var history: [(asked: String, answer: String)] = []
+            @MainActor func sameRoute() -> Bool {
+                scope === DraftBook.shared && LocalAnswer.on == local && (!local || LocalAnswer.selection == route)
+            }
             do {
-                while !Task.isCancelled && LocalAnswer.on == local {
+                while !Task.isCancelled && sameRoute() {
                     turn = nil
                     state = "Listening…"
                     await voice.answerChoice { text in turn = text }
                     try Task.checkCancellation()
                     while voice.choosing { try await Task.sleep(for: .milliseconds(120)) }
+                    try Task.checkCancellation()
+                    guard sameRoute() else { hangUp("Connection changed. Start a new call."); return }
                     guard let text = turn else {
                         hangUp(voice.problem.isEmpty ? "Call ended. Check microphone and speech permissions if needed." : voice.problem)
                         return
@@ -139,8 +144,8 @@ struct CallsPage: View {
                     let answer: String
                     if local {
                         let turns = LocalAnswer.turns(rules: "You are Wingman on a voice call. Reply warmly in two short sentences. You can only talk, never act.", before: Array(history.reversed()), now: text)
-                        let source = await LocalAnswer.source()
-                        try Task.checkCancellation()
+                        let source = route.source
+                        guard LocalAnswer.conversational else { hangUp("This model can’t continue the call."); return }
                         guard source == .computer || !MiniAnswer.here else { hangUp("Your computer is offline. Choose Qwen to call on this device."); return }
                         answer = try await LocalAnswer.ask(turns, source) { _ in }
                     } else {
@@ -149,6 +154,7 @@ struct CallsPage: View {
                         answer = r["answer"] as? String ?? ""
                     }
                     try Task.checkCancellation()
+                    guard sameRoute() else { hangUp("Connection changed. Start a new call."); return }
                     guard !answer.isEmpty else { hangUp("I couldn’t get an answer."); return }
                     history = Array((history + [(asked: text, answer: answer)]).suffix(4))
                     said = answer; state = "Speaking…"

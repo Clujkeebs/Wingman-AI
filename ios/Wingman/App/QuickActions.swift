@@ -5,7 +5,7 @@ extension Notification.Name {
 }
 
 enum QuickChoice: Hashable {
-    case home, compose, skills, fresh, today, settings, models, calls, newAgent, newGroup, board, share, bubble
+    case home, compose, skills, fresh, today, tact, settings, models, calls, newAgent, newGroup, board, share, bubble
     case agent(String), group(String), draft(String)
 
     @MainActor func open() {
@@ -23,6 +23,7 @@ enum QuickChoice: Hashable {
             stage.show(.day)
             Brain.shared.startOver()
         case .today: stage.show(.today)
+        case .tact: if !Alone.on && !HomeFeed.shared.guest { stage.show(.tact) }
         case .settings: stage.settings(nil)
         case .models: stage.settings("ais")
         case .calls: stage.settings("calls")
@@ -63,7 +64,19 @@ struct QuickItem: Identifiable {
 
     static func matches(_ list: [Self], _ query: String) -> [Self] {
         let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        return list.filter { item in words.allSatisfy { (item.title + " " + item.hint).localizedCaseInsensitiveContains($0) } }
+        return list.filter { item in
+            let extras: String
+            switch item.id {
+            case .models: extras = "Your AIs Qwen GGUF download import local offline provider ChatGPT Codex Winglet sign in"
+            case .board: extras = "agents missions goals tasks approval status"
+            case .skills: extras = "skills reusable prompts saved draft templates"
+            case .tact: extras = "context memory goals unfinished work resume handoff profile"
+            case .settings: extras = "preferences configuration"
+            default: extras = ""
+            }
+            let index = [item.title, item.hint, extras].joined(separator: " ")
+            return words.allSatisfy { index.localizedCaseInsensitiveContains($0) }
+        }
     }
 
     static func moved(_ index: Int, _ delta: Int, _ count: Int) -> Int {
@@ -85,10 +98,10 @@ struct QuickActions: View {
         var rows: [QuickItem] = [
             .init(.compose, "Write a message", "square.and.pencil", "⌘L"),
             .init(.fresh, "New conversation", "bubble.left", "Keep memory"),
-            .init(.skills, "Skill market", "square.grid.2x2", "Drafts"),
+            .init(.skills, "Draft templates", "square.grid.2x2", "Drafts"),
             .init(.home, "Wingman", "house", "⌘1"),
             .init(.today, "Today", "calendar", "⌘2"),
-            .init(.models, "Your AIs", "cpu", "ChatGPT · Qwen"),
+            .init(.models, "Models & sign-in", "cpu", "ChatGPT · Winglet"),
             .init(.calls, "Calls and meetings", "phone"),
             .init(.settings, "Settings", "gearshape", "⌘,")
         ]
@@ -99,6 +112,7 @@ struct QuickActions: View {
                 .init(.share, "Share my screen", "rectangle.on.rectangle", "⇧⌘S"),
                 .init(.bubble, bubble.bubbleEnabled ? "End call" : "Call Wingman", "phone.fill", "⇧⌘B")
             ]
+            if !feed.guest { rows.append(.init(.tact, "Tact", "arrow.triangle.branch", "Memory and open work")) }
             if feed.agents.count > 1 { rows.append(.init(.newGroup,"Create a group","person.2")) }
             let resume = Stage.shared.resumeChoice(feed)
             if let resume { rows.insert(resume, at: 0) }

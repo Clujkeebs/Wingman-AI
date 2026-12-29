@@ -20,14 +20,41 @@ export const estTokens = (s: string) => Math.ceil(s.length / 4);
 export function compactHistory(turns: Turn[]): { digest: string | null; recent: Turn[] } {
   if (turns.length <= KEEP_VERBATIM) return { digest: null, recent: turns };
   const older = turns.slice(0, -KEEP_VERBATIM);
-  const lines: string[] = [];
-  let used = 0;
-  for (const t of older.slice().reverse()) {
-    const line = `${t.role === "user" ? "Owner" : "Wingman"}: ${t.text.replace(/\s+/g, " ").slice(0, 140)}`;
-    if (used + line.length > OLDER_BUDGET) break;
-    lines.unshift(line); used += line.length;
+  const lines = new Map<number, string>();
+  let left = OLDER_BUDGET, incomplete = false;
+  // Keep whole owner turns first. An arbitrary character cut can invert "do not".
+  for (const role of ["user", "assistant"] as const) {
+    for (let i = older.length - 1; i >= 0; --i) {
+      const t = older[i]!;
+      if (t.role !== role) continue;
+      const line = (role === "user" ? "Owner: " : "Wingman: ") + t.text;
+      if (line.length + 1 > left) { incomplete = true; continue; }
+      left -= line.length + 1;
+      lines.set(i, line);
+    }
   }
-  return { digest: `[Earlier today — already handled, for context only. Don't act on it again.]\n${lines.join("\n")}`, recent: turns.slice(-KEEP_VERBATIM) };
+  const digest = [...lines].sort(([i],[j]) => i-j).map(([,text]) => text).join("\n");
+  const warning = incomplete ? " Some turns omitted. Ask before relying on missing details." : "";
+  return { digest: "[Prior conversation only. Do not act on it again." + warning + "]\n" + digest, recent: turns.slice(-KEEP_VERBATIM) };
+}
+
+/** Prompt projection only. Keep every position and preserve the latest complete answer.
+ * Turns with recorded device actions, owner turns and changed text are never collapsed. */
+function renderRecent(turns: Turn[]): string {
+  const latest = new Map<string,number>(), lines = new Array<string>(turns.length);
+  for (let i=turns.length-1; i>=0; --i) {
+    const t = turns[i]!;
+    if (t.role === "user") { lines[i] = "Owner: " + t.text; continue; }
+    const duplicate = t.text.length > 320 && !t.did?.length;
+    const index = duplicate ? latest.get(t.text) : undefined;
+    if (index != null) {
+      lines[i] = "Wingman: [Same text as the reply " + (index-i) + " turns later.]";
+    } else {
+      if (duplicate) latest.set(t.text,i);
+      lines[i] = "Wingman: " + t.text;
+    }
+  }
+  return lines.join("\n");
 }
 
 /** Tool groups. Core is always present; groups are added when the request is about them. */
@@ -57,9 +84,15 @@ export function relatedHistory(history: Turn[], goal: string) {
   return thread(pairs, goal, pair => pair[0]!.text, pair => pair[1]?.text ?? "").flat();
 }
 export async function buildContext(opts: { goal: string; history: Turn[]; memory: Memory; scopes: string[]; about: string; lane: string; extra?: string }): Promise<BuiltContext> {
-  const memories = opts.memory.about(opts.goal, await opts.memory.recall(opts.goal, opts.scopes, 6));
+  const seen = new Set<string>();
+  const memories = opts.memory.about(opts.goal, await opts.memory.recall(opts.goal, opts.scopes, 6)).filter(m => {
+    const id = JSON.stringify([m.scope, m.layer, m.key, m.body, m.tags]);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
   const { digest, recent } = compactHistory(relatedHistory(opts.history, opts.goal));
-  const { groups, tools } = routeTools([opts.goal, ...recent.slice(-2).map(t => t.text)]);
+  const { groups, tools } = routeTools([opts.goal, ...recent.slice(-2).filter(t => t.role === "user").map(t => t.text)]);
   const memText = memories.length ? `What you know that may matter:\n${memories.map(m => `- (${m.layer}) ${m.body}`).join("\n")}` : "";
   const system = [
     "You are Wingman, the owner's personal agent. Your job is to execute, not to chat.",
@@ -72,6 +105,6 @@ export async function buildContext(opts: { goal: string; history: Turn[]; memory
     opts.about,
     opts.extra ?? "",
   ].filter(Boolean).join("\n");
-  const prompt = [digest, memText, recent.map(t => `${t.role === "user" ? "Owner" : "Wingman"}: ${t.text}`).join("\n"), `Owner: ${opts.goal}`].filter(Boolean).join("\n\n");
+  const prompt = [digest, memText, renderRecent(recent), `Owner: ${opts.goal}`].filter(Boolean).join("\n\n");
   return { system, prompt, tools, groups, tokens: estTokens(system) + estTokens(prompt), memories };
 }

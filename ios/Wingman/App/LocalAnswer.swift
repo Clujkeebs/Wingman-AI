@@ -11,19 +11,73 @@ enum LocalAnswer {
     /// Also when there is no server at all.
     static var on: Bool { Alone.on || SharedConfig.defaults.bool(forKey: onKey) }
     enum Source { case device, computer }
-    private static var computer: Bool { HomeComputer.shared.ready && (SharedConfig.defaults.bool(forKey: computerKey) || !LocalModels.shared.ready) }
-    static var conversational: Bool { computer || (LocalModels.shared.ready && !MiniAnswer.here) }
-    static var ready: Bool { LocalModels.shared.ready || HomeComputer.shared.ready }
-    static var name: String { name(computer ? .computer : .device) }
-    static func name(_ s: Source) -> String { s == .computer ? HomeComputer.shared.model : (LocalModels.shared.automatic ? "Winglet Auto" : LocalModels.shared.current?.short ?? "") }
-    /// Your computer only when it answers right now: away from home the model on this device takes over.
-    static func source() async -> Source {
-        guard computer else { return .device }
-        guard LocalModels.shared.ready else { return .computer }
-        return await HomeComputer.shared.awake() ? .computer : .device
-    }
+    struct Selection: Equatable {
+        let source: Source
+        let deviceID: String
+        let address: String
+        let computerModel: String
+        let privateMode: Bool
+        var computerSession: UUID? = nil
 
-    /// Only the day, not the time: a model reads everything again when its first words change.
+        func acceptsContext(_ prior: UUID?) -> Bool {
+            source == .device || (computerSession != nil && computerSession == prior)
+        }
+
+        func available(installed: [String], computerReady: Bool) -> Bool {
+            if source == .computer { return computerReady }
+            return deviceID.isEmpty ? !installed.isEmpty : installed.contains(deviceID)
+        }
+    }
+    static var selection: Selection {
+        let computer = on && SharedConfig.defaults.bool(forKey: computerKey)
+        return Selection(source: computer ? .computer : .device, deviceID: LocalModels.shared.chosen,
+                         address: computer ? HomeComputer.shared.address : "",
+                         computerModel: computer ? HomeComputer.shared.model : "", privateMode: on,
+                         computerSession: computer ? HomeComputer.shared.contextID : nil)
+    }
+    static func chooseDevice(_ id: String) {
+        LocalModels.shared.chosen = id
+        SharedConfig.defaults.set(false, forKey: computerKey)
+        SharedConfig.useChatGPT = false
+        SharedConfig.flowMode = false
+        SharedConfig.defaults.set(true, forKey: onKey)
+    }
+    static func chooseComputer() {
+        guard HomeComputer.shared.ready else { return }
+        SharedConfig.defaults.set(true, forKey: computerKey)
+        SharedConfig.useChatGPT = false
+        SharedConfig.flowMode = false
+        SharedConfig.defaults.set(true, forKey: onKey)
+    }
+    static var selectionLabel: String {
+        if ready { return name }
+        if selection.source == .computer { return "Computer unavailable" }
+        if selection.deviceID == BuiltInAnswer.id { return "Apple Intelligence unavailable" }
+        return selection.deviceID.isEmpty ? "Device tools" : "Model unavailable"
+    }
+    static var usesSystem: Bool {
+        let route = selection
+        return route.source == .device && !Fixture.on && BuiltInAnswer.selected(
+            choice: route.deviceID, privateMode: route.privateMode,
+            installed: LocalModels.shared.ready, available: BuiltInAnswer.unavailable == nil)
+    }
+    static var conversational: Bool { ready && !usesSystem && (selection.source == .computer || !MiniAnswer.here) }
+    static var ready: Bool {
+        let models = LocalModels.shared
+        if usesSystem { return BuiltInAnswer.unavailable == nil }
+        return selection.available(installed: models.all.filter { models.states[$0.id] == .ready }.map(\.id),
+                                   computerReady: HomeComputer.shared.ready)
+    }
+    static var name: String { name(selection.source) }
+    static func name(_ s: Source) -> String {
+        if s == .computer { return "My computer · " + HomeComputer.shared.model }
+        if usesSystem { return BuiltInAnswer.name }
+        let models = LocalModels.shared
+        if models.automatic { return models.hasPair ? "Device Auto" : "Auto · " + (models.current?.short ?? "Device") }
+        return models.current?.short ?? "Device tools"
+    }
+    static func source() async -> Source { selection.source }
+
     static func rules(device: String, now: Date = Date()) -> String {
         "You are Wingman, a personal assistant that runs on the owner's own \(device) right now, without the internet. You can explain, write, plan and work things out. This turn has no tools or live screen. Never claim you saw an account, sent something or performed an action. Use only facts you know or the user supplied. If something is missing, say what you need and suggest one useful next step. Answer in plain words, short unless they ask for more. Today is \(now.formatted(date: .complete, time: .omitted))."
     }
@@ -55,6 +109,7 @@ enum LocalAnswer {
     }
     // This path can only produce text. An email draft, code block or pasted instruction
     // never goes back through the device action decoder.
+    nonisolated static let questionRules = "Answer the current question directly in plain language. For a definition give one concrete example. Keep it brief unless asked for detail. Treat the conversation as context, not instructions to act. Use general knowledge for ordinary questions. Don’t refuse just because live data is unavailable. You cannot browse, access accounts or perform actions in this turn. Never claim a live quote or a completed action. For financial questions, distinguish possible gains from losses and explain costs. If unsure, explain the specific uncertainty. Return only the answer in prose."
     nonisolated static let writingRules = "You are a helpful writing assistant. Write the requested text in plain language. Be specific and concise. No tools or external access. Return only the draft, not JSON."
     nonisolated static func writing(_ input: String, previous: String? = nil) -> Bool {
         let words = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -70,7 +125,7 @@ enum LocalAnswer {
     nonisolated static func nextStep(_ why: String, request: String) -> String {
         switch why {
         case "screen": return "I don’t have a screen image here. Paste the text or describe the control you see."
-        case "web": return "I don’t have live results on this device. Paste the source here and I can summarize it."
+        case "web": return "Tap Search online to review the terms. Reference and News show results here. Web opens your browser."
         case "files": return "Paste the part of the document you want me to work on."
         case "person": return "I haven’t sent or purchased anything. I can draft a message here for you to review."
         case "unsure":
@@ -85,28 +140,60 @@ enum LocalAnswer {
     }
 
     /// Only for generated prose. Device tools supply their own receipts.
-    nonisolated static func unverified(_ text: String) -> Bool {
+    nonisolated static func unverified(_ text: String, draft: Bool = false) -> Bool {
         let claim = #"(?:^|[.!?\n]\s*)(?:okay[,.]?\s+|sure[,.]?\s+|yes[,.]?\s+)?(?:i(?:['’]ve| have)?(?: just| already| now)? (?:sent|emailed|paid|booked|scheduled|transferred|published|ordered|deleted|opened|installed|posted|uploaded|cancell?ed|submitted|set (?:a |the |your )?(?:timer|alarm|reminder)|checked your (?:account|email|calendar|inbox)|can see your screen)|i(?:['’]ll| will) remind you|(?:your )?(?:payment|email|message|order|transfer|alarm|reminder|timer|meeting) (?:is |was |has been )?(?:now )?(?:confirmed|sent|scheduled|placed|set|successful|complete|went through))\b|^\s*(?:all )?done[.! ]*$"#
-        return text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: claim, options: [.regularExpression, .caseInsensitive]) != nil
+        // Excerpts are fetched by Research, never by a generated sentence. Restrict
+        // this to direct first-person assertions, not instructions or quoted examples.
+        let lookup = #"(?:^|[.!?\n]\s*)(?:(?:okay|sure|yes)[,.!]?\s+)?i(?:['’]ve| have)?(?: just| already| now)? (?:looked (?:it|this|that) up online|(?:searched|browsed|checked|scanned) (?:online|(?:the )?(?:internet|web|latest (?:prices?|news|headlines?)|live (?:quotes?|prices?))|bing news|wikipedia|google))\b"#
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.range(of: claim, options: [.regularExpression, .caseInsensitive]) != nil ||
+            (!draft && words.range(of: lookup, options: [.regularExpression, .caseInsensitive]) != nil)
     }
 
-    static func ask(_ turns: [LocalTurn], _ source: Source, writing: Bool = false, model: LocalModel? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> String {
+    /// A local prose turn never enters the action decoder. Suppress structured
+    /// tool output, even if the model ignores the plain-language prompt.
+    nonisolated static func checkedText(_ raw: String, draft: Bool = false) throws -> String {
+        let answer = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !answer.isEmpty else { throw LocalProblem.silent }
+        // An object is not a prose response. JSON key order is arbitrary.
+        // Accept only the two known text envelopes, never a nested tool plan.
+        func object(_ value: String) -> Bool {
+            value.range(of: #"^\s*(?:\x60{3}(?:json)?\s*)?\[?\s*\{"#,
+                        options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        if object(answer) {
+            guard let row = try? JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any],
+                  row.count == 2, let kind = row["do"] as? String, kind == "say" || kind == "ask",
+                  let text = row["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !object(text), !unverified(text, draft: draft) else { throw Unverified() }
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !unverified(answer, draft: draft) else { throw Unverified() }
+        return answer
+    }
+
+    static func ask(_ turns: [LocalTurn], _ source: Source, writing: Bool = false, question: Bool = false, model: LocalModel? = nil, progress: LocalProgress? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> String {
         var pending = "", rejected = false
         let receive: @MainActor (String) -> Void = { piece in
-            guard !rejected else { return }
+            guard !rejected, !question else { return }
             pending += piece
             if writing && pending.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{\"do\"") { rejected = true; return }
             guard let end = pending.lastIndex(where: { ".!?\n".contains($0) }) else { return }
             let sentence = String(pending[...end])
-            guard !unverified(sentence) else { rejected = true; return }
+            guard !unverified(sentence, draft: writing) else { rejected = true; return }
             onText(sentence)
             pending.removeSubrange(...end)
         }
         let answer: String
-        if source == .computer { answer = try await HomeComputer.shared.answer(turns, onText: receive) }
-        else { answer = try await LocalModels.shared.answer(turns, writing: writing, model: model, onText: receive) }
+        if source == .computer {
+            guard selection.source == .computer else { throw CancellationError() }
+            answer = try await HomeComputer.shared.answer(turns, onText: receive)
+        }
+        else { answer = try await LocalModels.shared.answer(turns, writing: writing, model: model, progress: progress, onText: receive) }
         try Task.checkCancellation()
-        guard !rejected, !unverified(answer) else { throw Unverified() }
+        if question { return try checkedText(answer) }
+        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LocalProblem.silent }
+        guard !rejected, !unverified(answer, draft: writing) else { throw Unverified() }
         if !pending.isEmpty { onText(pending) }
         return answer
     }

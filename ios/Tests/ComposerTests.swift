@@ -3,6 +3,35 @@ import SwiftUI
 @testable import Wingman
 
 final class ComposerTests: XCTestCase {
+    @MainActor func testWaitLivesOnlyOnItsUnansweredTurn() {
+        var one = Brain.Request(id: "a", text: "One", codex: false)
+        var two = Brain.Request(id: "b", text: "Two", codex: false)
+        one.here = "Small"; one.progress = "Loading Small"
+        two.progress = "Checking message"
+        XCTAssertEqual(one.waitingLabel, "Loading Small")
+        XCTAssertEqual(two.waitingLabel, "Checking message")
+        one.reply = "First words"
+        XCTAssertNil(one.waitingLabel)
+        two.uncertain = true
+        XCTAssertNil(two.waitingLabel)
+        one.reply = ""; one.finished = true
+        XCTAssertNil(one.waitingLabel)
+        let still = WingMotion(nil)
+        XCTAssertEqual(still.lift, WingMotion(0.4).lift, accuracy: 0.001)
+        XCTAssertEqual(WingMotion(0).lift, WingMotion(1.6).lift, accuracy: 0.001)
+        XCTAssertGreaterThan(WingMotion(0.8).lift, WingMotion(0).lift)
+        for i in 0...96 {
+            let f = WingMotion(Double(i) / 60)
+            let angle = abs(f.bank) * Double.pi / 180
+            let box = CGFloat(cos(angle) + sin(angle)) * 17 * (11.0 / 28.0)
+            XCTAssertLessThanOrEqual(f.lift + box, 9)
+            XCTAssertLessThanOrEqual(abs(f.drift - f.lift) + box, 14)
+            XCTAssertEqual(still.bank, 0)
+            XCTAssertEqual(still.drift, 0)
+            XCTAssertLessThanOrEqual(f.lift + 17 * (0.5 - 4.0/28.0), 9)
+            XCTAssertLessThanOrEqual(5.5 + (f.trail + 1.5) / (2 * CGFloat(2).squareRoot()), 9)
+        }
+    }
     @MainActor func testK01K02K03K08NativeEditorSelectionAndRepeat() throws {
         let editor = MessageEditor()
         var sent = [String]()
@@ -204,3 +233,625 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(sent.first, sent.last)
     }
 }
+
+#if DEBUG
+/// Real inbox and scroll coordinator with a fixed safe-area budget. No device keyboard simulation.
+@MainActor private final class ApprovalScroll: ObservableObject {
+    @Published var position = ScrollPosition(edge: .bottom)
+}
+
+@MainActor private final class ApprovalFrames {
+    var values: [String: [CGRect]] = [:]
+}
+
+private struct ApprovalTranscript: View {
+    let items: [Question]
+    let measure: (CGRect) -> Void
+    @ObservedObject var scroll: ApprovalScroll
+
+    var body: some View {
+        ScrollView {
+            VStack {
+                Color.clear.frame(height: 600)
+                QuestionInbox(questions: items)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("approval-window")) } action: { measure($0) }
+                    .id(QuestionInbox.Target.heading)
+            }.scrollTargetLayout().padding(.horizontal, 16)
+        }
+        .defaultScrollAnchor(.bottom).scrollPosition($scroll.position)
+        .modifier(ChatPosition(position: $scroll.position, newest: nil, questions: items.map(\.id)))
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 128) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 78) }
+        .coordinateSpace(name: "approval-window")
+    }
+}
+
+final class NativeSendTests: XCTestCase {
+    @MainActor private func waitFor(_ ready: () -> Bool) async throws {
+        for _ in 0..<100 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("Timed out waiting for native delivery")
+        throw URLError(.timedOut)
+    }
+
+    @MainActor private func camera(_ root: URL) -> Brain {
+        let b = Brain()
+        b.testBook = DraftBook(directory: root)
+        b.testCamera = { nil }
+        b.testPost = { path, _ in
+            XCTFail("Unexpected POST to \(path)")
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertFalse(Fixture.on || LocalAnswer.on || ScreenLink.covered)
+        return b
+    }
+
+    @MainActor func testDeviceQuestionUsesTextOnceAndLiveQueryRequiresApproval() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        b.testCamera = nil
+        let settings = SharedConfig.defaults, models = LocalModels.shared
+        let keys = [LocalAnswer.onKey, LocalAnswer.computerKey, "useChatGPT", "flowMode", "localModel"]
+        let saved = keys.map { settings.object(forKey: $0) }
+        let choice = models.chosen, states = models.states
+        defer {
+            models.pretend(states); models.chosen = choice
+            for (key, value) in zip(keys, saved) {
+                if let value { settings.set(value, forKey: key) } else { settings.removeObject(forKey: key) }
+            }
+        }
+        models.pretend([MiniRules.model: .ready, MiniRules.quick: .ready])
+        LocalAnswer.chooseDevice("")
+        let question = "Can i make money in NFTs."
+        var generations = 0
+        b.testQuestion = { turns, model in
+            generations += 1
+            XCTAssertEqual(turns.first?.text, LocalAnswer.questionRules)
+            XCTAssertEqual(turns.last?.text.lowercased(), question.lowercased())
+            XCTAssertEqual(model.id, MiniRules.model)
+            return "A sale can lose money after fees."
+        }
+        XCTAssertTrue(b.submitEditor(question, original: question, codex: false, jpeg: nil))
+        try await waitFor { b.requests.first?.finished == true }
+        let initial = try XCTUnwrap(b.requests.first)
+        XCTAssertEqual(initial.reply, "A sale can lose money after fees.")
+        XCTAssertTrue(initial.canCheckSources)
+        XCTAssertFalse(initial.failed || initial.draftOnly || initial.needsModel || initial.onComputer)
+        XCTAssertNil(initial.sources)
+        XCTAssertEqual(generations, 1)
+        let live = "What are NFTs worth right now?"
+        XCTAssertTrue(b.submitEditor(live, original: live, codex: false, jpeg: nil))
+        try await waitFor { b.requests.count == 2 && b.requests.first?.finished == true }
+        let second = try XCTUnwrap(b.requests.first)
+        XCTAssertTrue(second.failed && second.needsWeb && second.canCheckSources)
+        XCTAssertFalse(second.needsModel)
+        XCTAssertNil(second.sources)
+        XCTAssertNotEqual(initial.id, second.id)
+        XCTAssertEqual(generations, 1)
+
+        let book = try XCTUnwrap(b.testBook)
+        XCTAssertEqual(book.visible.map(\.id), [second.id])
+        XCTAssertTrue(book.recoverable(at: .wingman, turns: b.requests).isEmpty)
+        // A dismissed search must be recoverable once its inline control leaves.
+        XCTAssertEqual(book.recoverable(at: .wingman, turns: [initial, second]).map(\.id), [second.id])
+        var displayed = second
+        let source = try XCTUnwrap(Research.Source(["title":"Explanation", "url":"https://en.wikipedia.org/?curid=7", "detail":"Example"]))
+        displayed.sources = Research.Result(index: .reference, query: "NFTs", sources: [source])
+        XCTAssertTrue(book.recoverable(at: .wingman, turns: [initial, displayed]).isEmpty)
+        displayed.uncertain = true
+        XCTAssertEqual(book.recoverable(at: .wingman, turns: [displayed]).map(\.id), [second.id])
+        XCTAssertEqual(DraftBook(directory: root).visible.first?.text, live)
+        XCTAssertEqual(book.recoverable(at: .wingman, turns: []).map(\.id), [second.id])
+        let access = "Can you use the internet?"
+        XCTAssertTrue(b.submitEditor(access, original: access, codex: false, jpeg: nil))
+        try await waitFor { b.requests.count == 3 && b.requests.first?.finished == true }
+        let help = try XCTUnwrap(b.requests.first)
+        XCTAssertFalse(help.failed || help.needsWeb || help.needsModel || help.onComputer)
+        XCTAssertTrue(help.canCheckSources && help.reply.contains("Check sources"))
+        XCTAssertNil(help.sources)
+        XCTAssertEqual(book.visible.map(\.id), [second.id])
+        XCTAssertEqual(generations, 1)
+    }
+
+    @MainActor func testEditorKeepsRejectedAdviceThenSubmitsOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let book = try XCTUnwrap(b.testBook)
+        let photo = Data([1, 9, 8])
+        let original = " \tHey Wingman! \n"
+        book.words[.wingman] = original
+        var posts = 0
+        b.testPost = { path, payload in
+            posts += 1
+            XCTAssertEqual(path, "/v1/codex/ask")
+            XCTAssertEqual(payload["jpeg"] as? String, photo.base64EncodedString())
+            throw URLError(.timedOut)
+        }
+        for _ in 0..<2 {
+            XCTAssertFalse(b.submitEditor("Hey Wingman!", original: original, codex: true, jpeg: photo))
+            XCTAssertTrue(b.requests.isEmpty)
+            XCTAssertTrue(book.visible.isEmpty)
+            let restored = DraftBook(directory: root)
+            XCTAssertTrue(restored.visible.isEmpty)
+            XCTAssertEqual(restored.words[.wingman], original)
+            XCTAssertEqual(posts, 0)
+        }
+        let edited = " \tExplain  \n"
+        book.words[.wingman] = edited
+        XCTAssertTrue(b.submitEditor("Explain", original: edited, codex: true, jpeg: photo))
+        try await waitFor { b.requests.first?.uncertain == true }
+        let pending = DraftBook(directory: root).visible
+        XCTAssertEqual(pending.count, 1)
+        XCTAssertEqual(pending.first?.text, edited)
+        XCTAssertEqual(pending.first?.photos, [photo])
+        XCTAssertEqual(pending.first?.id, b.requests.first?.id)
+        XCTAssertEqual(pending.first?.rejected, false)
+        XCTAssertEqual(posts, 1)
+    }
+
+    @MainActor func testEditorStopOnlyRetiresThePendingCapture() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        XCTAssertTrue(b.submitEditor("Describe", original: " Describe ", codex: false, jpeg: nil))
+        let first = try XCTUnwrap(b.requests.first)
+        XCTAssertTrue(first.capturing)
+        XCTAssertTrue(b.submitEditor("stop", original: "stop", codex: false, jpeg: nil))
+        try await waitFor { b.requests.first?.finished == true }
+        XCTAssertEqual(b.requests.map(\.id), [first.id])
+        XCTAssertEqual(DraftBook(directory: root).visible.map(\.id), [first.id])
+    }
+
+    @MainActor func testCameraKeepsOriginalRefUntilOneResult() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let bytes = Data([7, 2, 9]), words = "Describe this blue label"
+        var calls = [String](), frames = 0
+        var resume: CheckedContinuation<Data?, Never>?
+        defer { resume?.resume(returning: nil) }
+        b.testCamera = {
+            frames += 1
+            return await withCheckedContinuation { resume = $0 }
+        }
+        b.testPost = { path, body in
+            XCTAssertEqual(path, "/v1/say?json=1")
+            XCTAssertEqual(body["pictures"] as? [String], [bytes.base64EncodedString()])
+            calls.append(try XCTUnwrap(body["ref"] as? String))
+            return ["ok": true, "task": 42, "say": "Blue"]
+        }
+        XCTAssertEqual(b.submitDraft(words, original: words + "\n", place: .wingman), .pending)
+        let ref = try XCTUnwrap(DraftBook(directory: root).visible.first?.id)
+        XCTAssertEqual(b.requests.map(\.id), [ref])
+        XCTAssertTrue(b.requests[0].capturing)
+        try await waitFor { resume != nil }
+        XCTAssertEqual(b.say(words, reference: ref), .pending)
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(DraftBook(directory: root).visible.first?.text, words + "\n")
+        resume?.resume(returning: bytes)
+        resume = nil
+        try await waitFor { b.requests.first?.finished == true }
+        b.handle(["type": "done", "task": 42, "ok": true, "say": "Late"])
+        XCTAssertEqual(frames, 1)
+        XCTAssertEqual(calls, [ref])
+        XCTAssertEqual(b.requests.map(\.reply), ["Blue"])
+        XCTAssertTrue(DraftBook(directory: root).visible.isEmpty)
+    }
+
+    @MainActor func testMissingCameraAndStopPreserveDraftWithoutRemoteInterrupt() async throws {
+        for stop in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let b = camera(root)
+            let text = "Read this label"
+            XCTAssertEqual(b.submitDraft(text, original: text, place: .wingman), .pending)
+            let first = try XCTUnwrap(b.requests.first)
+            if stop {
+                XCTAssertEqual(b.submitDraft("stop", original: "stop", place: .wingman), .consumed)
+            }
+            try await waitFor { b.requests.first?.finished == true }
+            await Task.yield()
+            XCTAssertEqual(b.requests.count, 1)
+            XCTAssertTrue(b.requests.first?.failed == true)
+            let saved = DraftBook(directory: root).visible
+            XCTAssertEqual(saved.map(\.id), [first.id])
+            XCTAssertTrue(saved.first?.rejected == true)
+        }
+    }
+
+    @MainActor func testLateFrameCannotCrossBooks() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("A"), other = root.appendingPathComponent("B")
+        let b = camera(a)
+        var resume: CheckedContinuation<Data?, Never>?
+        defer { resume?.resume(returning: nil) }
+        b.testCamera = { await withCheckedContinuation { resume = $0 } }
+        XCTAssertEqual(b.submitDraft("Describe this", original: "Describe this", place: .wingman), .pending)
+        try await waitFor { resume != nil }
+        let ref = try XCTUnwrap(b.requests.first?.id)
+        let replacement = DraftBook(directory: other)
+        XCTAssertTrue(replacement.begin(ref, place: .wingman, text: "Other account"))
+        let original = try XCTUnwrap(b.testBook)
+        b.testBook = replacement
+        resume?.resume(returning: Data([1]))
+        resume = nil
+        try await waitFor { original.visible.first?.id == ref }
+        XCTAssertEqual(DraftBook(directory: other).visible.first?.text, "Other account")
+        XCTAssertTrue(replacement.visible.isEmpty)
+    }
+
+    @MainActor func testLostAdviceReceiptKeepsExactPhotosAndDoesNotRepeat() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let photo = Data([1, 9, 8])
+        var calls = 0
+        b.testPost = { path, body in
+            XCTAssertEqual(path, "/v1/codex/ask")
+            XCTAssertEqual(body["jpeg"] as? String, photo.base64EncodedString())
+            calls += 1
+            throw URLError(.timedOut)
+        }
+        XCTAssertEqual(b.submitDraft("Explain", original: "Explain ", place: .wingman, codex: true, jpeg: photo), .dispatched)
+        try await waitFor { b.requests.first?.uncertain == true }
+        let saved = try XCTUnwrap(DraftBook(directory: root).visible.first)
+        XCTAssertEqual(saved.id, b.requests.first?.id)
+        XCTAssertEqual(saved.photos, [photo])
+        XCTAssertEqual(saved.mode, "ChatGPT advice")
+        XCTAssertFalse(saved.rejected)
+        await b.recover()
+        XCTAssertEqual(calls, 1)
+        b.handle(["type": "ack", "ref": saved.id, "task": 19])
+        b.handle(["type": "done", "task": 19, "ok": true, "say": "One answer"])
+        XCTAssertEqual(b.requests.map(\.reply), ["One answer"])
+        XCTAssertTrue(DraftBook(directory: root).visible.isEmpty)
+    }
+
+    @MainActor func testReselectingPinnedQuestionIssuesAnotherRevealWithoutAnswering() {
+        let selection = PhoneQuestionSelection()
+        let q = Question(id: "repeat", from: "Scout", agent: nil, text: "Proceed?", detail: "", yes: "Yes", no: "No",
+                         accept: { XCTFail("Unexpected approval") }, refuse: { XCTFail("Unexpected refusal") })
+        selection.choose(q)
+        let first = selection.reveal
+        XCTAssertNotNil(first)
+        selection.choose(q)
+        XCTAssertEqual(selection.selected, q.id)
+        XCTAssertNotEqual(selection.reveal, first)
+        let second = selection.reveal
+        selection.selected = nil
+        XCTAssertEqual(selection.reveal, second, "Clearing an expired selection must not move the transcript")
+    }
+
+    @MainActor func testCompactApprovalMenuClearsFacesAndSurvivesTranscriptScroll() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let b = Brain()
+        b.requests = [.init(id: "earlier", text: "Move my dentist appointment to Thursday at 3", codex: false,
+                            reply: "Done. It’s on Thursday at 3 PM, and the clinic confirmed.", finished: true)]
+        b.confirms = ["Shop page", "Scout", "Inbox"].enumerated().map { index, name in
+            var item = PendingConfirm(id: "a\(index + 5)", text: "Put the new product page live", because: [])
+            item.from = name
+            return item
+        }
+        let page = Page(width: 380, height: 480)
+        let frames = ApprovalFrames()
+        let selection = PhoneQuestionSelection()
+        let question = try XCTUnwrap(Question.all(b, HomeFeed.shared).first { $0.id == "a5" })
+        let root = PhoneDay(page: page, selection: selection)
+            .environmentObject(b).environmentObject(Voice.shared).environmentObject(Relay.shared)
+            .environment(\.dynamicTypeSize, .accessibility2)
+            .environment(\.colorScheme, .light)
+            .frame(width: page.width, height: page.height)
+            .approvalBounds("window")
+            .onPreferenceChange(ApprovalBounds.self) { value in
+                Task { @MainActor in frames.values = value }
+            }
+        let host = UIHostingController(rootView: root)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let keys = ["window", "header", "faces", "menu", "dock", "yes", "no", "reply"]
+        // CI filters normal print output. Include only geometry and synthetic fixture state on failure.
+        @MainActor func snapshot(_ scroll: UIScrollView?) -> String {
+            let probes = keys.map { key in
+                let rects = frames.values[key] ?? []
+                return "\(key)[\(rects.count)]=\(rects.prefix(2).map { String(describing: $0) }.joined(separator: ","))"
+            }.joined(separator: " ")
+            let state = "alone=\(Alone.on) questions=\(b.confirms.count) selected=\(selection.selected == question.id)"
+            guard let scroll else { return state + " " + probes }
+            let rect = scroll.convert(scroll.bounds, to: window)
+            let inset = scroll.adjustedContentInset
+            return state + " " + probes + " scroll=\(String(describing: rect)) offset=\(scroll.contentOffset.y) contentHeight=\(scroll.contentSize.height) insets=\(inset.top),\(inset.bottom)"
+        }
+        @MainActor func reached(_ stage: String, scroll: UIScrollView? = nil,
+                                file: StaticString = #filePath, line: UInt = #line,
+                                check: @MainActor () -> Bool) async throws -> Bool {
+            let initial = snapshot(scroll)
+            for _ in 0..<100 {
+                if check() { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let last = snapshot(scroll)
+            XCTFail("Compact approval timeout [\(stage)] initial=\(initial) final=\(last)", file: file, line: line)
+            return false
+        }
+        guard try await reached("initial-probes", check: {
+            window.layoutIfNeeded()
+            return keys.allSatisfy { frames.values[$0]?.count == 1 }
+        }) else { return }
+        let viewport = try XCTUnwrap(frames.values["window"]?.first)
+        let header = try XCTUnwrap(frames.values["header"]?.first)
+        let dock = try XCTUnwrap(frames.values["dock"]?.first)
+        let faces = try XCTUnwrap(frames.values["faces"]?.first)
+        let menu = try XCTUnwrap(frames.values["menu"]?.first)
+        XCTAssertEqual(viewport.width, 380, accuracy: 1)
+        XCTAssertEqual(viewport.height, 480, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(menu.height, 44)
+        XCTAssertGreaterThanOrEqual(menu.width, 44)
+        XCTAssertTrue(viewport.contains(menu) && header.contains(menu))
+        XCTAssertTrue(viewport.insetBy(dx: -1, dy: -1).contains(dock))
+        XCTAssertGreaterThan(dock.minY - header.maxY, 44)
+        XCTAssertLessThanOrEqual(menu.maxX, faces.minX + 0.5)
+        XCTAssertLessThan(menu.maxY, dock.minY)
+        @MainActor func transcript(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, !(scroll is UITextView) {
+                let frame = scroll.convert(scroll.bounds, to: window)
+                let inset = scroll.adjustedContentInset
+                let overflow = scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height
+                if frame.minY >= header.maxY - 1, frame.maxY >= dock.minY - 1,
+                   frame.width >= viewport.width - 1, !frame.intersects(faces), overflow > 1 {
+                    return scroll
+                }
+            }
+            for child in view.subviews {
+                if let scroll = transcript(child) { return scroll }
+            }
+            return nil
+        }
+        guard let scroll = transcript(host.view) else {
+            let geometry = snapshot(nil)
+            XCTFail("Compact approval [transcript-lookup] no matching vertical scroll view. \(geometry)")
+            return
+        }
+        @MainActor func visible(_ key: String) -> Bool {
+            guard let r = frames.values[key]?.first else { return false }
+            return r.height > 0 && r.minY >= header.maxY - 1 && r.maxY <= dock.minY + 1
+        }
+        // The first preference delivery can predate the initial question jump and dock inset.
+        // Sample the UIKit offset and SwiftUI frames together across consecutive polls.
+        for pass in 1...2 {
+            var previousFrames: [String: [CGRect]]?
+            var previousOffset: CGFloat?
+            guard try await reached("question-ready-\(pass)", scroll: scroll, check: {
+                window.layoutIfNeeded()
+                let current = frames.values
+                let offset = scroll.contentOffset.y
+                defer { previousFrames = current; previousOffset = offset }
+                return previousFrames == current && previousOffset == offset &&
+                    keys.allSatisfy { current[$0]?.count == 1 } && visible("yes") && visible("no")
+            }) else { return }
+            let reply = try XCTUnwrap(frames.values["reply"]?.first)
+            let target = scroll.contentOffset.y + reply.minY - header.maxY - 4
+            let start = scroll.contentOffset.y
+            let requested = max(-scroll.adjustedContentInset.top, target)
+            scroll.setContentOffset(CGPoint(x: 0, y: requested), animated: false)
+            guard try await reached("history-\(pass) start=\(start) target=\(requested)", scroll: scroll, check: {
+                visible("reply") && !visible("yes") && !visible("no")
+            }) else { return }
+            XCTAssertEqual(frames.values["menu"], [menu])
+            // Invoke the production pinned-menu action. No manual scroll back to the answers.
+            selection.choose(question)
+            guard try await reached("reveal-\(pass)", scroll: scroll, check: {
+                visible("yes") && visible("no")
+            }) else { return }
+            XCTAssertEqual(frames.values["menu"], [menu])
+        }
+        XCTAssertEqual(frames.values["dock"], [dock])
+        XCTAssertEqual(b.confirms.count, 3)
+    }
+
+    @MainActor func testApprovalOpensAtSelectorAboveLongRequest() async throws {
+        let items = ["one", "two"].map { id in
+            Question(id: id, from: "Shop page", agent: nil, text: "Put the new product page live?",
+                     detail: String(repeating: "Review this line before publishing.\n", count: 80),
+                     yes: "Publish the reviewed draft", no: "Keep as a draft",
+                     accept: { XCTFail("Unexpected approval") }, refuse: { XCTFail("Unexpected refusal") })
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for size in [CGSize(width: 380, height: 480), CGSize(width: 620, height: 680),
+                     CGSize(width: 820, height: 1180), CGSize(width: 1180, height: 820)] {
+            var frame = CGRect.zero
+            let scroll = ApprovalScroll()
+            let root = ApprovalTranscript(items: items, measure: { frame = $0 }, scroll: scroll)
+                .frame(width: size.width, height: size.height)
+                .environment(\.dynamicTypeSize, size.width <= 620 ? .accessibility3 : .large)
+                .environment(\.colorScheme, size.width == 620 || size.width == 1180 ? .dark : .light)
+            let host = UIHostingController(rootView: root)
+            host.safeAreaRegions = []
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            try await waitFor {
+                window.layoutIfNeeded()
+                return frame.height > size.height && abs(frame.minY - 128) < 3
+            }
+            XCTAssertGreaterThanOrEqual(frame.minY, 127, "Selector hidden by header at \(size)")
+            XCTAssertLessThan(frame.minY + 44, size.height - 78)
+            XCTAssertLessThanOrEqual(frame.width, size.width - 31)
+            scroll.position.scrollTo(edge: .bottom)
+            try await waitFor {
+                window.layoutIfNeeded()
+                return abs(frame.maxY - (size.height - 78)) < 3
+            }
+            XCTAssertLessThanOrEqual(frame.maxY, size.height - 75, "Actions hidden by composer")
+        }
+    }
+
+    @MainActor func testPendingQuestionKeepsReturnOutOfChat() async throws {
+        var draft = "yes"
+        let previousNotice = Brain.shared.notice
+        defer { Brain.shared.notice = previousNotice }
+        let dock = Dock(prompt: "Test", hint: "Message", typed: Binding(get: { draft }, set: { draft = $0 }),
+                        typing: .constant(true), questionPending: true, talk: {}, cancel: {}, stop: {},
+                        send: { XCTFail("Return sent a possible approval") }) { EmptyView() }
+        let host = UIHostingController(rootView: dock.environmentObject(Brain.shared)
+            .environmentObject(Voice.shared).environmentObject(Relay.shared))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive }))
+        let previous = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        func editors(_ view: UIView) -> [MessageEditor] {
+            if let field = view as? MessageEditor { return [field] }
+            return view.subviews.flatMap { editors($0) }
+        }
+        try await waitFor {
+            window.layoutIfNeeded()
+            guard let field = editors(host.view).first, field.bounds.width > 0 else { return false }
+            return field.isFirstResponder || field.becomeFirstResponder()
+        }
+        let fields = editors(host.view)
+        XCTAssertEqual(fields.count, 1)
+        let field = try XCTUnwrap(fields.first)
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertTrue(field.returnDown([]))
+        XCTAssertTrue(field.returnDown([]))
+        field.releaseReturn()
+        XCTAssertEqual(draft, "yes")
+        field.selectedRange = NSRange(location: 3, length: 0)
+        XCTAssertTrue(field.returnDown(.shift))
+        field.releaseReturn()
+        XCTAssertEqual(field.text, "yes\n")
+        field.setMarkedText("案", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(field.markedTextRange)
+        XCTAssertFalse(field.returnDown([]))
+        field.unmarkText()
+        XCTAssertFalse(field.returnDown([]))
+        field.releaseReturn()
+    }
+
+    @MainActor func testFocusedReturnAndSubmitYieldOneRecoverableCameraTurn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let words = "Read this blue label"
+        var draft = words, calls = 0
+        let dock = Dock(prompt: "Test", hint: "Message", typed: Binding(get: { draft }, set: { draft = $0 }),
+                        typing: .constant(true), talk: {}, cancel: {}, stop: {}, send: {
+            calls += 1
+            XCTAssertEqual(b.submitDraft(draft, original: draft, place: .wingman), .pending)
+            draft = ""
+        }) { EmptyView() }
+        let host = UIHostingController(rootView: dock.environmentObject(b)
+            .environmentObject(Voice.shared).environmentObject(Relay.shared))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive }))
+        let previous = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        func find(_ view: UIView) -> MessageEditor? {
+            if let editor = view as? MessageEditor { return editor }
+            for child in view.subviews { if let editor = find(child) { return editor } }
+            return nil
+        }
+        try await waitFor {
+            window.layoutIfNeeded()
+            guard let field = find(host.view), field.window === window, field.bounds.width > 0 else { return false }
+            return field.isFirstResponder || field.becomeFirstResponder()
+        }
+        let editor = try XCTUnwrap(find(host.view))
+        XCTAssertTrue(editor.isFirstResponder)
+        XCTAssertEqual(editor.text, words)
+        XCTAssertTrue(editor.returnDown([]))
+        editor.releaseReturn()
+        editor.submit?()
+        XCTAssertEqual(calls, 1)
+        let id = try XCTUnwrap(b.requests.first?.id)
+        XCTAssertTrue(b.requests.first?.capturing == true)
+        XCTAssertEqual(DraftBook(directory: root).visible.map(\.id), [id])
+        try await waitFor { b.requests.first?.finished == true }
+        XCTAssertEqual(b.requests.map(\.id), [id])
+        let saved = DraftBook(directory: root).visible
+        XCTAssertEqual(saved.map(\.id), [id])
+        XCTAssertEqual(saved.first?.text, words)
+        XCTAssertTrue(saved.first?.rejected == true)
+    }
+
+    @MainActor func testCloseAfterPostSuppressesLateAnswerAndRetainsUnconfirmedCopy() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        b.testCamera = { Data([4]) }
+        var resume: CheckedContinuation<[String: Any], Never>?
+        defer { resume?.resume(returning: ["ok": false]) }
+        b.testPost = { _, _ in await withCheckedContinuation { resume = $0 } }
+        XCTAssertEqual(b.submitDraft("Read this", original: "Read this", place: .wingman), .pending)
+        try await waitFor { resume != nil }
+        let id = try XCTUnwrap(b.requests.first?.id)
+        b.closeSight()
+        b.handle(["type": "ack", "ref": id, "task": 21])
+        b.handle(["type": "done", "task": 21, "ok": true, "say": "Late"])
+        resume?.resume(returning: ["ok": true, "say": "Late"])
+        resume = nil
+        await Task.yield()
+        XCTAssertTrue(b.requests.first?.failed == true)
+        XCTAssertNotEqual(b.requests.first?.reply, "Late")
+        XCTAssertNil(b.requests.first?.task)
+        XCTAssertEqual(b.testBook?.visible.first?.id, id)
+        XCTAssertEqual(b.testBook?.visible.first?.rejected, false)
+    }
+
+    @MainActor func testDeviceCodeAndAccountReadbackStaySeparate() throws {
+        let pending = try DeviceAccount(["connected": false, "verifying": true])
+        XCTAssertFalse(pending.connected)
+        XCTAssertTrue(pending.verifying)
+        XCTAssertTrue(pending.code.isEmpty)
+        XCTAssertFalse(try DeviceAccount(["connected": false, "userCode": "TEST-1234"]).connected)
+        XCTAssertTrue(try DeviceAccount(["connected": true, "plan": "plus"]).connected)
+        XCTAssertThrowsError(try DeviceAccount(["connected": true, "userCode": "TEST-1234"]))
+        XCTAssertThrowsError(try DeviceAccount(["connected": false, "userCode": "https://invalid.test/"]))
+        XCTAssertThrowsError(try DeviceAccount(["plan": "plus"]))
+    }
+
+    @MainActor func testStatusQuestionsDoNotSwallowWorkOrControls() {
+        XCTAssertTrue(AgentChat.statusQuestion("Status?"))
+        XCTAssertTrue(AgentChat.statusQuestion("Any updates?"))
+        for other in ["Status? Then send a note", "Stop", "No", "Check the website status"] {
+            XCTAssertFalse(AgentChat.statusQuestion(other))
+        }
+    }
+
+    @MainActor func testAgentRecoveryNeedsOriginalReceipt() {
+        let blocked: [String: Any] = ["ref": "original", "kind": "blocked", "ok": false, "reason": "worker"]
+        XCTAssertEqual(DraftBook.Receipt.agent(blocked, ref: "original"), .blocked("worker"))
+        XCTAssertEqual(DraftBook.Receipt.agent(blocked, ref: "other"), .unavailable)
+        XCTAssertEqual(DraftBook.Receipt.agent(["received": true], ref: "original"), .unavailable)
+        var row: [String: Any] = ["ref": "original", "kind": "status", "ownerId": 4, "replyId": 5, "answer": "Queued"]
+        XCTAssertEqual(DraftBook.Receipt.agent(row, ref: "original"), .snapshot("Queued"))
+        row["replyId"] = 4
+        XCTAssertEqual(DraftBook.Receipt.agent(row, ref: "original"), .unavailable)
+        XCTAssertFalse(DraftBook.Receipt.snapshot("Queued").canEditAsNew)
+        XCTAssertTrue(DraftBook.Receipt.blocked("paused").canEditAsNew)
+    }
+
+    @MainActor func testReceiptStatesAreDistinct() {
+        XCTAssertEqual(DraftBook.Receipt(nil), .unavailable)
+        XCTAssertEqual(DraftBook.Receipt(["received": false]), .missing)
+        XCTAssertEqual(DraftBook.Receipt(["received": true]), .received)
+        XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5]), .working)
+        XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5, "ok": 0]), .failed)
+        XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5, "ok": 1]), .complete)
+    }
+}
+#endif

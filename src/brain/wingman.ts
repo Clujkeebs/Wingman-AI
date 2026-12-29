@@ -2645,6 +2645,7 @@ export class Wingman {
     // A free-form answer supersedes the choices still visible on another device.
     if (who === "owner" && a.status === "waiting") kvSet(this.db, "agent:options:" + a.id, "null");
     const msg = this.agents.say(a.id, who, text);
+    if (why === "goal" && who === "note") this.goals.trackNudge(a.id, msg);
     // "Thanks" is kept, and is no job.
     if (who === "owner" && a.status !== "waiting" && /^(?:(?:ok|okay|great|cool)[, ]+)?(?:thanks|thank you|thx|good job|great job|nice(?: work| job| one)?|good work|well done|perfect|awesome|amazing|love it|great)(?: (?:so much|a lot|man|buddy))?[.!]*$/i.test(text.trim())) { this.agents.read(msg); this.emit({ type: "agents" }); return; }
     // Asking for work is his go-ahead: a pause from earlier must not swallow it.
@@ -2661,6 +2662,8 @@ export class Wingman {
   /** Whoever is locked in and ended a round while everything was paused goes on with the next. After what was just said has its place in the queue. */
   private goOn() { setImmediate(() => { if (!this.paused) for (const a of this.agents.list()) if (a.status !== "paused") this.goals.wake(a); }); }
   /** `group`: it is its turn there. */
+  // The same provider eligibility used by the queued agent lane. This is not evidence of execution.
+  agentWorkerEligible(a: Agent, text = "") { return !!this.smallProvider() || !!this.agentOn(a, text); }
   startAgent(a: Agent, why: string, group?: number) {
     // Only the free AI is there, and this is none of its business: said once, and it waits for another one.
     if (!this.smallProvider() && kvGet(this.db, `agent:private:${a.id}`) !== "1" && this.ais.all().some(x => this.ais.leaky(x)) && !this.agentOn(a)) { kvSet(this.db, `agent:private:${a.id}`, "1"); this.agents.say(a.id, "agent", "This is about things of yours, and the free AI may keep what it reads, so I don't give it to that one. Connect Claude, ChatGPT or another AI in Settings, and I start by myself."); }
@@ -3165,6 +3168,11 @@ export class Wingman {
     const back = () => { if (it.checkpoint == null) return; const v = JSON.parse(it.checkpoint); if (grp) this.groups.back(grp, a!, v); else this.agents.giveBack(v); given(null); };
     const hear = (more: () => string | null) => { const was = it.checkpoint == null ? null : JSON.parse(it.checkpoint), now = grp ? this.groups.store.readTo(grp.id, a!.id) : this.agents.unread(a!.id), s = more(); if (s) given(grp ? was ?? now : [...was ?? [], ...now as number[]]); return s; };
     const cut = it.checkpoint != null; back(); const read = grp ? this.groups.store.readTo(grp.id, a.id) : 0;
+    if (!grp && !this.goals.ready(a) && t.why === "goal" && !this.agents.hasNew(a.id)) {
+      end("cancelled", "Mission ended before this round started");
+      this.emit({ type: "agents" });
+      return;
+    }
     // Wingman's own session stays on the model it was tested with.
     const own = this.agentOn(a), open = !!own && this.ais.leaky(own), theirs = open && this.privateJob(a), moved = a.session_id && (a.session_by ?? 0) !== (own?.id ?? 0) ? theirs ? "" : this.saidSoFar(a) : null; // theirs: they picked such an AI for this agent themselves, and still what was said before stays here
     const anew = moved === null && this.self.fresh(a, t.why, !!grp), again = it.attempts > 0 && !!a.session_id && moved === null && !(cut && anew), fresh = !again && anew; // again: it was cut off by a restart
@@ -3447,6 +3455,7 @@ export class Wingman {
     if (!this.reschedule(r.id, next, schedule, long)) return null; const what = r.text.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
     this.back.note({ on: "time", id: r.id, at: r.at, schedule: r.schedule, ...(r.long ? { long: r.long } : {}) }, r.kind === "timer" ? "The timer is as it was." : `It's ${sayWhen(r.at, now, tz, true)} again.`, task); this.audit.log("owner", "reminder.time", r.text.slice(0, 80));
     if (r.kind === "timer") { const min = Math.round(long! / 60_000), h = Math.floor(min / 60), m = min % 60, one = (n: number, s: string) => `${n} ${s}${n === 1 ? "" : "s"}`; return `Timer set for ${long! < 60_000 ? one(Math.round(long! / 1000), "second") : [h && one(h, "hour"), m && one(m, "minute")].filter(Boolean).join(" and ")}${at - now < long! - 5000 ? ", counted from when it began" : ""}.`; }
+    if (r.does && schedule) return `I'll ${what}, ${this.computerSchedule(schedule, next, now, tz)}.`;
     const say = `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : "every week"}, next ` : ""}${sayWhen(next, now, tz, next - now > 20 * 60_000)}`; return r.kind === "alarm" ? `Alarm set, ${say}.` : r.does ? `I'll ${what}, ${say}.` : `I'll remind you ${say}: ${what}.`;
   }
   /** Another time for one that is set. False when it is gone, or that time has passed. */
@@ -3576,13 +3585,20 @@ export class Wingman {
       } else if (!this.eater.back && now - this.eater.at > LOCK_STAY) { this.eater.back = true; this.emit({ type: "speak", always: true, text: "Let's get back to it." }); await this.hands.home(); }
     } finally { this.looking = false; }
   }
+  private computerSchedule(schedule: string, next: number, now: number, tz: string): string {
+    const repeat = /^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : /^weekly/.test(schedule) ? "every week" : schedule;
+    const when = sayWhen(next, now, tz, true);
+    const prefix = when.startsWith("at ") ? "today" : when.startsWith("tomorrow ") ? "starting" : "next";
+    return `${repeat}, ${prefix} ${when}`;
+  }
+
   /** "Set a timer for ten minutes", "remind me to call mom at 5". Null when the time is not certain: then a model reads it. */
   /** Something that is done by itself at that time. Said back in words: "every weekday, next Monday at 9 AM". */
   remindTo(text: string, at: number, every: "day" | "weekday" | "week" | undefined, does: { ask: Timely; on?: Which }, task: number | null, fixed?: string): string {
     const now = Date.now(), tz = this.ownerZone(this.zoneSent.getStore()) ?? "America/New_York", clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at), day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(at).toLowerCase();
     const schedule = fixed ?? (every === "day" ? `daily ${clock}` : every === "weekday" ? `weekdays ${clock}` : every === "week" ? `weekly ${day} ${clock}` : null), next = schedule ? nextRun(schedule, now, tz) : at;
     this.back.note({ on: "job", id: this.addReminder(text, next, "reminder", schedule, does), active: false }, "It won't happen.", task);
-    return `${schedule ? `${/^daily/.test(schedule) ? "every day" : /^weekdays/.test(schedule) ? "every weekday" : /^weekly/.test(schedule) ? "every week" : schedule}, next ` : ""}${sayWhen(next, now, tz, schedule !== null || next - now > 20 * 60_000)}`;
+    return schedule ? this.computerSchedule(schedule, next, now, tz) : sayWhen(next, now, tz, next - now > 20 * 60_000);
   }
   private remind(kind: "timer" | "alarm" | "reminder", text: string, task: number | null, sent?: string): string | null {
     const now = Date.now(), tz = this.ownerZone(sent);

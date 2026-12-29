@@ -9,6 +9,9 @@
 //   POST /hooks/:id?k=…                       standing-job webhooks (per-hook key)
 //   /mcp/hands                                wingman-hands over Streamable HTTP (bearer) for any Claude Code session
 //   /mcp/wingman/<secret>                     remote MCP connector so any Claude chat can dispatch to Wingman
+import { MOTIONS, ACCENTS } from "../core/birds.js";
+import { missionKey } from "./goals.js";
+import { methods, missionSkills } from "./mission-skills.js";
 import { TACT_ENDPOINT } from "../core/tact.js";
 import { redactPrivate } from "../core/redact.js";
 import { siteOf } from "../core/vault.js";
@@ -76,7 +79,7 @@ const json = (res: ServerResponse, code: number, obj: unknown) => { res.writeHea
 
 // Older clients have no reference. For new clients claim the ID before the first
 // await. Never retry an uncertain side effect just because the connection died.
-async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target: string, input: unknown, send: () => Promise<object>) {
+async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target: string, input: unknown, send: () => Promise<object>, localStatus?: () => object, agentCreated?: number) {
   if (ref == null) return json(res, 200, await send());
   if (typeof ref !== "string" || !/^[\w-]{8,80}$/.test(ref)) return json(res, 400, { error: "Invalid message reference." });
   const key = "delivery:" + ref;
@@ -88,10 +91,22 @@ async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target
     if (!saved.result) return json(res, 409, { error: "Delivery is unconfirmed. Check the conversation before sending again." });
     return json(res, 200, saved.result);
   }
-  const at = Date.now();
-  kvSet(w.db, key, JSON.stringify({ digest, at }));
+  const record = { digest, at: Date.now(), ...(agentCreated == null ? {} : { target, agentCreated }) };
+  if (localStatus) {
+    // Synchronous SQLite writes only. Do not hold a transaction across a worker or an await.
+    w.db.exec("begin immediate");
+    let result: object;
+    try {
+      result = localStatus();
+      kvSet(w.db, key, JSON.stringify({ ...record, result }));
+      w.db.exec("commit");
+    } catch (error) { w.db.exec("rollback"); throw error; }
+    w.emit({ type: "agents" });
+    return json(res, 200, result);
+  }
+  kvSet(w.db, key, JSON.stringify(record));
   const result = await send();
-  if (kvGet(w.db, key)) kvSet(w.db, key, JSON.stringify({ digest, at, result }));
+  if (kvGet(w.db, key)) kvSet(w.db, key, JSON.stringify({ ...record, result }));
   return json(res, 200, result);
 }
 
@@ -371,7 +386,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           const stopped = w.db.prepare("update jobs set active=0 where kind='routine' and active=1 and id=?").run(Number(stopRoutine[1]));
           return json(res, 200, { ok: !!stopped.changes });
         }
-        if (p === "/v1/assistant" && req.method === "GET") return json(res, 200, w.settings());
+        if (p === "/v1/assistant" && req.method === "GET") return json(res, 200, { ...w.settings(), codexGuard: true });
         if (p === "/v1/assistant" && req.method === "POST") {
           const opts = z.object({ use: z.boolean().optional(), vision: z.boolean().optional(), unattended: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!opts.success) return json(res, 400, { error: "Expected assistant preferences." });
@@ -564,6 +579,10 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/ais/reply" && req.method === "POST") {
         const b = z.object({ choice: z.union([z.enum(["auto", "server", "chatgpt"]), z.number().int().positive()]) }).strict().safeParse(JSON.parse(await body(req)));
         if (!b.success) return json(res, 400, { error: "Pick an AI for replies." });
+        if (b.data.choice === "chatgpt") {
+          if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, { error: "Owner access required." });
+          if (!(await w.gptAccount()).connected) return json(res, 409, { error: "Reconnect ChatGPT before selecting it." });
+        }
         try { return json(res, 200, w.chooseReply(b.data.choice)); }
         catch (e: any) { return json(res, 400, { error: e.message }); }
       }
@@ -662,11 +681,45 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/ais/auto" && req.method === "POST") { const b = z.object({ on: z.boolean() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "On or off?" }); w.auto.set(b.data.on); return json(res, 200, { ...w.ais.view(), auto: w.auto.view() }); }
       // What waits for an agent that is at work: it hears it now, or it is taken back.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(now)|waiting\/(\d+))$/); if (m) { const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." }); if (m[2] && req.method === "POST") { w.hearNow(a); return json(res, 200, { ok: true }); } if (m[3] && req.method === "DELETE") { const text = w.agents.unsay(Number(m[3]), a.id); if (text === null) return json(res, 409, { error: "It has read that already." }); w.emit({ type: "agents" }); return json(res, 200, { text }); } return json(res, 405, { error: "not that way" }); } }
+      // A stale inspector must never cancel another mission. Older servers
+      // do not match this route and cannot interpret it as an unscoped stop.
+      if (req.method === "DELETE") {
+        const stop = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/goal\/([a-f0-9-]{36})$/);
+        if (stop) {
+          const a = w.agents.get(stop[1]!);
+          if (!a) return json(res, 404, { error: "That agent is gone." });
+          if (w.goals.on(a.id)?.ref !== stop[2])
+            return json(res, 409, { error: "That mission is no longer active. Refresh before stopping anything." });
+          w.letGo(a);
+          return json(res, 200, { goal: null });
+        }
+      }
       // What it is locked in on, and the tables it keeps.
       { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/(?:(goal)|data\/([^/]{1,200}?)(\.csv)?)$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
         try {
-          if (m[2]) { if (req.method === "DELETE") { w.letGo(a); return json(res, 200, { goal: null }); } if (req.method !== "POST") return json(res, 200, { goal: w.goals.view(a) }); const b = z.object({ launch: z.boolean().optional(), review: z.boolean().optional(), what: z.string().max(600), until: z.string().max(40).nullable().optional(), rounds: z.number().int().min(1).max(40).optional() }).strict().safeParse(JSON.parse(await body(req))); if (!b.success) return json(res, 400, { error: "Say what it should get done." }); const until = b.data.until ? Date.parse(b.data.until) : NaN; w.goals.start(a, b.data.what, { launch: b.data.launch, review: b.data.review, until: Number.isFinite(until) ? until : null, most: b.data.rounds }); return json(res, 200, { goal: w.goals.view(w.agents.byId(a.id)!) }); }
+          if (m[2]) {
+            if (req.method === "DELETE") { w.letGo(a); return json(res, 200, { goal: null }); }
+            if (req.method !== "POST") return json(res, 200, { goal: w.goals.view(a) });
+            const parsed = z.object({
+              launch: z.boolean().optional(), review: z.boolean().optional(), what: z.string().min(4).max(600),
+              ref: z.string().uuid().transform(s => s.toLowerCase()).optional(), method: z.enum(methods).optional(), until: z.string().max(40).nullable().optional(),
+              rounds: z.number().int().min(1).max(40).optional()
+            }).strict().safeParse(JSON.parse(await body(req)));
+            if (!parsed.success) return json(res, 400, { error: "Check the mission, skill and round limit." });
+            const b = parsed.data, until = b.until == null ? null : Date.parse(b.until);
+            const receipt = b.ref ? { ref: b.ref, fingerprint: createHash("sha256").update(JSON.stringify(b)).digest("hex") } : undefined;
+            if (receipt && kvGet(w.db, missionKey(a.id, receipt.ref)) !== undefined) {
+              const existing = w.goals.get(a.id);
+              if (existing?.ref !== receipt.ref || existing.fingerprint !== receipt.fingerprint)
+                return json(res, 409, { error: "This request was used. Check the mission before starting another one." });
+              return json(res, 200, { goal: w.goals.view(a) });
+            }
+            if (until != null && (!Number.isFinite(until) || until < Date.now() + 60_000))
+              return json(res, 400, { error: "Choose a deadline at least one minute from now." });
+            w.goals.start(a, b.what, { receipt, launch: b.launch, review: b.review, method: b.method, until, most: b.rounds });
+            return json(res, 200, { goal: w.goals.view(w.agents.byId(a.id)!) });
+          }
           const name = decodeURIComponent(m[3]!); if (req.method === "DELETE") { if (!w.tables.drop(a.id, name)) return json(res, 404, { error: "That table is gone." }); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
           if (m[4]) { const csv = w.tables.csv(a.id, name); res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${name}.csv`)}`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" }); return void res.end(csv); }
           const t = w.tables.read(a.id, name, Math.min(1000, Number(url.searchParams.get("n") ?? 200) || 200)); return json(res, 200, { name: t.name, columns: t.columns, total: t.total, rows: t.rows.map(r => ({ at: r.at, cells: t.columns.map(c => r.v[c] ?? null) })) });
@@ -698,6 +751,24 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           const b = JSON.parse(await body(req)), t = String(b.text ?? "").trim();
           if (!t) return json(res, 400, { error: "Say something." });
           try {
+            // Only stand-alone status questions. Instructions, explicit choices and Stop retain their handlers.
+            const status = b.question == null && /^(?:status|what['’]s the status|any updates?|how['’]s it going|how is it going|what are you working on)[.!?]*$/i.test(t);
+            const report = () => {
+              const queued = w.db.prepare("select id from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=? and json_extract(task,'$.group') is null order by id limit 1").get(a.id);
+              const workerEligible = w.agentWorkerEligible(a);
+              const state = w.paused || a.status === "paused" ? "paused" : a.status === "waiting" ? "blocked"
+                : a.status === "working" ? "running" : queued ? "queued" : "idle";
+              const answer = state === "paused" ? "Paused. Checking status did not resume work."
+                : state === "blocked" ? "Waiting for your answer. Check the open question."
+                : state === "running" ? "A run is in progress. No final result yet."
+                : state === "queued" ? workerEligible ? "Queued. The task has not started."
+                  : "Queued. No eligible AI is available for this agent. Check its AI in Details."
+                : "No active run or queued direct task. Check the last result in this conversation.";
+              const ownerId = w.agents.say(a.id, "owner", t);
+              w.agents.read(ownerId);
+              const replyId = w.agents.say(a.id, "agent", answer);
+              return { ok: true, kind: "status", ref: b.ref, ownerId, replyId, state, queueId: queued?.id ?? null, workerEligible };
+            };
             return await deliverOnce(w, res, b.ref, "agent:" + a.id, [t, b.question], async () => {
               if (b.question != null) {
                 // A choice belongs to one question. It cannot approve a different pending tool.
@@ -715,19 +786,23 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
                 w.agents.read(w.agents.say(a.id, "owner", t));
                 w.agents.say(a.id, "agent", w.tips.keep(o.id, which));
                 w.emit({ type: "agents" });
+              } else if (b.direct === true && b.ref && !/^(?:please )?(?:stop|cancel)(?: (?:now|this|that|the current task|what you're doing|working))?[.!?]*$/i.test(t)
+                  && a.status !== "waiting" && !w.agents.openAsks().some(q => q.agent === a.id)
+                  && (w.paused || a.status === "paused" || !w.agentWorkerEligible(a, t))) {
+                return { ok: false, kind: "blocked", ref: b.ref, reason: w.paused || a.status === "paused" ? "paused" : "worker" };
               } else if (!w.replyWhileBusy(a, t) && !await w.crew.here(a, t)) w.tellAgent(a, t);
               return { ok: true };
-            });
+            }, status ? report : undefined, a.created);
           } catch (err) {
             if (err instanceof Error && err.message === "stale") return json(res, 409, { error: "That question changed or was answered. Refresh to see what is still open." });
             throw err;
           }
         }
         if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), ...w.fileChoices(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), directReceipt: 1, ...(url.searchParams.get("agentOptions") === "1" ? { missionSkills, animalStyle: 1, missionReceipt: 1 } : {}), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), ...w.fileChoices(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
         if (!m[2] && (req.method === "POST" || req.method === "PATCH")) {
-          const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string() }).strict().optional(), fileComputer: z.number().int().nonnegative().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
+          const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string(), motion: z.enum(MOTIONS).optional(), accent: z.enum(ACCENTS).optional() }).strict().optional(), fileComputer: z.number().int().nonnegative().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!b.success) return json(res, 400, { error: "Check what you changed." });
           const { paused, schedule, ai, bird, apps, fileComputer, ...rest } = b.data;
           try { if (fileComputer !== undefined) w.setFileComputer(a, fileComputer); if (bird) w.setBird(a, bird); if (apps) w.setApps(a, apps); if (ai !== undefined) w.agentAi(a, ai); if (schedule !== undefined) w.scheduleAgent(a, schedule || null); } catch (e: any) { return json(res, 400, { error: e.message }); }
@@ -782,6 +857,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           return;
         }
         if (url.searchParams.get("json")) {
+          if (b.requireCodex === true && (inner || !eq(req.headers.authorization ?? "", "Bearer " + token))) {
+            return json(res, 403, { error: "Owner access required." });
+          }
+          if (b.requireCodex === true && (!w.settings().use || !(await w.gptAccount()).connected || !w.settings().active)) {
+            return json(res, 409, { error: "ChatGPT is no longer selected or connected. Review the model before sending." });
+          }
           if (b.listen && typeof b.listen === "object" && !b.test) w.noteListening(b.listen);
           return json(res, 200, await w.handle(text, {
             ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
@@ -850,11 +931,30 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/changelog") return json(res, 200, w.changelog());
       { const m = p.match(/^\/v1\/memory\/(\d+)$/); if (m && req.method === "DELETE") { await w.core.forget(Number(m[1])); w.audit.log("owner", "memory.forget", m[1]); return json(res, 200, { ok: true }); } }
       if (p === "/v1/steps") return json(res, 200, w.db.prepare("select s.id, s.ts, s.qid, s.text from steps s order by s.id desc limit ?").all(Number(url.searchParams.get("n") ?? 100)));
+      // Read the original disposition without resubmitting, marking messages seen or starting a worker.
+      const direct = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/deliveries\/([\w-]{8,80})$/);
+      if (direct && req.method === "GET") {
+        res.setHeader("Cache-Control", "no-store");
+        const ref = direct[2]!, a = w.agents.get(direct[1]!);
+        const saved = JSON.parse(kvGet(w.db, "delivery:" + ref) || "null");
+        const unknown = () => json(res, 200, { kind: "unknown", ref });
+        if (!a || saved?.target !== "agent:" + a.id || saved.agentCreated !== a.created || !saved.result) return unknown();
+        const result = saved.result;
+        if (result.kind === "blocked" && result.ref === ref) return json(res, 200, result);
+        if (result.kind === "status" && result.ref === ref) {
+          const { ownerId, replyId } = result;
+          const row = w.db.prepare(`select r.text from agent_msgs o join agent_msgs r on r.agent=o.agent
+            where o.agent=? and o.id=? and o.who='owner' and r.id=? and r.who='agent' and r.id>o.id`).get(a.id, ownerId, replyId);
+          if (row) return json(res, 200, { kind: "status", ref, ownerId, replyId, answer: row.text });
+        }
+        return result.ok === true ? json(res, 200, { kind: "received", ref }) : unknown();
+      }
       const delivery = p.match(/^\/v1\/deliveries\/([\w-]{8,80})$/);
       if (delivery && req.method === "GET") {
         const ref = delivery[1]!, entry = kvGet(w.db, "delivery:" + ref);
         const task = w.db.prepare("select id,ok from tasks where client_ref=? order by id limit 1").get(ref) as { id: number; ok: number | null } | undefined;
-        return json(res, 200, { received: !!task || !!(entry && JSON.parse(entry).result), task: task?.id, ok: task?.ok });
+        const result = entry && JSON.parse(entry).result;
+        return json(res, 200, { received: !!task || (!!result && result.kind !== "blocked"), task: task?.id, ok: task?.ok });
       }
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id), back: w.back.ofTask(r.id) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.

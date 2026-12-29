@@ -101,10 +101,16 @@ final class Stage: ObservableObject {
         return at == .wingman && corner != .day && cornerTyping
     }
 
+    /// Consumed by the incoming transcript, never by the keyboard or inspector.
+    var arrival: Place?
     func go(_ to: Place) {
         guard at != to else { return }
         Haptics.tick()
-        withAnimation(Spring.room) { at = to }
+        switch to {
+        case .wingman, .agent, .group: arrival = to
+        default: arrival = nil
+        }
+        at = to
     }
     func settings(_ id: String?) { page = id; go(.settings) }
     func show(_ to: Corner) {
@@ -307,7 +313,7 @@ struct ShellView: View {
             MiddleColumn(page: Page(width: middle, height: page.height), panel: true).frame(width: middle)
             if open { RoomColumn(page: Page(width: rest - middle, height: page.height), shape: .side).frame(maxWidth: .infinity, maxHeight: .infinity).transition(.move(edge: .trailing)) }
         }
-        .animation(Spring.room, value: open)
+        .animation(nil, value: open)
     }
 
     /// An agent has its details there, whether or not there is a page to look at.
@@ -413,8 +419,8 @@ struct MiddleColumn: View {
     @ObservedObject private var stage = Stage.shared
     var body: some View {
         switch stage.at {
-        case .agent(let slug): AgentTalk(slug: slug, page: page, panel: panel).modifier(RoomArrival()).id(slug)
-        case .group(let slug): GroupTalk(slug: slug, page: page).modifier(RoomArrival()).id(slug)
+        case .agent(let slug): AgentTalk(slug: slug, page: page, panel: panel).id(slug)
+        case .group(let slug): GroupTalk(slug: slug, page: page).id(slug)
         case .new: NewTalk(page: page)
         case .newGroup: NewGroup(page: page)
         case .settings: SettingsIndex()
@@ -746,20 +752,44 @@ struct PhoneShell: View {
                 CornerRoom(corner: stage.corner, page: page).background { Palette.room.ignoresSafeArea() }
                     .safeAreaInset(edge: .bottom, spacing: 0) { if !stage.cornerTyping || !brain.pressing.isEmpty { CornerFoot(page: page) } }
             } else {
-                VStack(spacing: 0) {
-                    PhoneTop(short: page.short)
-                    // A question needs the place more than the map does.
-                    if stage.acting, brain.pressing.isEmpty { DayRoom(page: Page(width: page.width, height: min(340, page.height * 0.42)), shape: .top).frame(height: min(340, page.height * 0.42)) }
-                    WingmanTalk(page: page)
-                }
+                PhoneDay(page: page)
             }
         }
+    }
+}
+
+/// The menu and its card share a single selection for the lifetime of this room.
+struct PhoneDay: View {
+    let page: Page
+    @EnvironmentObject private var brain: Brain
+    @Environment(\.dynamicTypeSize) private var type
+    @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var stage = Stage.shared
+    @StateObject private var selection = PhoneQuestionSelection()
+
+    init(page: Page, selection: PhoneQuestionSelection? = nil) {
+        self.page = page
+        if let selection { _selection = StateObject(wrappedValue: selection) }
+    }
+
+    var body: some View {
+        let items = Question.all(brain, feed)
+        let pinned = page.short && type.isAccessibilitySize && items.count > 1
+        VStack(spacing: 0) {
+            PhoneTop(short: page.short, picker: pinned ? QuestionMenu(questions: items, selected: $selection.selected, pinnedChoice: { selection.choose($0) }) : nil)
+                .approvalBounds("header")
+            // A question needs the place more than the map does.
+            if stage.acting, brain.pressing.isEmpty { DayRoom(page: Page(width: page.width, height: min(340, page.height * 0.42)), shape: .top).frame(height: min(340, page.height * 0.42)) }
+            WingmanTalk(page: page, phoneQuestions: items, sharedSelection: $selection.selected, menuInHeader: pinned, revealQuestion: selection.reveal)
+        }
+        .onChange(of: items.isEmpty) { _, empty in if empty { selection.selected = nil } }
     }
 }
 
 /// Everyone's face with a word on what they do, and the way to your things and Settings.
 struct PhoneTop: View {
     let short: Bool
+    var picker: QuestionMenu? = nil
     @EnvironmentObject private var brain: Brain
     @EnvironmentObject private var voice: Voice
     @ObservedObject private var stage = Stage.shared
@@ -772,11 +802,22 @@ struct PhoneTop: View {
                 title
                 Spacer(minLength: 8)
                 key("command", "Quick actions") { stage.quickActions = true }
-                key(Yours.first.icon, Yours.first.name) { stage.show(Yours.first.corner) }
-                key("gearshape.fill", "Settings") { stage.go(.settings) }
+                ReplyPicker(compact: true)
+                LiveCallButton().labelStyle(.iconOnly)
+                Menu {
+                    Button(Yours.first.name, systemImage: Yours.first.icon) { stage.show(Yours.first.corner) }
+                    Button("Settings", systemImage: "gearshape.fill") { stage.go(.settings) }
+                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .accessibilityLabel("My things and settings")
             }
             .padding(.leading, 20).padding(.trailing, 12)
-            if !Alone.on { faces }
+            if let picker {
+                // Reserve a fixed control alongside the scrolling faces, outside the transcript.
+                HStack(spacing: 0) {
+                    picker.fixedSize().padding(.leading, 16)
+                    if !Alone.on { faces.approvalBounds("faces") }
+                }
+            } else if !Alone.on { faces.approvalBounds("faces") }
         }
         .padding(.top, 6).padding(.bottom, short ? 6 : 12)
         .background { UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card, style: .continuous).fill(Palette.side).ignoresSafeArea(edges: .top) }
@@ -785,7 +826,7 @@ struct PhoneTop: View {
     @ViewBuilder private var title: some View {
         let sum = BoardRow.sum(board.rows), rest = WingmanLine.mood(brain, voice) == .idle
         let words = VStack(alignment: .leading, spacing: 0) {
-            Text("Wingman").headline3().accessibilityAddTraits(.isHeader)
+            Text("Wingman").headline3().lineLimit(1).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
             HStack(spacing: 5) {
                 Text(rest && !sum.isEmpty ? sum : WingmanLine.of(brain, voice, feed)).font(.subheadline).lineLimit(1)
                 if !board.rows.isEmpty { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true) }
@@ -793,7 +834,7 @@ struct PhoneTop: View {
             .foregroundStyle(Palette.ink2)
         }
         if board.rows.isEmpty {
-            Button { stage.settings("ais") } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Your AIs and model settings")
+            words
         } else {
             Button { stage.openBoard(beside: false) } label: { words.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows who does what")
         }

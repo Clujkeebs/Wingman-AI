@@ -6,7 +6,7 @@ struct OwnAi: Identifiable, Equatable {
     init?(_ r: [String: Any]) {
         guard let id = r["id"] as? Int, let name = r["name"] as? String else { return nil }
         self.id = id; self.name = name; preset = r["preset"] as? String ?? ""; model = r["model"] as? String ?? ""; key = r["key"] as? String ?? ""
-        ok = r["ok"] as? Bool ?? true; why = r["why"] as? String ?? ""; agents = r["agents"] as? Bool ?? false; free = r["free"] as? Bool ?? false
+        ok = r["ok"] as? Bool ?? false; why = r["why"] as? String ?? ""; agents = r["agents"] as? Bool ?? false; free = r["free"] as? Bool ?? false
     }
     var speaks: Bool { preset == "openai" || preset == "elevenlabs" }
 }
@@ -35,6 +35,53 @@ struct AutoPick: Equatable {
     }
 }
 
+/// A saved preference is not proof that a model generated an answer. Require
+/// the server's exact selection and model, not just a successful HTTP status.
+struct AiReceipt: Decodable {
+    struct Service: Decodable {
+        let id: Int, preset: String, name: String, model: String, ok: Bool
+    }
+    struct Auto: Decodable { let on: Bool }
+    let list: [Service]
+    let added: Int?
+    let roles: [String: Int?]?
+    let auto: Auto?
+    let reply: String?
+    let ok: Bool?
+
+    init?(_ response: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(response),
+              let data = try? JSONSerialization.data(withJSONObject: response),
+              let value = try? JSONDecoder().decode(Self.self, from: data),
+              value.ok != false, value.list.allSatisfy({ $0.id > 0 }),
+              Set(value.list.map(\.id)).count == value.list.count else { return nil }
+        self = value
+    }
+
+    func connected(_ preset: String) -> Bool {
+        guard let added else { return false }
+        return list.contains { $0.id == added && $0.preset == preset && $0.ok && !$0.model.isEmpty }
+    }
+
+    func selected(_ choice: Any, expected: OwnAi?) -> Bool {
+        guard let auto, let reply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              reply != "No server AI" else { return false }
+        if let id = choice as? Int, let expected {
+            return !auto.on && expected.id == id && expected.ok && !expected.model.isEmpty &&
+                expected.preset != "elevenlabs" && roles?["answers"] == id && reply == expected.displayModel &&
+                list.contains { $0.id == id && $0.preset == expected.preset && $0.name == expected.name &&
+                                $0.model == expected.model && $0.ok }
+        }
+        switch choice as? String {
+        case "auto": return auto.on && reply == "Auto"
+        case "server":
+            guard let roles, let answer = roles["answers"] else { return false }
+            return !auto.on && answer == nil && reply != "Auto"
+        default: return false // ChatGPT has its own verified account flow.
+        }
+    }
+}
+
 @MainActor
 final class OwnAis: ObservableObject {
     static let shared = OwnAis()
@@ -44,7 +91,14 @@ final class OwnAis: ObservableObject {
     /// Nil: this server can't pick by itself.
     @Published private(set) var reply = ""
     func selectReply(_ choice: Any) async -> Bool {
-        await run { try await SharedConfig.post("/v1/ais/reply", ["choice": choice]) }
+        let expected = (choice as? Int).flatMap { id in list.first { $0.id == id } }
+        if choice is Int, expected?.ok != true || expected?.model.isEmpty != false || expected?.preset == "elevenlabs" {
+            problem = "Refresh Your AIs and choose a connected model."
+            return false
+        }
+        return await run(confirm: { $0.selected(choice, expected: expected) }) {
+            try await SharedConfig.post("/v1/ais/reply", ["choice": choice])
+        }
     }
     @Published private(set) var auto: AutoPick?
     @Published private(set) var problem = ""
@@ -52,8 +106,15 @@ final class OwnAis: ObservableObject {
     /// The first thing to add: free, and not added yet.
     var gift: AiPreset? { list.contains(where: \.free) ? nil : presets.first(where: \.free) }
 
-    func load() async { guard !Fixture.on else { return }; await run { try await SharedConfig.get("/v1/ais") as? [String: Any] } }
+    private var revision = UUID()
+    private var updating = false
+    func load() async {
+        guard !Fixture.on, !Alone.on, !updating else { return }
+        await run(readOnly: true) { try await SharedConfig.get("/v1/ais") as? [String: Any] }
+    }
     func take(_ r: [String: Any]) {
+        revision = UUID()
+        busy = false; updating = false
         list = (r["list"] as? [[String: Any]] ?? []).compactMap(OwnAi.init)
         presets = (r["presets"] as? [[String: Any]] ?? []).compactMap(AiPreset.init)
         roles = (r["roles"] as? [String: Any] ?? [:]).compactMapValues { $0 as? Int }
@@ -61,11 +122,14 @@ final class OwnAis: ObservableObject {
         if r["auto"] != nil { auto = AutoPick(r["auto"] as? [String: Any]) } // not every answer has it
     }
     func pick(_ on: Bool) {
-        auto?.on = on // the switch moves at once
-        guard !Fixture.on else { return }
-        Task {
-            do { _ = try await SharedConfig.post("/v1/ais/auto", ["on": on]); await load() }
-            catch { let why = error.localizedDescription; await load(); problem = why }
+        guard !Fixture.on, !busy else { return }
+        let scope = DraftBook.shared
+        Task { @MainActor in
+            guard scope === DraftBook.shared else { return }
+            let saved = await run(confirm: { $0.auto?.on == on }) {
+                try await SharedConfig.post("/v1/ais/auto", ["on": on])
+            }
+            if saved, scope === DraftBook.shared { await load() }
         }
     }
     /// True when it was added.
@@ -73,24 +137,88 @@ final class OwnAis: ObservableObject {
         var body: [String: Any] = ["preset": preset, "key": key]
         if !url.isEmpty { body["url"] = url }
         if !name.isEmpty { body["name"] = name }
-        return await run { try await SharedConfig.post("/v1/ais", body, timeout: 40) }
+        return await run(confirm: { $0.connected(preset) }) { try await SharedConfig.post("/v1/ais", body, timeout: 40) }
     }
-    func use(_ role: String, _ id: Int?) { Task { await run { try await SharedConfig.post("/v1/ais/roles", ["role": role, "id": id.map { $0 as Any } ?? NSNull()]) } } }
-    func change(_ ai: OwnAi, model: String) { Task { await run { try await SharedConfig.post("/v1/ais/\(ai.id)", ["model": model]) } } }
-    func remove(_ ai: OwnAi) { Task { do { try await SharedConfig.delete("/v1/ais/\(ai.id)"); await load() } catch { problem = error.localizedDescription } } }
-    func models(_ ai: OwnAi) async -> [String] { (try? await SharedConfig.get("/v1/ais/\(ai.id)/models", timeout: 30) as? [String: Any])?["models"] as? [String] ?? [] }
-    /// What it answers to a hello, or why it does not.
+    func use(_ role: String, _ id: Int?) {
+        let book = DraftBook.shared, expected = list.first { $0.id == id }
+        Task { @MainActor in
+            guard book === DraftBook.shared, id == nil || (expected != nil && list.contains(where: { $0 == expected })) else { return }
+            await run(confirm: { receipt in
+                guard let roles = receipt.roles, let saved = roles[role] else { return false }
+                return saved == id
+            }) {
+                try await SharedConfig.post("/v1/ais/roles", ["role": role, "id": id.map { $0 as Any } ?? NSNull()])
+            }
+        }
+    }
+    func change(_ ai: OwnAi, model: String) {
+        let book = DraftBook.shared
+        Task { @MainActor in
+            guard book === DraftBook.shared, list.contains(ai), !model.isEmpty else { return }
+            let saved = await run(confirm: { receipt in
+                receipt.list.contains { $0.id == ai.id && $0.preset == ai.preset && $0.model == model && $0.ok }
+            }) { try await SharedConfig.post("/v1/ais/\(ai.id)", ["model": model]) }
+            // The mutation returns the list only. Read the effective chat label.
+            if saved, book === DraftBook.shared { await load() }
+        }
+    }
+    func remove(_ ai: OwnAi) {
+        let book = DraftBook.shared
+        Task { @MainActor in
+            guard book === DraftBook.shared, list.contains(ai) else { return }
+            let saved = await run(confirm: { !$0.list.contains(where: { $0.id == ai.id }) }) {
+                try await SharedConfig.drop("/v1/ais/\(ai.id)")
+            }
+            if saved, book === DraftBook.shared { await load() }
+        }
+    }
+    func models(_ ai: OwnAi) async throws -> [String] {
+        let book = DraftBook.shared
+        guard !Fixture.on, !Alone.on, list.contains(ai) else { throw SharedConfig.APIError.invalid }
+        let response = try await SharedConfig.get("/v1/ais/\(ai.id)/models", timeout: 30)
+        try Task.checkCancellation()
+        guard book === DraftBook.shared, list.contains(ai), let r = response as? [String: Any], let rows = r["models"] as? [String] else {
+            throw SharedConfig.APIError.invalid
+        }
+        var seen = Set<String>()
+        return rows.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0).inserted }
+    }
+    nonisolated static func testResult(_ r: [String: Any]) -> String {
+        guard r["ok"] as? Bool == true, let text = r["text"] as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "No confirmed reply. Check the selected model and connection."
+        }
+        let time = (r["ms"] as? Double).map { " in " + String(format: "%.1f", $0 / 1000) + " s" } ?? ""
+        return "“" + text + "”" + time
+    }
     func test(_ ai: OwnAi) async -> String {
+        let book = DraftBook.shared
+        guard !Alone.on, !Fixture.on, list.contains(ai) else { return "Refresh the list and choose a connected model." }
         do {
             let r = try await SharedConfig.post("/v1/ais/\(ai.id)/test", timeout: 45)
-            return "“\(r["text"] as? String ?? "")” in \(String(format: "%.1f", (r["ms"] as? Double ?? 0) / 1000)) s"
-        } catch { return error.localizedDescription }
+            guard book === DraftBook.shared, list.contains(ai), !Task.isCancelled else { return "" }
+            return Self.testResult(r)
+        } catch { return book === DraftBook.shared ? error.localizedDescription : "" }
     }
-    @discardableResult private func run(_ ask: () async throws -> [String: Any]?) async -> Bool {
-        busy = true
-        defer { busy = false }
-        do { guard let r = try await ask() else { throw SharedConfig.APIError.invalid }; take(r); problem = ""; return true }
-        catch { if !Task.isCancelled { problem = error.localizedDescription }; return false }
+    @discardableResult private func run(readOnly: Bool = false,
+        confirm: (AiReceipt) -> Bool = { _ in true }, _ ask: () async throws -> [String: Any]?) async -> Bool {
+        guard !Task.isCancelled, !Fixture.on, !Alone.on, !updating else { return false }
+        let scope = DraftBook.shared, id = UUID()
+        revision = id; updating = !readOnly; busy = true
+        defer { if revision == id { busy = false; updating = false } }
+        do {
+            let response = try await ask()
+            guard !Task.isCancelled, scope === DraftBook.shared, !Alone.on, revision == id else { return false }
+            guard let response, let receipt = AiReceipt(response), confirm(receipt) else {
+                problem = readOnly ? "Couldn’t verify the list of AIs. Refresh to try again."
+                    : "Couldn’t confirm the change. Refresh Your AIs before trying again."
+                return false
+            }
+            take(response); problem = ""; return true
+        } catch {
+            if !Task.isCancelled, scope === DraftBook.shared, revision == id { problem = error.localizedDescription }
+            return false
+        }
     }
 }
 
@@ -100,6 +228,9 @@ struct AisView: View {
     @ObservedObject private var assistant = AssistantState.shared
     @ObservedObject private var ais = OwnAis.shared
     @ObservedObject private var usage = Usage.shared
+    @ObservedObject private var home = HomeComputer.shared
+    @AppStorage(LocalAnswer.computerKey, store: SharedConfig.defaults) private var computer = false
+    @AppStorage("useChatGPT", store: SharedConfig.defaults) private var advice = false
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var kept = false
     var body: some View {
         Listing {
@@ -108,24 +239,35 @@ struct AisView: View {
                     HStack(spacing: 14) {
                         Companion(mood: models.thinking ? .thinking : .idle, size: 42, behind: Palette.raised)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Answering now").font(.caption.weight(.medium)).foregroundStyle(Palette.ink2)
+                            Text("Selected for chat").font(.caption.weight(.medium)).foregroundStyle(Palette.ink2)
                             Text(answering).font(.title3.bold()).foregroundStyle(Palette.ink)
                                 .contentTransition(.opacity).fixedSize(horizontal: false, vertical: true)
                         }.layoutPriority(1)
                         Spacer(minLength: 0)
                     }
-                    FlightRibbon().frame(height: 36)
                     if Alone.on {
                         NavigationLink("Connect a server for ChatGPT and agents") { ServerPage() }
                     } else {
-                        Toggle("Keep chat local", isOn: $kept)
-                            .onChange(of: kept) { _, on in if on { SharedConfig.useChatGPT = false } }
+                        Toggle(kept && computer ? "Use my computer for chat" : "Use this device for chat", isOn: Binding(get: { kept }, set: { on in
+                            if on { LocalAnswer.chooseDevice(models.chosen) }
+                            else { kept = false }
+                        }))
+                    }
+                    if !Alone.on && !kept {
+                        Text("New messages go to the selected server service. Choose this device above for local chat.")
+                            .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                     if Alone.on || kept {
-                        Text(LocalAnswer.ready ? "Local chat uses your device or your chosen computer. Agents stay on the server." : "Device tools are ready. Install a model below for writing and questions.")
+                        Text(localNote)
                             .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }.padding(.vertical, 6)
+            }
+            Section {
+                NavigationLink("Import a model or connect a computer") { LocalModelsView() }
+                if !Alone.on && !HomeFeed.shared.guest {
+                    NavigationLink("Connect an AI service") { AddAi() }
+                }
             }
             if Alone.on || kept { here(Alone.on) }
             if !Alone.on && !HomeFeed.shared.guest {
@@ -135,15 +277,22 @@ struct AisView: View {
             if !Alone.on && !kept { here(false) }
             if !Alone.on { there }
         }
-        .titled("Your AIs")
+        .titled("Models & sign-in")
         .task { await load() }
         .refreshable { await load() }
     }
     private var answering: String {
-        if LocalAnswer.on { return LocalAnswer.ready ? LocalAnswer.name : "Device tools" }
-        if SharedConfig.useChatGPT { return "ChatGPT · advice" }
+        if Alone.on || kept { return LocalAnswer.selectionLabel }
+        if advice { return "ChatGPT · advice" }
         if assistant.active { return "ChatGPT" }
         return ais.reply.isEmpty ? "Server" : ais.reply
+    }
+    private var localNote: String {
+        if computer {
+            return home.ready ? "New chat messages go to the computer you selected. Use Find to check its models." : "Check your computer connection or choose an on-device model below."
+        }
+        if LocalAnswer.ready { return "Chat runs here. Online searches only share terms you approve. Agents use your server." }
+        return "Device tools work now. Choose a model below for chat or look up public sources without one."
     }
     private func load() async {
         guard !Alone.on else { return }
@@ -153,21 +302,29 @@ struct AisView: View {
     /// On this device: Winglet first, the others behind it.
     private func here(_ alone: Bool) -> some View {
         Section {
-            if models.hasPair {
-                Button {
-                    models.chosen = ""
-                    SharedConfig.defaults.set(false, forKey: LocalAnswer.computerKey)
-                    SharedConfig.useChatGPT = false
-                    kept = true
-                } label: {
+            if models.states.values.contains(.ready) || (!Fixture.on && BuiltInAnswer.unavailable == nil) {
+                Button { LocalAnswer.chooseDevice("") } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Winglet Auto").font(.headline)
-                            Text("Quick for short requests. Winglet for plans, code and follow-ups.")
+                            Text("Device Auto").font(.headline)
+                            Text("Uses installed models first. With both Winglets, Quick handles simple tasks and Winglet answers questions.")
                                 .font(.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        if answering == "Winglet Auto" { Image(systemName: "checkmark") }
+                        if (alone || kept) && !computer && models.chosen.isEmpty { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+            if !Fixture.on {
+                if let issue = BuiltInAnswer.unavailable {
+                    DisclosureGroup("Apple Intelligence unavailable") { Text(issue).font(.footnote) }
+                } else {
+                    Button { LocalAnswer.chooseDevice(BuiltInAnswer.id) } label: {
+                        HStack {
+                            Text("Apple Intelligence · built in")
+                            Spacer()
+                            if (alone || kept) && !computer && models.chosen == BuiltInAnswer.id { Image(systemName: "checkmark") }
+                        }
                     }
                 }
             }
@@ -177,9 +334,8 @@ struct AisView: View {
             }
             ModelRow(model: LocalModels.quick)
             ForEach(models.all.filter { !MiniRules.supports($0.id) && models.states[$0.id] == .ready }) { ModelRow(model: $0) }
-            NavigationLink("Qwen, import a model or use my computer") { LocalModelsView() }
         } header: { Text("On this \(UIDevice.word)") } footer: {
-            Footnote(alone ? "Claude, ChatGPT and other large AIs come with a server." : "Once it’s here, it steps in by itself when your server can’t be reached.")
+            Footnote("Installed means the files are here. Use Test on device to verify the model can answer.")
         }
     }
     @ViewBuilder private var there: some View {
@@ -200,13 +356,13 @@ struct AisView: View {
                 }
                 .swipeActions { Button("Remove", role: .destructive) { ais.remove(ai) } }
             }
-            NavigationLink("Add an AI") { AddAi() }
         } header: { Text("Connected") } footer: { Footnote("Claude, OpenAI, Gemini, Grok, DeepSeek, OpenRouter and more, each with your own key. The service bills you for what it does. With two or more, say “ask all my AIs” and a question.") }
         if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
     }
     private func picks(_ auto: AutoPick) -> some View {
         Section {
-            Toggle("Auto", isOn: Binding(get: { auto.on }, set: { ais.pick($0) }))
+            Toggle("Auto on the server", isOn: Binding(get: { auto.on }, set: { ais.pick($0) }))
+                .disabled(ais.busy || Fixture.on)
             if auto.on {
                 ForEach(Array(auto.last.enumerated()), id: \.offset) { _, p in
                     Text([p.what, p.ai, p.why].filter { !$0.isEmpty }.joined(separator: ", ")).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(2)
@@ -229,13 +385,21 @@ struct AisView: View {
         Picker(title, selection: Binding(get: { ais.roles[id] ?? 0 }, set: { value in
             if id == "answers" {
                 let choice: Any = value == 0 ? "server" as Any : value as Any
-                Task { if await ais.selectReply(choice) { kept = false; SharedConfig.useChatGPT = false; await assistant.refresh() } }
+                let scope = DraftBook.shared, route = LocalAnswer.selection
+                let expected = list.first { $0.id == value }
+                Task { @MainActor in
+                    guard scope === DraftBook.shared, route == LocalAnswer.selection else { return }
+                    if value != 0, !ais.list.contains(where: { $0 == expected }) { return }
+                    guard await ais.selectReply(choice), scope === DraftBook.shared, route == LocalAnswer.selection else { return }
+                    kept = false; SharedConfig.useChatGPT = false; SharedConfig.flowMode = false
+                    await assistant.refresh()
+                }
             } else { ais.use(id, value == 0 ? nil : value) }
         })) {
             Text("Server default").tag(0)
             ForEach(list) { Text($0.displayModel).tag($0.id) }
         }
-        .disabled(list.isEmpty)
+        .disabled(list.isEmpty || ais.busy || Fixture.on)
     }
 }
 
@@ -246,29 +410,65 @@ private struct AiPage: View {
     @State private var search = ""
     @State private var said = ""
     @State private var asking = false
+    @State private var loading = false
+    @State private var failure = ""
     @Environment(\.dismiss) private var dismiss
     private var now: OwnAi { ais.list.first { $0.id == ai.id } ?? ai }
-    private var shown: [String] { let all = models.isEmpty ? [now.model] : models; return search.isEmpty ? all : all.filter { $0.localizedCaseInsensitiveContains(search) } }
+    private var shown: [String] { let all = models; return search.isEmpty ? all : all.filter { $0.localizedCaseInsensitiveContains(search) } }
     var body: some View {
         Listing {
             Section {
                 LabeledContent("Key", value: now.key)
-                Button(asking ? "Asking" : "Say hello") { asking = true; Task { said = await ais.test(now); asking = false } }.disabled(asking)
-                if !said.isEmpty { Text(said).font(.callout) }
-            } footer: { if !now.agents, now.preset != "elevenlabs" { Footnote("\(now.name) can answer and work in your apps. To run agents, add it through OpenRouter.") } }
+                if !now.model.isEmpty { LabeledContent("Service model", value: now.model) }
+                Button(asking ? "Waiting for reply…" : "Test with a short greeting") {
+                    let ai = now, scope = DraftBook.shared
+                    asking = true; said = ""
+                    Task {
+                        defer { asking = false }
+                        guard scope === DraftBook.shared, ai == now else { return }
+                        let result = await ais.test(ai)
+                        guard scope === DraftBook.shared, ai == now else { return }
+                        said = result
+                    }
+                }.disabled(asking || ais.busy)
+                if !now.free { Text("This test uses your service and may cost money.").font(.footnote) }
+                if !said.isEmpty { Text(verbatim: said).font(.callout).textSelection(.enabled) }
+            } footer: { if !now.agents, now.preset != "elevenlabs" { Footnote("To use this service, choose it in the chat header. A greeting checks replies only. This connection can’t run background agents.") } }
             Section("Model") {
+                if loading { ProgressView("Loading models…") }
+                if !failure.isEmpty {
+                    Text(failure).foregroundStyle(Palette.bad)
+                    Button("Retry loading models") { Task { await reload() } }
+                }
+                if !ais.problem.isEmpty { Text(ais.problem).foregroundStyle(Palette.bad) }
+                if !models.isEmpty && shown.isEmpty { Text("No models match this search.") }
                 ForEach(shown, id: \.self) { m in
-                    Button { ais.change(now, model: m) } label: {
+                    Button { said = ""; ais.change(now, model: m) } label: {
                         HStack { Text(m); Spacer(); if now.model == m { Image(systemName: "checkmark").foregroundStyle(Palette.signal) } }
                     }
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.primary).disabled(asking || ais.busy)
                 }
             }
             Section { Button("Remove", role: .destructive) { ais.remove(now); dismiss() } }
         }
         .searchable(text: $search, prompt: "Search models")
         .titled(now.name)
-        .task { models = await ais.models(ai) }
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        guard !loading else { return }
+        let scope = DraftBook.shared, service = now
+        loading = true; failure = ""
+        defer { loading = false }
+        do {
+            let available = try await ais.models(service)
+            guard scope === DraftBook.shared, !Task.isCancelled, service == now, ais.list.contains(service) else { return }
+            models = available
+            if models.isEmpty { failure = "This service didn’t list any models. Check access or try again." }
+        } catch {
+            if scope === DraftBook.shared && !Task.isCancelled && service == now { failure = error.localizedDescription }
+        }
     }
 }
 
@@ -281,20 +481,42 @@ private struct AddAi: View {
     @Environment(\.dismiss) private var dismiss
     private var chosen: AiPreset? { ais.presets.first { $0.id == preset } }
     private var free: Bool { chosen?.free == true }
-    private var ready: Bool { !ais.busy && (free || (preset == "other" ? !url.isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) }
+    private var ready: Bool { chosen != nil && !ais.busy && (free || (preset == "other" ? !url.isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) }
     var body: some View {
         Listing {
             Section {
-                Picker("Service", selection: $preset) { ForEach(ais.presets) { Text($0.name).tag($0.id) } }
+                if ais.presets.isEmpty {
+                    if ais.busy { ProgressView("Loading services…") }
+                    else {
+                        Text("No services loaded. Check your server connection.")
+                        Button("Retry") { Task { await ais.load() } }
+                    }
+                } else {
+                    Picker("Service", selection: $preset) {
+                        if chosen == nil { Text("Choose a service").tag(preset) }
+                        ForEach(ais.presets) { Text($0.name).tag($0.id) }
+                    }.disabled(ais.busy).onChange(of: preset) { _, _ in key = ""; url = ""; name = "" }
+                }
                 if preset == "other" {
                     TextField("https://my-server.com/v1", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     TextField("Name", text: $name)
                 }
-                SecureField(free ? "Key, if you have one" : "Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if chosen != nil {
+                    SecureField(free ? "Key, if you have one" : "Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
                 if let link = chosen?.keys { Link("Get a key", destination: link) }
             } footer: { Footnote(free ? chosen?.note ?? "" : preset == "elevenlabs" ? "Its voices show up under Voice. Every spoken answer then uses your ElevenLabs credits." : "The key is checked and kept on your server. It is never shown again or given to a model.") }
             Section {
-                Button(ais.busy ? "Checking" : "Add") { Task { if await ais.add(preset, key: key, url: url, name: name) { key = ""; dismiss() } } }.disabled(!ready)
+                Button(ais.busy ? "Checking…" : "Connect") {
+                    let scope = DraftBook.shared, service = preset
+                    Task {
+                        guard ready, scope === DraftBook.shared, service == preset else { return }
+                        if await ais.add(service, key: key.trimmingCharacters(in: .whitespacesAndNewlines), url: url, name: name) {
+                            key = ""; dismiss()
+                        }
+                    }
+                }.disabled(!ready)
+                Text("Connecting checks the available models. Choose the service in the chat header to use it.").font(.footnote)
                 if !ais.problem.isEmpty { Text(ais.problem).font(.callout).foregroundStyle(Palette.bad) }
             }
         }

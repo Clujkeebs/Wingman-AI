@@ -20,17 +20,23 @@ extension OwnAi {
 
 /// The default is visible before sending. The actual source stays with each reply.
 struct ReplyPicker: View {
+    var compact = false
     @ObservedObject private var ais = OwnAis.shared
     @ObservedObject private var models = LocalModels.shared
+    @ObservedObject private var home = HomeComputer.shared
     @ObservedObject private var feed = HomeFeed.shared
     @ObservedObject private var assistant = AssistantState.shared
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var here = false
     @AppStorage(LocalAnswer.computerKey, store: SharedConfig.defaults) private var computer = false
     @AppStorage("useChatGPT", store: SharedConfig.defaults) private var advice = false
     @State private var saving = false
+    @State private var connect = false
     private var current: String {
         if saving { return "Switching…" }
-        if here || Alone.on { return LocalAnswer.ready ? LocalAnswer.name : "Device tools" }
+        if here || Alone.on {
+            if computer && !home.ready { return "Computer unavailable" }
+            return LocalAnswer.selectionLabel
+        }
         if advice { return "ChatGPT · advice" }
         if assistant.active { return "ChatGPT" }
         return ais.reply.isEmpty ? "Choose AI" : ais.reply
@@ -39,35 +45,28 @@ struct ReplyPicker: View {
         Menu {
             if current != "Choose AI" { Text("Selected · " + current) }
             Section("On this device") {
-                if models.hasPair {
-                    Button("Winglet Auto") {
-                        models.chosen = ""
-                        computer = false; advice = false; here = true
-                    }
+                if models.states.values.contains(.ready) || (!Fixture.on && BuiltInAnswer.unavailable == nil) {
+                    Button("Device Auto") { LocalAnswer.chooseDevice("") }
+                }
+                if !Fixture.on && BuiltInAnswer.unavailable == nil {
+                    Button(BuiltInAnswer.name) { LocalAnswer.chooseDevice(BuiltInAnswer.id) }
                 }
                 ForEach(models.all.filter { models.states[$0.id] == .ready }) { model in
-                    Button(model.short) {
-                        models.chosen = model.id
-                        computer = false; advice = false; here = true
-                    }
-                }
-                if HomeComputer.shared.ready {
-                    Button("My computer · " + HomeComputer.shared.model) { computer = true; advice = false; here = true }
-                }
-                ForEach(models.all.filter { models.states[$0.id] != .ready }) { model in
-                    Button(model.short + " · " + availability(models.states[model.id])) { Stage.shared.settings("ais") }
+                    Button(model.short) { LocalAnswer.chooseDevice(model.id) }
                 }
                 Button("Get or import a model…") { Stage.shared.settings("ais") }
+            }
+            if home.ready {
+                Button("Use my computer · " + home.model) { LocalAnswer.chooseComputer() }
             }
             if !Alone.on {
                 Section("Server · pinned agents keep their AI") {
                     Button("Auto") { select("auto") }
                     Button("Server default") { select("server") }
                     if !feed.guest {
-                        if assistant.connected { Button("ChatGPT") { select("chatgpt") } }
-                        else { Button("Connect ChatGPT…") { Stage.shared.settings("ais") } }
+                        Button(assistant.connected ? "ChatGPT options…" : "Connect ChatGPT…") { connect = true }
                     }
-                    ForEach(ais.list.filter { $0.ok && $0.preset != "elevenlabs" }) { ai in
+                    ForEach(ais.list.filter { $0.ok && !$0.model.isEmpty && $0.preset != "elevenlabs" }) { ai in
                         Button(ai.displayModel) { select(ai.id) }
                     }
                 }
@@ -75,39 +74,49 @@ struct ReplyPicker: View {
             if !ais.problem.isEmpty && !Alone.on {
                 Button("Retry loading server models") { Task { await ais.load(); await assistant.refresh() } }
             }
+            if Alone.on { Button("Pair a server for ChatGPT…") { Stage.shared.settings("ais") } }
             if !Alone.on { Button("Apps and accounts…") { Stage.shared.settings("connections") } }
             Button("Voice and microphone…") { Stage.shared.settings("voice") }
             Button("Your AIs and sign-in…") { Stage.shared.settings("ais") }
         } label: {
             HStack(spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { Image(systemName: "cpu"); Text(current) }.fixedSize()
-                    Text(current).fixedSize()
-                    Text("AI").fixedSize()
+                if compact {
                     Image(systemName: "cpu")
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { Image(systemName: "cpu"); Text(current) }.fixedSize()
+                        Text(current).fixedSize()
+                        Text("AI").fixedSize()
+                        Image(systemName: "cpu")
+                    }
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                 }
-                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
             }
             .font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink2).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
-        .help(current).accessibilityLabel("Choose AI. " + current).hoverEffect(.highlight).disabled(saving)
-        .task { if !Alone.on && !Fixture.on && !here { await ais.load(); await assistant.refresh() } }
-    }
-    private func availability(_ state: LocalModels.State?) -> String {
-        switch state {
-        case .loading(let part): return "Downloading " + String(min(99, Int(part * 100))) + "%"
-        case .checking: return "Checking"
-        case .failed: return "Retry"
-        default: return "Get"
+        .accessibilityIdentifier("chat.route").help(current).accessibilityLabel("Choose AI. " + current).hoverEffect(.highlight).disabled(saving)
+        .sheet(isPresented: $connect) {
+            NavigationStack {
+                Form { ChatGPTSection() }
+                    .navigationTitle("ChatGPT")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { connect = false } } }
+            }
         }
+        .task { if !Alone.on && !Fixture.on && !here { await ais.load(); await assistant.refresh() } }
     }
     private func select(_ choice: Any) {
         guard !saving else { return }
+        let book = DraftBook.shared, selected = LocalAnswer.selection
+        let expected = (choice as? Int).flatMap { id in ais.list.first { $0.id == id } }
         saving = true
         Task { @MainActor in
             defer { saving = false }
-            if await ais.selectReply(choice) {
-                here = false; advice = false
+            guard book === DraftBook.shared, selected == LocalAnswer.selection else { return }
+            if choice is Int, !ais.list.contains(where: { $0 == expected }) { return }
+            let accepted = await ais.selectReply(choice)
+            guard book === DraftBook.shared, selected == LocalAnswer.selection else { return }
+            if accepted {
+                here = false; advice = false; SharedConfig.flowMode = false
                 await assistant.refresh()
             } else { Brain.shared.notice = ais.problem }
         }

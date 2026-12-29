@@ -7,20 +7,25 @@ final class AssistantState: ObservableObject {
     @Published var error = ""
     @Published var saving = false
     private var revision = 0
-    var active: Bool { data["active"] as? Bool == true }
-    var connected: Bool { data["connected"] as? Bool == true }
+    private weak var accountScope: DraftBook?
+    private(set) var guardedCodex = false
+    var selected: Bool { accountScope === DraftBook.shared && data["use"] as? Bool == true }
+    var active: Bool { accountScope === DraftBook.shared && data["active"] as? Bool == true }
+    var connected: Bool { accountScope === DraftBook.shared && data["connected"] as? Bool == true }
     var paused: Bool { data["paused"] as? Bool == true }
 
     func refresh() async {
         revision += 1
-        let current = revision
+        let current = revision, book = DraftBook.shared
         do {
-            guard let result = try await SharedConfig.get("/v1/assistant") as? [String: Any] else { throw SharedConfig.APIError.invalid }
-            guard current == revision, !Task.isCancelled else { return }
+            let result = try await SharedConfig.readFromChat("/v1/assistant")
+            guard current == revision, !Task.isCancelled, book === DraftBook.shared else { return }
+            accountScope = book
+            guardedCodex = result["codexGuard"] as? Bool == true
             data = result
             error = ""
         } catch {
-            if current == revision && !Task.isCancelled { self.error = error.localizedDescription }
+            if book === DraftBook.shared && current == revision && !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
 
@@ -35,7 +40,11 @@ final class AssistantState: ObservableObject {
         saving = true
         defer { saving = false }
         do {
-            let result = try await SharedConfig.post("/v1/assistant", [key: enabled], timeout: 20)
+            let book = DraftBook.shared
+            let result = try await SharedConfig.postFromChat("/v1/assistant", [key: enabled], timeout: 20)
+            guard book === DraftBook.shared else { return }
+            if book !== accountScope { guardedCodex = false }
+            accountScope = book
             revision += 1
             data = result
             error = ""

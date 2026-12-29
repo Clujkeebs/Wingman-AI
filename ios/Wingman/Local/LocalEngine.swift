@@ -148,28 +148,48 @@ actor LocalEngine {
         past = []; mark = nil; cut = 0
     }
 
-    /// Answers the last turn. `onText` gets each new piece of the answer, in order; the whole answer is returned.
-    func answer(_ turns: [LocalTurn], limit: Int, writing: Bool = false, onText: @Sendable (String) -> Void) async throws -> String {
+    /// A probe can demonstrate generation without proving a reply finished.
+    struct Prose: Sendable {
+        enum End: Equatable, Sendable { case model, marker, limit }
+        let text: String
+        let end: End
+
+        struct Incomplete: LocalizedError {
+            var errorDescription: String? {
+                "This reply hit the device model’s limit. Ask for a shorter reply or split the request."
+            }
+        }
+
+        func confirmed() throws -> String {
+            guard end != .limit else { throw Incomplete() }
+            return text
+        }
+    }
+
+    func answer(_ turns: [LocalTurn], limit: Int, writing: Bool = false, onText: @Sendable (String) -> Void) async throws -> Prose {
         let (l, size, limit) = try prepare(turns, limit: limit)
 
 
         guard let sampler = LocalEngine.sampler(l.vocab, writing: writing) else { throw LocalProblem.noMemory }
         defer { llama_sampler_free(sampler) }
         var reply = Reply(ends: l.format.guessed ? ChatFormat.guess : [])
+        var end = Prose.End.limit
         for _ in 0..<limit {
             try Task.checkCancellation()
             let next = llama_sampler_sample(sampler, l.ctx, -1)
-            if llama_vocab_is_eog(l.vocab, next) { break }
+            if llama_vocab_is_eog(l.vocab, next) { end = .model; break }
             let new = reply.add(piece(next, l))
             if !new.isEmpty { onText(new) }
-            if reply.over || past.count >= size { break }
+            if reply.over { end = .marker; break }
+            if past.count >= size { break }
             try read(past + [next], from: past.count, upTo: past.count + 1, l)
         }
+        try Task.checkCancellation()
         let rest = reply.end()
         if !rest.isEmpty { onText(rest) }
         let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw LocalProblem.silent }
-        return text
+        return Prose(text: text, end: end)
     }
 
     /// One piece of what it wrote, and how likely the model held it (the natural logarithm, before the grammar had a say).

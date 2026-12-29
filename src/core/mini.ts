@@ -8,6 +8,8 @@ import { clock, tellDay, tellTime, zoneOf } from "./clock.js";
 import { dial, dialed, type Dial } from "./dials.js";
 import { plainly } from "./plainly.js";
 export { orderFollowUp } from "./order.js";
+import { accessQuestion, declinesLookup, privateTerms, requestedSearch } from "./research.js";
+export { topic, references, privateTerms } from "./research.js";
 import { orderedAnswer } from "./order.js";
 import { quantityAnswer } from "./quantities.js";
 import { figures, sums } from "./sums.js";
@@ -56,6 +58,57 @@ function textTask(said: string): boolean {
 const EVENING = /\b(?:dinner|supper|date night|drinks|party|concert|gig|movies?|cinema|theat(?:er|re)|abendessen|abendbrot|kino|konzert|feier|cena|cenar|fiesta|concierto|cine|diner|souper|soiree|cinema|spectacle)\b/;
 /** What is true only today. A model that was made months ago can't know it, and a small one makes it up. */
 const TODAYS = /\b(?:weather|forecast|raining|snowing|temperature (?:outside|in|today|now)|news|headlines?|scores?|who won|who'?s winning|stock|share price|price of|how much (?:is|does|are)|cheapest|exchange rate|traffic|flights?|latest|newest|right now|currently|open (?:now|today|late)|today'?s|this week'?s|near me|wetter|regnet|nachrichten|aktuell\w*|clima|tiempo hace|noticias|precio de|meteo|actualites|prix d[eu])\b/i;
+function marketQuote(input: string): boolean {
+  return /^what(?:'s| is| are) (?:the going rate for |.{1,80} (?:trading (?:at|for)|selling for|worth (?:today|now|currently))\b)/.test(input.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " "));
+}
+// A public lookup is a separate, user-confirmed operation. A generated
+// plan must not skip it and execute only the later instruction. Match the
+// request at its start so explanations and quoted examples stay prose.
+function compoundLookup(input: string): boolean {
+  const t = flat(input).replace(/^(?:hey wingman |wingman )?(?:please )?(?:(?:can|could|would|will) you (?:please )?)?/, "");
+  const lookup = /^(?:search|look up|(?:look|check) online|(?:check|browse|use) the (?:web|internet)|browse online|go online|google|do (?:a web|an internet) search)\b/.test(t)
+    || /^(?:find|get(?: me)?|read|give me|show me|check) (?:the )?(?:\w+ ){0,4}(?:news|headlines)\b/.test(t);
+  return lookup && /\b(?:and|then|also|afterwards) (?:then )?(?:open|send|post|publish|buy|sell|order|call|delete|add|set|remind|schedule|run|install|(?:email|book|pay) (?:one|two|a|an|the|it|them|that|my|our|for|me|us|him|her))\b/.test(t);
+}
+
+/**
+ * Used only after the exact device shortcuts. Never grants a tool, opens a site
+ * or supplies a query. "lookup" offers a review step, "question" is prose only.
+ * "access" explains the search controls without attempting a lookup.
+ */
+export function conversation(input: string): "question" | "lookup" | "access" | "other" {
+  if (accessQuestion(input)) return "access";
+  if (declinesLookup(input) || compoundLookup(input)) return "other";
+  const q = input.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ")
+    .replace(/^(?:please |(?:can|could|would) you (?:please )?)(?=explain |tell me |describe |look up |look online |search |find |show me |check online )/, "");
+  if (!q || /\b(?:my|our|your|this) (?:next |last |open |reading |bank |private )?(?:calendar|appointments?|schedule|events?|alarms?|timers?|reminders?|list|screen|clipboard|contacts?|messages?|inbox|emails?|mail|photos?|files?|location|notifications?|account|tasks?)\b/.test(q)
+      || /\b(?:and|then|also|afterwards) (?:then )?(?:send|call|buy|sell|post|publish|order|open|delete|add|remind|set|schedule|install|run)\b/.test(q)
+      || /^(?:what(?:'s| is) (?:the )?time|what time is it|what(?:'s| is) [-+.$\d])/.test(q)) return "other";
+
+  if (/^(?:do not|don't|never) (?:use the (?:internet|web)|look up|go online|check online|search)\b/.test(q)) return "other";
+  if (requestedSearch(input)) return "lookup";
+  // These are invitations to edit a search, never permission to send it.
+  if (/^(?:search (?:the (?:web|internet|news) |online |for |news )|look (?:up |online for )|check online for |google )/.test(q)) return "lookup";
+  const personal = /\b(?:my|our|from me)\b/.test(q);
+  const searchRequest = /^(?:find |look for |show me |check (?:if|whether) )/.test(q);
+  const publicResource = /\b(?:sources?|official|guides?|tutorials?|documentation|docs|links?|recipe|in stock|availability|sales|best deal|background on)\b/.test(q);
+  const headlines = /^(?:read |give me |show me )?(?:the )?(?:(?:latest|breaking|recent|today'?s|this week'?s) )?(?:top )?(?:news|headlines?|updates (?:on|about)|coverage of|reports on)\b/.test(q);
+  // A trailing noun like "headlines" does not override a verb like "mute".
+  const bulletin = /^(?:new developments in |current (?:price|value|rate|cost) of )/.test(q);
+  if (!personal && (marketQuote(q) || headlines || bulletin || searchRequest && publicResource)) return "lookup";
+
+  const asks = /^(?:(?:and |but )?(?:what|why|who|where|when|which|how|is|are|was|were|has|does|do|did|could|can|would|will|should)\b|explain\b|tell me\b|describe\b)/.test(q)
+    || /^have\b.*\?$/.test(q);
+  if (/^(?:can|could|would|will) you\b/.test(q)) return "other";
+  if ((asks || /^(?:find |any |show me )/.test(q)) &&
+      (/\b(?:latest|newest|right now|today|currently|last night|yesterday|tonight|near me|this (?:week|month|morning|afternoon|evening)|breaking news|headlines|updates on|available yet|who won|who's winning|live (?:score|price|rate|exchange)|current (?:price|value|status|rate|exchange|cost|market)|price of|trading at|worth now)\b/.test(q)
+       || /\b(?:weather|forecast|traffic|score|news|floor price|exchange rate|how much (?:is|does|are))\b/.test(q)
+          && !/^why (?:does|do) (?:the )?news\b/.test(q)
+          && !/^(?:explain |what (?:does|is a[n]?) |how (?:do|does) |how did |(?:is|are|does|do) .{1,60} ever )/.test(q))) return "lookup";
+
+  if (asks || /^[a-z][a-z0-9-]{1,24}\?$/.test(q) && !/^(?:yes|no|ok|stop|cancel|open|send|undo|again|continue|confirm|approve|delete)\?/.test(q)) return "question";
+  return "other";
+}
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const text = (v: unknown, most = 200) => typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, most) : "";
 const iso = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
@@ -82,10 +135,18 @@ export function holdCommand(said: string): string | null {
   return null;
 }
 
+// Kept separate from the dictation preflight. A paired server has
+// different capabilities. This only governs the local shortcut and judge.
+function localHold(said: string): string | null {
+  if (declinesLookup(said)) return "I didn’t run a search.";
+  return holdCommand(said) ?? (compoundLookup(said)
+    ? "Nothing ran. Ask me to search first, then decide what to do with the results." : null);
+}
+
 /** What needs no model: sums, the clock, the calendar, the list, sound and light, plain reminders and timers. The same code answers these on the
  *  server, right every time and at once. Null: it is something else, or not certain. */
 export function first(said: string, now: number, tz: string): Plan | null {
-  const held = holdCommand(said); if (held) return { do: "say", text: held };
+  const held = localHold(said); if (held) return { do: "say", text: held };
   const own = plainly(said), t = own.replace(/[.!?]+$/, "").trim(), u = t.toLowerCase().replace(/’/g, "'"), say = (text: string | null): Plan | null => text ? { do: "say", text } : null, run = (...steps: Step[]): Plan => ({ do: "run", steps }), does = (d: string, tool: string, args: Record<string, unknown>, more: Partial<Step> = {}): Step => ({ do: d, tool, args, changes: false, ...more });
   if (!u || u.length > 200 || NOT.test(plain(u))) return null;
   if (textTask(said)) {
@@ -138,7 +199,7 @@ const WHENS_IN = /\b(?:today|tonight|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|s
 
 /** From what the model wrote to what may happen. Anything that isn't surely what they meant becomes a question or goes to the larger AI. */
 export function plan(raw: string, heard: Heard, now: number, tz: string): Plan {
-  const held = holdCommand(heard.said.at(-1) ?? ""); if (held) return { do: "say", text: held };
+  const held = localHold(heard.said.at(-1) ?? ""); if (held) return { do: "say", text: held };
   let a: any; try { a = JSON.parse(raw); } catch { const t = sofar(raw).trim(); a = t.length > 60 ? { do: "say", text: `${t.replace(/\s+\S*$/, "")} …` } : null; } const pass = (why: Why): Plan => ({ do: "pass", why }); if (!a || typeof a !== "object") return pass("unsure");
   if (a.do === "say") { const t = typeof a.text === "string" ? a.text.trim() : "", said = heard.said.at(-1) ?? ""; return !t ? pass("unsure") : TODAYS.test(plain(said)) && !WORDS_WORK.test(plain(said)) && said.length < 300 ? pass("web") : { do: "say", text: t }; } if (a.do === "ask") { const t = text(a.text, 300); return t ? { do: "ask", text: t } : pass("unsure"); }
   if (a.do === "pass") return pass(/^(?:web|person|screen|files|hard|other)$/.test(a.why) ? a.why : "other");
@@ -275,3 +336,33 @@ export function sure(pieces: Piece[]): number { let raw = "", sum = 0; for (cons
 export function calm(pieces: Piece[]): number { let raw = ""; const words: number[] = []; for (const p of pieces) { if (/"text"\s*:\s*"/.test(raw)) words.push(p.sure); raw += p.text; } const low = words.sort((a, b) => a - b).slice(0, Math.max(1, Math.ceil(words.length / 10))); return low.length ? low.reduce((a, b) => a + b, 0) / low.length : 0; }
 /** The words of an answer while it is still being written. */
 export function sofar(raw: string): string { const m = raw.match(/^\{\s*"do"\s*:\s*"say"\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)/s); if (!m) return ""; const s = m[1]!.replace(/\\u[0-9a-fA-F]{0,3}$/, ""); try { return JSON.parse(`"${s}"`).replace(/^\s+/, ""); } catch { return ""; } }
+
+// A three-way local suggestion for which source to show first. This cannot
+// trigger networking, change the chat model, or authorize anything.
+import suggestion from "./search-choice.json" with { type: "json" };
+export function preferredSource(text: string): string | null {
+  if (!text.trim() || text.length > 512 || privateTerms(text) || accessQuestion(text) || conversation(text) === "other") return null;
+  const requested = requestedSearch(text);
+  if (requested) return requested.source ?? null;
+  if (marketQuote(text)) return "web";
+  // Explicit browsing destinations beat a model suggestion. A browser search
+  // is user-operated and cannot supply evidence to a chat on its own.
+  if (/^(?:please |(?:can|could|would) you )?(?:search the (?:web|internet)|look online for)\b/i.test(text.trim()) ||
+      /\b(?:official (?:docs|documentation|link|website)|in stock|best deal|available yet|website)\b/i.test(text)) return "web";
+  if (/^(?:search (?:the )?news |(?:read |give me |show me )?(?:the )?(?:latest |breaking |recent )?(?:news|headlines?)\b)/i.test(text.trim())) return "news";
+  const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const keys = new Set<string>();
+  for (let i=0; i<words.length; i++) {
+    keys.add(":" + words[i]);
+    if (i) keys.add(":" + words[i-1] + " " + words[i]);
+  }
+  const logits = suggestion.labels.map(() => 0);
+  const coefficients: Record<string,number[]> = suggestion.weights;
+  for (const key of keys) {
+    const values = coefficients[key];
+    if (values) values.forEach((w, i) => { logits[i] += w / suggestion.scale; });
+  }
+  const scores = logits.map(v => Math.exp(v));
+  const top = Math.max(...scores);
+  return top / scores.reduce((a,b) => a+b,0) >= suggestion.threshold ? suggestion.labels[scores.indexOf(top)] : null;
+}

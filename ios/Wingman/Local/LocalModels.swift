@@ -7,6 +7,10 @@ import UIKit
 import Combine
 import CryptoKit
 
+/// Bound to one chat turn. Tests, calls and reference summaries never
+/// publish their runtime state to whichever transcript happens to be visible.
+typealias LocalProgress = @MainActor @Sendable (String) -> Void
+
 struct LocalModel: Identifiable, Equatable, Codable {
     let id: String
     let name: String
@@ -72,15 +76,17 @@ final class LocalModels: NSObject, ObservableObject {
 
     var all: [LocalModel] { LocalModels.catalogue + added }
     var current: LocalModel? {
+        guard chosen.isEmpty || states[chosen] == .ready else { return nil }
         let id = LocalModels.pick(chosen, ready: all.map(\.id).filter { states[$0] == .ready })
         return all.first { $0.id == id }
     }
     var ready: Bool { current != nil }
     var hasPair: Bool { states[MiniRules.quick] == .ready && states[MiniRules.model] == .ready }
-    var automatic: Bool { chosen.isEmpty && hasPair }
+    var automatic: Bool { chosen.isEmpty && ready }
 
     /// Resolve once per turn. A manual choice always wins, including imported models.
     nonisolated static func route(_ text: String, chosen: String, ready: [String], followUp: Bool) -> String? {
+        guard chosen.isEmpty || ready.contains(chosen) else { return nil }
         guard chosen.isEmpty, ready.contains(MiniRules.quick), ready.contains(MiniRules.model) else {
             return pick(chosen, ready: ready)
         }
@@ -89,7 +95,9 @@ final class LocalModels: NSObject, ObservableObject {
         return complex ? MiniRules.model : MiniRules.quick
     }
 
-    func resolve(_ text: String, followUp: Bool) -> LocalModel? {
+    func resolve(_ text: String, followUp: Bool, question: Bool = false) -> LocalModel? {
+        // Prefer the larger installed Winglet for explanations, even short ones.
+        if question && chosen.isEmpty && hasPair { return Self.mini }
         let id = Self.route(text, chosen: chosen, ready: all.map(\.id).filter { states[$0] == .ready }, followUp: followUp)
         return all.first { $0.id == id }
     }
@@ -122,20 +130,24 @@ final class LocalModels: NSObject, ObservableObject {
         ended = nil
         defer { checkingModel = nil; thinking = false; job = nil }
         let engine = engine, path = m.file.path
-        let system = setup?.system.replacingOccurrences(of: "{device}", with: "iPad")
-            .replacingOccurrences(of: "{today}", with: "Friday, January 8, 2027") ?? "You are a helpful assistant."
-        let grammar = setup?.grammar
+        // Exercise the same prose path as a question in the composer. A
+        // grammar-conforming tool plan cannot establish that chat works.
+        let turns = [LocalTurn(who: .system, text: LocalAnswer.questionRules),
+                     LocalTurn(who: .owner, text: "In one short sentence, why do people plant trees?")]
         let size = context(for: m)
         let task = Task.detached(priority: .userInitiated) {
             try await engine.load(path: path, context: size)
-            try await engine.probe(grammar: grammar, system: system)
             try Task.checkCancellation()
+            let prose = try await engine.answer(turns, limit: 128, writing: true) { _ in }
+            try Task.checkCancellation()
+            let answer = try LocalAnswer.checkedText(prose.confirmed())
             let processor = await engine.usingCPU
-            return processor ? "Answered on device · CPU" : "Answered on device · Graphics enabled"
+            return "Why plant trees?\n" + answer + (processor ? "\nOn device · CPU" : "\nOn device · Graphics enabled")
         }
         job = task
         do {
             let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            try Task.checkCancellation()
             if states[m.id] == .ready { checkResult[m.id] = result }
         } catch {
             if states[m.id] == .ready { checkResult[m.id] = ended?.localizedDescription ?? error.localizedDescription }
@@ -170,6 +182,7 @@ final class LocalModels: NSObject, ObservableObject {
             updateMessage = "Free up 1.8 GB to build the update safely. Your current model stays available."
             return
         }
+        checkResult[m.id] = nil
         updating = true
         defer { updating = false }
         let output = LocalModel.folder.appendingPathComponent("winglet.updating")
@@ -304,7 +317,7 @@ final class LocalModels: NSObject, ObservableObject {
             else if has(m.pieces) { states[m.id] = .failed("Part of this model is saved. Resume on Wi-Fi.") }
         }
         // Keep an explicit choice when another model finishes downloading later.
-        if !chosen.isEmpty, !all.contains(where: { $0.id == chosen }) { chosen = ""; store.removeObject(forKey: "localModel") }
+        // Keep a missing selection for recovery. Never silently replace it with another installed model.
         path.pathUpdateHandler = { [weak self] p in MainActor.assumeIsolated { self?.saw(cut: p.status != .satisfied, costly: p.isExpensive) } }
         path.start(queue: .main)
         Task {
@@ -332,13 +345,16 @@ final class LocalModels: NSObject, ObservableObject {
     // MARK: Asking
 
     /// `onText` gets each new piece of the answer, in order. The whole answer is returned.
-    func answer(_ turns: [LocalTurn], writing: Bool = false, model: LocalModel? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> String {
+    func answer(_ turns: [LocalTurn], writing: Bool = false, model: LocalModel? = nil, progress: LocalProgress? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> String {
         guard let m = model ?? current, states[m.id] == .ready else { throw Problem.nothing }
         // One you just stopped ends within a moment.
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
         guard UIApplication.shared.applicationState != .background || onCall else { throw Problem.away }
+        try Task.checkCancellation()
         thinking = true; ended = nil
+        let label = m.short
+        progress?("Loading " + label)
         let cpu = onCall
         callInference = cpu
         defer { thinking = false; job = nil; callInference = false }
@@ -348,7 +364,12 @@ final class LocalModels: NSObject, ObservableObject {
         let job = Task.detached(priority: .userInitiated) {
             defer { feed.finish() }
             try await engine.load(path: path, context: context, cpuOnly: cpu)
-            return try await engine.answer(turns, limit: writing ? 512 : 1024, writing: writing) { feed.yield($0) }
+            try Task.checkCancellation()
+            await progress?("Answering with " + label)
+            try Task.checkCancellation()
+            let prose = try await engine.answer(turns, limit: writing ? 512 : 1024, writing: writing) { feed.yield($0) }
+            try Task.checkCancellation()
+            return try prose.confirmed()
         }
         self.job = job
         return try await withTaskCancellationHandler {
@@ -358,12 +379,15 @@ final class LocalModels: NSObject, ObservableObject {
     }
 
     /// The same for the model that comes with Wingman: it writes in one fixed form only. `onText` gets everything written so far.
-    func act(_ turns: [LocalTurn], grammar: String, model: LocalModel? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> LocalEngine.Written {
+    func act(_ turns: [LocalTurn], grammar: String, model: LocalModel? = nil, progress: LocalProgress? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> LocalEngine.Written {
         guard let m = model ?? current, states[m.id] == .ready else { throw Problem.nothing }
         while thinking, let job, job.isCancelled { _ = await job.result; await Task.yield() }
         guard !thinking, !updating || m.id != Self.mini.id else { throw Problem.busy }
         guard UIApplication.shared.applicationState != .background || onCall else { throw Problem.away }
+        try Task.checkCancellation()
         thinking = true; ended = nil
+        let label = m.short
+        progress?("Loading " + label)
         let cpu = onCall
         callInference = cpu
         defer { thinking = false; job = nil; callInference = false }
@@ -372,6 +396,9 @@ final class LocalModels: NSObject, ObservableObject {
         let made = Task.detached(priority: .userInitiated) {
             defer { feed.finish() }
             try await engine.load(path: path, context: context, cpuOnly: cpu)
+            try Task.checkCancellation()
+            await progress?("Checking your request with " + label)
+            try Task.checkCancellation()
             return try await engine.act(turns, grammar: grammar, limit: 700) { feed.yield($0) }
         }
         // Kept as one that gives words, so that stopping it works the same way.

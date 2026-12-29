@@ -42,7 +42,7 @@ struct SettingsEntry: Identifiable, Hashable {
         if alone { return here }
         return [SettingsEntry(id: "connections", title: "Apps and accounts", icon: "link"),
          SettingsEntry(id: "vault", title: "Logins and cards", icon: "key"),
-         SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
+         SettingsEntry(id: "ais", title: "Models & sign-in", icon: "cpu"),
          SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
         SettingsEntry(id: "calls", title: "Calls and meetings", icon: "phone"),
         SettingsEntry(id: "notifications", title: "Notifications", icon: "bell"),
@@ -53,7 +53,7 @@ struct SettingsEntry: Identifiable, Hashable {
     }
     /// Without a server: only what works then, and the way to one.
     private static let here = [
-        SettingsEntry(id: "ais", title: "Your AIs", icon: "cpu"),
+        SettingsEntry(id: "ais", title: "Models & sign-in", icon: "cpu"),
         SettingsEntry(id: "voice", title: "Voice", icon: "waveform"),
         SettingsEntry(id: "calls", title: "Calls and meetings", icon: "phone"),
         SettingsEntry(id: "notifications", title: "Notifications", icon: "bell"),
@@ -83,25 +83,28 @@ extension SettingsEntry {
                         SettingsEntry(id: "memory", title: "Memory", icon: "brain"),
                         SettingsEntry(id: "typing", title: "Keyboard & dictation", icon: "keyboard")]
         }
-        let terms = search.split(whereSeparator: \.isWhitespace).map(String.init)
+        let terms = search.split { $0.isWhitespace || $0 == "-" || $0 == "‑" }.map(String.init)
         if !terms.isEmpty && !alone {
             for page in more where !entries.contains(where: { $0.id == page.id }) {
                 entries.append(SettingsEntry(id: page.id, title: page.title, icon: "arrow.turn.down.right"))
             }
-            entries.append(SettingsEntry(id: "server", title: "Server", icon: "network"))
+            if !entries.contains(where: { $0.id == "server" }) {
+                entries.append(SettingsEntry(id: "server", title: "Server", icon: "network"))
+            }
         }
-        let keywords = ["ais":"model ChatGPT OpenAI Claude Kilo subscription sign in login private local Winglet Quick Qwen download import GGUF",
-                        "voice":"speak speech microphone language audio recognition pause", "connections":"MCP Gmail Google GitHub sign in link integration",
+        let keywords = ["ais":"your AIs provider model GPT ChatGPT Codex OpenAI Claude Kilo subscription sign in login private local on device offline Winglet Quick Qwen download import GGUF llama wifi home computer",
+                        "voice":"speak speech microphone language audio recognition pause", "connections":"MCP Tact Gmail Google GitHub sign in link integration accounts",
                         "alone":"rules proactive look ahead payments confirm approval permissions", "use":"photos contacts calendar reminders screen microphone access",
                         "advanced":"updates reset wipe start fresh erase server", "appearance":"light dark day dusk dim theme",
-                        "memory":"forget context about me", "calls":"talk phone share screen", "typing":"mouse shortcuts"]
+                        "memory":"forget edit remember context about me profile goals preferences", "activity":"history tasks missions results logs receipts", "calls":"talk phone share screen", "typing":"mouse shortcuts"]
         let sections = [("Assistant", ["ais","voice","calls","alone","memory"]),
                         ("Connections", ["connections","use","vault","people","me","server"]),
                         ("Preferences", ["appearance","notifications","typing","updates","advanced"])]
         var result: [Group] = []
         var rest = entries.filter { e in
             let text = e.title + " " + (keywords[e.id] ?? "")
-            return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+            let tokens = text.lowercased().split { !$0.isNumber && !$0.isLetter }
+            return terms.allSatisfy { term in tokens.contains { $0.hasPrefix(term.lowercased()) } }
         }
         for (name, ids) in sections {
             let pages = ids.compactMap { id in rest.first { $0.id == id } }

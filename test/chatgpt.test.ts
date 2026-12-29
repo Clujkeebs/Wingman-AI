@@ -14,7 +14,7 @@ process.env.WINGMAN_QUIET = "1";
 delete process.env.TACT_MCP_URL;
 
 // A real child using the documented app-server and exec JSON lines, with no network or subscription.
-function fixture(mode: "normal" | "network" | "silent" = "normal") {
+function fixture(mode: "normal" | "network" | "silent" | "delayed" | "lateCancel" = "normal") {
   const dataDir = mkdtempSync(join(tmpdir(), "wingman-codex-"));
   const bin = join(dataDir, "fake-cli.cjs");
   writeFileSync(bin, `#!/usr/bin/env node
@@ -22,19 +22,22 @@ const args = process.argv.slice(2);
 if (process.env.WINGMAN_TOKEN || process.env.OPENAI_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.HOME !== process.env.CODEX_HOME) process.exit(2);
 const send = value => console.log(JSON.stringify(value));
 if (args[0] === "app-server") {
-  let connected = false, timer;
+  let connected = false, timer, reads = 0;
   require("node:readline").createInterface({input:process.stdin}).on("line", line => {
     const {method,id,params} = JSON.parse(line);
     if (!id) return;
     let result = {};
-    if (method === "account/read") result = {account:connected ? {type:"chatgpt",planType:"plus",email:"private@example.org"} : null};
+    if (method === "account/read") result = {account:connected && ("${mode}" !== "delayed" || ++reads >= 3) ? {type:"chatgpt",planType:"plus",email:"private@example.org"} : null};
     if (method === "account/login/start") {
       if (params.type !== "chatgptDeviceCode") process.exit(1);
       if ("${mode}" === "network") return send({id,error:{message:"error sending request for url private-test-only"}});
       result = {type:params.type,loginId:"id",verificationUrl:"https://auth.openai.com/codex/device",userCode:"TEST-1234"};
       timer = setTimeout(() => { connected = true; if ("${mode}" !== "silent") send({method:"account/login/completed",params:{loginId:"id",success:true}}); }, 250);
     }
-    if (method === "account/login/cancel") clearTimeout(timer);
+    if (method === "account/login/cancel") {
+      clearTimeout(timer);
+      if ("${mode}" === "lateCancel") send({method:"account/login/completed",params:{loginId:"id",success:true}});
+    }
     if (method === "account/logout") connected = false;
     send({id,result});
   });
@@ -163,4 +166,142 @@ test("ChatGPT distinguishes network problems from device-code setup without leak
   const r = await w.gptAccount("login");
   assert.match(r.message!, /reach OpenAI/);
   assert.doesNotMatch(JSON.stringify(r), /private-test-only|Enable device/);
+});
+
+test("device approval requires fresh readback without reissuing a code or selecting a provider", async t => {
+  const w = fixture("delayed");
+  t.after(() => w.chatgpt.close());
+  assert.ok((await w.gptAccount("login")).userCode);
+  await new Promise(r => setTimeout(r, 380));
+  for (const action of ["status","login"] as const) {
+    const result = await w.gptAccount(action);
+    assert.equal(result.connected, false);
+    assert.equal(result.userCode, undefined);
+    assert.equal((result as any).verifying, true);
+  }
+  assert.equal((await w.gptAccount()).connected, true);
+  assert.equal(w.settings().use, false);
+  assert.equal(w.settings().active, false);
+});
+
+test("late completion during device cancellation cannot revive the attempt", async t => {
+  const w = fixture("lateCancel");
+  t.after(() => w.chatgpt.close());
+  let events = 0;
+  w.chatgpt.onLogin = () => { events++; };
+  await w.gptAccount("login");
+  assert.equal((await w.gptAccount("cancel")).connected, false);
+  assert.equal(events, 0);
+  assert.ok((await w.gptAccount("login")).userCode);
+});
+
+test("direct agent status preserves a blocked queue across HTTP retry and restart", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "wingman-status-"));
+  const path = join(dataDir, "fixture.db");
+  let receipt: any, runs = 0;
+  for (const restart of [false, true]) {
+    const w = new Wingman({ dataDir, db: openDb(path) });
+    (w as any).runQueue = async () => { runs++; };
+    assert.equal(w.smallProvider(), null);
+    const a = w.agents.get("scout") ?? w.agents.create({name: "Scout", role: "Summarize supplied text"});
+    if (!restart) w.db.prepare("insert into queue(ts,lane,task) values(1,'agent',?)").run(JSON.stringify({agent:a.id,why:"manual"}));
+    const original = w.db.prepare("select * from queue").all();
+    const server = startServer(w, 0);
+    await once(server, "listening");
+    try {
+      const base = "http://127.0.0.1:" + (server.address() as any).port + "/v1";
+      const url = base + "/agents/" + a.slug;
+      const headers = {authorization:"Bearer test-token","content-type":"application/json"};
+      // Recover via GET alone, including after reopening the same database. Never re-submit work.
+      const denied = await fetch(url + "/deliveries/status-001");
+      assert.equal(denied.status,401);
+      const check = async (ref: string, slug = a.slug) => {
+        const r = await fetch(base + "/agents/" + slug + "/deliveries/" + ref, {headers});
+        assert.equal(r.status, 200);
+        assert.match(r.headers.get("cache-control") ?? "", /no-store/);
+        return await r.json();
+      };
+      const other = w.agents.get("other") ?? w.agents.create({name:"Other",role:"Unrelated"});
+      if (restart) {
+        assert.deepEqual(await check("no-worker-001"),{ok:false,kind:"blocked",reason:"worker",ref:"no-worker-001"});
+        assert.equal((await check("status-001") as any).replyId,receipt.replyId);
+      }
+      const send = (text: string) => fetch(url + "/say", {
+        method:"POST", headers,
+        body:JSON.stringify({text,ref:"status-001",direct:true})
+      });
+      for (let i=0;i<2;i++) {
+        const res = await send("Status?");
+        assert.equal(res.status, 200);
+        const reply: any = await res.json();
+        assert.equal(reply.ref,"status-001");
+        assert.equal(reply.state,"queued");
+        assert.equal(reply.workerEligible,false);
+        assert.equal(reply.queueId,original[0]!.id);
+        receipt ??= reply;
+        assert.deepEqual(reply,receipt);
+      }
+      assert.equal((await send("Different request")).status,409);
+      const view: any = await (await fetch(url + "?n=80",{headers})).json();
+      assert.equal(view.directReceipt,1);
+      assert.deepEqual(view.messages.map((m: any) => m.id), [receipt.ownerId,receipt.replyId]);
+      const refusal: any = await (await fetch(url + "/say", {
+        headers, method:"POST",body:JSON.stringify({ref:"no-worker-001",text:"Write a draft",direct:true})
+      })).json();
+      assert.deepEqual(refusal,{ok:false,kind:"blocked",ref:"no-worker-001",reason:"worker"});
+      const old = await fetch(base + "/deliveries/no-worker-001",{headers});
+      assert.deepEqual(await old.json(), {received:false});
+      assert.deepEqual(await check("no-worker-001"), refusal);
+      assert.deepEqual(await check("status-001"), {kind:"status",ref:"status-001",ownerId:receipt.ownerId,
+        replyId:receipt.replyId,answer:view.messages[1].text});
+      assert.deepEqual(await check("status-001",other.slug), {kind:"unknown",ref:"status-001"});
+      assert.deepEqual(await check("unknown-001"), {kind:"unknown",ref:"unknown-001"});
+      const rows = w.db.prepare("select id,who,text,taken from agent_msgs where agent=? order by id").all(a.id);
+      assert.deepEqual(rows.map(x => x.id),[receipt.ownerId,receipt.replyId]);
+      assert.deepEqual(rows.map(x => x.who),["owner","agent"]);
+      assert.equal(rows[0]!.taken,1);
+      assert.match(String(rows[1]!.text),/queued.*eligible/i);
+      assert.deepEqual(w.db.prepare("select * from queue").all(),original);
+      await new Promise(r=>setImmediate(r));
+      assert.equal(runs,0);
+      if (restart) {
+        w.db.prepare("delete from agent_msgs where id=?").run(receipt.replyId);
+        assert.deepEqual(await check("status-001"),{kind:"received",ref:"status-001"});
+        assert.equal(w.agents.messages(a.id,10).length,1);
+        assert.equal(runs,0);
+      }
+    } finally {
+      server.close(); await once(server,"close"); w.chatgpt.close();
+      // Allow the real 60 ms agents-event observer to inspect SQLite before closing it.
+      await new Promise(r => setTimeout(r,100));
+      w.db.close();
+    }
+  }
+});
+
+test("owner choice is read back and a revoked ChatGPT route cannot fall through to ordinary work", async t => {
+  const w = fixture();
+  const server = startServer(w,0);
+  await once(server,"listening");
+  t.after(() => { server.close(); w.chatgpt.close(); });
+  let ordinary = 0;
+  (w as any).handle = async () => { ordinary++; return { ok:false }; };
+  const root = "http://127.0.0.1:" + (server.address() as any).port + "/v1/";
+  const headers = { authorization:"Bearer test-token","content-type":"application/json" };
+  const post = (path:string, body:object) => fetch(root + path,{method:"POST",headers,body:JSON.stringify(body)});
+  assert.ok([400,409].includes((await post("ais/reply",{choice:"chatgpt"})).status));
+  assert.equal((await post("codex/login",{})).status,200);
+  await new Promise(r => setTimeout(r,400));
+  const verified: any = await (await fetch(root+"codex/status",{headers})).json();
+  assert.equal(verified.connected,true);
+  assert.equal((await post("ais/reply",{choice:"chatgpt"})).status,200);
+  const selected: any = await (await fetch(root+"assistant",{headers})).json();
+  assert.equal(selected.use,true);
+  assert.equal(selected.active,true);
+  await w.chatgpt.account("logout"); // revoke without updating Wingman's cached preference
+  const refused = await post("say?json=1",{text:"Draft a note",ref:"revoked-001",requireCodex:true});
+  assert.equal(ordinary,0);
+  assert.equal(selected.codexGuard,true);
+  assert.equal(refused.status,409);
+  assert.equal(w.queueList().length,0);
 });

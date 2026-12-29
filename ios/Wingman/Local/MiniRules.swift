@@ -40,6 +40,17 @@ final class MiniRules {
 
     /// What needs no model at all: sums, the clock, the calendar, lists, timers, sound. Nil: that is for a model.
     func holdCommand(_ text: String) -> String? { call("holdCommand", [text]) as? String }
+    enum Conversation: String { case question, lookup, access, other }
+    func conversation(_ text: String) -> Conversation {
+        Conversation(rawValue: call("conversation", [text]) as? String ?? "") ?? .other
+    }
+    /// Suggest only. A nil recommendation retains the existing default.
+    func preferredSource(_ text: String) -> String? { call("preferredSource", [text]) as? String }
+    func privateTerms(_ text: String) -> Bool { (call("privateTerms", [text]) as? Bool) ?? true }
+    func topic(_ text: String) -> String { call("topic", [text]) as? String ?? "" }
+    func references(_ index: String, _ object: [String: Any]) -> [[String: String]]? {
+        call("references", [index, object]) as? [[String: String]]
+    }
     func first(_ text: String) -> Plan? { (call("first", [text, Self.now, Self.zone]) as? [String: Any]).map(read) }
     func followUp(_ text: String, asked: String, answer: String) -> String? {
         call("orderFollowUp", [text, asked, answer]) as? String

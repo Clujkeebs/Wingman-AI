@@ -201,17 +201,23 @@ final class Hand: ObservableObject {
         // Pictures for Wingman itself go with your words, like something you hold up. It answers right here.
         if p == .wingman, things.count <= 4, things.allSatisfy(\.isPicture) {
             let files = things.compactMap { if case .file(let d) = $0.what { return d } else { return nil } }
-            let book = DraftBook.shared
+            let book = DraftBook.shared, generation = VisualPrivacy.shared.generation
+            let advice = SharedConfig.useChatGPT
             sending.insert(p)
             Task {
                 defer { sending.remove(p) }
+                guard book === DraftBook.shared, !Task.isCancelled else { return }
                 let small = await Task.detached(priority: .userInitiated) { files.compactMap { WingmanPhoto.jpeg($0) } }.value
+                guard book === DraftBook.shared else { return }
+                guard !Task.isCancelled, of(p) == things, generation == VisualPrivacy.shared.generation,
+                      advice == SharedConfig.useChatGPT else {
+                    Brain.shared.notice = "Attachments or settings changed. Nothing sent."
+                    return
+                }
                 guard small.count == files.count else { Brain.shared.notice = "I couldn’t read that picture."; return }
                 guard !LocalAnswer.on else { Brain.shared.notice = "Private is on. Your pictures are still here."; return }
-                let id = UUID().uuidString
-                guard book === DraftBook.shared, book.begin(id, place: p, text: words, mode: "Photos", photos: small) else { return }
-                Brain.shared.say(words.isEmpty ? "What is this?" : words, spoken: spoken, pictures: small, reference: id)
-                if !Brain.shared.requests.contains(where: { $0.id == id }) { book.finish(id) }
+                guard Brain.shared.submitDraft(words.isEmpty ? "What is this?" : words, original: words,
+                                               place: p, spoken: spoken, pictures: small) != nil else { return }
                 received()
             }
             return true
@@ -228,7 +234,8 @@ final class Hand: ObservableObject {
                 for t in things {
                     switch t.what {
                     case .file(let data):
-                        guard book === DraftBook.shared, !LocalAnswer.on, let id = try await SharedConfig.upload("/v1/share/file", data, name: t.name)["id"] as? Int else { throw SharedConfig.APIError.invalid }
+                        guard book === DraftBook.shared, !LocalAnswer.on, let id = try await SharedConfig.uploadFromChat("/v1/share/file", data, name: t.name)["id"] as? Int else { throw SharedConfig.APIError.invalid }
+                        guard book === DraftBook.shared else { book.hold(ref, rejected: true); return }
                         files.append(id)
                     case .link(let url): links.append(url.absoluteString)
                     case .text(let s): texts.append(s)
@@ -242,13 +249,14 @@ final class Hand: ObservableObject {
                 guard book === DraftBook.shared, !LocalAnswer.on else { throw SharedConfig.APIError.said("Check the active account and privacy mode.") }
                 if !rest.isEmpty { body["text"] = rest }
                 submitted = true
-                let r = try await SharedConfig.post("/v1/share", body)
+                let r = try await SharedConfig.postFromChat("/v1/share", body)
                 guard r["agent"] is String || r["notes"] is String else { throw SharedConfig.APIError.invalid }
+                guard book === DraftBook.shared else { book.hold(ref); return }
                 book.finish(ref)
-                guard book === DraftBook.shared else { return }
                 received()
                 await HomeFeed.shared.load()
-                if let id = r["notes"] as? String { await Notes.shared.load(); Stage.shared.show(.note(id)); return } // a recording
+                guard book === DraftBook.shared else { return }
+                if let id = r["notes"] as? String { await Notes.shared.load(); guard book === DraftBook.shared else { return }; Stage.shared.show(.note(id)); return } // a recording
                 if let slug = r["agent"] as? String { Stage.shared.go(.agent(slug)); await AgentChat.open(slug).load() }
             } catch {
                 book.hold(ref, rejected: !submitted || DraftBook.rejected(error))
@@ -349,13 +357,13 @@ struct GiveKey: View {
             Button("File", systemImage: "folder") { files = true }.keyboardShortcut("o", modifiers: [.command, .shift])
             Button("Scan a page", systemImage: "doc.viewfinder") { do { try Paper.shared.open(for: place) } catch { Brain.shared.notice = error.localizedDescription } }
             if place == .wingman {
-                Button("Skill market", systemImage: "square.grid.2x2") { Stage.shared.skills = true }
+                Button("Draft templates", systemImage: "square.grid.2x2") { Stage.shared.skills = true }
                 Button("Camera", systemImage: "camera") { Stage.shared.show(.eyes) }
                 Button("Take notes", systemImage: "waveform") { NotesKey.start() }
             }
             Button("What I copied", systemImage: "doc.on.clipboard") { Hand.shared.take(UIPasteboard.general.itemProviders, for: place) }
             if learns { Button("Learn from a post", systemImage: "lightbulb") { learning = true } }
-        } label: { Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 44, height: 58).contentShape(Rectangle()) }
+        } label: { Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Palette.ink2).frame(width: 44, height: 54).contentShape(Rectangle()) }
         .accessibilityLabel("Add something").help("Add something · ⇧⌘O for a file").hoverEffect(.highlight)
         .sheet(isPresented: $learning) { LearnSheet(agent: agent) { learning = false } }
         .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: 5, matching: .images)

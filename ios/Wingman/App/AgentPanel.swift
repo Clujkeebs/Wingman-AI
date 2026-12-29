@@ -409,6 +409,9 @@ struct BirdPicker: View {
     let agent: AgentItem, done: () -> Void
     @State private var query = ""
     @State private var bird: Bird
+    @State private var saving = false
+    @State private var issue = ""
+    @Environment(\.accessibilityReduceMotion) private var reduced
     init(chat: AgentChat, agent: AgentItem, done: @escaping () -> Void) {
         self.chat = chat; self.agent = agent; self.done = done
         _bird = State(wrappedValue: Faces.of(agent))
@@ -417,9 +420,32 @@ struct BirdPicker: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    BirdView(bird: bird, size: 128, behind: Palette.room).padding(.top, 8)
+                    BirdView(bird: bird, size: 128, behind: Palette.room, preview: true)
+                        .id(bird.shape).transition(.opacity)
+                        .padding(.top, 8)
+                        .animation(reduced || Fixture.on ? nil : .easeOut(duration: 0.16), value: bird.shape)
+                    if !issue.isEmpty { Text(issue).font(.callout).foregroundStyle(Palette.bad) }
                     Text(bird.shape.title).headline3()
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 10)], spacing: 10) { ForEach(BirdColour.allCases, id: \.self) { colour($0) } }
+                    if chat.supportsAnimalStyle {
+                        VStack(spacing: 4) {
+                            Picker("Accent", selection: $bird.accent) {
+                                Text("Match body").tag(nil as BirdColour?)
+                                ForEach(BirdColour.allCases, id: \.self) { colour in
+                                    Text(colour.rawValue.capitalized).tag(Optional(colour))
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            Picker("Motion while working", selection: $bird.motion) {
+                                ForEach(AnimalMotion.allCases, id: \.self) { pace in
+                                    Text(pace.rawValue.capitalized).tag(pace)
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            if reduced { Text("Reduce Motion keeps the preview still.").font(.footnote) }
+                        }
+                        .pickerStyle(.menu)
+                    }
                     TextField("Search \(BirdShape.allCases.count) animals", text: $query).textFieldStyle(.roundedBorder)
                     if matches.isEmpty { Text("No match. Try fox, whale or tiger.") }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) { ForEach(matches, id: \.self) { shape($0) } }
@@ -429,9 +455,21 @@ struct BirdPicker: View {
             .background(Palette.room).titled(agent.name)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { let now = bird; done(); Task { await chat.tell(chat.wear(now)) } } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving…" : "Done") {
+                        guard !saving else { return }
+                        saving = true; issue = ""
+                        Task { [bird] in
+                            let problem = await chat.wear(bird)
+                            saving = false
+                            if let problem { issue = problem } else { done() }
+                        }
+                    }
+                }
             }
+            .disabled(saving)
         }
+        .interactiveDismissDisabled(saving)
         .tint(Palette.signal)
     }
     private var matches: [BirdShape] {

@@ -1,12 +1,37 @@
 import SwiftUI
 import UIKit
 
+struct DeviceAccount {
+    let connected: Bool
+    let verifying: Bool
+    let code: String
+    let plan: String
+    init(_ response: [String: Any]) throws {
+        guard let known = response["connected"] as? Bool else { throw SharedConfig.APIError.invalid }
+        connected = known
+        let waiting = response["verifying"] as? Bool == true
+        verifying = waiting
+        let raw = response["userCode"] as? String ?? ""
+        guard raw.isEmpty || (raw.range(of: #"^[A-Za-z0-9-]{6,20}$"#, options: .regularExpression) != nil &&
+                             raw.utf8.allSatisfy({ $0 > 32 && $0 < 127 })) else { throw SharedConfig.APIError.invalid }
+        guard (!known || (!waiting && raw.isEmpty)), (!waiting || raw.isEmpty) else { throw SharedConfig.APIError.invalid }
+        code = raw
+        plan = response["plan"] as? String ?? ""
+    }
+}
+
 /// Only OpenAI handles sign-in. The short-lived code stays in this view.
 struct ChatGPTSection: View {
     @ObservedObject private var assistant = AssistantState.shared
     @Environment(\.openURL) private var openURL
     @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var local = false
     @State private var generation = 0
+    @State private var scope: DraftBook?
+    @State private var verifyUntil: Date?
+    @State private var polling = false
+    @AppStorage("useChatGPT", store: SharedConfig.defaults) private var advice = false
+    private var allowed: Bool { SharedConfig.configured && !Alone.on && !HomeFeed.shared.guest }
+    private var verifying: Bool { (verifyUntil ?? .distantPast) > Date() }
     @State private var checked = false
     @State private var choosing = false
     @ObservedObject private var ais = OwnAis.shared
@@ -21,14 +46,22 @@ struct ChatGPTSection: View {
 
     var body: some View {
         Section {
-            if connected {
+            if !allowed {
+                Text(HomeFeed.shared.guest ? "Only the server owner can connect ChatGPT." : "Pair your Wingman server first.")
+            } else if connected && scope === DraftBook.shared {
+                if advice && !local {
+                    Label("ChatGPT advice selected", systemImage: "checkmark")
+                } else {
+                    Button("Use ChatGPT for answers only") { select("advice") }
+                        .buttonStyle(.borderedProminent)
+                    Text("New questions go to Codex through this server. Advice cannot run tools or agents.").font(.footnote)
+                }
                 Label(plan.isEmpty ? "Connected" : "Connected · " + plan.capitalized, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Palette.good)
                 if assistant.active && !local && !SharedConfig.useChatGPT {
                     Button("Use the server default instead") { select("server") }
                 } else {
-                    Button(local ? "Switch from local answers to ChatGPT" : "Use ChatGPT for my chats") { select("chatgpt") }
-                        .buttonStyle(.borderedProminent)
+                    Button("Make ChatGPT the server default") { select("chatgpt") }
                     if local { Text("Switching sends new questions to ChatGPT. Earlier local chats stay private.").font(.footnote) }
                 }
                 if !assistant.error.isEmpty { Text(assistant.error).foregroundStyle(Palette.bad) }
@@ -36,7 +69,11 @@ struct ChatGPTSection: View {
                     .confirmationDialog("Sign out of Codex on your Wingman server?", isPresented: $confirming) {
                         Button("Disconnect", role: .destructive) { run("logout") }
                     }
-            } else if !code.isEmpty {
+            } else if verifying && scope === DraftBook.shared && code.isEmpty {
+                ProgressView("Waiting for the server to verify the account…")
+                Button("Check again") { run("status") }
+                Button("Cancel sign-in", role: .cancel) { run("cancel") }
+            } else if !code.isEmpty && scope === DraftBook.shared {
                 Text("Enter this code only on OpenAI’s sign-in page. Never share it.")
                 Text(code).font(.title.monospaced().bold()).textSelection(.enabled).privacySensitive()
                 Button("Copy code and open OpenAI") { openSignIn() }
@@ -47,6 +84,7 @@ struct ChatGPTSection: View {
                 Button { run("login") } label: {
                     Label("Sign in with ChatGPT", systemImage: "arrow.up.right.square").font(.body.weight(.semibold))
                 }
+                .disabled(!checked && note.isEmpty)
                 if !checked && !Fixture.on && note.isEmpty { ProgressView("Checking connection…") }
                 else { Text("We’ll copy a code and open OpenAI. Approve there, then return here to choose ChatGPT.").font(.footnote) }
             }
@@ -57,70 +95,132 @@ struct ChatGPTSection: View {
             }
         } header: {
             Text("ChatGPT subscription")
+            if allowed, let host = URL(string: SharedConfig.brainURL)?.host { Text("Codex on " + host) }
         } footer: {
-            Footnote(connected ? "Signed in through Codex, on your plan." : "Use a plan that includes Codex. Enable device code login in ChatGPT → Settings → Security. Your sign-in stays on your Wingman server. No API key needed.")
+            Footnote(connected ? "An account is connected to Codex on this server. Confirm the account in Safari before choosing it." : "Use a plan that includes Codex. Enable device code login in ChatGPT → Settings → Security. Your sign-in stays on your Wingman server. No API key needed.")
         }
-        .disabled(busy || choosing)
+        .disabled(busy || choosing || Fixture.on)
         .animation(reduced ? nil : Spring.snappy, value: connected)
         .task(id: phase) {
-            guard !Fixture.on, phase == .active else { return }
-            if !busy { await update("status") }
+            guard !Fixture.on, allowed, phase == .active else { return }
+            while busy || choosing || polling {
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+            await update("status")
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                if !code.isEmpty && !busy { await update("status") }
+                if !busy && !choosing && (!code.isEmpty || verifyUntil != nil) { await update("status") }
             }
         }
+        .onDisappear { generation += 1; code = ""; connected = false; verifyUntil = nil }
     }
 
     private func select(_ target: String) {
-        guard !choosing else { return }
+        guard !choosing, !busy, !polling, allowed, scope === DraftBook.shared else { return }
+        let book = DraftBook.shared, mine = generation, previous = LocalAnswer.selection
         choosing = true
         Task { @MainActor in
             defer { choosing = false }
-            guard await ais.selectReply(target) else { note = ais.problem; return }
-            local = false
-            SharedConfig.useChatGPT = false
-            await assistant.refresh()
-            note = assistant.error
+            @MainActor func valid() -> Bool {
+                generation == mine && allowed && book === DraftBook.shared &&
+                previous == LocalAnswer.selection && !Task.isCancelled
+            }
+            do {
+                guard valid() else { return }
+                let read = try await SharedConfig.readFromChat("/v1/codex/status")
+                guard valid() else { return }
+                guard try DeviceAccount(read).connected else {
+                    connected = false
+                    note = "The account is no longer connected. Sign in again."
+                    return
+                }
+                if target != "advice" {
+                    if target == "chatgpt" {
+                        let capability = try await SharedConfig.readFromChat("/v1/assistant")
+                        guard valid() else { return }
+                        guard capability["codexGuard"] as? Bool == true else {
+                            note = "Update the server to set ChatGPT as the default. You can still choose answers only."
+                            return
+                        }
+                    }
+                    let result = try await SharedConfig.postFromChat("/v1/ais/reply", ["choice": target])
+                    guard valid() else { return }
+                    let saved = try await SharedConfig.readFromChat("/v1/assistant")
+                    guard valid() else { return }
+                    guard saved["use"] as? Bool == (target == "chatgpt"),
+                          target != "chatgpt" || saved["active"] as? Bool == true else {
+                        note = "Couldn’t confirm the server default. Check Your AIs before sending."
+                        return
+                    }
+                    ais.take(result)
+                }
+                advice = target == "advice"
+                SharedConfig.flowMode = false
+                local = false
+                note = target == "advice" ? "Advice selected. Return to the chat to send your draft." : "Server default saved."
+                await assistant.refresh()
+            } catch { if valid() { note = error.localizedDescription } }
         }
     }
 
     private func openSignIn() {
-        guard !code.isEmpty, phase == .active else { return }
+        guard !code.isEmpty, phase == .active, allowed, scope === DraftBook.shared else { return }
         UIPasteboard.general.setItems([["public.utf8-plain-text": code]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
+        let mine = generation
         openURL(URL(string: "https://auth.openai.com/codex/device")!) { opened in
+            guard generation == mine, scope === DraftBook.shared else { return }
             if !opened { note = "Open auth.openai.com/codex/device in Safari and enter this code." }
         }
     }
 
-    private func run(_ action: String) { Task { await update(action) } }
+    private func run(_ action: String) {
+        let book = DraftBook.shared, mine = generation
+        Task { @MainActor in
+            guard generation == mine, book === DraftBook.shared else { return }
+            await update(action)
+        }
+    }
     private func update(_ action: String) async {
-        guard !busy else { return }
+        guard allowed, !Fixture.on, !busy, !choosing, !Task.isCancelled else { return }
+        let book = DraftBook.shared
+        if scope !== book {
+            code = ""; connected = false; verifyUntil = nil; note = ""; checked = false
+            scope = book
+            guard action == "status" else { return }
+        }
+        if action == "status" && polling { return }
         generation += 1
         let mine = generation
-        if action != "status" { busy = true }
-        defer { if action != "status" { busy = false } }
+        if action == "status" { polling = true } else { busy = true }
+        if action == "cancel" || action == "logout" { code = ""; verifyUntil = nil; connected = false }
+        defer { if action == "status" { polling = false } else { busy = false } }
+        @MainActor func valid() -> Bool { allowed && !Task.isCancelled && generation == mine && book === DraftBook.shared }
         do {
             let result: [String: Any]
-            if action == "status" {
-                guard let value = try await SharedConfig.get("/v1/codex/status") as? [String: Any] else { throw SharedConfig.APIError.invalid }
-                result = value
-            } else { result = try await SharedConfig.post("/v1/codex/" + action, timeout: 30) }
-            guard !Task.isCancelled, generation == mine else { return }
+            if action == "status" { result = try await SharedConfig.readFromChat("/v1/codex/status") }
+            else { result = try await SharedConfig.postFromChat("/v1/codex/" + action, [:], timeout: 30) }
+            guard valid() else { return }
+            let account = try DeviceAccount(result)
             checked = true
-            connected = result["connected"] as? Bool == true
-            plan = result["plan"] as? String ?? ""
-            code = result["userCode"] as? String ?? ""
+            let hadCode = !code.isEmpty
+            code = account.code
+            plan = account.plan
+            connected = account.connected
             note = result["message"] as? String ?? ""
-            if action == "login" && !connected { openSignIn() }
-            if code.isEmpty {
-                if action == "logout" { SharedConfig.useChatGPT = false }
-                await assistant.refresh()
-                await ais.load()
+            if action == "logout" { advice = false }
+            if connected || !code.isEmpty || !note.isEmpty || action == "cancel" || action == "logout" {
+                verifyUntil = nil
+            } else if account.verifying || hadCode || verifyUntil != nil {
+                if verifyUntil == nil { verifyUntil = Date().addingTimeInterval(30) }
+                if !verifying { verifyUntil = nil; note = "Sign-in still isn’t verified. Check again." }
             }
-
+            if action == "login" && !code.isEmpty { openSignIn() }
+            if connected || action == "logout" { await assistant.refresh() }
         } catch {
-            if !Task.isCancelled, generation == mine { note = error.localizedDescription }
+            guard valid() else { return }
+            connected = false
+            if !verifying { verifyUntil = nil }
+            note = error.localizedDescription
         }
     }
 }

@@ -71,6 +71,43 @@ final class AloneTests: XCTestCase {
 
     // MARK: What was said
 
+    func testComputerContextRequiresTheSameLiveSession() {
+        let selected = UUID()
+        let route = LocalAnswer.Selection(source: .computer, deviceID: "", address: "lab.local", computerModel: "same-name",
+                                          privateMode: true, computerSession: selected)
+        XCTAssertTrue(route.acceptsContext(selected))
+        XCTAssertFalse(route.acceptsContext(UUID()))
+        XCTAssertFalse(route.acceptsContext(nil))
+        var changed = route
+        changed.computerSession = UUID()
+        XCTAssertNotEqual(route, changed)
+        XCTAssertFalse(changed.acceptsContext(selected))
+    }
+
+    func testSearchControlRestoresWithoutResendingOrKeepingResults() throws {
+        let previous = Data(#"{"id":"a","text":"Ordinary","reply":"Old","here":"iPad","failed":false,"at":0}"#.utf8)
+        let old = try JSONDecoder().decode(SaidHere.Line.self, from: previous)
+        XCTAssertEqual(Brain.Request(old).line, old)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { SaidHere.forget(file) }
+        let session = UUID()
+        var row = Brain.Request(id: "lookup", text: "Current headlines", codex: false, here: "My computer · same-name",
+                                onComputer: true, computerSession: session, needsWeb: true, canCheckSources: true,
+                                reply: "Choose a source", finished: true, failed: true)
+        row.sources = Research.Result(index: .reference, query: "hidden-query", sources: [], reply: "hidden-excerpt")
+        let line = try XCTUnwrap(row.line)
+        SaidHere.keep([line, old], file)
+        let disk = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        XCTAssertFalse(disk.contains("hidden-"))
+        XCTAssertFalse(disk.contains(session.uuidString))
+        let back = Brain.Request(try XCTUnwrap(SaidHere.read(file).first))
+        XCTAssertTrue(back.finished && back.failed && back.needsWeb && back.canCheckSources && back.onComputer)
+        XCTAssertFalse(back.running)
+        XCTAssertNil(back.computerSession)
+        XCTAssertNil(back.sources)
+        XCTAssertEqual(back.line, line)
+    }
+
     func testWhatWasSaidLiesHere() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { SaidHere.forget(file) }

@@ -10,7 +10,7 @@ enum MiniAnswer {
     /// What it did last, to take it back.
     private static var last: (at: Date, back: [(what: String, args: [String: Any])], names: String)?
 
-    static func ask(_ text: String, model: LocalModel, before: [(asked: String, answer: String)], onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
+    static func ask(_ text: String, model: LocalModel, before: [(asked: String, answer: String)], progress: LocalProgress? = nil, onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
         let rules = MiniRules.shared
         guard let setup = rules.setup else { return .beyond("other") }
         let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
@@ -18,14 +18,20 @@ enum MiniAnswer {
         // Only what was talked about lately goes along, its own answers in the form it writes in.
         let turns = LocalAnswer.turns(rules: system, before: before.prefix(3).map { (asked: $0.asked, answer: rules.form($0.answer)) }, now: text)
         // A partial sentence can be rejected when confidence and the full request are checked.
-        let written = try await LocalModels.shared.act(turns, grammar: setup.grammar, model: model) { _ in }
+        let route = LocalAnswer.selection, book = DraftBook.shared
+        let written = try await LocalModels.shared.act(turns, grammar: setup.grammar, model: model, progress: progress) { _ in }
+        try Task.checkCancellation()
+        guard route == LocalAnswer.selection, book === DraftBook.shared else { throw CancellationError() }
+        guard !written.raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LocalProblem.silent }
         switch rules.plan(written, said: before.prefix(2).reversed().map(\.asked) + [text], answer: before.first?.answer ?? "") {
         case .say(let words), .ask(let words):
             guard !LocalAnswer.unverified(words) else { throw LocalAnswer.Unverified() }
             onText(words)
             return .said(words)
         case .pass(let why): return .beyond(why)
-        case .run(let steps): return await run(steps)
+        case .run(let steps):
+            progress?("Using device tools")
+            return await run(steps)
         }
     }
 
@@ -43,13 +49,18 @@ enum MiniAnswer {
 
     private static func run(_ steps: [[String: Any]]) async -> Outcome {
         var said: [String] = [], back: [(what: String, args: [String: Any])] = [], names: [String] = []
+        let route = LocalAnswer.selection, book = DraftBook.shared
         for step in steps {
+            guard !Task.isCancelled, route == LocalAnswer.selection, book === DraftBook.shared else {
+                return .failed("Stopped. Check any steps already completed.")
+            }
             let tool = step["tool"] as? String ?? "", args = step["args"] as? [String: Any] ?? [:]
             do {
                 let result: Any
                 if tool == "finish" {
                     let title = args["title"] as? String ?? "", rows = try await DeviceTools.run("todos", [:]) as? [[String: String]] ?? []
                     guard let one = MiniRules.shared.match(title, rows), let id = one["id"] else { throw DeviceTools.Problem("I don’t see just one “\(title)” in Reminders, so I ticked nothing off.") }
+                    guard !Task.isCancelled, route == LocalAnswer.selection, book === DraftBook.shared else { throw CancellationError() }
                     result = try await DeviceTools.run("finish_todo", ["id": id])
                     back.append(("reopen_todo", ["id": id]))
                 } else {

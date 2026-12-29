@@ -96,6 +96,42 @@ test("what they want clicked and typed there is done there, and what lasts asks 
   // They take the mouse, or the computer goes: one sentence, and it is over.
   model("Slack", no => `tap ${no("general")} "general"`, "x"); w.fastChat = undefined; p.ws.close(); await until(() => !w.computers.there); assert.match((await say("click general in Slack on my computer")).say, /isn't there right now/); w.doors.close(0);
 });
+test("weekday confirmations name the owner's local day and match the saved instant", t => {
+  let now = 0, saved = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(w, "addReminder", (_text: string, at: number) => { saved = at; return 1; });
+  t.mock.method(w.back, "note", () => {});
+  const ny = "America/New_York", monday = "2026-12-28T14:00Z";
+  for (const [zone, from, due, day] of [
+    [ny, "2026-12-28T05:00Z", monday, "today"],
+    [ny, "2026-12-28T04:59Z", monday, "starting tomorrow"],
+    [ny, "2026-12-28T13:59Z", monday, "today"],
+    [ny, monday, "2026-12-29T14:00Z", "starting tomorrow"],
+    ["America/Los_Angeles", "2026-12-28T05:00Z", "2026-12-28T17:00Z", "starting tomorrow"],
+    ["Asia/Tokyo", "2026-12-27T15:00Z", "2026-12-28T00:00Z", "today"],
+    [ny, "2026-03-06T15:00Z", "2026-03-09T13:00Z", "next Monday"],
+    [ny, "2026-10-30T15:00Z", "2026-11-02T14:00Z", "next Monday"],
+  ] as const) {
+    now = Date.parse(from);
+    const job = deskLater("open Slack on my computer every weekday at 9", now, zone, {})!;
+    const reply = w.zoneSent.run(zone, () => w.remindTo("Open Slack", job.at, job.every, { ask: job.ask }, null));
+    assert.equal(saved, Date.parse(due), zone + " " + from);
+    assert.equal(reply, `every weekday, ${day} at 9 AM`, zone + " " + from);
+  }
+});
+
+test("weekday confirmations use the new clock time even ten minutes before a run", async t => {
+  // Keep the fixed clock's undo history out of the shared computer fixture.
+  const dir = mkdtempSync(join(tmpdir(), "wm-edit-")), db = openDb(join(dir, "w.db"));
+  t.after(() => db.close());
+  t.mock.method(Date, "now", () => Date.parse("2026-12-28T14:50:00Z")); // Monday 09:50 in New York
+  const local = new Wingman({ dataDir: dir, db });
+  const job = deskLater("open Slack on my computer every weekday at 9", Date.now(), "America/New_York", {})!;
+  assert.equal(local.remindTo("Open Slack on your Mac", job.at, job.every, { ask: job.ask }, null), "every weekday, starting tomorrow at 9 AM");
+  assert.equal((await local.handle("make that 10", { source: "voice" })).say, "I'll open Slack on your Mac, every weekday, today at 10 AM.");
+  assert.equal(local.reminders().at(-1)?.at, Date.parse("2026-12-28T15:00:00Z"));
+});
+
 test("at a time: opened, locked and set without anybody there, and what rings is shown on it too", async () => {
   const now = Date.parse("2026-12-24T15:00:00Z"), tz = "America/New_York", at = (s: string, o = {}) => deskLater(s, now, tz, o), clock = (t: number) => new Date(t).toLocaleString("en-US", { timeZone: tz, weekday: "short", hour: "numeric", minute: "2-digit" });
   let l = at("open Slack on my computer every weekday at 9")!; assert.deepEqual([l.ask, l.every, clock(l.at)], [{ do: "open", what: "Slack" }, "weekday", "Fri 9:00 AM"]); l = at("At 11 pm lock my computer")!; assert.deepEqual([l.ask, clock(l.at)], [{ do: "lock" }, "Thu 11:00 PM"]); l = at("lock my mac in ten minutes")!; assert.equal(l.at - now, 600_000);
@@ -103,8 +139,11 @@ test("at a time: opened, locked and set without anybody there, and what rings is
   // A reminder stays a reminder, and nothing with files or clicks waits by itself.
   for (const s of ["remind me to open Slack on my computer at 9", "send me the invoice from my computer at 9", "delete the downloads on my computer at 9", "click Send in Mail on my mac at 9", "open Slack at 9", "open Slack on my computer tomorrow", "what's on my computer screen at 9"]) assert.equal(at(s), null, s); assert.deepEqual(at("open Slack at 9", { here: true, known: () => true })?.ask, { do: "open", what: "Slack" });
   const key = (await call("/door/helper", { body: { ticket: (await ticket()).word, name: "Studio", os: "darwin" } })).body.key; let p = await program(key, { open: a => { if (!/^(?:slack|figma)$/i.test(a.app ?? "")) throw new Error(`there is no app called ${a.app} on this Mac`); return { opened: "Slack" }; }, lock: () => null, note: () => null });
-  const r = await say("open Slack on my computer every weekday at 9"); assert.match(r.say, /^I'll open Slack on your Mac, every weekday, next .+ at 9 AM\.$/); const set = w.reminders().at(-1); assert.deepEqual([set.text, set.schedule, set.kind, set.does], ["Open Slack on your Mac", "weekdays 09:00", "reminder", { ask: { do: "open", what: "Slack" } }]);
-  assert.match((await say("make that 10")).say, /^I'll open Slack on your Mac, every weekday, next .+ at 10 AM\.$/); assert.match((await say("undo that")).say, /9 AM|again/); assert.match((await say("what reminders do I have")).say, /“Open Slack on your Mac”/);
+  const r = await say("open Slack on my computer every weekday at 9");
+  assert.match(r.say, /^I'll open Slack on your Mac, every weekday, (?:today|starting tomorrow|next Monday) at 9 AM\.$/);
+  const set = w.reminders().at(-1); assert.deepEqual([set.text, set.schedule, set.kind, set.does], ["Open Slack on your Mac", "weekdays 09:00", "reminder", { ask: { do: "open", what: "Slack" } }]);
+  assert.match((await say("make that 10")).say, /^I'll open Slack on your Mac, every weekday, (?:today|starting tomorrow|next Monday) at 10 AM\.$/);
+  assert.match((await say("undo that")).say, /9 AM|again/); assert.match((await say("what reminders do I have")).say, /“Open Slack on your Mac”/);
   // The time comes. Nothing rings when it worked; when it couldn't be done there is a line about it, and what should open waits for the computer.
   const fire = (id: number) => { w.db.prepare("update jobs set next_at=? where id=?").run(Date.now() - 10, id); w.fireReminder(id); }, notes = () => w.notices.list(5).filter((n: any) => /^I couldn't/.test(n.title)); fire(set.id); await until(() => p.did.some(d => d[0] === "open")); assert.deepEqual(p.last(), ["open", { app: "Slack" }]); assert.ok(w.reminders().find((x: any) => x.id === set.id).at > Date.now()); assert.equal(notes().length, 0);
   await say("open Photoshop on my computer in 5 minutes"); fire(w.reminders().find((x: any) => /Photoshop/.test(x.text)).id); await until(() => notes().length === 1); assert.equal(notes()[0].title, "I couldn't open Photoshop on your Mac"); assert.equal(w.reminders().some((x: any) => /Photoshop/.test(x.text)), false);

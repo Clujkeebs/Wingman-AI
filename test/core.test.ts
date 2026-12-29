@@ -184,3 +184,23 @@ test("code_session resolves a named project once per request and steers its exis
     assert.equal(turns.length, 2);
   } finally { b.close(); t.close(); }
 });
+
+test("a worker report cannot mark an active mission complete in Tact", async () => {
+  const t = await tact(), b = await brain(t.url);
+  try {
+    const a = b.w.makeAgent({ name: "Checks", kind: "code", role: "Inspect the changes", repo: "demo/test-fixture" });
+    b.w.goals.start(a, "Reproduce the crash and check the fix", { now: false });
+    await b.w.core.open(a, "Synthetic initial request");
+    await b.w.core.close(a, { ok: true, text: "The first test passed." });
+    const receipt = t.calls.find(c => c.name === "finish")!.args;
+    assert.equal(receipt.outcome, "partial");
+    assert.equal(receipt.asks, undefined);
+    assert.ok(!t.jobs[0]?.done?.length);
+    assert.ok(t.jobs[0]?.next?.length);
+    await b.w.core.open(a, "Synthetic next round");
+    b.w.goals.end(a, "done", "Reproduction and corrected fixture both checked.");
+    await b.w.core.close(a, { ok: true, text: "Reproduction and corrected fixture both checked." });
+    assert.equal(t.calls.filter(c => c.name === "finish").at(-1)!.args.outcome, "done");
+    assert.equal(t.jobs[0]?.done?.length, 1);
+  } finally { b.close(); t.close(); }
+});

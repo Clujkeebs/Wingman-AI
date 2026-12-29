@@ -7,90 +7,222 @@ import Combine
 final class HomeComputer: ObservableObject {
     static let shared = HomeComputer()
 
-    @Published var address: String { didSet { if address != oldValue { SharedConfig.defaults.set(address, forKey: "homeComputer"); forget() } } }
+    // A Find must be fresh. A model endpoint is never an authenticated browser
+    // session and cannot redirect a prompt or share cookies with another app API.
+    nonisolated private static let transport: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: StayPut(), delegateQueue: nil)
+    }()
+
+    // A pasted address may contain credentials. Don't save a field as it's
+    // typed. Persist only a validated address after a successful catalogue read.
+    @Published var address: String {
+        didSet {
+            if address != oldValue {
+                contextID = UUID()
+                if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    SharedConfig.defaults.removeObject(forKey: "homeComputer")
+                }
+                forget()
+            }
+        }
+    }
     @Published private(set) var models: [String] = []
-    @Published var model: String { didSet { if model != oldValue { SharedConfig.defaults.set(model, forKey: "homeModel") } } }
+    /// Labels and model names are not endpoint identities. Never persist this token.
+    private(set) var contextID = UUID()
+    @Published var model: String {
+        didSet {
+            if model != oldValue { contextID = UUID(); SharedConfig.defaults.set(model, forKey: "homeModel") }
+        }
+    }
     @Published private(set) var problem = ""
     @Published private(set) var checking = false
     /// Where it answered last time.
-    private var base: URL? { didSet { SharedConfig.defaults.set(base?.absoluteString, forKey: "homeBase") } }
+    private var base: URL? {
+        didSet {
+            if base != oldValue { contextID = UUID() }
+            SharedConfig.defaults.set(base?.absoluteString, forKey: "homeBase")
+        }
+    }
 
-    var ready: Bool { base != nil && !model.isEmpty }
+    private var discovered = false
+    var ready: Bool { base != nil && !model.isEmpty && (!discovered || models.contains(model)) }
+    func select(_ name: String) {
+        guard !checking, base != nil, models.contains(name) else { return }
+        model = name
+        problem = ""
+        LocalAnswer.chooseComputer()
+    }
 
     init() {
         let store = SharedConfig.defaults
         address = store.string(forKey: "homeComputer") ?? ""
         model = store.string(forKey: "homeModel") ?? ""
-        base = store.string(forKey: "homeBase").flatMap(URL.init(string:))
+        if let saved = store.string(forKey: "homeBase").flatMap(URL.init(string:)),
+           (try? Self.places(address))?.contains(saved) == true { base = saved }
+        else { base = nil }
     }
 
-    private func forget() { base = nil; models = []; problem = "" }
+    private func forget() { base = nil; models = []; model = ""; problem = ""; discovered = false }
 
-    /// Looks for a model server at the address and lists what it has.
+    /// Find checks model names only. Keep the selected endpoint pinned. If the
+    /// user has not chosen one, a valid but empty default port need not hide
+    /// another supported server on the same computer.
     func check() async {
-        let asked = address
+        let asked = address, epoch = contextID
         guard !Fixture.on, !checking, !asked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         checking = true
         defer { checking = false }
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && epoch == contextID && address == asked
+        }
         do {
-            var last: Error?
-            for place in try HomeComputer.places(asked) {
+            var places = try Self.places(asked)
+            if let base, !model.isEmpty, places.contains(base) { places = [base] }
+            var empty: URL?, last: Error?
+            for place in places {
+                guard current() else { return }
                 do {
-                    let found = try await HomeComputer.list(place)
-                    guard asked == address else { return } // changed while it looked
-                    base = place; models = found
-                    problem = found.isEmpty ? "It answered, but has no models yet. Download one there first." : ""
-                    if !found.contains(model) { model = found.first ?? "" }
+                    let found = try await Self.list(place)
+                    guard current() else { return }
+                    if found.isEmpty { empty = empty ?? place; continue }
+                    accept(place, found)
                     return
                 } catch { last = error }
             }
+            guard current() else { return }
+            if let empty { accept(empty, []); return }
             throw last ?? Problem.address
         } catch {
-            // You may only be away from home: the address that worked is kept.
-            guard asked == address, !Task.isCancelled else { return }
-            problem = HomeComputer.why(error).localizedDescription
+            guard current() else { return }
+            // Retain the saved selection, but never present an old list as a
+            // successful refresh. Checking again can revive the same choice.
+            models = []; discovered = true
+            problem = Self.why(error).localizedDescription
         }
     }
 
-    /// Is it there right now? Four seconds at most.
-    func awake() async -> Bool {
-        guard let base else { return false }
-        return (try? await HomeComputer.list(base)) != nil
+    private func accept(_ place: URL, _ names: [String]) {
+        if base != place { model = "" }
+        base = place; models = names; discovered = true
+        SharedConfig.defaults.set(address, forKey: "homeComputer")
+        if names.isEmpty { problem = "Connected, but no chat models were listed. Install a model on that computer." }
+        else if !model.isEmpty && !names.contains(model) { problem = Problem.missing.localizedDescription }
+        else { problem = "" }
+    }
+
+    nonisolated static func require(_ model: String, in available: [String]) throws {
+        guard !model.isEmpty, available.contains(model) else { throw Problem.missing }
     }
 
     /// `onText` gets each new piece of the answer, in order. The whole answer is returned.
     func answer(_ turns: [LocalTurn], onText: @escaping @MainActor (String) -> Void) async throws -> String {
         guard let base, !model.isEmpty else { throw Problem.unset }
-        guard await awake() else { throw Problem.silent } // said at once, not after minutes
-        let roles: [LocalTurn.Who: String] = [.system: "system", .owner: "user", .wingman: "assistant"]
-        var body: [String: Any] = ["model": model, "stream": true, "messages": turns.map { ["role": roles[$0.who]!, "content": $0.text] }]
-        // Answer right away instead of thinking for minutes first.
-        body["reasoning_effort"] = "none"
-        var reply = Reply()
+        let selection = LocalAnswer.selection, book = DraftBook.shared
+        guard selection.source == .computer else { throw CancellationError() }
+        @MainActor func checkRoute() throws {
+            guard !Task.isCancelled, selection == LocalAnswer.selection, base == self.base,
+                  book === DraftBook.shared else { throw CancellationError() }
+        }
+        try checkRoute()
+        let offered: [String]
+        do { offered = try await HomeComputer.list(base) }
+        catch { try checkRoute(); throw HomeComputer.why(error) }
+        try checkRoute()
+        models = offered; discovered = true
+        try HomeComputer.require(selection.computerModel, in: offered)
+        // Send only the portable chat fields once. A 400 is not evidence that
+        // the server rejected a particular optional field before inference.
+        let body = Self.chat(model, turns)
+        var stream = AnswerStream()
         do {
-            var (bytes, status) = try await HomeComputer.ask(base, body)
-            if status == 400 { // not every server knows that word
-                body["reasoning_effort"] = nil
-                (bytes, status) = try await HomeComputer.ask(base, body)
+            let (bytes, status) = try await HomeComputer.ask(base, body)
+            try checkRoute()
+            if let failure = Self.failure(status) { throw failure }
+            if status != 200 {
+                var error: [UInt8] = []
+                for try await byte in bytes {
+                    if error.count >= 1 << 20 { break }
+                    error.append(byte)
+                }
+                throw Problem.said(HomeComputer.trouble(String(decoding: error, as: UTF8.self)) ?? "HTTP \(status)")
             }
-            var line: [UInt8] = []
             for try await byte in bytes {
-                // A refusal comes as one piece, an answer line by line.
-                guard byte == 10, status == 200 else { if line.count < 1 << 20 { line.append(byte) }; continue }
-                let text = String(decoding: line, as: UTF8.self)
-                line = []
-                if let why = HomeComputer.trouble(text) { throw Problem.said(why) }
-                if let new = HomeComputer.piece(text).map({ reply.add(Array($0.utf8)) }), !new.isEmpty { onText(new) }
+                if byte == 10 { try checkRoute() }
+                if let piece = try stream.push(byte) { onText(piece) }
+                if stream.finished { break }
             }
-            guard status == 200 else { throw Problem.said(HomeComputer.trouble(String(decoding: line, as: UTF8.self)) ?? "HTTP \(status)") }
-        } catch let error as Problem { throw error }
-        catch { try Task.checkCancellation(); throw HomeComputer.why(error) }
-        try Task.checkCancellation()
-        let rest = reply.end()
-        if !rest.isEmpty { onText(rest) }
-        let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw LocalProblem.silent }
-        return text
+            try checkRoute()
+            let answer = try stream.finish(onText)
+            try checkRoute()
+            return answer
+        } catch {
+            try checkRoute()
+            if error is CancellationError || error is LocalProblem || error is Problem { throw error }
+            if stream.hasText { throw Problem.interrupted }
+            throw HomeComputer.why(error)
+        }
+    }
+
+    /// One OpenAI-compatible chat choice. A transport EOF alone never proves completion.
+    struct AnswerStream {
+        private var line: [UInt8] = []
+        private var reply = Reply()
+        private(set) var finished = false
+        var hasText: Bool { !reply.text.isEmpty }
+
+        mutating func push(_ byte: UInt8) throws -> String? {
+            guard !finished else { return nil }
+            if byte == 10 { return try consume() }
+            guard line.count < 1 << 20 else { throw Problem.interrupted }
+            line.append(byte)
+            return nil
+        }
+
+        private mutating func consume() throws -> String? {
+            defer { line.removeAll(keepingCapacity: true) }
+            guard let raw = String(bytes: line, encoding: .utf8) else { throw Problem.interrupted }
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty || [":", "event:", "id:", "retry:"].contains(where: { text.hasPrefix($0) }) { return nil }
+            if let why = HomeComputer.trouble(text) { throw Problem.said(why) }
+            guard text.hasPrefix("data:") else { throw Problem.interrupted }
+            let data = text.dropFirst(5)
+            if data.trimmingCharacters(in: .whitespaces) == "[DONE]" { finished = true; return nil }
+            guard let row = HomeComputer.json(data), row["error"] == nil,
+                  let choices = row["choices"] as? [[String: Any]] else { throw Problem.interrupted }
+            if choices.isEmpty { return nil } // usage
+            guard choices.count == 1, let choice = choices.first,
+                  choice["index"] == nil || (choice["index"] as? Int) == 0 else { throw Problem.interrupted }
+            if let reason = choice["finish_reason"], !(reason is NSNull) {
+                if reason as? String == "length" { throw Problem.limit }
+                guard reason as? String == "stop" else { throw Problem.interrupted }
+                finished = true
+            }
+            if finished && choice["delta"] == nil { return nil }
+            guard let delta = choice["delta"] as? [String: Any] else { throw Problem.interrupted }
+            for key in ["tool_calls", "function_call"] {
+                if let value = delta[key], !(value is NSNull) { throw Problem.interrupted }
+            }
+            guard let content = delta["content"], !(content is NSNull) else { return nil }
+            guard let piece = content as? String else { throw Problem.interrupted }
+            let visible = reply.add(Array(piece.utf8))
+            return visible.isEmpty ? nil : visible
+        }
+
+        mutating func finish(_ emit: (String) -> Void) throws -> String {
+            if !line.isEmpty, let tail = try consume() { emit(tail) }
+            guard finished else { throw Problem.interrupted }
+            let rest = reply.end()
+            if !rest.isEmpty { emit(rest) }
+            let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw LocalProblem.silent }
+            return text
+        }
     }
 
     nonisolated private static func ask(_ base: URL, _ body: [String: Any]) async throws -> (URLSession.AsyncBytes, Int) {
@@ -99,19 +231,43 @@ final class HomeComputer: ObservableObject {
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (bytes, response) = try await URLSession.shared.bytes(for: r, delegate: StayPut())
+        let (bytes, response) = try await transport.bytes(for: r, delegate: StayPut())
+        guard response.url == r.url else { throw Problem.redirect }
         return (bytes, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
+    nonisolated static func chat(_ model: String, _ turns: [LocalTurn]) -> [String: Any] {
+        let roles: [LocalTurn.Who: String] = [.system: "system", .owner: "user", .wingman: "assistant"]
+        return ["model": model, "stream": true, "messages": turns.map { ["role": roles[$0.who]!, "content": $0.text] }]
+    }
+
+    nonisolated static func failure(_ status: Int) -> Problem? {
+        switch status {
+        case 300...399: return .redirect
+        case 401, 403: return .access
+        case 429, 503: return .busy
+        default: return nil
+        }
+    }
+
     enum Problem: LocalizedError, Equatable {
-        case address, open, unset, silent, blocked, said(String)
+        case address, listen, access, redirect, busy, catalogLarge, endpoint, open, unset, silent, blocked, interrupted, limit, missing, said(String)
         var errorDescription: String? {
             switch self {
-            case .address: return "Write it like 192.168.1.20 or mac.local."
+            case .address: return "Use a host and optional port, like mac.local:1234. Leave out passwords and query strings."
+            case .listen: return "That’s a listening address. Enter the computer’s Wi-Fi address instead, such as 192.168.1.20."
+            case .access: return "This server requires sign-in or a key. This connection doesn’t send credentials. Don’t put a key in the address."
+            case .redirect: return "The server redirected the request. Enter the model server’s direct address and check it again."
+            case .busy: return "The model server is busy or unavailable. Wait a moment before trying again."
+            case .catalogLarge: return "The model list is too large. Check that this address serves the model API."
+            case .endpoint: return "Reached the server, but it didn’t list models at /v1/models. Check the port and the model server’s API settings."
             case .open: return "An address outside your home needs https."
             case .unset: return "Add your computer first, under Your AIs."
+            case .missing: return "Your computer no longer lists the selected model. Choose another in Your AIs. No prompt sent."
             case .silent: return "No answer from your computer. Is it on, on the same Wi-Fi, and open to your network?"
             case .blocked: return "This device can’t reach your network. Check the Wi-Fi, and allow Local Network for Wingman in the Settings app."
+            case .limit: return "Your computer reached its answer limit. Ask for a shorter reply."
+            case .interrupted: return "Your computer didn’t confirm a complete reply. Check the connection and try again."
             case .said(let why): return "Your computer says: \(why)"
             }
         }
@@ -138,10 +294,17 @@ final class HomeComputer: ObservableObject {
         c.scheme = c.scheme?.lowercased()
         // "mac" is short for mac.local.
         if !host.contains("."), !host.contains(":"), host != "localhost" { c.host = host + ".local" } else { c.host = host }
-        // The links these apps show often end in /v1.
-        while c.path.hasSuffix("/") { c.path.removeLast() }
-        if c.path.hasSuffix("/v1") { c.path.removeLast(3) }
-        if !isHome(c.host!) {
+        if let port = c.port, !(1...65535).contains(port) { throw Problem.address }
+        if ["0.0.0.0", "::", "[::]"].contains(host) { throw Problem.listen }
+        // Drop only a complete, known endpoint suffix. Keep any proxy prefix
+        // and its encoding. No chat or other endpoint is called during Find.
+        var path = c.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        let suffixes = ["/v1/chat/completions", "/v1/models", "/v1", "/api/tags", "/api/chat"]
+        if let suffix = suffixes.first(where: { path.hasSuffix($0) }) { path.removeLast(suffix.count) }
+        c.percentEncodedPath = path
+        guard let target = c.host else { throw Problem.address }
+        if !isHome(target) {
             guard !named || c.scheme == "https" else { throw Problem.open }
             c.scheme = "https"
         }
@@ -167,21 +330,32 @@ final class HomeComputer: ObservableObject {
     // MARK: What it says
 
     nonisolated private static func list(_ base: URL) async throws -> [String] {
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: base.appendingPathComponent("v1/models"), timeoutInterval: 4), delegate: StayPut())
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Problem.silent }
+        let request = URLRequest(url: base.appendingPathComponent("v1/models"), timeoutInterval: 4)
+        let (bytes, response) = try await transport.bytes(for: request, delegate: StayPut())
+        guard response.url == request.url else { throw Problem.redirect }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if let issue = failure(status) { throw issue }
+        guard status == 200 else { throw (status == 404 || status == 405) ? Problem.endpoint : Problem.silent }
+        guard response.expectedContentLength <= catalogLimit else { throw Problem.catalogLarge }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < catalogLimit else { throw Problem.catalogLarge }
+            if data.count % 4096 == 0 { try Task.checkCancellation() }
+            data.append(byte)
+        }
         return try names(data)
     }
 
+    nonisolated private static let catalogLimit = 1 << 20
     nonisolated static func names(_ data: Data) throws -> [String] {
-        guard let all = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]).map({ $0["data"] as? [[String: Any]] ?? [] }) else { throw Problem.silent }
+        guard data.count <= catalogLimit else { throw Problem.catalogLarge }
+        guard let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let all = response["data"] as? [[String: Any]] else { throw Problem.silent }
         // Those that only sort texts can't talk.
-        return all.compactMap { $0["id"] as? String }.filter { !$0.lowercased().contains("embed") }.sorted()
-    }
-
-    /// The words in one line of a streamed answer.
-    nonisolated static func piece(_ line: String) -> String? {
-        guard line.hasPrefix("data:"), let row = json(line.dropFirst(5)), let first = (row["choices"] as? [[String: Any]])?.first else { return nil }
-        return (first["delta"] as? [String: Any])?["content"] as? String
+        let names = all.compactMap { $0["id"] as? String }.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.lowercased().contains("embed")
+        }
+        return Set(names).sorted()
     }
 
     nonisolated static func trouble(_ line: String) -> String? {

@@ -102,7 +102,7 @@ struct ModelRow: View {
                             .accessibilityLabel("Test " + model.name + " on this device")
                     }
                     if let result = models.checkResult[model.id] {
-                        Text(result).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: result).font(.footnote).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -150,7 +150,7 @@ struct ModelRow: View {
         return Menu {
             Button(saved > 0 ? "Resume on Wi-Fi" : "Download in parts on Wi-Fi") { models.recover(model) }
             Link("Download in Safari instead", destination: model.url)
-            Text("Keep Wingman open for sections. For a Safari download, use Import GGUF from Files in the Qwen and import menu.")
+            Text("Keep Wingman open for sections. For a Safari download, choose Import a model or connect a computer, then Import GGUF from Files.")
         } label: {
             Label(saved > 0 ? "Resume · " + ByteCountFormatter.string(fromByteCount: saved, countStyle: .file) + " saved" : "Download options", systemImage: "arrow.down.circle")
                 .font(.subheadline.weight(.medium)).foregroundStyle(Palette.signal).frame(minHeight: 44)
@@ -173,17 +173,14 @@ struct ModelRow: View {
             if !models.automatic && models.current == model && (local || Alone.on) && !computer { used }
             else {
                 Button("Use here") {
-                    models.chosen = model.id
-                    computer = false
-                    local = true
-                    SharedConfig.useChatGPT = false
+                    LocalAnswer.chooseDevice(model.id)
                 }.modifier(SmallKey()).accessibilityLabel("Use \(model.name) for local answers")
             }
         }
     }
     private var used: some View {
         HStack(spacing: 6) {
-            if own { Text("Ready").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink) }
+            if own { Text("Selected").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink) }
             Image(systemName: "checkmark").font(.body.weight(.medium)).foregroundStyle(Palette.signal)
         }
         .accessibilityElement(children: .ignore).accessibilityLabel("Ready and in use")

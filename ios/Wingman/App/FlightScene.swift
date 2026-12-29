@@ -101,11 +101,16 @@ private struct FlightTrail: Shape {
 /// A conversation appears as a unit. Streaming text never retriggers this animation.
 struct RoomArrival: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduced
+    let destination: Place
     @State private var arrived = false
     func body(content: Content) -> some View {
-        let visible = arrived || reduced || Fixture.on
-        content.opacity(visible ? 1 : 0.6).offset(y: visible ? 0 : 9)
-            .animation(reduced ? nil : .easeOut(duration: 0.24), value: arrived)
-            .onAppear { arrived = true }
+        let stage = Stage.shared
+        let entering = !arrived && !reduced && !Fixture.on && stage.arrival == destination
+        return content.opacity(entering ? 0.72 : 1)
+            .onAppear {
+                guard stage.arrival == destination else { return }
+                withAnimation(entering ? .easeOut(duration: 0.18) : nil) { arrived = true }
+                stage.arrival = nil
+            }
     }
 }

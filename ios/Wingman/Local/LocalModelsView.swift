@@ -6,6 +6,7 @@ struct LocalModelsView: View {
     @ObservedObject private var models = LocalModels.shared
     @ObservedObject private var home = HomeComputer.shared
     @AppStorage(LocalAnswer.computerKey, store: SharedConfig.defaults) private var computerFirst = false
+    @AppStorage(LocalAnswer.onKey, store: SharedConfig.defaults) private var kept = false
     @State private var link = ""
     @State private var adding = false
     @State private var problem = ""
@@ -17,7 +18,7 @@ struct LocalModelsView: View {
         Listing {
             Section {
                 ForEach(models.all.filter { !MiniRules.supports($0.id) }) { ModelRow(model: $0) }
-            } header: { Text("On this \(UIDevice.word)") } footer: { Footnote("They answer without the internet, and what you ask stays here. They work while Wingman is on the screen.") }
+            } header: { Text("On this \(UIDevice.word)") } footer: { Footnote("These models run on this device with Wingman open. To use the internet, choose Search online or Check sources in chat and review the terms before sending.") }
             Section {
                 Button("Import GGUF from Files") { importing = true }.disabled(copying)
                 if copying { ProgressView("Copying model…") }
@@ -43,7 +44,6 @@ struct LocalModelsView: View {
                 catch { status = error.localizedDescription }
             }
         }
-        .task { if home.models.isEmpty { await home.check() } }
     }
 
     private func add() {
@@ -61,23 +61,29 @@ struct LocalModelsView: View {
     private var computer: some View {
         Section {
             HStack {
-                TextField("192.168.1.20 or mac.local", text: $home.address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(look)
+                TextField("192.168.1.20 or mac.local", text: $home.address).accessibilityLabel("Model server address").textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(look)
                 if home.checking { ProgressView() } else { Button("Find", action: look).disabled(home.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
             if !home.problem.isEmpty { Text(home.problem).font(.callout).foregroundStyle(Palette.bad) }
+            if !home.models.isEmpty {
+                Text("Find checked the list of models. Choose one below to send new chat messages to this computer.").font(.footnote)
+            } else if !home.model.isEmpty && !home.checking {
+                Text("Saved choice · " + home.model + ". Tap Find to check availability.").font(.footnote)
+            }
             ForEach(home.models, id: \.self) { name in
-                Button { home.model = name } label: {
+                Button { home.select(name) } label: {
                     HStack {
-                        Text(name)
+                        Text("Use " + name)
                         Spacer(minLength: 8)
-                        if home.model == name { Image(systemName: "checkmark").font(.body.weight(.medium)).foregroundStyle(Palette.signal).accessibilityLabel("In use") }
+                        if home.model == name && computerFirst && (kept || Alone.on) { Image(systemName: "checkmark").font(.body.weight(.medium)).foregroundStyle(Palette.signal).accessibilityLabel("In use") }
                     }
                 }
-                .foregroundStyle(Palette.ink)
+                .foregroundStyle(Palette.ink).disabled(home.checking)
             }
-            // Only a question once there are two to choose from.
-            if home.ready, models.ready { Toggle("Use my computer when both are ready", isOn: $computerFirst) }
-        } header: { Text("On my computer") } footer: { Footnote("Works with Ollama, LM Studio and llama.cpp on your Wi-Fi. In Ollama’s settings on the computer, turn on “Expose Ollama to the network”.") }
+            if computerFirst && (kept || Alone.on) {
+                Button("Switch to on-device Auto") { LocalAnswer.chooseDevice("") }
+            }
+        } header: { Text("On my computer") } footer: { Footnote("For Ollama, LM Studio or llama.cpp, use the computer’s Wi-Fi address and port. On this device, localhost means this device. Only connect to a server you trust. No computer? Use an installed model in Your AIs.") }
     }
 
     private func look() { Task { await home.check() } }

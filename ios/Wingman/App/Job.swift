@@ -24,6 +24,13 @@ enum OwnerStep {
 extension Brain.Request {
     var running: Bool { !finished && !uncertain }
     var answer: String { reply.isEmpty ? (running ? "" : progress) : reply }
+    /// A question has its own controls. The server's confirmation event
+    /// carries no turn ID, so it cannot identify a specific response as held.
+    var waitingLabel: String? {
+        guard running, reply.isEmpty else { return nil }
+        if capturing || onComputer || (!here.isEmpty && !here.hasPrefix("Screen")) { return progress }
+        return OwnerStep.shown(progress) ?? "Working"
+    }
     /// "9:41" today, "23 Dec" before that.
     var time: String {
         Calendar.current.isDateInToday(started) ? started.formatted(date: .omitted, time: .shortened) : started.formatted(.dateTime.day().month(.abbreviated))

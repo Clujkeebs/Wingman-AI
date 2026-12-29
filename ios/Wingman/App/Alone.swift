@@ -59,7 +59,7 @@ struct AloneSetup: View {
     private var can: String { "Reminders, your calendar, \(Alarms.here ? "timers, " : "")sums and opening apps" }
 
     var body: some View {
-        FirstPage(title: "On this \(UIDevice.word) alone", text: "\(can): right here, for free, and what you say stays on this \(UIDevice.word). For agents and larger jobs, go to Settings → Connect a server → Paste my Wingman link.") {
+        FirstPage(title: "On this \(UIDevice.word) alone", text: "\(can): right here, for free. Your chats stay on this \(UIDevice.word). If you choose a web search, the search terms go to the site you select. Connect a server in Settings for agents and larger jobs.") {
             if fits { mini } else { quiet("This \(UIDevice.word) has too little memory for Winglet, the small model for questions. The rest works.") }
             Button { Haptics.tick(); start() } label: { FirstKey(text: "Start") }.buttonStyle(Pressed())
             VStack(alignment: .leading, spacing: 4) {
@@ -108,6 +108,9 @@ enum SaidHere {
     struct Line: Codable, Equatable {
         let id: String, text: String, reply: String, here: String
         let failed: Bool, at: Date, ended: Date?
+        // Optional for older history. Never save URLs, queries, excerpts or authority.
+        var search: String? = nil
+        var computer: Bool? = nil
     }
     static let most = 40
     static let file = URL.applicationSupportDirectory.appendingPathComponent("said.json")
@@ -130,8 +133,17 @@ enum SaidHere {
 
 extension Brain.Request {
     init(_ l: SaidHere.Line) {
-        self.init(id: l.id, text: l.text, codex: false, progress: "Done", here: l.here, kept: true, reply: l.reply, finished: true, failed: l.failed, started: l.at, ended: l.ended)
+        let requiresWeb = l.search == "lookup"
+        self.init(id: l.id, text: l.text, codex: false, progress: requiresWeb ? "Choose a source" : l.failed ? "Needs attention" : "Done",
+                  here: l.here, onComputer: l.computer == true, needsWeb: requiresWeb,
+                  canCheckSources: requiresWeb || l.search == "optional", kept: true,
+                  reply: l.reply, finished: true, failed: l.failed, started: l.at, ended: l.ended)
     }
     /// Nil for what a server answered, and for what is still running.
-    var line: SaidHere.Line? { finished && !here.isEmpty ? SaidHere.Line(id: id, text: text, reply: reply, here: here, failed: failed, at: started, ended: ended) : nil }
+    var line: SaidHere.Line? {
+        guard finished, !here.isEmpty else { return nil }
+        return SaidHere.Line(id: id, text: text, reply: reply, here: here, failed: failed, at: started, ended: ended,
+                             search: needsWeb ? "lookup" : canCheckSources ? "optional" : nil,
+                             computer: onComputer ? true : nil)
+    }
 }

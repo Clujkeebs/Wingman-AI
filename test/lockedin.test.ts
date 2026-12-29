@@ -148,3 +148,255 @@ test("choosing a chat subscription cannot starve a teammate with an available ag
   assert.deepEqual(providers,["claude-plan"]);
   assert.deepEqual(w.meter.choose("reason"),["codex"]);
 });
+
+test("mission guard: a repeated live start keeps progress and can't replace the budget", t => {
+  const { w } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  const o = { now: false, most: 3, until: Date.now() + 86_400_000 };
+  w.goals.start(a, "Check the app patch", o);
+  w.goals.after(a, "asked", 1, "");
+  const again = w.goals.start(a, "Check the app patch", o);
+  assert.equal(again.runs, 1);
+  assert.throws(() => w.goals.start(a, again.what, { ...o, most: 40 }), /current goal/);
+  assert.throws(() => w.goals.start(a, "Different project", o), /current goal/);
+  assert.equal(w.goals.get(a.id).until, o.until);
+  assert.equal(w.goals.get(a.id).most, 3);
+});
+
+test("mission guard: a finished budget reports the limit once, never a success from prose", t => {
+  const { w } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  w.goals.start(a, "Verify the app", { now: false, most: 1 });
+  w.goals.after(a, "done", 4, "I absolutely finished it");
+  w.goals.after(a, "done", 2, "Should never appear");
+  const notices = w.notices.list().filter((n: any) => n.agent === a.slug);
+  assert.equal(w.goals.get(a.id).state, "over");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].kind, "needs");
+  assert.match(notices[0].body, /round limit/i);
+  assert.doesNotMatch(notices[0].body, /finished/);
+});
+
+test("mission guard: a stall reports missing progress even with an optimistic last answer", t => {
+  const { w } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  w.goals.start(a, "Check this diff", { now: false });
+  w.goals.after({ ...a, status: "paused" }, "done", 0, "Working");
+  w.goals.after(a, "done", 0, "All done!");
+  const n = w.notices.list()[0];
+  assert.equal(n.kind, "needs");
+  assert.match(n.body, /progress/i);
+});
+
+test("mission guard: wake cannot extend expired or exhausted missions", t => {
+  const { w } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  const b = w.makeAgent({ name: "Echo", role: "review dates" });
+  w.goals.start(a, "Review this project", { now: false });
+  w.goals.longer(a.id, Date.now() - 1);
+  w.goals.start(b, "Check the dates", { now: false, most: 1 });
+  w.goals.after(b, "asked", 1, "");
+  for (const agent of [a,b]) {
+    w.goals.wake(agent);
+    assert.equal(w.agentBusy(agent.id), false);
+    assert.equal(w.goals.get(agent.id).state, "over");
+    assert.deepEqual(w.agents.unread(agent.id), []);
+  }
+  assert.equal(w.notices.list().length, 2);
+});
+
+test("mission guard: expiration between enqueue and run never invokes the worker", async t => {
+  const { w, heard, idle } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  w.goals.start(a, "Review the app");
+  assert.equal(w.agentBusy(a.id), true);
+  w.goals.longer(a.id, Date.now() - 1);
+  await idle();
+  assert.equal(heard.length, 0);
+  assert.equal(w.goals.get(a.id).state, "over");
+  assert.deepEqual(w.agents.unread(a.id), []);
+  assert.equal(w.db.prepare("select status from queue where lane='agent'").get().status, "cancelled");
+});
+
+test("mission guard: on expiry only the tagged nudge is retired, a real message is still heard", async t => {
+  const { w, heard, idle } = rig(t, () => "A new reply");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  w.goals.start(a, "Check the project");
+  w.goals.longer(a.id, Date.now() - 1);
+  w.tellAgent(a, "Instead just tell me how to spell the name.");
+  await idle();
+  assert.equal(heard.length, 1);
+  assert.match(heard[0]![1], /how to spell/);
+  assert.doesNotMatch(heard[0]![1], /locked in now|YOU ARE LOCKED IN|Check the project/);
+});
+
+test("mission guard: outstanding approval prevents ordinary completion", t => {
+  const { w } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  w.goals.start(a, "Verify the project", { now: false });
+  w.agents.ask(a.id, "review", "May I publish?", []);
+  assert.throws(() => w.goals.end(a, "done", "All checks passed"), /approval/);
+  assert.equal(w.goals.get(a.id).state, "on");
+});
+
+test("mission guard: malformed deadlines never turn into a two-day run", async t => {
+  const { w, tool, heard } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review changes" });
+  for (const until of ["yesterday-ish", "1970-01-01T00:00:00Z"]) {
+    await tool("me", "agent_goal", { agent: "Scout", do: "start", what: "Check the project", until });
+    assert.equal(w.goals.get(a.id), null);
+    assert.equal(w.agentBusy(a.id), false);
+  }
+  assert.equal(heard.length, 0);
+});
+
+test("mission method: the app sees the real catalog, can override Auto, and the selection survives readback", async t => {
+  const { w, heard, idle } = rig(t, () => "Synthetic round");
+  const a = w.makeAgent({ name: "Scout", role: "review code" });
+  const srv: any = startServer(w, 0);
+  await until(() => srv.address());
+  t.after(() => srv.close());
+  const url = `http://127.0.0.1:${srv.address().port}/v1/agents/scout`;
+  const headers = { authorization: "Bearer " + KEY, "Content-Type": "application/json" };
+  const read = async () => await (await fetch(url + "?agentOptions=1", { headers })).json() as any;
+  assert.equal(((await (await fetch(url, { headers })).json()) as any).missionSkills, undefined);
+  const request = (payload: any) => fetch(url + "/goal", { method: "POST", headers, body: JSON.stringify(payload) });
+  const methods = (await read()).missionSkills;
+  assert.ok(Array.isArray(methods) && methods.length >= 6);
+  assert.equal(new Set(methods.map((x: any) => x.id)).size, methods.length);
+  assert.ok(methods.some((x: any) => x.id === "review" && /read.only/i.test(x.detail)));
+  const payload = { what: "Fix the bug in the editor", rounds: 1, method: "review", review: true };
+  assert.equal((await request({ ...payload, method: "autoapprove" })).status, 400);
+  assert.equal((await request({ ...payload, until: "broken" })).status, 400);
+  assert.equal(w.goals.get(a.id), null);
+  assert.equal(w.agentBusy(a.id), false);
+  const response = await request(payload);
+  assert.equal(response.status, 200);
+  const row = (await response.json() as any).goal;
+  assert.equal(row.method, "review");
+  assert.equal(row.review, true);
+  await idle();
+  assert.equal(heard.length, 1);
+  assert.match(heard[0]![1], /Read.only review/i);
+  assert.match(heard[0]![1], /review consequential actions/);
+  assert.equal((await read()).goal.method, "review");
+  assert.equal((await read()).goal.nudges, undefined);
+});
+
+test("mission method: explicit off, terse goals, and bounded automatic selection", t => {
+  const { w } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "verify the project" });
+  for (const [what, method, expected] of [
+    ["Debug a crash on startup", undefined, "debug"],
+    ["Review the pull request without edits", undefined, "review"],
+    ["Research transit with sources", undefined, "research"],
+    ["Brainstorm three launch ideas", undefined, "ideate"],
+    ["Fix the regression", "off", null],
+    ["Handle this", undefined, null],
+    ["Transfer some money", undefined, null],
+    ["Draft a reply to the supplier", undefined, "draft"],
+    ["Organize the task list", undefined, "organize"],
+  ] as const) {
+    w.goals.start(a, what, { method, now: false });
+    const active = w.goals.view(a);
+    assert.equal(active.method ?? null, expected, what);
+    const prompt = w.goals.line(a);
+    assert.equal(prompt.match(/Mission skill/g)?.length ?? 0, expected ? 1 : 0);
+    if (expected) assert.match(prompt, /no permission/i);
+    assert.ok(prompt.includes(what));
+    w.goals.drop(a.id);
+  }
+});
+
+test("animal style: server persists motion and accent, rejects unrelated options and preserves old clients", async t => {
+  const { w, heard } = rig(t, () => "test");
+  const a = w.makeAgent({ name: "Scout", role: "review code" });
+  const srv: any = startServer(w, 0);
+  await until(() => srv.address());
+  t.after(() => srv.close());
+  const url = `http://127.0.0.1:${srv.address().port}/v1/agents/scout`;
+  const headers = { authorization: "Bearer " + KEY, "Content-Type": "application/json" };
+  const save = (bird: any) => fetch(url, { method: "PATCH", headers, body: JSON.stringify({ bird }) });
+  const style = { shape: "owl", kin: "sun", motion: "calm", accent: "violet" };
+  assert.equal((await save(style)).status, 200);
+  assert.deepEqual(w.birdOf(a), style);
+  const read = await (await fetch(url + "?agentOptions=1", { headers })).json() as any;
+  assert.equal(read.animalStyle, 1);
+  assert.deepEqual(read.bird, style);
+  for (const invalid of [{ motion: "fastest" }, { accent: "unknown" }, { role: "do more" }]) {
+    assert.equal((await save({ ...style, ...invalid })).status, 400);
+    assert.deepEqual(w.birdOf(a), style);
+  }
+  assert.equal((await save({ shape: "pip", kin: "cobalt" })).status, 200);
+  assert.deepEqual(w.birdOf(a), { ...style, shape: "pip", kin: "cobalt" });
+  assert.equal((await save({ ...style, motion: "still", accent: "match" })).status, 200);
+  assert.equal(w.birdOf(a).accent, "match");
+  assert.equal(heard.length, 0);
+});
+
+test("mission receipt: a stale retry cannot spend another round or stop a replacement", async t => {
+  const { w, heard, idle } = rig(t, () => "Synthetic example");
+  const a = w.makeAgent({ name: "Scout", role: "test the app" });
+  const srv: any = startServer(w, 0);
+  await until(() => srv.address());
+  t.after(() => srv.close());
+  const path = `http://127.0.0.1:${srv.address().port}/v1/agents/scout/goal`;
+  const headers = { authorization: "Bearer " + KEY, "Content-Type":"application/json" };
+  const post = (payload: any) => fetch(path, { method: "POST", headers, body: JSON.stringify(payload) });
+  const stop = (ref: string) => fetch(path + "/" + ref, { method: "DELETE", headers });
+  const first = { what: "Test the app", ref: "52e79a21-9215-4fd5-bb5d-9c3ea482c9da", rounds: 1, review: true };
+  const second = { ...first, ref: "fd48c010-bed8-4425-af78-d8496e6cf2bf" };
+  assert.equal((await post(first)).status, 200);
+  await idle();
+  const initial = w.goals.get(a.id);
+  assert.equal(initial.state, "over");
+  const retry = await post(first);
+  assert.equal(retry.status, 200);
+  const view = (await retry.json() as any).goal;
+  assert.equal(view.ref, first.ref);
+  assert.equal(view.state, "over");
+  assert.equal(view.runs, 1);
+  assert.equal(view.since, initial.since);
+  assert.equal(heard.length, 1);
+  for (const changed of [{ review: false }, { rounds: 5 }, { what: "Do another thing" }, { method: "build" }]) {
+    assert.equal((await post({ ...first, ...changed })).status, 409);
+  }
+  assert.equal((await post(second)).status, 200);
+  await idle();
+  assert.equal((await stop(first.ref)).status, 409);
+  assert.equal(w.goals.get(a.id).ref, second.ref);
+  assert.equal((await post(first)).status, 409);
+  assert.equal(heard.length, 2);
+  assert.equal((await stop(second.ref)).status, 409, "a terminal mission cannot stop new unrelated work");
+  w.goals.drop(a.id);
+  assert.equal((await post(second)).status, 409);
+  assert.equal(w.goals.get(a.id), null);
+  assert.equal(heard.length, 2);
+});
+
+test("mission receipt: a matched stop retires work once and an untagged legacy request is still accepted", async t => {
+  const r = rig(t, async (_, run, n) => {
+    if (n === 1 && !run.signal.aborted) await new Promise<void>(resolve => run.signal.addEventListener("abort", () => resolve(), { once:true }));
+    return "Synthetic reply";
+  });
+  const { w, heard, idle } = r;
+  const a = w.makeAgent({ name: "Scout", role: "test the app" });
+  const srv: any = startServer(w, 0);
+  await until(() => srv.address());
+  t.after(() => srv.close());
+  const path = `http://127.0.0.1:${srv.address().port}/v1/agents/scout/goal`;
+  const headers = { authorization: "Bearer " + KEY, "Content-Type":"application/json" };
+  const post = (payload: any) => fetch(path, { method: "POST", headers, body: JSON.stringify(payload) });
+  const request = { what: "Test the app", ref: "52e79a21-9215-4fd5-bb5d-9c3ea482c9da", rounds: 1 };
+  assert.equal((await post(request)).status, 200);
+  await until(() => heard.length === 1);
+  assert.equal((await post(request)).status, 200);
+  assert.equal((await fetch(path + "/" + request.ref, { method:"DELETE", headers })).status, 200);
+  await idle();
+  assert.equal(w.goals.get(a.id), null);
+  assert.equal((await post(request)).status, 409);
+  assert.equal(heard.length, 1);
+  assert.equal((await post({ what: "Check notes", rounds:1 })).status, 200);
+  await idle();
+  assert.equal(heard.length, 2);
+});
