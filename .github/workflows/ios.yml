@@ -2,12 +2,12 @@
 name: validate native 105
 on:
   push:
-    branches: [review/wingman-sim-105-41129b1b]
+    branches: [review/wingman-sim-105-41129b1b-user]
 permissions:
   contents: read
 jobs:
   simulator:
-    if: github.repository == 'Clujkeebs/Wingman-AI' && github.event.repository.private == false && github.ref == 'refs/heads/review/wingman-sim-105-41129b1b'
+    if: github.repository == 'Clujkeebs/Wingman-AI' && github.event.repository.private == false && github.ref == 'refs/heads/review/wingman-sim-105-41129b1b-user'
     runs-on: macos-15-intel
     timeout-minutes: 95
     steps:
@@ -36,4 +36,4 @@ jobs:
           curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 240 https://github.com/Clujkeebs/Wingman-AI/releases/download/winglet-quick-1/winglet-quick.gguf -o "$RUNNER_TEMP/quick.gguf"
       - name: Unsigned build and hosted tests
         run: |
-          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" WINGLET_QUICK_TEST_FILE="$RUNNER_TEMP/quick.gguf" bash .validation89/validate.sh "$PWD"
+          env -i USER=runner PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" WINGLET_QUICK_TEST_FILE="$RUNNER_TEMP/quick.gguf" bash .validation89/validate.sh "$PWD"

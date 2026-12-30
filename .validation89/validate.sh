@@ -18,7 +18,9 @@ xcodegen generate
 xcodebuild -project Wingman.xcodeproj -scheme Wingman -configuration Debug -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/derived" \
   ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-  build-for-testing >"$work/build.log" 2>&1 || { echo "Build failed. Inspect build.log locally."; exit 1; }
+  build-for-testing >"$work/build.log" 2>&1 || { echo "Build failed."
+  grep -Eo '[A-Za-z0-9_]+[.]swift:[0-9]+:[0-9]+: (fatal )?error: (cannot find|cannot convert|cannot infer|cannot assign|cannot call|cannot use|ambiguous|type|value of type|missing argument|extra argument|main actor-isolated|call to main actor-isolated|invalid|expected|use of|no exact matches|the compiler is unable)?|Could not resolve package dependencies|failed downloading|timed out|checksum of downloaded artifact|No such module|no such module|Provisioning profile|SDK cannot be located|Undefined symbols for architecture' "$work/build.log" | head -20 || true
+  exit 1; }
 runner=( "$work"/derived/Build/Products/*.xctestrun )
 test "${#runner[@]}" -eq 1 && test -f "${runner[0]}" || exit 1
 pair="$(xcrun simctl list devices available -j | python3 -c '
@@ -47,5 +49,7 @@ sleep 1
 kill -0 "$server" || { echo "Loopback fixture failed, aborting"; exit 1; }
 xcodebuild test-without-building -xctestrun "${runner[0]}" -destination "id=$UDID" \
   -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 420 \
-  >"$work/tests.log" 2>&1 || { echo "XCTest failed. Inspect tests.log locally."; exit 1; }
+  >"$work/tests.log" 2>&1 || { echo "XCTest failed."
+  grep -Eo "Test Case '-[[]([[:alnum:]_.]+) test[[:alnum:]_]+[]]' (failed|skipped)|[A-Za-z0-9_]+[.]swift:[0-9]+(:[0-9]+)?: error:|Executed [0-9]+ tests?, with [0-9]+ failures?|Failed to boot|Unable to find a destination|Simulator device failed to launch|Timed out waiting" "$work/tests.log" | head -20 || true
+  exit 1; }
 python3 "$here/check-log.py" "$work/tests.log"
