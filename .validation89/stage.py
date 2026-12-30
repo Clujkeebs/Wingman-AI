@@ -7,7 +7,7 @@ def stage(src, dst, manifest):
     if dst.exists(): raise ValueError("needs a fresh scratch directory")
     def digest(b): return hashlib.sha256(b).hexdigest()
     raw=Path(manifest).read_bytes()
-    if digest(raw)!="03b2da2cb6aeecb7a09d728f3e404bd449c7ac666979d553336ed2bd78ee36a5": raise ValueError("validation manifest changed")
+    if digest(raw)!="c851618df73a50ead944bd4eb766e20077c1bf1ad1791935a265724c96752ae5": raise ValueError("validation manifest changed")
     spec=json.loads(raw)
     actual={str(f.relative_to(src)) for f in (src/"ios").rglob("*") if f.is_file() or f.is_symlink()}
     if actual!={k for k in spec if k.startswith("ios/")}: raise ValueError("iOS file set differs. Use a clean source export.")

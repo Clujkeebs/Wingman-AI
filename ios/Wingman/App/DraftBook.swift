@@ -186,8 +186,9 @@ final class DraftBook: ObservableObject {
             return row.id
         })
         return scoped.filter { item in
-            !item.rejected || item.mode != "Wingman" || !item.photos.isEmpty ||
-            item.parts?.isEmpty == false || !inline.contains(item.id)
+            // Plain local lookups were saved as "Wingman" before they had their own mode.
+            !item.rejected || (item.mode != "Wingman" && item.mode != "On-device request") ||
+            !item.photos.isEmpty || item.parts?.isEmpty == false || !inline.contains(item.id)
         }
     }
 

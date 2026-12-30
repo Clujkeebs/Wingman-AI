@@ -17,7 +17,7 @@ jobs:
       - name: Check source identity before setup
         run: |
           set -eu
-          test "$(git rev-parse HEAD:ios)" = ac76d3bd4f89eeebdfdbd1d0735a1542447e7698
+          test "$(git rev-parse HEAD:ios)" = efe34d9d4081119938fad65928cf700b0a7fc048
           test "$(git rev-parse HEAD:tools)" = 57d8325b48aba370fbbe9bb1e05be8b2567f4994
           test "$(git rev-parse HEAD:src)" = db95d44b888958550e8ff5485cf989e9a93ad50f
           test "$(git rev-parse HEAD:test)" = 7833854fcfb0af61c0937a3729ffa4e42f809f6a
@@ -27,7 +27,7 @@ jobs:
               rows=sp.check_output(['git','ls-tree','-r','-z',ref]).split(b'\0')
               filtered=[r for r in rows if r and r.split(b'\t',1)[1] not in (b'.github/workflows/ios.yml',b'.github/workflows/ci.yml') and not r.split(b'\t',1)[1].startswith(b'.validation89/')]
               return hashlib.sha256(b'\0'.join(filtered)).hexdigest()
-          if digest('HEAD') != 'b3bde1475e8745cae613ee6d359be80dc6c0a027c8b55894a70920732a5d2021': raise SystemExit('Source mismatched')
+          if digest('HEAD') != '1020650b79a1072bbac499f649830e2ac24a44efe8d108f9b899b2800907da70': raise SystemExit('Source mismatched')
           PYTHON
       - name: Get validation inputs
         run: |

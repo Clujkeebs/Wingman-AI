@@ -984,5 +984,76 @@ final class NativeSendTests: XCTestCase {
         XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5, "ok": 0]), .failed)
         XCTAssertEqual(DraftBook.Receipt(["received": true, "task": 5, "ok": 1]), .complete)
     }
+
+    @MainActor func testLookupRecoveryFollowsInlineResultsForBothSavedModes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try XCTUnwrap(Research.Source(["title": "Example", "url": "https://en.wikipedia.org/?curid=7", "detail": "Excerpt"]))
+        for mode in ["Wingman", "On-device request"] {
+            let directory = root.appendingPathComponent(UUID().uuidString)
+            let book = DraftBook(directory: directory)
+            let id = UUID().uuidString
+            let query = "  Current scores?\n"
+            XCTAssertTrue(book.begin(id, place: .wingman, text: query, mode: mode))
+            book.hold(id, rejected: true)
+            var search = Brain.Request(id: id, text: query, codex: false, here: "Device",
+                                       needsWeb: true, canCheckSources: true, finished: true, failed: true)
+            let work = Brain.Request(id: UUID().uuidString, text: "Keep building", codex: false, task: 91)
+            XCTAssertTrue(book.recoverable(at: .wingman, turns: [search, work]).isEmpty, mode)
+            XCTAssertEqual(book.recoverable(at: .wingman, turns: [work, search]).map(\.id), [id], mode)
+            search.sources = Research.Result(index: .reference, query: "scores", sources: [])
+            XCTAssertEqual(book.recoverable(at: .wingman, turns: [work, search]).map(\.id), [id], mode)
+            search.sources = Research.Result(index: .reference, query: "scores", sources: [source])
+            XCTAssertTrue(book.recoverable(at: .wingman, turns: [work, search]).isEmpty, mode)
+            search.uncertain = true
+            XCTAssertEqual(book.recoverable(at: .wingman, turns: [search, work]).map(\.id), [id], mode)
+            let restored = DraftBook(directory: directory).recoverable(at: .wingman, turns: [])
+            XCTAssertEqual(restored.map(\.id), [id])
+            XCTAssertEqual(restored.first?.text, query)
+            XCTAssertEqual(restored.first?.mode, mode)
+        }
+    }
+
+    @MainActor func testInlineLookupKeepsIndependentTaskAndFailedSendReviewable() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = DraftBook(directory: root)
+        let text = "Current scores?"
+        let lookup = UUID().uuidString, failed = UUID().uuidString, other = UUID().uuidString
+        for id in [failed, lookup] {
+            XCTAssertTrue(book.begin(id, place: .wingman, text: text, mode: "On-device request"))
+            book.hold(id, rejected: true)
+        }
+        XCTAssertTrue(book.begin(other, place: .agent("scout"), text: text, mode: "Agent"))
+        book.hold(other)
+        let search = Brain.Request(id: lookup, text: text, codex: false, here: "Device",
+                                   needsWeb: true, canCheckSources: true, finished: true, failed: true)
+        let task = Brain.Request(id: other, text: text, codex: false, task: 27)
+        let turns = [search, task]
+        XCTAssertEqual(book.recoverable(at: .wingman, turns: turns).map(\.id), [failed])
+        XCTAssertEqual(book.recoverable(at: .agent("scout"), turns: turns).map(\.id), [other])
+        XCTAssertTrue(book.recoverable(at: .agent("writer"), turns: turns).isEmpty)
+        var assigned = search
+        assigned.task = 28
+        XCTAssertEqual(book.recoverable(at: .wingman, turns: [assigned, task]).map(\.id), [lookup, failed])
+        XCTAssertEqual(Set(DraftBook(directory: root).visible.map(\.id)), Set([lookup, failed, other]))
+    }
+
+    @MainActor func testLookupNeverHidesUnconfirmedDeliveryOrProtectedPayload() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for kind in ["unconfirmed", "photo", "attachment", "Screen guidance", "ChatGPT advice"] {
+            let book = DraftBook(directory: root.appendingPathComponent(UUID().uuidString))
+            let id = UUID().uuidString
+            let mode = ["Screen guidance", "ChatGPT advice"].contains(kind) ? kind : "On-device request"
+            let photos = kind == "photo" ? [Data([4, 2])] : []
+            let parts = kind == "attachment" ? [Handed(name: "Note", what: .text("Keep"))] : []
+            XCTAssertTrue(book.begin(id, place: .wingman, text: "Question", mode: mode, photos: photos, attachments: parts))
+            book.hold(id, rejected: kind != "unconfirmed")
+            let search = Brain.Request(id: id, text: "Question", codex: false, here: "Device",
+                                       needsWeb: true, canCheckSources: true, finished: true, failed: true)
+            XCTAssertEqual(book.recoverable(at: .wingman, turns: [search]).map(\.id), [id], kind)
+        }
+    }
 }
 #endif
