@@ -5,7 +5,7 @@ on:
 permissions: {}
 jobs:
   compare:
-    if: github.repository == 'Clujkeebs/Wingman-AI' && github.event.created && !github.event.forced && github.event.repository.private == false
+    if: github.repository == 'Clujkeebs/Wingman-AI' && github.event.before == 'b35f5f525af96330c0eddede35ac362d0cd18a33' && !github.event.forced && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     strategy:
@@ -15,7 +15,7 @@ jobs:
     env:
       VARIANT: ${{ matrix.variant }}
     steps:
-      - name: Verify the single review commit and extract the exact source tree
+      - name: Verify the diagnostic commit and extract the exact source tree
         shell: bash
         run: |
           set -euo pipefail
@@ -23,9 +23,11 @@ jobs:
           base=8bf7d7768dbfed1669211d98a716e99c00009873
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
           git init -q
-          git fetch -q --no-tags --depth=2 https://github.com/Clujkeebs/Wingman-AI.git "$GITHUB_REF"
+          git fetch -q --no-tags --depth=3 https://github.com/Clujkeebs/Wingman-AI.git "$GITHUB_REF"
           test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P FETCH_HEAD)" = "$base"
+          test "$(git show -s --format=%P FETCH_HEAD)" = "b35f5f525af96330c0eddede35ac362d0cd18a33"
+          test "$(git show -s --format=%P FETCH_HEAD^)" = "$base"
+          git diff --name-only FETCH_HEAD^ FETCH_HEAD | diff -u - <(printf '%s\n' .github/waitcheck/offline.sh .github/workflows/ci.yml)
           test "$(git rev-parse "$base^{tree}")" = 84a9f54a34023190007bbb7507cfc1afc95b6c5c
           git diff --name-only "$base" FETCH_HEAD -- .github | diff -u - <(printf '%s\n' .github/waitcheck/{Dockerfile,browser.mjs,offline.sh} .github/workflows/ci.yml)
           git read-tree FETCH_HEAD

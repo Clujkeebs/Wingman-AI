@@ -62,6 +62,30 @@ gate() {
   fi
   if [[ $label == suite ]]; then
     grep -E '^(#|ℹ) (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$log" || true
+    # Emit only source identifiers. Never emit TAP text, exceptions or the stack.
+    node --input-type=module - "$log" 2>/dev/null <<'DIAGNOSTICS'
+import { readdirSync, readFileSync } from 'node:fs';
+const names = new Map();
+for (const file of readdirSync('test').filter(f => /^[a-z0-9_-]+\.test\.ts$/.test(f))) {
+  const source = readFileSync('test/' + file, 'utf8').split('\n');
+  names.set(file, source);
+}
+const tap = readFileSync(process.argv[2], 'utf8');
+for (const block of tap.split(/^(?=(?:not )?ok \d+ - )/m)) {
+  const m = block.match(/^not ok \d+ - ([^\n]+)/);
+  if (!m) continue;
+  const at = block.match(/^\s+location: ['"]?(?:file:\/\/)?(?:\/work\/)?test\/([a-z0-9_-]+\.test\.ts):/m);
+  const title = m[1].replace(/\\#/g, '#').trim();
+  const matches = [];
+  for (const [file, source] of names) {
+    if (at && names.has(at[1]) && at[1] !== file) continue;
+    const line = source.findIndex(s => /\btest\(/.test(s) && ['"', "'", String.fromCharCode(96)].some(q => s.includes(q + title + q)));
+    if (line >= 0) matches.push(file + ':' + (line + 1));
+  }
+  const id = matches.length === 1 ? matches[0] : at && names.has(at[1]) ? at[1] : 'unidentified';
+  console.log('FAIL source ' + id);
+}
+DIAGNOSTICS
   fi
 }
 gate types npx tsc --noEmit
