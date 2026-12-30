@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Join the Wingman waitlist</title>
+<meta name="description" content="Get email updates about Wingman preview access. Join with your email, leave whenever you like, or explore the demo without signing in.">
+<!--head-->
+<link rel="stylesheet" href="/desk/site.css">
+<link rel="stylesheet" href="/desk/waitlist.css">
+<script type="module" src="/desk/pages.js"></script>
+<script type="module" src="/desk/waitlist.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the waitlist</a>
+<!--top-->
+<main class="wide signup" id="main">
+  <div class="scene" data-land="day" data-seed="12" aria-hidden="true">
+    <i class="bird" data-bird="pip raspberry"></i>
+  </div>
+  <div class="entry">
+    <h1>Join the Wingman waitlist</h1>
+    <p>Wingman is in preview. Get an email when access opens. Joining doesn’t guarantee an invite.</p>
+    <form id="join" method="post" action="/v1/waitlist" hidden>
+      <label for="address">Email address</label>
+      <input id="address" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" maxlength="200" required>
+      <label class="off" aria-hidden="true">Leave empty<input id="website" name="website" tabindex="-1" autocomplete="off"></label>
+      <label class="permission"><input type="checkbox" required id="agree">I agree to receive email about Wingman waitlist and preview access only.</label>
+      <button class="pill dark" type="submit">Join the waitlist</button>
+    </form>
+    <noscript>Enable JavaScript to join the waitlist.</noscript>
+    <p id="reply" role="status" tabindex="-1"></p>
+    <p class="terms">Your email and consent date stay on this server’s list until you or the owner remove your address. <a href="/privacy#pages">Leave the list or read about privacy</a>. {{contact}}</p>
+    <a class="explore" href="/demo">Try the demo without signing in →</a>
+  </div>
+</main>
+<!--foot-->
+</body>
+</html>

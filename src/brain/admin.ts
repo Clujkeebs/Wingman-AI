@@ -76,6 +76,11 @@ export async function adminRoutes(w: Wingman, people: People | null, req: Incomi
     // For good, with everything of theirs: the yes has to name them.
     if (del) { if (url.searchParams.get("yes") !== who.name) return no(409, `This deletes everything ${who.name} has here, for good. Say yes with their name.`); try { await people.remove(id); } catch (e: any) { return no(500, e.message); } w.audit.log("owner", "person.remove", who.name); return ok(peopleView(w, people)); }
   } }
+  // Behind the existing owner-only admin guard. Exclude pre-waitlist addresses and URL credentials.
+  if (p === "/v1/admin/waitlist" && get) {
+    if (url.searchParams.has("token")) return no(403, "Use owner authorization.");
+    return ok({ list: w.early.waitlistExport() });
+  }
   if (p === "/v1/admin/early" && get) return ok({ list: w.early.list(), count: w.early.count() });
   { const m = p.match(/^\/v1\/admin\/early\/(\d+)$/); if (m && del) { w.early.remove(Number(m[1])); return ok({ list: w.early.list(), count: w.early.count() }); } }
   if (p === "/v1/admin/problems" && get) return ok({ list: problemsView(w), counts: w.learning.problems.counts() });

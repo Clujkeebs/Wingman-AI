@@ -1,25 +1,75 @@
-name: brain
+name: Wingman offline comparison
 on:
   push:
-  pull_request:
+    branches: ['review/waitlist-offline-8bf7d77']
+permissions: {}
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  compare:
+    if: github.repository == 'Clujkeebs/Wingman-AI' && github.event.created && !github.event.forced && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    env:
+      VARIANT: ${{ matrix.variant }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - run: npm ci --no-audit --no-fund
-      - run: npx tsc --noEmit
-      # The program for a Mac or PC. One test runs the real one against the real server.
-      - uses: actions/setup-go@v5
-        with: { go-version-file: helper/go.mod, cache-dependency-path: helper/go.sum }
-      - run: go vet ./... && go test ./... && go build -o /dev/null .
-        working-directory: helper
-        env: { CGO_ENABLED: "0" }
-      - run: npm test
-      # The eval gate: a change lands only if the pass rate does not drop and latency/tokens don't regress.
-      - run: npx tsx src/evals/run.ts --gate
-        env: { WINGMAN_DATA: .evaldata }
-      - uses: actions/upload-artifact@v4
-        with: { name: evals, path: evals/latest.json }
+      - name: Verify the single review commit and extract the exact source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/review/waitlist-offline-8bf7d77
+          base=8bf7d7768dbfed1669211d98a716e99c00009873
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/Clujkeebs/Wingman-AI.git "$GITHUB_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P FETCH_HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 84a9f54a34023190007bbb7507cfc1afc95b6c5c
+          git diff --name-only "$base" FETCH_HEAD -- .github | diff -u - <(printf '%s\n' .github/waitcheck/{Dockerfile,browser.mjs,offline.sh} .github/workflows/ci.yml)
+          git read-tree FETCH_HEAD
+          git restore --source="$base" --staged -- .github
+          reviewed=$(git write-tree)
+          test "$reviewed" = f761e3b2d30ec683b436af8d54c344a300dd24bd
+          case "$VARIANT" in
+            baseline) tree=$(git rev-parse "$base^{tree}") ;;
+            candidate) tree=$reviewed ;;
+            *) exit 1 ;;
+          esac
+          echo "Verified $VARIANT tree $tree"
+          mkdir -p build/source
+          git archive "$tree" | tar -x -C build/source
+          for file in Dockerfile browser.mjs offline.sh; do
+            git show "FETCH_HEAD:.github/waitcheck/$file" > "build/$file"
+          done
+      - name: Prepare dependencies only
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull --tag wingman-check:local build
+      - name: Check isolation, run gates and check isolation again
+        shell: bash
+        run: |
+          set -euo pipefail
+          id=$(docker create --network none --cap-drop ALL --security-opt no-new-privileges=true --user 1000:1000 --ipc private --shm-size 1g --init wingman-check:local sleep infinity)
+          trap 'docker rm -f "$id" >/dev/null' EXIT
+          docker start "$id" >/dev/null
+          verify() {
+            docker inspect "$id" | python3 -c '
+          import json, sys
+          c = json.load(sys.stdin)[0]
+          h = c["HostConfig"]
+          if not (c["State"]["Running"] and h["NetworkMode"] == "none" and not h["Privileged"]
+                  and h["IpcMode"] == "private" and not h["CapAdd"] and "ALL" in h["CapDrop"]
+                  and not c["Mounts"] and c["Config"]["User"] == "1000:1000"
+                  and set(c["NetworkSettings"]["Networks"]) == {"none"}):
+              sys.exit("Container isolation mismatch")
+          '
+            docker exec "$id" bash /opt/offline.sh audit
+          }
+          verify
+          status=0
+          docker exec "$id" bash /opt/offline.sh "$VARIANT" || status=$?
+          verify
+          exit "$status"

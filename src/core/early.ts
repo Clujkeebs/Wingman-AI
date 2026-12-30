@@ -14,10 +14,28 @@ export function mailOf(email: string): string { const e = email.trim().toLowerCa
 export class Early {
   constructor(private db: DB) {
     db.exec("create table if not exists early (id integer primary key, email text not null unique, at integer not null)");
+    // Null for legacy signups. Never assume an existing address opted in to updates.
+    if (!db.prepare("select 1 from pragma_table_info('early') where name='waitlist_v1_at'").get())
+      db.exec("alter table early add column waitlist_v1_at integer");
     // Whose link brought them (src/core/referrals.ts), and which mailbox it really is.
     for (const col of ["by integer", "person text"]) try { db.exec(`alter table early add column ${col}`); } catch { /* it is there */ }
     for (const r of db.prepare("select id, email from early where person is null").all() as any[]) db.prepare("update early set person=? where id=?").run(person(r.email), r.id);
     db.exec("create index if not exists early_by on early(by); create index if not exists early_person on early(person)");
+  }
+  /** Record permission once, in the same write transaction as the normalized address. */
+  waitlist(email: string, insert: () => void) {
+    const address = mailOf(email);
+    this.db.exec("begin immediate");
+    try {
+      if (this.full) throw new Error("List full");
+      if (!this.find(address)) insert();
+      const saved = this.db.prepare("update early set waitlist_v1_at=coalesce(waitlist_v1_at, ?) where email=?").run(Date.now(), address);
+      if (!saved.changes) throw new Error("Signup unavailable");
+      this.db.exec("commit");
+    } catch (error) { this.db.exec("rollback"); throw error; }
+  }
+  waitlistExport() {
+    return this.db.prepare("select email, waitlist_v1_at as consentedAt from early where waitlist_v1_at is not null order by waitlist_v1_at, id").all();
   }
   /** True when it is new. The page says the same either way, so nobody can find out who is on it. `by`: the link that brought them, which doesn't count when the same mailbox is on the list already. */
   add(email: string, by: number | null = null): boolean {

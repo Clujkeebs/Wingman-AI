@@ -5,6 +5,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { mailOf } from "../core/early.js";
 import { Refused } from "../core/referrals.js";
 import type { People } from "./people.js";
 import type { Wingman } from "./wingman.js";
@@ -25,6 +26,7 @@ export const PAGES: Record<string, Page> = {
   "/animals": { file: "animals.html", name: "Animals", about: "Choose from 220 animal designs and eight colors, then see how your agent will look in Wingman on the web, iPad and iPhone.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
   "/winglet": { file: "winglet.html", name: "Winglet", about: "Meet Winglet Quick and Winglet. Write, plan and use device tools offline on iPhone and iPad.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
   "/how-it-works": { file: "how-it-works.html", name: "How Wingman works", about: "Explore interactive examples of ongoing tasks, connected accounts and approvals, from your first request to a finished job.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
+  "/waitlist": { file: "waitlist.html", name: "Waitlist", about: "Join the Wingman waitlist for preview access updates.", card: "/og.png", alt: "Say it. Done. A small round bird stands between the words, above bright fields seen from the air." },
   "/demo": { file: "demo.html", name: "Try Wingman", about: "Choose a sample agent and see what happens when you answer a question.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
   "/features": { file: "features.html", name: "Features", about: "What you can ask Wingman to do on your devices.", card: "/pictures/card-look.jpg", alt: CARD("A look inside") },
   "/faq": { file: "faq.html", name: "Questions", about: "Short answers: cost, devices, AIs, privacy, what it can’t do.", card: "/pictures/card-faq.jpg", alt: CARD("Questions, answered") },
@@ -66,7 +68,7 @@ const nice = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US
 const MARK = `<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#2742D0"/><path d="M15.6 54.3C15.6 33.7 33.7 21.6 82.7 21.6C82.700 43.900 63.900 54.300 39.700 54.300Z" fill="#fff"/><path d="M34.500 79.200C34.500 63.700 47.500 57.700 82.700 57.700C82.700 71.500 69.200 79.200 50.900 79.200Z" fill="#9DB1FF"/></svg>`;
 const to = (l: string[], here: string) => l.map(p => `<a href="${p}"${p === here ? ' aria-current="page"' : ""}>${esc(PAGES[p]!.name)}</a>`).join("");
 const top = (here: string, papers: boolean) => `<header class="wide top">\n  <a class="home" href="/" aria-label="Wingman, home">\n    ${MARK}\n    <span>Wingman</span>\n  </a>\n  <nav aria-label="${papers ? "The papers" : "Pages"}">${to(papers ? ["/privacy", "/data", "/terms", "/safety"] : ["/features", "/animals", "/winglet", "/faq", "/changelog"], here)}</nav>${papers ? "" : `\n  <a class="pill dark small" href="/app">Open Wingman</a>`}\n</header>`;
-const FOOT: [string, string[]][] = [["Wingman", ["/animals", "/winglet", "/how-it-works", "/features", "/demo", "/look", "/faq", "/changelog"]], ["To read", ["/ipad-ai-agent", "/self-hosted-ai-assistant", "/ai-automations"]], ["Together", ["/friends", "/partners"]], ["The papers", ["/privacy", "/data", "/terms", "/safety", "/partners/terms"]]];
+const FOOT: [string, string[]][] = [["Wingman", ["/animals", "/winglet", "/how-it-works", "/features", "/demo", "/look", "/faq", "/changelog"]], ["To read", ["/ipad-ai-agent", "/self-hosted-ai-assistant", "/ai-automations"]], ["Together", ["/waitlist", "/friends", "/partners"]], ["The papers", ["/privacy", "/data", "/terms", "/safety", "/partners/terms"]]];
 const foot = (here: string) => `<footer class="foot">\n  <div class="wide">\n    <nav class="maps" aria-label="More">${FOOT.map(([t, l]) => `<div><h2>${t}</h2>${t === "Wingman" ? `<a href="/app">Open Wingman</a>` : ""}${to(l, here)}${t === "Together" ? `<a href="/code" data-code>The code</a>` : ""}</div>`).join("")}</nav>\n    <p>Open source, Apache 2.0.${here === "/" || here === "/look" ? " The names, chats and numbers on this page are samples." : ""}</p>\n  </div>\n</footer>`;
 const contact = () => { const c = (process.env.WINGMAN_CONTACT ?? "").trim(); return /^[^\s@<>"'&]+@[^\s@<>"'&]+\.[a-z]{2,}$/i.test(c) ? `Write to <a href="mailto:${c}">${c}</a>.` : "Ask whoever gave you this address, or open an issue at <a href=\"/code\">the code</a>, without anything private in it."; };
 
@@ -163,7 +165,7 @@ export class Site {
       if (p === "/favicon.ico") { res.writeHead(302, { location: "/icon-180.png" }); res.end(); return true; }
       if (p === "/code") { res.writeHead(302, { location: CODE }); res.end(); return true; }
     }
-    if (req.method !== "POST" || !/^\/v1\/(?:early|early\/off|referrals\/(?:look|ask|agree|quit))$/.test(p)) return false;
+    if (req.method !== "POST" || !/^\/v1\/(?:waitlist|early|early\/off|referrals\/(?:look|ask|agree|quit))$/.test(p)) return false;
     try { return await this.post(req, res, p, o); } catch (e: any) { if (!(e instanceof Refused)) throw e; if (e.status === 413) res.setHeader("connection", "close"); return json(res, e.status, { error: e.message }); }
   }
   /** Whoever sent somebody here gets one more. A page that a browser only fetches ahead was seen by nobody. */
@@ -172,6 +174,30 @@ export class Site {
 
   private async post(req: IncomingMessage, res: ServerResponse, p: string, o: { place: string; tries: Tries }): Promise<true> {
     const w = this.w, r = w.referrals, agent = String(req.headers["user-agent"] ?? "");
+    if (p === "/v1/waitlist") {
+      if (!o.tries("waitlist total", 600) || !o.tries("waitlist " + o.place, 6)) {
+        res.setHeader("retry-after", "600");
+        return json(res, 429, { error: BUSY });
+      }
+      if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json" ||
+          (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin"))
+        return json(res, 403, { error: "Please use the Wingman waitlist page." });
+      const b = z.object({ email: z.string().max(300), consent: z.literal(true), website: z.string().max(500).optional(),
+        r: z.string().regex(/^[2-9a-hjkmnp-z]{10}$/).optional() }).strict().safeParse(await read(req, 2000));
+      if (!b.success) return json(res, 400, { error: "Enter your email and agree to waitlist updates." });
+      if (b.data.website) return json(res, 200, { ok: true });
+      let email: string;
+      try { email = mailOf(b.data.email); }
+      catch { return json(res, 400, { error: "Check your email address and try again." }); }
+      try {
+        // The same early-access row powers opt-out and referral credit. Never return its id or a personal link.
+        w.early.waitlist(email, () => {
+          if (b.data.r) r.join(email, b.data.r, o.place, agent);
+          else w.early.add(email);
+        });
+      } catch { return json(res, 503, { error: "We couldn’t save your request. Please try again later." }); }
+      return json(res, 200, { ok: true });
+    }
     if (p.startsWith("/v1/early")) {
       if (!o.tries(`early ${o.place}`, 6)) return json(res, 429, { error: BUSY }); const b = z.object({ email: z.string().max(300), r: z.string().max(40).optional().catch(undefined) }).safeParse(await read(req, 2000));
       // Off the list again, by whoever knows the address. It says the same whether it was on it or not.
