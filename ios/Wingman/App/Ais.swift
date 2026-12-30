@@ -90,6 +90,14 @@ final class OwnAis: ObservableObject {
     @Published private(set) var roles: [String: Int] = [:]
     /// Nil: this server can't pick by itself.
     @Published private(set) var reply = ""
+    private weak var routeBook: DraftBook?
+    private var binding: String?
+    private var workVersion = 0
+    var canGroupWork: Bool { workVersion == 1 && sendingRoute != nil }
+    var sendingRoute: String? {
+        guard !updating, routeBook === DraftBook.shared, let binding, binding.count == 64 else { return nil }
+        return binding
+    }
     func selectReply(_ choice: Any) async -> Bool {
         let expected = (choice as? Int).flatMap { id in list.first { $0.id == id } }
         if choice is Int, expected?.ok != true || expected?.model.isEmpty != false || expected?.preset == "elevenlabs" {
@@ -97,7 +105,7 @@ final class OwnAis: ObservableObject {
             return false
         }
         return await run(confirm: { $0.selected(choice, expected: expected) }) {
-            try await SharedConfig.post("/v1/ais/reply", ["choice": choice])
+            try await SharedConfig.postFromChat("/v1/ais/reply", ["choice": choice])
         }
     }
     @Published private(set) var auto: AutoPick?
@@ -110,7 +118,7 @@ final class OwnAis: ObservableObject {
     private var updating = false
     func load() async {
         guard !Fixture.on, !Alone.on, !updating else { return }
-        await run(readOnly: true) { try await SharedConfig.get("/v1/ais") as? [String: Any] }
+        await run(readOnly: true) { try await SharedConfig.readFromChat("/v1/ais") }
     }
     func take(_ r: [String: Any]) {
         revision = UUID()
@@ -118,6 +126,9 @@ final class OwnAis: ObservableObject {
         list = (r["list"] as? [[String: Any]] ?? []).compactMap(OwnAi.init)
         presets = (r["presets"] as? [[String: Any]] ?? []).compactMap(AiPreset.init)
         roles = (r["roles"] as? [String: Any] ?? [:]).compactMapValues { $0 as? Int }
+        routeBook = DraftBook.shared
+        workVersion = r["workVersion"] as? Int ?? 0
+        binding = (r["boundWrites"] as? Int == 1) ? r["replyBinding"] as? String : nil
         if let name = r["reply"] as? String { reply = name }
         if r["auto"] != nil { auto = AutoPick(r["auto"] as? [String: Any]) } // not every answer has it
     }
@@ -201,7 +212,7 @@ final class OwnAis: ObservableObject {
         } catch { return book === DraftBook.shared ? error.localizedDescription : "" }
     }
     @discardableResult private func run(readOnly: Bool = false,
-        confirm: (AiReceipt) -> Bool = { _ in true }, _ ask: () async throws -> [String: Any]?) async -> Bool {
+        confirm: (AiReceipt) -> Bool = { _ in true }, _ ask: @MainActor () async throws -> [String: Any]?) async -> Bool {
         guard !Task.isCancelled, !Fixture.on, !Alone.on, !updating else { return false }
         let scope = DraftBook.shared, id = UUID()
         revision = id; updating = !readOnly; busy = true

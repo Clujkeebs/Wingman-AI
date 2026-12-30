@@ -58,13 +58,22 @@ test("sending a mail asks each time, says to whom and what, and a no sends nothi
   const r = rig(), spec = { title: "Send", on: { kind: "hand", asks: [{ name: "to", label: "Whom" }] }, steps: [{ do: "mail", to: "{{start.to}}", subject: "Hello", text: "The parcel is on its way.", send: true }] }, f = r.make(spec);
   r.w.flows.run(f.id, { to: "Kim <kim@example.com>, lee@example.com" }); await r.rest(); let q = r.w.pendingApprovals()[0]; assert.equal(q.text, "Send: Send this mail to kim@example.com, lee@example.com?"); assert.deepEqual(q.because, ["About: Hello", "The parcel is on its way."]); assert.equal(r.sent.length, 0); r.w.answerConfirm(q.id, false); await r.rest(); assert.equal(r.last(f.id)!.state, "stopped"); assert.equal(r.sent.length, 0);
   r.w.flows.run(f.id, { to: "kim@example.com" }); await r.rest(); q = r.w.pendingApprovals()[0]; r.w.answerConfirm(q.id, true); await r.rest(); assert.equal(r.last(f.id)!.state, "done"); assert.equal(r.sent.length, 1); assert.deepEqual([r.sent[0].to, r.sent[0].subject], ["kim@example.com", "Hello"]);
+  const logs = r.w.audit.recent().filter(e=>e.action==="mail.send");
+  assert.equal(logs.length,1);
+  assert.doesNotMatch(JSON.stringify(logs), /kim@|Hello|parcel/i);
+  assert.ok(r.w.audit.verify().ok);
   r.w.flows.run(f.id, { to: "kim@example.com" }); await r.rest(); assert.equal(r.w.pendingApprovals().length, 1, "the next one is asked about again"); r.w.flows.run(f.id, { to: "somebody" }); await r.rest(); assert.match(r.last(f.id)!.error || r.F.explain(r.last(f.id)!.id), /no mail address|turn/); r.F.stop(r.F.runs(f.id, 2)[1]!.id); await r.rest(); assert.match(r.last(f.id)!.error, /“somebody” is no mail address/); assert.equal(r.w.pendingApprovals().length, 0, "stopped: the question is gone");
   // Their own rule is stronger than any yes.
   r.w.rules.add("Never mail my boss", { every: true, effects: ["send"], all: ["boss"] }, "block"); r.w.flows.run(f.id, { to: "boss@example.com" }); await r.rest(); assert.match(r.last(f.id)!.error, /One of your rules says no: Never mail my boss/); assert.equal(r.sent.length, 1); r.end();
 });
 
 test("a draft goes into their own drafts, or stays ready to copy when no mailbox is linked", async () => {
-  const r = rig(), x = await r.go(hand([{ do: "mail", to: "kim@example.com", subject: "Hi", text: "Hello" }])); assert.equal(x.state, "done"); assert.deepEqual([r.drafts[0].to, r.drafts[0].text], ["kim@example.com", "Hello"]); assert.match(r.drafts[0].id, /^flow-\d+-\d+-1$/); assert.equal(r.w.pendingApprovals().length, 0); r.end();
+  const r = rig(), x = await r.go(hand([{ do: "mail", to: "kim@example.com", subject: "Hi", text: "Hello" }])); assert.equal(x.state, "done"); assert.deepEqual([r.drafts[0].to, r.drafts[0].text], ["kim@example.com", "Hello"]); assert.match(r.drafts[0].id, /^flow-\d+-\d+-1$/);
+  const logs = r.w.audit.recent().filter(e=>e.action==="mail.draft");
+  assert.equal(logs.length,1);
+  assert.doesNotMatch(JSON.stringify(logs), /kim@|Hello|"Hi"/i);
+  assert.ok(r.w.audit.verify().ok);
+  assert.equal(r.w.pendingApprovals().length, 0); r.end();
   const n = rig({ box: null }), y = await n.go(hand([{ do: "mail", to: "kim@example.com", subject: "Hi", text: "Hello" }])); assert.equal(y.state, "done"); const full = n.w.flows.runFull(y.id); assert.deepEqual(full.steps[0].copy, { title: "Hi", text: "Hello", to: "kim@example.com", subject: "Hi", where: "here" }); assert.throws(() => n.make({ title: "x", on: { kind: "mail", what: "x" }, steps: [{ do: "tell", text: "x" }] }), /not linked yet/); assert.throws(() => n.make(hand([{ do: "mail", to: "a@b.example", text: "x", send: true }])), /not linked yet/); n.end();
 });
 

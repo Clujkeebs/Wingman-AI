@@ -1,3 +1,5 @@
+export { planDraft, planningAdvice } from "./planning.js";
+import { withdrawal } from "../core/withdrawal.js";
 // Winglet: the small open model that comes with the app and runs on the device itself. It only says what it would do. Whether that may happen
 // is decided here, by comparing it with the owner's own words: what they didn't say is never done. This file runs in the app as it is (bundled into
 // ios/Wingman/Local/mini.js by tools/mini/bundle.mjs), so the tests here test what ships. No network, no clock and no model in it.
@@ -8,8 +10,11 @@ import { clock, tellDay, tellTime, zoneOf } from "./clock.js";
 import { dial, dialed, type Dial } from "./dials.js";
 import { plainly } from "./plainly.js";
 export { orderFollowUp } from "./order.js";
-import { accessQuestion, declinesLookup, privateTerms, requestedSearch } from "./research.js";
+import { accessQuestion, offlineOnly, declinesLookup as declineInstruction, privateTerms, requestedSearch } from "./research.js";
 export { topic, references, privateTerms } from "./research.js";
+// Swift calls this again on edited terms at the network boundary. A local
+// explanation may be answerable while the same text is barred from leaving.
+export const declinesLookup = (text:string) => offlineOnly(text) || declineInstruction(text);
 import { orderedAnswer } from "./order.js";
 import { quantityAnswer } from "./quantities.js";
 import { figures, sums } from "./sums.js";
@@ -78,7 +83,7 @@ function compoundLookup(input: string): boolean {
  */
 export function conversation(input: string): "question" | "lookup" | "access" | "other" {
   if (accessQuestion(input)) return "access";
-  if (declinesLookup(input) || compoundLookup(input)) return "other";
+  if (declineInstruction(input) || compoundLookup(input)) return "other";
   const q = input.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ")
     .replace(/^(?:please |(?:can|could|would) you (?:please )?)(?=explain |tell me |describe |look up |look online |search |find |show me |check online )/, "");
   if (!q || /\b(?:my|our|your|this) (?:next |last |open |reading |bank |private )?(?:calendar|appointments?|schedule|events?|alarms?|timers?|reminders?|list|screen|clipboard|contacts?|messages?|inbox|emails?|mail|photos?|files?|location|notifications?|account|tasks?)\b/.test(q)
@@ -86,6 +91,7 @@ export function conversation(input: string): "question" | "lookup" | "access" | 
       || /^(?:what(?:'s| is) (?:the )?time|what time is it|what(?:'s| is) [-+.$\d])/.test(q)) return "other";
 
   if (/^(?:do not|don't|never) (?:use the (?:internet|web)|look up|go online|check online|search)\b/.test(q)) return "other";
+  if (offlineOnly(input)) return /^(?:explain|what|how|why|who|when|which|can i|is|are|tell me|describe)\b/.test(q) ? "question" : "other";
   if (requestedSearch(input)) return "lookup";
   // These are invitations to edit a search, never permission to send it.
   if (/^(?:search (?:the (?:web|internet|news) |online |for |news )|look (?:up |online for )|check online for |google )/.test(q)) return "lookup";
@@ -99,6 +105,8 @@ export function conversation(input: string): "question" | "lookup" | "access" | 
 
   const asks = /^(?:(?:and |but )?(?:what|why|who|where|when|which|how|is|are|was|were|has|does|do|did|could|can|would|will|should)\b|explain\b|tell me\b|describe\b)/.test(q)
     || /^have\b.*\?$/.test(q);
+  if (/^(?:can|could|would) you (?:please )?help me understand\b/.test(q) &&
+      !/\b(?:send|pay|set|schedule|create|buy|open|book|order|post|publish|delete|live|current|today)\b/.test(q)) return "question";
   if (/^(?:can|could|would|will) you\b/.test(q)) return "other";
   if ((asks || /^(?:find |any |show me )/.test(q)) &&
       (/\b(?:latest|newest|right now|today|currently|last night|yesterday|tonight|near me|this (?:week|month|morning|afternoon|evening)|breaking news|headlines|updates on|available yet|who won|who's winning|live (?:score|price|rate|exchange)|current (?:price|value|status|rate|exchange|cost|market)|price of|trading at|worth now)\b/.test(q)
@@ -124,7 +132,10 @@ export const undoes = (s: string): boolean => new RegExp(`${START}(?:undo(?: (?:
 
 /** A correction at the end of a single utterance takes precedence over its first clause.
  *  A standalone undo still belongs to the undo handler. Never complete a missing title. */
+export { agentIntent } from "./withdrawal.js";
+export const checkIntent = (text: string): string => withdrawal(text) ?? "";
 export function holdCommand(said: string): string | null {
+  const held = withdrawal(said); if (held) return held;
   const t = flat(said).replace(/^(?:hey wingman |wingman )?(?:please )?/, "");
   if (/\s(?:never ?mind|(?:no|wait|actually|sorry) (?:please )?(?:stop|cancel(?: it| that)?|forget (?:it|that)|don t(?: do (?:it|that))?|do not(?: do (?:it|that))?|never ?mind))$/.test(t))
     return "I didn’t run that.";
@@ -138,7 +149,7 @@ export function holdCommand(said: string): string | null {
 // Kept separate from the dictation preflight. A paired server has
 // different capabilities. This only governs the local shortcut and judge.
 function localHold(said: string): string | null {
-  if (declinesLookup(said)) return "I didn’t run a search.";
+  if (declineInstruction(said)) return "I didn’t run a search.";
   return holdCommand(said) ?? (compoundLookup(said)
     ? "Nothing ran. Ask me to search first, then decide what to do with the results." : null);
 }
@@ -341,7 +352,7 @@ export function sofar(raw: string): string { const m = raw.match(/^\{\s*"do"\s*:
 // trigger networking, change the chat model, or authorize anything.
 import suggestion from "./search-choice.json" with { type: "json" };
 export function preferredSource(text: string): string | null {
-  if (!text.trim() || text.length > 512 || privateTerms(text) || accessQuestion(text) || conversation(text) === "other") return null;
+  if (!text.trim() || text.length > 512 || privateTerms(text) || offlineOnly(text) || accessQuestion(text) || conversation(text) === "other") return null;
   const requested = requestedSearch(text);
   if (requested) return requested.source ?? null;
   if (marketQuote(text)) return "web";

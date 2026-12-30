@@ -14,7 +14,7 @@ process.env.WINGMAN_QUIET = "1";
 delete process.env.TACT_MCP_URL;
 
 // A real child using the documented app-server and exec JSON lines, with no network or subscription.
-function fixture(mode: "normal" | "network" | "silent" | "delayed" | "lateCancel" = "normal") {
+function fixture(mode: "normal" | "network" | "silent" | "delayed" | "lateCancel" | "stale" = "normal") {
   const dataDir = mkdtempSync(join(tmpdir(), "wingman-codex-"));
   const bin = join(dataDir, "fake-cli.cjs");
   writeFileSync(bin, `#!/usr/bin/env node
@@ -27,6 +27,7 @@ if (args[0] === "app-server") {
     const {method,id,params} = JSON.parse(line);
     if (!id) return;
     let result = {};
+    if (method === "account/read" && params.refreshToken && "${mode}" === "stale") connected=false;
     if (method === "account/read") result = {account:connected && ("${mode}" !== "delayed" || ++reads >= 3) ? {type:"chatgpt",planType:"plus",email:"private@example.org"} : null};
     if (method === "account/login/start") {
       if (params.type !== "chatgptDeviceCode") process.exit(1);
@@ -304,4 +305,24 @@ test("owner choice is read back and a revoked ChatGPT route cannot fall through 
   assert.equal(selected.codexGuard,true);
   assert.equal(refused.status,409);
   assert.equal(w.queueList().length,0);
+});
+
+test("owner verification refreshes a stale managed account before route selection and never chooses a fallback",async t=>{
+ const w=fixture("stale"),server=startServer(w,0);
+ await once(server,"listening");
+ t.after(()=>{server.close();w.chatgpt.close()});
+ const url="http://127.0.0.1:"+(server.address() as any).port+"/v1/";
+ const headers={authorization:"Bearer test-token"};
+ const post=(path:string,body={})=>fetch(url+path,{method:"POST",headers,body:JSON.stringify(body)});
+ assert.equal((await post("codex/login")).status,200);
+ await new Promise(resolve=>setTimeout(resolve,450));
+ assert.equal((await w.gptAccount()).connected,true);
+ assert.equal((await post("ais/reply",{choice:"chatgpt"})).status,409);
+ assert.equal(w.settings().active,false);
+ assert.equal(w.settings().use,false);
+ const verify=await post("codex/verify");
+ assert.equal(verify.status,200);
+ assert.equal(verify.headers.get("cache-control"),"no-store");
+ assert.equal((await verify.json() as any).connected,false);
+ assert.notEqual((await fetch(url+"codex/verify",{method:"POST"})).status,200);
 });

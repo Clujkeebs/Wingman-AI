@@ -61,6 +61,7 @@ struct Question: Identifiable {
     }
     /// An agent asks which one. Your pick is sent to it as your words.
     @MainActor static func pick(_ id: String, _ a: AgentItem, _ text: String, _ options: [String], done: @escaping () -> Void = {}) -> Question {
+        let book = DraftBook.shared
         let key = a.questionID.isEmpty ? id : "choice-" + a.questionID
         return Question(id: key, from: a.name, agent: a, text: text, detail: "", yes: "", no: "", accept: {}, refuse: done, options: options,
                  choose: { said in
@@ -69,11 +70,18 @@ struct Question: Identifiable {
                         Brain.shared.notice = LocalAnswer.on ? "Your answer stays here while chat is local." : "This question needs a refresh. Open the agent to review it."
                         return
                     }
-                    ChoiceDelivery.shared.send(key: key, choice: said, deliver: { ref in
-                        let r = try await SharedConfig.post("/v1/agents/" + a.slug + "/say", ["text": said, "ref": ref, "question": a.questionID])
-                        return r["ok"] as? Bool == true
+                    ChoiceDelivery.shared.send(key: key, choice: said, isCurrent: {
+                        book === DraftBook.shared && !LocalAnswer.on
+                    }, deliver: { ref in
+                        guard book === DraftBook.shared, !LocalAnswer.on else { return false }
+                        let r = try await SharedConfig.postFromChat("/v1/agents/" + a.slug + "/decide", ["text": said, "ref": ref, "question": a.questionID, "direct": true])
+                        guard book === DraftBook.shared, !LocalAnswer.on, !Task.isCancelled else { return false }
+                        let receipt = DraftBook.Receipt.agent(r, ref: ref)
+                        if case .blocked = receipt { ChoiceDelivery.shared.refused(key, message: receipt.message) }
+                        return r["ok"] as? Bool == true && r["ref"] as? String == ref && r["kind"] as? String == "answer"
                     }, done: done, refresh: {
                         await HomeFeed.shared.load()
+                        guard book === DraftBook.shared, !LocalAnswer.on, !Task.isCancelled else { return }
                         await AgentChat.open(a.slug).load()
                     })
                  })
@@ -1081,7 +1089,7 @@ struct WingmanDock: View {
             }
         }
         Haptics.tick()
-        typed = ""; stage.correcting = nil; picture = nil; jpeg = nil; typing = false
+        typed = ""; stage.correcting = nil; picture = nil; jpeg = nil
         stage.drafts[place] = "" // here too: the page may be gone before the field says so
         if before.isEmpty { stage.photo = nil }
         if !before.isEmpty { stage.go(.wingman) }

@@ -56,8 +56,9 @@ struct ChatGPTSection: View {
                         .buttonStyle(.borderedProminent)
                     Text("New questions go to Codex through this server. Advice cannot run tools or agents.").font(.footnote)
                 }
-                Label(plan.isEmpty ? "Connected" : "Connected · " + plan.capitalized, systemImage: "checkmark.circle.fill")
+                Label(plan.isEmpty ? "Signed in to Codex" : "Signed in to Codex · " + plan.capitalized, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Palette.good)
+                Button("Recheck account access") { run("verify") }
                 if assistant.active && !local && !SharedConfig.useChatGPT {
                     Button("Use the server default instead") { select("server") }
                 } else {
@@ -94,10 +95,10 @@ struct ChatGPTSection: View {
                 Button("Refresh connection") { run("status") }
             }
         } header: {
-            Text("ChatGPT subscription")
+            Text("ChatGPT through Codex")
             if allowed, let host = URL(string: SharedConfig.brainURL)?.host { Text("Codex on " + host) }
         } footer: {
-            Footnote(connected ? "An account is connected to Codex on this server. Confirm the account in Safari before choosing it." : "Use a plan that includes Codex. Enable device code login in ChatGPT → Settings → Security. Your sign-in stays on your Wingman server. No API key needed.")
+            Footnote(connected ? "Confirm the account in Safari before choosing it. Codex usage limits apply. Signing in alone does not test a response." : "Use a ChatGPT plan with Codex access. In ChatGPT, open Settings → Security and enable device code login. A workspace admin may need to allow it. Codex keeps the sign-in on your server. API billing is separate.")
         }
         .disabled(busy || choosing || Fixture.on)
         .animation(reduced ? nil : Spring.snappy, value: connected)
@@ -127,7 +128,9 @@ struct ChatGPTSection: View {
             }
             do {
                 guard valid() else { return }
-                let read = try await SharedConfig.readFromChat("/v1/codex/status")
+                let read: [String: Any]
+                if target == "advice" { read = try await SharedConfig.postFromChat("/v1/codex/verify", [:], timeout: 30) }
+                else { read = try await SharedConfig.readFromChat("/v1/codex/status") }
                 guard valid() else { return }
                 guard try DeviceAccount(read).connected else {
                     connected = false
@@ -207,6 +210,9 @@ struct ChatGPTSection: View {
             plan = account.plan
             connected = account.connected
             note = result["message"] as? String ?? ""
+            if action == "verify" && !connected && note.isEmpty && code.isEmpty {
+                note = "Access wasn’t verified. Sign in again before choosing ChatGPT."
+            }
             if action == "logout" { advice = false }
             if connected || !code.isEmpty || !note.isEmpty || action == "cancel" || action == "logout" {
                 verifyUntil = nil
@@ -215,7 +221,7 @@ struct ChatGPTSection: View {
                 if !verifying { verifyUntil = nil; note = "Sign-in still isn’t verified. Check again." }
             }
             if action == "login" && !code.isEmpty { openSignIn() }
-            if connected || action == "logout" { await assistant.refresh() }
+            if connected || action == "logout" || action == "verify" { await assistant.refresh() }
         } catch {
             guard valid() else { return }
             connected = false

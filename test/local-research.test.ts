@@ -54,3 +54,43 @@ for (const [label, m] of [["source", source], ["app bundle", app]] as const) {
     assert.equal(m.references("news", {pages:[]}),null);
   });
 }
+
+for (const [label,m] of [["source",source],["app bundle",app]] as const) {
+  test(label+" respects negative network instructions and distinguishes explanations from current prices",()=>{
+    for(const q of ["Search for NASA without using the internet","Look up Rome, but do not go online","Search for hotels offline only","Find current prices. No web searches."]){
+      assert.equal(m.conversation(q),"other",q);
+      assert.equal(m.topic(q),"",q);
+      assert.equal(m.preferredSource(q),null,q);
+      assert.equal(m.first(q,Date.now(),"UTC")?.do,"say",q);
+    }
+    assert.equal(m.conversation("Can you help me understand NFT fees?"),"question");
+    assert.equal(m.conversation("Can you check current NFT prices?"),"lookup");
+    assert.equal(m.preferredSource("Can you check current NFT prices?"),"web");
+    assert.equal(m.topic("Can you check current NFT prices?"),"NFT prices");
+    assert.equal(m.conversation("Can you help me send the order?"),"other");
+  });
+}
+
+for (const [name,m] of [["source",source],["app",app]] as const) {
+  test(name+" an offline explanation remains a question without a suggested source",()=>{
+    for(const q of ["Explain NFTs without using the internet","Can I make money in NFTs? Offline only.","How can a tablet work with no internet?"]) {
+      assert.equal(m.conversation(q),"question",q);
+      assert.equal(m.first(q,Date.now(),"UTC"),null,q);
+      assert.equal(m.preferredSource(q),null,q);
+      assert.equal(m.topic(q),"",q);
+    }
+  });
+}
+
+for (const [label,m] of [["source",source],["iPad bundle",app]] as const) {
+  test(label+" enforces offline terms again at the edited outbound field",()=>{
+    for (const q of ["NASA offline only","NFTs without internet","Explain flights without using the web","No internet. Tell me about Kyoto"]) {
+      assert.equal(m.declinesLookup(q),true,q);
+    }
+    for (const q of ["Kyoto weather","NASA","NFT market studies"]) assert.equal(m.declinesLookup(q),false,q);
+  });
+  test(label+" keeps credential-like text out of planner labels and searches",()=>{
+    for (const q of ["secret key: SAMPLE", "backup code is SAMPLE"]) assert.equal(m.privateTerms(q),true,q);
+    assert.equal(m.privateTerms("Flight to Seattle"),false);
+  });
+}

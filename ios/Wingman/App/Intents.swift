@@ -33,7 +33,7 @@ enum QuickAsk {
         let (stream, sink) = AsyncThrowingStream<Answer?, Error>.makeStream()
         Task {
             do {
-                let r = try await SharedConfig.post("/v1/say?json=1", ["text": command, "source": "shortcut", "originDevice": SharedConfig.deviceName, "ref": ref, "ack": true])
+                let r = try await SharedConfig.post("/v1/shortcut/say?json=1", ["text": command, "source": "shortcut", "originDevice": SharedConfig.deviceName, "ref": ref, "ack": true])
                 sink.yield(read(r))
                 sink.finish()
             } catch { sink.finish(throwing: error) }
@@ -115,7 +115,7 @@ struct WingmanStatusIntent: AppIntent {
     static var title: LocalizedStringResource = "Wingman Status"
     func perform() async throws -> some IntentResult & ProvidesDialog {
         if await Alone.on { return .result(dialog: "Ready. Open Wingman and ask.") }
-        let r = try await SharedConfig.post("/v1/say?json=1", ["text": "status", "source": "shortcut", "originDevice": SharedConfig.deviceName], timeout: 8)
+        let r = try await SharedConfig.post("/v1/shortcut/say?json=1", ["text": "status", "ref": UUID().uuidString, "source": "shortcut", "originDevice": SharedConfig.deviceName], timeout: 8)
         return .result(dialog: "\((r["say"] as? String) ?? "Idle.")")
     }
 }

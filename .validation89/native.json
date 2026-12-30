@@ -1,0 +1,762 @@
+{
+ "ios/Config/Base.xcconfig": [
+  "b4d065e3e6df868bc2deebe915c117729b7fe59959256bc402b453c480e1c64d",
+  420
+ ],
+ "ios/Keyboard/Info.plist": [
+  "2f6141417516a313f3969cfec9fc33b10d7f04e1a0de1fffd5c116d4a9dcc013",
+  420
+ ],
+ "ios/Keyboard/Keyboard.entitlements": [
+  "c3e485b4602b68df98bf6aeb1ba9e70df14051509756835cb5657eea2daefca3",
+  420
+ ],
+ "ios/Keyboard/KeyboardViewController.swift": [
+  "19a0c8c4fbb16835794642fdea8074864f9763bf749ff7c79671106752f4da7c",
+  420
+ ],
+ "ios/Packages/Llama/Package.swift": [
+  "571114c383eaaaf898179558899a993e4cc62032087c97648678cf8f311ee6d7",
+  420
+ ],
+ "ios/Runner/build.sh": [
+  "198638fed523c19bc0ee8918eca841123041c064d999f1f7fd12a8e90cff3627",
+  493
+ ],
+ "ios/Runner/check.py": [
+  "b63bc98de63d1696793528bbbefa171226679f0fc3272ac93d5d0fbc8801988e",
+  420
+ ],
+ "ios/Runner/ictrl-wingman.patch": [
+  "9610be7dbe67327337cf7fde7c7834b194c2eda84d7176f6f761835c4b3767b6",
+  420
+ ],
+ "ios/Runner/makefile.py": [
+  "ff41d51560ed4124612a5d0a116186a781e2d1b398cd48798d81ecc808725a1f",
+  420
+ ],
+ "ios/Runner/test.sh": [
+  "54227529afc228ab08b1decf944a79ce4123e0be5694da1d1cefe3292d460822",
+  493
+ ],
+ "ios/Runner/tests.swift": [
+  "53fdc583e190ead8cbe1d1928b6a17257201b07b8ecaae93cb4db55b6c07f115",
+  420
+ ],
+ "ios/Runner/version": [
+  "fac2c00893ad6250ee8e2f716ee4e39a6bf15eddde616aab04713c995d34f033",
+  420
+ ],
+ "ios/Screen/Info.plist": [
+  "2cdd50f8d5920bebe55ccefa79bfcbda653e249a4f906768bf93ce491df55fed",
+  420
+ ],
+ "ios/Screen/SampleHandler.swift": [
+  "bc1f0de86963c19693f438ec9ce9ff7bc104b4c2d24b569002ca5ea0be086953",
+  420
+ ],
+ "ios/Screen/Screen.entitlements": [
+  "c3e485b4602b68df98bf6aeb1ba9e70df14051509756835cb5657eea2daefca3",
+  420
+ ],
+ "ios/Scripts/add-ddi.sh": [
+  "94d7b19869fde248f2b527e32cd701b95b1de4f2a20d510517ebdd27df91aec4",
+  493
+ ],
+ "ios/Tests/AloneTests.swift": [
+  "2cc37b1da625641a46773fc4c8a08497587bee2a338a9a6697f5b859c83bb0ac",
+  420
+ ],
+ "ios/Tests/AroundTests.swift": [
+  "7b0a70310ec0fb47f45855c94191a36bb6d90cbc24029b82c64dcf6d668fb339",
+  420
+ ],
+ "ios/Tests/BasicFlowTests.swift": [
+  "e513c538ef6e6302d83381f8363f6df58c3f1049084b0902e621176747ebc697",
+  420
+ ],
+ "ios/Tests/BoardTests.swift": [
+  "8271eb355ec7a16e422a8a357d6c72247548918e91dd9a8fa53caa1129034fef",
+  420
+ ],
+ "ios/Tests/ComposerTests.swift": [
+  "32daa3f853b0dc638215ed2285ff096aad73607f79b6db6d4baabe4dd4f0ac03",
+  420
+ ],
+ "ios/Tests/CornerTests.swift": [
+  "9dc9135067680f677cdd74ddc512e1bad7860663c55ad5073eec60da878adb99",
+  420
+ ],
+ "ios/Tests/DeviceLinkTests.swift": [
+  "2128a088a68f36e9ac5c967f0b1a21add371e32e811b4b3b5593da5bd0cd8e1d",
+  420
+ ],
+ "ios/Tests/EyesTests.swift": [
+  "3174b648a1d7c59e094ef6a93942ec89c9bd239d16ad13c0a4745719da0fc796",
+  420
+ ],
+ "ios/Tests/FlockTests.swift": [
+  "02cb478a5d89397f5783a4931a880770364f7549285707fab6fbfdc5c976aae4",
+  420
+ ],
+ "ios/Tests/FreeTests.swift": [
+  "948a3d2f40fa04f24efcc1ea870543834569b8235eac68dbf5f1f178d45dbe85",
+  420
+ ],
+ "ios/Tests/LibraryTests.swift": [
+  "25afd1571c65acfb9d54b71182709c5b52f997070dec45c3c4aec2b839e40ee3",
+  420
+ ],
+ "ios/Tests/LocalTests.swift": [
+  "da9a964fd5cd9974d2a9f2c56508539ce0414df5d1d00fee8f0ae332b6c4215c",
+  420
+ ],
+ "ios/Tests/MiniTests.swift": [
+  "91253616203a496babb76ab2a11b907e5f504e63a4c09a1843488fed912c88ce",
+  420
+ ],
+ "ios/Tests/NamesTests.swift": [
+  "70e0354346ee43ef252025db7364ac7186de2681c018144d3eaa78fa5e6f2ba6",
+  420
+ ],
+ "ios/Tests/NotesTests.swift": [
+  "8a4647290177d61eac5b078b5adeca31f2e349ca3fdfaf24f4b79a6c2ccdbbd6",
+  420
+ ],
+ "ios/Tests/NotificationSetupTests.swift": [
+  "3560c974ce00934f62b55a9025987e1dffe92fa54e4e0e766b73d2342e7d0f35",
+  420
+ ],
+ "ios/Tests/PagesTests.swift": [
+  "31ed03c5d71bfe87398374272a31c5e82bf0e6001cd3e7c07e37d1fc9e3ab7da",
+  420
+ ],
+ "ios/Tests/PayTests.swift": [
+  "03c5cd731b4a9ade9c15ed3d1cb1ac204ef10b96343df4d7a923c19a51f48887",
+  420
+ ],
+ "ios/Tests/QuickActionsTests.swift": [
+  "cffb0fb09b59e4a9c65393a1b9b65e9b1705eb1012c946dba4245fd910a2130a",
+  420
+ ],
+ "ios/Tests/ServicesTests.swift": [
+  "aeb3f020b5ea839c387d281a692afdca76300ea080ce7a038c418b9badad59cc",
+  420
+ ],
+ "ios/Tests/SpeechStreamTests.swift": [
+  "1a9f2477d118d0dc3bfb227979bfa3294d494cab565ab4ea18e543436e556a94",
+  420
+ ],
+ "ios/Tests/TeamTests.swift": [
+  "8ba24da40296be20787f6ae8ced2a64695bbee1ff160307b20106e174cbd375c",
+  420
+ ],
+ "ios/Tests/WhoTests.swift": [
+  "b4b85eea1de666333b5b3f3ea6dc8971d03707440d68a36865cdaf385065c684",
+  420
+ ],
+ "ios/Tests/WingmanTests.swift": [
+  "54f05788c9fd4cfa8446051acdd0115f8a995e812f7a2e9c00113f727a2494a9",
+  420
+ ],
+ "ios/Tests/pad-scripts.json": [
+  "6f8a41f6614c2818618d11db45ae0ae425d260ca8ed44f14433847b368e22cc7",
+  420
+ ],
+ "ios/Widgets/Apps.swift": [
+  "0274d8f7548bbfaec84f7085e21362cecb693feec314f286e5cd83e9c13a05c5",
+  420
+ ],
+ "ios/Widgets/Info.plist": [
+  "0c7813dec337ecec47def5fc6de4d2cee24a1480495582c6f9dda39787c0be54",
+  420
+ ],
+ "ios/Widgets/Widgets.entitlements": [
+  "c3e485b4602b68df98bf6aeb1ba9e70df14051509756835cb5657eea2daefca3",
+  420
+ ],
+ "ios/Widgets/Widgets.swift": [
+  "c9eec78bdd7c8d6dbf2e42bc27539abf46aab82ab5f1af6b94aca9e8261a0f58",
+  420
+ ],
+ "ios/Wingman/App/AgentGoal.swift": [
+  "d59d9ed1c61e3c5afd4a057ab9467dbe37f892ee8530a49605bfde63b7d33480",
+  420
+ ],
+ "ios/Wingman/App/AgentPanel.swift": [
+  "24fd906f9c7ef8a23d6734bb38bc01725b10cd1301d995249ed174887c364d8e",
+  420
+ ],
+ "ios/Wingman/App/Ais.swift": [
+  "803499bd60b6959aa8b30fbe3979ec654376624e7eb5ed8d0a5870498441c713",
+  420
+ ],
+ "ios/Wingman/App/Alarms.swift": [
+  "f9b5a14c1de929c5772632c723fd9bad425d8efc62e9de470dbfc86f064daa94",
+  420
+ ],
+ "ios/Wingman/App/Alone.swift": [
+  "97b250ab1bf4f5d9ca914c80342ee1421f675c0125cefaf8deb5f137609e287c",
+  420
+ ],
+ "ios/Wingman/App/Around.swift": [
+  "31778cb517768589b1665e43c73b9dafc930ec897961e5ce849482fbaa9c4a49",
+  420
+ ],
+ "ios/Wingman/App/Assistant.swift": [
+  "02011d97e41d06930e8f08e658545c761173d77feccccfc898368ffc1e577b6c",
+  420
+ ],
+ "ios/Wingman/App/Bird.swift": [
+  "bdb55de673d6fcecd6fa33853740a3f057fa9f6af9b886cc3782acb0a792d1c4",
+  420
+ ],
+ "ios/Wingman/App/Board.swift": [
+  "bf03ffd9528b567c64bf9e283cca3248e91e0e2209972251143140d5d503d29a",
+  420
+ ],
+ "ios/Wingman/App/Brain.swift": [
+  "8fa4989551aeb72c089ce9b34ddc2506c68b9e99513007d404bc02baa2310ef5",
+  420
+ ],
+ "ios/Wingman/App/Browser.swift": [
+  "bd476e87ff55a60c38db32e0eae62a414a65f1cddac653e3c4f13e027919b27c",
+  420
+ ],
+ "ios/Wingman/App/Bubble.swift": [
+  "ca9cfecb41fcd174d5917434b52a0d9390bc8cca5ebad9d41933824ad3870aa0",
+  420
+ ],
+ "ios/Wingman/App/CallsPage.swift": [
+  "e3cdce27b0e04ec84adfcdd49a41b9f59ce30f5d170df242119762237182ca29",
+  420
+ ],
+ "ios/Wingman/App/Cards.swift": [
+  "5a059c0ac302554ac3c0c89c09e72685e0406494405ca42fba6809665a066999",
+  420
+ ],
+ "ios/Wingman/App/Chat.swift": [
+  "13c03e8cfff304706e11bc49708458b192f5dbf88bff8f940bb124dc0d62d143",
+  420
+ ],
+ "ios/Wingman/App/Computers.swift": [
+  "417191b11932dad34e00b96521b859a9690d5e14404951daef6bcf57b220e357",
+  420
+ ],
+ "ios/Wingman/App/Connections.swift": [
+  "a640aff5c3ff512060a0eff53b008e26c39b4a648eed20a2c3d8a78fac5058b2",
+  420
+ ],
+ "ios/Wingman/App/Corners.swift": [
+  "7ab3897205a45f0b53ff0e44d21c86d8ac1b04a05b684a4e6cfaa6c7743417e5",
+  420
+ ],
+ "ios/Wingman/App/DeveloperFiles.swift": [
+  "13c19f76de1f9afe1c2508c3c9f9cb729b88c0ab0ff59040f11200d81641f324",
+  420
+ ],
+ "ios/Wingman/App/DeviceControl.swift": [
+  "13e3ee22f74c058da00ffa6f0fa677e9c9daf5682fba58dc16c9bc0b21da7e80",
+  420
+ ],
+ "ios/Wingman/App/DeviceTools.swift": [
+  "8cd06c6eb2f439736488e0c66a7ed41c83ddcd3ebe039bc1ad76105157f69324",
+  420
+ ],
+ "ios/Wingman/App/Dials.swift": [
+  "7b57de8b2178955914c2130a931981ffb62587cd11c894d25b9fef5443aabfe4",
+  420
+ ],
+ "ios/Wingman/App/DraftBook.swift": [
+  "44dbc27cce9ce74eee949bac1c2e3a4d29d9d9d6798425df435609c7f10dd228",
+  420
+ ],
+ "ios/Wingman/App/Eyes.swift": [
+  "6524dda354a516a8aee8710fc32022aff6cbb3a5205b47832c310b23150b6d91",
+  420
+ ],
+ "ios/Wingman/App/EyesRoom.swift": [
+  "6706c65efa5ce8121b582861c8cf972279889e9bd74d6dc3387c376b7fd46d07",
+  420
+ ],
+ "ios/Wingman/App/Feed.swift": [
+  "77ac29b535068bde87193f934fa708e8a49d4a59be3a193288187fdb0e3c7756",
+  420
+ ],
+ "ios/Wingman/App/Fixture.swift": [
+  "72397e79166f87bbc45bf4d451e3440c2e784b2e7d4d697f5b1455e4339a83ec",
+  420
+ ],
+ "ios/Wingman/App/FlightScene.swift": [
+  "4d115f1544131e0dbd5148e416667c8c774ccb5919b904672d58de5a2a9503a8",
+  420
+ ],
+ "ios/Wingman/App/Flock.swift": [
+  "a12f5f8e94055f00e233505b34a3005c4d6cb82cb03e1e091e65b65d9518b669",
+  420
+ ],
+ "ios/Wingman/App/GroupRoom.swift": [
+  "9bace6bd16a841b114c58caa874ab74c46bed36788f117db19564adabfd81918",
+  420
+ ],
+ "ios/Wingman/App/Groups.swift": [
+  "483aa8218030d4ac63b00ac34596ba73544d42836525f2fb1f69624e7f88e1fb",
+  420
+ ],
+ "ios/Wingman/App/HUD.swift": [
+  "99eed8a61352651cc1956e7bc7b470b0a554b4794039e8506caf4eb63658385d",
+  420
+ ],
+ "ios/Wingman/App/Handing.swift": [
+  "4fb8b33f15d974f7653186ff557e39776e502b1c9a2f7400ca266dd5c9c8ea0c",
+  420
+ ],
+ "ios/Wingman/App/Intents.swift": [
+  "4a2e77d250baf33bb3e282362b853da69fe8aba6fec441cc6b6e43b219c48c5a",
+  420
+ ],
+ "ios/Wingman/App/Job.swift": [
+  "fd65d6b6362f10e0894e8d5d756892fe2f8ea4ac0206cb65d8d674ca410b1b56",
+  420
+ ],
+ "ios/Wingman/App/Lens.swift": [
+  "16f7acb9d90951dc035092fb08cd549424c883c3c476f1ce297e64f062fa17c2",
+  420
+ ],
+ "ios/Wingman/App/Library.swift": [
+  "306e6a41f3dac95bdc23cccb6bbee75cc872e7f2c5d42b61acc1a4fd75cef6f3",
+  420
+ ],
+ "ios/Wingman/App/Links.swift": [
+  "bccf24d372411b467b31ac9b6ee6f32ff479c67dfd882e2b7be75c603c882720",
+  420
+ ],
+ "ios/Wingman/App/LiveActivity.swift": [
+  "3ca4c0a9b2455de9283a4160db3d9f7dfd0d7f6bcacbf5bb2c216883322404ea",
+  420
+ ],
+ "ios/Wingman/App/LiveCall.swift": [
+  "612bb8eb75c803897e92ec4a0603b2d001d6bdd9e6799a32e716100e0fbddd97",
+  420
+ ],
+ "ios/Wingman/App/LocalAnswer.swift": [
+  "eef0fc3b62fc9e1960acaa6243ec27bfc7abfd554464ad13e6d35ccfbf014702",
+  420
+ ],
+ "ios/Wingman/App/Lock.swift": [
+  "6ef7096e526dd69d541745e5cb494203fc73f7836bde2eae6d2ab7d45eec1d20",
+  420
+ ],
+ "ios/Wingman/App/Look.swift": [
+  "a0a5a9ad2efac7310d50e6c042a5b5dc1eb96421bbbc8c013227c5bb644a3599",
+  420
+ ],
+ "ios/Wingman/App/Looks.swift": [
+  "17af4a232ea7c045ceb5617a03ef25dfa31854cda7127b1e569b9d08cc43cf7e",
+  420
+ ],
+ "ios/Wingman/App/Loopback.swift": [
+  "747f56b47d93e732b72a62a6f5225cfe2e1b7a2cf5df7a58b8024c8381ca3cee",
+  420
+ ],
+ "ios/Wingman/App/MailForm.swift": [
+  "e4e05a288f1ec505fef0b64fe23700d635a391b7bf550b6148096b6b18301f43",
+  420
+ ],
+ "ios/Wingman/App/Marks.swift": [
+  "be9a1b9cc252d50dabef78c79b01120a935529f92429800eaaadac69ed689209",
+  420
+ ],
+ "ios/Wingman/App/MessageEditor.swift": [
+  "f922e10f84628fc9155a21a11704856e6a567c5724db270add445e66be46ca98",
+  420
+ ],
+ "ios/Wingman/App/MiniAnswer.swift": [
+  "8661e9b69f24b5120e4ffc34f4e92e89e04632fff9c394d1544a0a883dbbce94",
+  420
+ ],
+ "ios/Wingman/App/Minis.swift": [
+  "d01fc96d4fb09e32cfb51e7853dde8b51fb3e1bd50958ee9d1458e4f6523ce57",
+  420
+ ],
+ "ios/Wingman/App/Names.swift": [
+  "149fae1bd20ad7960de2f518526f0624bde7915bb1816b2357e98a950544c05b",
+  420
+ ],
+ "ios/Wingman/App/Notes.swift": [
+  "5f065de1782a245999b9dcab1af91de654827810c9d30a599098f373cd5d0b39",
+  420
+ ],
+ "ios/Wingman/App/NotesRoom.swift": [
+  "db4bf7e2514251c4e083b1f17de605febcfdfde87b17be1c9e35353330bd7ad3",
+  420
+ ],
+ "ios/Wingman/App/NotificationSetup.swift": [
+  "7e0c1b0cb82820e77fa56142b3e647a61c5a26de4b32260c73ad25d5f1b17e59",
+  420
+ ],
+ "ios/Wingman/App/Notify.swift": [
+  "c633119b41a2201594b9859e0151eea374aaff05e0b9b32437527a3c33d4cd30",
+  420
+ ],
+ "ios/Wingman/App/Online.swift": [
+  "9a968cf14bdea63afd074822db0e5dbed99e1bdb78079b6ca184942031753ffd",
+  420
+ ],
+ "ios/Wingman/App/Opener.swift": [
+  "2d40caa1e8de2db19e55e778ee9fdcf4c82d89b87915298535c2c2c7d4f4308c",
+  420
+ ],
+ "ios/Wingman/App/Pages.swift": [
+  "9074a7064d1a147c4d0d99219965120739c40298dc0d345612176fbdd4c34a19",
+  420
+ ],
+ "ios/Wingman/App/Paper.swift": [
+  "7f572a13167d8fd9af069df72b692bb7ae10cf2c3b0eaa070fec0ba41085880b",
+  420
+ ],
+ "ios/Wingman/App/People.swift": [
+  "4ad8a18e57d2dd00f8f012768d1de69c974f9ade342e7a0fd12b745e976c77ec",
+  420
+ ],
+ "ios/Wingman/App/Places.swift": [
+  "7730f22c96fcb7f4d7a84e03279e5173e467388b7a0fd0ea12acfd70bf983946",
+  420
+ ],
+ "ios/Wingman/App/Plot.swift": [
+  "42f20167d2ffa3c21be168e8c39b6e29a7f2ad54933ec04af1acfd18dd903c22",
+  420
+ ],
+ "ios/Wingman/App/Post.swift": [
+  "b9d9986474f63b7b33ae8af348cd5b5a6ae1b81b89be135735ee9c0657eedcf6",
+  420
+ ],
+ "ios/Wingman/App/QuestionInbox.swift": [
+  "54325ed2f2812a91e47d10847d418a2c3f8f4e873817c87bf09d8408aab64b97",
+  420
+ ],
+ "ios/Wingman/App/QuickActions.swift": [
+  "9dbe0fdfdeca63d3ec1dddf440a14a5724e516513882cb52377985ab2e8276aa",
+  420
+ ],
+ "ios/Wingman/App/Relay.swift": [
+  "907efa0f61942768fde9096c5a7ece1b48f402c8c28bd2dbddd4833bfecb8b71",
+  420
+ ],
+ "ios/Wingman/App/ReplyPicker.swift": [
+  "fb1d1c886ee372d4cd09b6b81e40be262e1377c813a53f16a05ca8bbdf1e5f45",
+  420
+ ],
+ "ios/Wingman/App/Research.swift": [
+  "75afe2a9c22b4c702a6be565f82734161d2627753b2c88eee5da79f927990d27",
+  420
+ ],
+ "ios/Wingman/App/Review.swift": [
+  "ce8a984bea4b667f868b916c4850b22c52fa26f89d74f38ab94b525524b2b146",
+  420
+ ],
+ "ios/Wingman/App/Rooms.swift": [
+  "bf1f702f184ad3a15fccc52ce0eb35f5d824140e97a8b75db475e92772bc5a2f",
+  420
+ ],
+ "ios/Wingman/App/Round.swift": [
+  "0b5edef8e634844108b1639121b53d89e2e8c6bf15c179a27794d9785179391f",
+  420
+ ],
+ "ios/Wingman/App/Runs.swift": [
+  "ba48d63e0db6745e7d65061c19546916f978012418d909355c98b504177f4063",
+  420
+ ],
+ "ios/Wingman/App/ScreenGuide.swift": [
+  "3eff72d2890c88f2aec5d29f8812eebd7bf043960548bd7c6c5bf495984132c3",
+  420
+ ],
+ "ios/Wingman/App/ScreenLink.swift": [
+  "b1ef55722c08c676d24ee61fc71c0629115e1be8c47093f2c66d0e66dbbadcb8",
+  420
+ ],
+ "ios/Wingman/App/ScreenShare.swift": [
+  "b1a789be8b62bf0077a017e73b75439d5e5bb3343f2f0ea031e257e4fb7cb4f6",
+  420
+ ],
+ "ios/Wingman/App/Services.swift": [
+  "3ea755db369ce4d2fbe0c96cd4afae0a3d117b696899dae0e398282a30902fd9",
+  420
+ ],
+ "ios/Wingman/App/Shelf.swift": [
+  "5c2f0e15ca987d3aaaa0a8f9fd2706650928dde4ea848a654bee4ae0d57e12f1",
+  420
+ ],
+ "ios/Wingman/App/ShortcutRuns.swift": [
+  "d40fcba2660d207d648c6800e2cb143610fe20135aac505ac948a62ddbd0be6d",
+  420
+ ],
+ "ios/Wingman/App/SkillMarket.swift": [
+  "bd988007b8d52fec1dc1ee91da6077a1b8c989a9ab5b72afb602323eca187cec",
+  420
+ ],
+ "ios/Wingman/App/SpeechAudio.swift": [
+  "c3329094abb0b3675dc3be60e75b9d5df95e3f60e4c6e1919a9af522d00216e6",
+  420
+ ],
+ "ios/Wingman/App/SpeechText.swift": [
+  "28775af4a1594d68caac28d5d700122e49448ce8d4d1b750879182bf364315d4",
+  420
+ ],
+ "ios/Wingman/App/Stage.swift": [
+  "243fe1c2b64d74d797cd809df8fbe78729c04b1239def6076af826081c828f92",
+  420
+ ],
+ "ios/Wingman/App/Tact.swift": [
+  "17e0c668e8cca29ad41f8b34bee69e8d27119f130f3c699e5a1bf3e1935c4b70",
+  420
+ ],
+ "ios/Wingman/App/Talk.swift": [
+  "13549adfb3cee9fe19e78998f345655a6b507db7b2a3e0ca8947f5de869ee68f",
+  420
+ ],
+ "ios/Wingman/App/Teach.swift": [
+  "26c69f49b9d160760ac02859d9ac68080395b325f4393acb7bb8faa9fbbf405d",
+  420
+ ],
+ "ios/Wingman/App/Team.swift": [
+  "a8b51e474faaea0515a9c0f16e4fe7daf55136151ad503ffa561a044443cd311",
+  420
+ ],
+ "ios/Wingman/App/TeamModels.swift": [
+  "d5679b52e8d7292f9307454c3b81362da51b3a113638ae584e71cc7e65649c46",
+  420
+ ],
+ "ios/Wingman/App/Tips.swift": [
+  "94bf5f6f54f3992730da6bfe26ff38654dc35c987ccdbd456cab1dd91443b7f7",
+  420
+ ],
+ "ios/Wingman/App/Today.swift": [
+  "dcdf5ae94d3cac631d9a739385080d6ee870ee87b4beb4ce906179ddc552dc1e",
+  420
+ ],
+ "ios/Wingman/App/Tries.swift": [
+  "058697c6079f96f277eb8d49a8e0fffa3b18471db4e974850a69c50f4156d7f5",
+  420
+ ],
+ "ios/Wingman/App/Tunes.swift": [
+  "f490d566ba2a833ded43f88a2d2b5b281c7d9fa914c8329f74e61e53362ef931",
+  420
+ ],
+ "ios/Wingman/App/Updates.swift": [
+  "84e67650cc986c42ba0308c6c68c532f3aea09027b54a081b67df78b6d72506d",
+  420
+ ],
+ "ios/Wingman/App/Usage.swift": [
+  "3b56d0d70a6c413957cf84851499e6b28b5462bf19db80272ec1c78a2446bf30",
+  420
+ ],
+ "ios/Wingman/App/Uses.swift": [
+  "f3e278b76d8acc7196a356fceb58e502f36cdb357027173dfb28fe3cd78a6610",
+  420
+ ],
+ "ios/Wingman/App/Vault.swift": [
+  "745957c9d50221363e4bd3e5718bcf84b190c3e009e2e8db691963fe2af2cb94",
+  420
+ ],
+ "ios/Wingman/App/Views.swift": [
+  "3b3fdbe1621f3970660b05c521e71dfac1eb0611aeee27ed42f1049c89d7daaf",
+  420
+ ],
+ "ios/Wingman/App/VisualPrivacy.swift": [
+  "6e4f7d339d4043458e78fa4ec558b1d17af01bb1f61e3b80e2dd1d4252e2fba8",
+  420
+ ],
+ "ios/Wingman/App/Vocabulary.swift": [
+  "d9341c15fd2b29d9efa33606971920b260f36ad2e62e6a89db03e153e9724193",
+  420
+ ],
+ "ios/Wingman/App/Voice.swift": [
+  "a463489828f2b812750fb8edc91f7370cb2ec89d695b527d47fd8a8b6ecc5e39",
+  420
+ ],
+ "ios/Wingman/App/Voices.swift": [
+  "1c7a1dd1afd7c7cafae2eb494aa75665a03fc95721afe21e555ba681602b6ab2",
+  420
+ ],
+ "ios/Wingman/App/Wallet.swift": [
+  "292f1411c2dbaf70fc3e3ec6b7e3a5fe75c7c3f9b9a527b20cf5801693508766",
+  420
+ ],
+ "ios/Wingman/App/WelcomeChoices.swift": [
+  "57e68d6959711582f4a916c96bf4b7181c27233fbc2a92313d64083004ec6976",
+  420
+ ],
+ "ios/Wingman/App/Whens.swift": [
+  "0159bf09e2715e96ce9610969bbbc3cf40365b04aac7ff9a5ac6ab85f0a98a34",
+  420
+ ],
+ "ios/Wingman/App/WingmanApp.swift": [
+  "335e83c672944854b263b6f83ad21f5fc15f51eee71cca621eeec5713b355788",
+  420
+ ],
+ "ios/Wingman/App/WingmanPhoto.swift": [
+  "9b0b03a1f1d9df9260cce1416204bc58d78d21063fbed20d9ae4639e2502c741",
+  420
+ ],
+ "ios/Wingman/App/WorkShelf.swift": [
+  "ab1e8d9d053c119ecf05d25ac3fc0cb906e5d97ccda831b6a1c315f27c6bb0be",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/Contents.json": [
+  "75cdb326e189ac4953e38f9455465bf7a12e278cf85be5fb180f4c75b525ff3d",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-120.png": [
+  "cd7351a2e896e7d81847d54c1704a403b52a23e34203bd91155ac0e532f5af3f",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-152.png": [
+  "58ecc13c3d268ea0a4e694424a404a6968931c764b9c08f16605e4b62d5fe869",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-167.png": [
+  "6fad4b79a30351de9970e9d807cd59375e2268d769802ab6bf7c1843d2969854",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-180.png": [
+  "35c908de56d3613806ad2c0243d7e8773b5db2f7d3a7213a22148e6209870660",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-20.png": [
+  "df67e8da9a3a52006180dc6aa5efb65387ff956d099763bf62d0f5f4b2fd4dac",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-29.png": [
+  "3682727d7164f66d41571edc609778035fa8a12f1c10a4c7ec9d41852ca5ab8c",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-40.png": [
+  "760d0e57cda2d70197a987e32b7c8bd1ef5d772c7832275e1d4e87a067b344e1",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-58.png": [
+  "a8826416cbd772dad9eb50d1a97d202625257a739ae0a5b7ef89a5ec8fa4dbfb",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-60.png": [
+  "3c42e49a86431c1c5279265ed74849c79664ae8708f5e1c0a20bcf0d967d2457",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-76.png": [
+  "b1ec3bf6151e77bf493f5e17bede736f6357c4c9760f7fc61896893b0750e3a8",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-80.png": [
+  "6957c35231fee832b277a9224899277f780b11bce558559c572eedf05d1a7c0e",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon-87.png": [
+  "1696042dcdd3d06956dc46436829a8883156594a82edab4fb3d6993338f27a62",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/AppIcon.appiconset/icon.png": [
+  "ec6d3a0bf40c3863ecabc52af2f872fd412781b88805ecab15fb965fb03f30f4",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/Contents.json": [
+  "a3393322cd7b4c1e0aa93bebe09abaa91ad891290d1225b0b5d10b5c6f216025",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/Land.imageset/Contents.json": [
+  "267c4af4aa96930fb97badf319efe25f5c25b7809beb9ebe06d6ddaaf2327493",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/Land.imageset/land-day.png": [
+  "348077044769d6bceb06449e764fa3c2de4b8efb6c75c3a875733e5b1c2b7e4a",
+  420
+ ],
+ "ios/Wingman/Assets.xcassets/Land.imageset/land-night.png": [
+  "09949098c22f9963181ffe2d17ddb847fd85e192120ec53c530c128ea409d27f",
+  420
+ ],
+ "ios/Wingman/Config/Config.swift": [
+  "1a2ad1b70d6915de9574b17a72877f66b004fe30621f7d8a370edb4a2fdb119d",
+  420
+ ],
+ "ios/Wingman/Fonts/FunnelDisplay-Medium.ttf": [
+  "0ec6c9a94230303b6935a6801b62e8306d787d3994364ad6ac73006b0307f763",
+  420
+ ],
+ "ios/Wingman/Fonts/FunnelDisplay-SemiBold.ttf": [
+  "83fdfb5844d470eddc73df05058db3ede526c6525fca9b6279877e42395d493b",
+  420
+ ],
+ "ios/Wingman/Fonts/OFL.txt": [
+  "855941f48a274044c113e8d4c1602bd8d1721a96f731555a9d1be08dd8192693",
+  420
+ ],
+ "ios/Wingman/Info.plist": [
+  "96cb8df68582800fd2e829cc1c2c958fad4f33d3186444ba44e8738adef26b0a",
+  420
+ ],
+ "ios/Wingman/Local/BuiltInAnswer.swift": [
+  "af4c1674fec10eca9bb21154d6f5f5cc2e7816d78707cf37d2657537a2f58c1b",
+  420
+ ],
+ "ios/Wingman/Local/FileModel.swift": [
+  "1dd98444c4479c0f32ad9d2246a2d3fe510fa4731d1b75c74e3a89a8b823acf2",
+  420
+ ],
+ "ios/Wingman/Local/HomeComputer.swift": [
+  "7dbf60971d21194e6ac2d61ccd9e459d09c0ddf32f54d46f14aa7c356f7dca33",
+  420
+ ],
+ "ios/Wingman/Local/LocalEngine.swift": [
+  "813be7b01a39c457f9c892e53b6382ac3f0c65acc0bcbf9d84fe7e364eda7795",
+  420
+ ],
+ "ios/Wingman/Local/LocalModels.swift": [
+  "8acfd47ec621da31f27890e8fdfeb810f3acc86b557de0841dc5e939d2b80d3e",
+  420
+ ],
+ "ios/Wingman/Local/LocalModelsView.swift": [
+  "636405ea3dbc67188fcc8b4256a50efcc2d79214cb5da500f1295964c919c27f",
+  420
+ ],
+ "ios/Wingman/Local/MiniRules.swift": [
+  "3718954c4b5ed50bb0aac5d68c14a08abab4effd16bf708325b45b8415e23c46",
+  420
+ ],
+ "ios/Wingman/Local/ModelTransfer.swift": [
+  "f783097a93ba36da0f6c78bcca6084671bfd8d7f238482d8f378ce0e6eeb9084",
+  420
+ ],
+ "ios/Wingman/Local/ModelViews.swift": [
+  "3f3c2fa8eb2ed0e6aaa400e8dc3c82da005fbdf8918923ba17cec5ffdd6f445f",
+  420
+ ],
+ "ios/Wingman/Local/PublicNews.swift": [
+  "9d37f1bbf46dae812cd66a22fb6199c116b215e7807193ce054c95196bc35926",
+  420
+ ],
+ "ios/Wingman/Local/WingletUpdate.swift": [
+  "d4b1705341eb683455509d91e09e7e31d21ee8f1b3d741ad94a17ca1e022cffc",
+  420
+ ],
+ "ios/Wingman/Local/mini.js": [
+  "4b60740cdc359417f04e2b846e1e4675d7a7922df5ac8e65879eef5f76499340",
+  420
+ ],
+ "ios/Wingman/Shared/Shared.swift": [
+  "9a25483ba3cdbb25a312665ea3f230d3dbafd8f883e6d9f9e23c487a90ce14a6",
+  420
+ ],
+ "ios/Wingman/Wingman.entitlements": [
+  "c3e485b4602b68df98bf6aeb1ba9e70df14051509756835cb5657eea2daefca3",
+  420
+ ],
+ "ios/project.yml": [
+  "4f486c209306fa4bac7691b7f79550166e598d831aba1702d58e26ead998db31",
+  420
+ ],
+ "tools/slow_files.py": [
+  "8921794397234d3c1e93709160d97e2b66c692ea4d3f1095ea8466273bae0fb3",
+  420
+ ]
+}

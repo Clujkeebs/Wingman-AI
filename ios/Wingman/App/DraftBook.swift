@@ -25,7 +25,7 @@ final class DraftBook: ObservableObject {
             case "received": return .received
             case "blocked":
                 guard response["ok"] as? Bool == false, let reason = response["reason"] as? String,
-                      reason == "paused" || reason == "worker" else { return .unavailable }
+                      reason == "paused" || reason == "worker" || reason == "question" else { return .unavailable }
                 return .blocked(reason)
             case "status":
                 guard let owner = response["ownerId"] as? Int, owner > 0,
@@ -45,6 +45,7 @@ final class DraftBook: ObservableObject {
 
         init(_ response: [String: Any]?) {
             guard let response, let found = response["received"] as? Bool else { self = .unavailable; return }
+            if response["uncertain"] as? Bool == true { self = .unavailable; return }
             guard found else { self = .missing; return }
             guard response["task"] is Int else { self = .received; return }
             guard let ok = response["ok"] as? Int else { self = .working; return }
@@ -54,6 +55,7 @@ final class DraftBook: ObservableObject {
         var message: String {
             switch self {
             case .blocked(let reason):
+                if reason == "question" { return "The question is still open. Answer it or stop the task before starting more work." }
                 return reason == "paused" ? "Nothing started. The agent was paused. Resume it before sending a new request."
                     : "Nothing started. No eligible AI was available. Check this agent’s AI in Details."
             case .snapshot(let answer): return "Status at the time you asked: " + answer
@@ -240,7 +242,9 @@ struct DraftRecovery: View {
                             if !item.photos.isEmpty { Text("\(item.photos.count) attached photos") }
                         }
                         Section {
-                            if !item.rejected && item.mode == "Screen guidance" {
+                            if item.mode == "On-device request" {
+                                Text("No confirmed local result. Work may have been interrupted. Review your draft and check for any changes before sending again.")
+                            } else if !item.rejected && item.mode == "Screen guidance" {
                                 Text("Screen guidance has no chat receipt. Check the original result before asking again.")
                             } else if !item.rejected {
                                 Text("This may already have run. Checking never sends it again.")
@@ -258,11 +262,16 @@ struct DraftRecovery: View {
                                             checked = DraftBook.Receipt.agent(row, ref: item.id)
                                             return
                                         }
-                                        let result = try? await SharedConfig.get("/v1/deliveries/" + item.id)
-                                        guard book === DraftBook.shared, review?.id == item.id else { return }
+                                        guard !LocalAnswer.on, !Task.isCancelled else { checked = .unavailable; return }
+                                        let result = try? await SharedConfig.readChatValue("/v1/deliveries/" + item.id)
+                                        guard book === DraftBook.shared, review?.id == item.id, !LocalAnswer.on, !Task.isCancelled else { return }
                                         let status = DraftBook.Receipt(result as? [String: Any])
                                         checked = status
                                         if status == .complete {
+                                            if item.place == .wingman {
+                                                await Brain.shared.recoverReceipt(item.id)
+                                                guard book === DraftBook.shared, review?.id == item.id else { return }
+                                            }
                                             await Brain.shared.recover()
                                             guard book === DraftBook.shared, review?.id == item.id else { return }
                                             await Brain.shared.restore()
@@ -294,7 +303,7 @@ struct DraftRecovery: View {
                                 review = nil
                             }.disabled(checking || (!text.isEmpty && text != item.text) || !Hand.shared.of(place).isEmpty ||
                                        (place == .wingman && Stage.shared.photo != nil) ||
-                                       (!item.rejected && item.mode != "Screen guidance" && checked?.canEditAsNew != true))
+                                       (!item.rejected && item.mode != "On-device request" && item.mode != "Screen guidance" && checked?.canEditAsNew != true))
                             if !text.isEmpty && text != item.text { Text("Keep or clear the current draft before editing.") }
                             Button("Discard recovery copy", role: .destructive) { if book === DraftBook.shared { book.finish(item.id) }; review = nil }.disabled(checking)
                         }

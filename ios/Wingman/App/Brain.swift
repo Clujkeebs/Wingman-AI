@@ -223,7 +223,8 @@ final class Brain: ObservableObject {
         for r in requests where !r.finished { r.owner?.hold(r.id, rejected: r.capturing) }
         for capture in captures.values { capture.cancel() }
         captures.removeAll()
-        hereTask?.cancel()
+        for work in localJobs.values { work.cancel() }
+        WorkShelf.shared.clear()
         screenTask?.cancel()
         session = UUID()
         retry?.cancel(); retry = nil
@@ -566,7 +567,7 @@ final class Brain: ObservableObject {
         let book = currentBook, id = UUID().uuidString
         let guide = pictures.isEmpty && jpeg == nil && !Fixture.on &&
             ScreenGuide.requested(WakeWords.strip(text), sharing: ScreenShare.shared.available)
-        let mode = guide ? "Screen guidance" : codex ? "ChatGPT advice" : (pictures.isEmpty ? "Wingman" : "Photos")
+        let mode = guide ? "Screen guidance" : codex ? "ChatGPT advice" : (pictures.isEmpty ? (LocalAnswer.on ? "On-device request" : "Wingman") : "Photos")
         guard book.begin(id, place: place, text: original, mode: mode,
                          photos: codex ? (jpeg.map { [$0] } ?? []) : pictures) else { return nil }
         let outcome = say(text, codex: codex, jpeg: jpeg, spoken: spoken, pictures: pictures, reference: id)
@@ -581,7 +582,7 @@ final class Brain: ObservableObject {
         guard jpeg == nil || codex else { return false }
         let outcome = say(text, codex: codex, jpeg: jpeg, reference: id, admit: { guidance in
             guard epoch == self.session, book === self.currentBook else { return false }
-            let mode = guidance ? "Screen guidance" : codex ? "ChatGPT advice" : "Wingman"
+            let mode = guidance ? "Screen guidance" : codex ? "ChatGPT advice" : (LocalAnswer.on ? "On-device request" : "Wingman")
             return book.begin(id, place: .wingman, text: original, mode: mode, photos: jpeg.map { [$0] } ?? [])
         })
         guard epoch == session, book === currentBook else { return false }
@@ -604,6 +605,11 @@ final class Brain: ObservableObject {
         let t = WakeWords.strip(text)
         guard !t.isEmpty else { // only the name was said
             if spoken { onSpeak?("What do you need?", true) } else { notice = "What do you need?" }
+            return .rejected
+        }
+        if let held = MiniRules.shared.withdrawn(t) {
+            notice = held
+            if spoken { onSpeak?(held, true) }
             return .rejected
         }
         if VisualPrivacy.shared.handle(t) { return .consumed }
@@ -647,6 +653,18 @@ final class Brain: ObservableObject {
             notice = "This request needs a server. Choose a compatible model before sending."
             return .rejected
         }
+        let binding = OwnAis.shared.sendingRoute
+        if !Fixture.on, !staysHere, !codex, !Self.stops(t), book === DraftBook.shared {
+            guard binding != nil else {
+                notice = "Checking the server AI. Your draft is here. If this persists, refresh Your AIs or update the server."
+                Task { await OwnAis.shared.load(); await AssistantState.shared.refresh() }
+                return .rejected
+            }
+            if AssistantState.shared.selected && !AssistantState.shared.active {
+                notice = "Reconnect ChatGPT or choose an on-device model. Your draft is still here."
+                return .rejected
+            }
+        }
         if !codex, pictures.isEmpty, jpeg == nil, camera, !Fixture.on, !Self.stops(t) {
             guard !staysHere, !ScreenLink.covered else {
                 notice = "Camera message wasn’t sent. Close the camera to send text only."
@@ -672,6 +690,7 @@ final class Brain: ObservableObject {
                       call == LiveCall.shared.active, target == LiveCall.shared.agent,
                       destination == Stage.shared.at,
                       corner == Stage.shared.corner, advice == SharedConfig.useChatGPT,
+                      binding == OwnAis.shared.sendingRoute,
                       !self.staysHere else { return false }
                 #if DEBUG
                 if self.testCamera != nil { return true }
@@ -784,15 +803,38 @@ final class Brain: ObservableObject {
     /// Answered by a model here: you turned that on, your server is away, or nothing there can answer yet.
     private var staysHere: Bool { LocalAnswer.on || (LocalAnswer.ready && ((offline && !connected) || HomeFeed.shared.needsAi)) }
 
+    @discardableResult
+    func sendWork(_ message: String, intent: WorkIntent) -> Bool {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !staysHere, !Self.stops(text), WorkShelf.shared.available,
+              !SharedConfig.useChatGPT, !Eyes.shared.open, MiniRules.shared.withdrawn(text) == nil,
+              !AssistantState.shared.selected || AssistantState.shared.active else { return false }
+        let id = UUID().uuidString
+        guard currentBook.begin(id, place: .wingman, text: message, mode: "Server task") else { return false }
+        deliver(text, reference: id, intent: intent)
+        return true
+    }
+
     private func deliver(_ t: String, codex wanted: Bool = false, jpeg: Data? = nil, spoken: Bool = false, heard: String? = nil, others: [String] = [], pictures: [Data] = [], reference: String? = nil,
-                         captureValid: (@MainActor () -> Bool)? = nil) {
+                         captureValid: (@MainActor () -> Bool)? = nil, intent: WorkIntent? = nil) {
         let book = currentBook, epoch = session
         let visual = VisualPrivacy.shared.generation
         let privateRoute = LocalAnswer.on, advice = SharedConfig.useChatGPT
         if captureValid == nil { quieten(all: true) }
         let codex = wanted && !LocalAnswer.on
         let id = reference ?? UUID().uuidString
-        var payload: [String: Any] = ["text": t, "ref": id, "originDevice": SharedConfig.deviceName]
+        let stopAll = !codex && Self.stops(t)
+        var payload: [String: Any] = ["text": stopAll ? "stop everything" : t, "ref": id, "originDevice": SharedConfig.deviceName]
+        let binding = !codex && !staysHere && !Self.stops(t) ? OwnAis.shared.sendingRoute : nil
+        if let binding { payload["replyBinding"] = binding }
+        let grouped = binding != nil && pictures.isEmpty && jpeg == nil && captureValid == nil &&
+            WorkShelf.shared.available && book === DraftBook.shared
+        if grouped {
+            let active = requests.contains { !$0.finished && $0.id != id }
+            if let thread = WorkShelf.shared.sending(id, active: active, intent: intent) { payload["thread"] = thread }
+            if let after = intent?.after { payload["after"] = after }
+            if let replace = intent?.replace { payload["replace"] = replace }
+        }
         if !codex && AssistantState.shared.selected && !Self.stops(t) {
             payload["requireCodex"] = true
         }
@@ -801,7 +843,7 @@ final class Brain: ObservableObject {
         if spoken, !codex {
             payload["source"] = "voice"
             payload["listen"] = Voice.shared.lastHeard
-            if !others.isEmpty { payload["others"] = Array(others.prefix(3)) }
+            if !stopAll, !others.isEmpty { payload["others"] = Array(others.prefix(3)) }
         }
         if codex {
             if let jpeg { payload["jpeg"] = jpeg.base64EncodedString() }
@@ -821,8 +863,8 @@ final class Brain: ObservableObject {
             trimHistory()
         }
         setState("working", codex ? "Asking ChatGPT" : "Working")
-        if Alone.on, Self.stops(t) { hereTask?.cancel(); complete(id, ["ok": true, "say": "Stopped."]); return }
-        if pictures.isEmpty, captureValid == nil, !codex, !Self.stops(t), staysHere || (offline && !connected && MiniAnswer.knows(t)) { answerHere(id, t); return }
+        if Alone.on, Self.stops(t) { for job in localJobs.values { job.cancel() }; complete(id, ["ok": true, "say": "Stopped."]); return }
+        if intent == nil, pictures.isEmpty, captureValid == nil, !codex, !Self.stops(t), staysHere || (offline && !connected && MiniAnswer.knows(t)) { answerHere(id, t); return }
         // One POST owns delivery. The socket supplies progress, never a second attempt.
         let window = codex ? nil : CommandWindow()
         Task {
@@ -835,7 +877,10 @@ final class Brain: ObservableObject {
                 complete(id, ["ok": false, "say": "Update your server or choose ChatGPT answers only. Nothing sent."], speak: false)
                 return
             }
-            guard privateRoute == LocalAnswer.on, advice == SharedConfig.useChatGPT,
+            guard intent == nil || grouped,
+                  !grouped || WorkShelf.shared.available,
+                  privateRoute == LocalAnswer.on, advice == SharedConfig.useChatGPT,
+                  binding == nil || binding == OwnAis.shared.sendingRoute,
                   (pictures.isEmpty || visual == VisualPrivacy.shared.generation) else {
                 requests[row].capturing = false
                 book.hold(id, rejected: true)
@@ -848,13 +893,18 @@ final class Brain: ObservableObject {
                 requests[row].progress = "Sending"
             }
             do {
-                let path = codex ? "/v1/codex/ask" : "/v1/say?json=1"
+                let path: String
+                if codex { path = "/v1/codex/ask-once" }
+                else if stopAll { path = "/v1/work/stop-all?json=1" }
+                else if grouped { path = "/v1/work/say?json=1" }
+                else { path = "/v1/say-bound?json=1" }
                 let receipt = try await postTurn(path, payload)
                 guard epoch == session, book === currentBook else { return }
                 guard receipt["ok"] is Bool else { throw SharedConfig.APIError.invalid }
                 if let returned = receipt["ref"] as? String, returned != id { throw SharedConfig.APIError.invalid }
                 if let assigned = requests.first(where: { $0.id == id })?.task,
                    let returned = receipt["task"] as? Int, assigned != returned { throw SharedConfig.APIError.invalid }
+                if grouped { WorkShelf.shared.accepted(id, thread: receipt["thread"] as? String) }
                 complete(id, receipt)
             }
             catch {
@@ -905,10 +955,11 @@ final class Brain: ObservableObject {
         requests[i].answeredBy = ReplyName.label(e["model"] as? String ?? "")
         requests[i].finished = true
         requests[i].ended = Date()
-        requests[i].failed = !ok
-        requests[i].uncertain = false
+        let waiting = e["workState"] as? String == "waiting"
+        requests[i].failed = !ok && !waiting
+        requests[i].uncertain = waiting
         requests[i].reply = say.isEmpty ? (ok ? "Done." : "You moved on before this was finished.") : say
-        requests[i].progress = ok ? "Done" : requests[i].needsWeb ? "Choose a source" : "Needs attention"
+        requests[i].progress = waiting ? "Check Tasks" : ok ? "Done" : requests[i].needsWeb ? "Choose a source" : "Needs attention"
         lastDoneMs = e["ms"] as? Double ?? e["doneMs"] as? Double
         // Keep recognized labels out of Lock Screen updates and shared widget defaults.
         if !requests[i].quiet || i == 0 {
@@ -935,16 +986,62 @@ final class Brain: ObservableObject {
         requests = (requests + mine.map(Request.init)).sorted { $0.started > $1.started }
     }
 
+    static func matchedReceipt(_ envelope: [String: Any], ref: String, expected: Int?, after: Double) -> [String: Any]? {
+        guard envelope["received"] as? Bool == true, let row = envelope["row"] as? [String: Any],
+              let id = row["id"] as? Int, id > 0, envelope["task"] as? Int == id,
+              expected == nil || expected == id, row["client_ref"] as? String == ref,
+              let ok = row["ok"] as? Int, ok == 0 || ok == 1, envelope["ok"] as? Int == ok,
+              (row["ts"] as? Double ?? 0) > after, row["reply"] is String else { return nil }
+        return row
+    }
+
+    // Read-only. A lookup never replays a turn or speaks a second time.
+    @discardableResult
+    func recoverReceipt(_ ref: String) async -> Bool {
+        let epoch = session, book = currentBook, cutoff = clearedAt
+        guard !Fixture.on, !LocalAnswer.on, UUID(uuidString: ref) != nil,
+              let receipt = await get("/v1/deliveries/" + ref) as? [String: Any],
+              epoch == session, book === currentBook, !LocalAnswer.on, cutoff == clearedAt, !Task.isCancelled else { return false }
+        let old = requests.first { $0.id == ref }
+        guard let row = Self.matchedReceipt(receipt, ref: ref, expected: old?.task, after: cutoff),
+              let id = row["id"] as? Int, let ok = row["ok"] as? Int, let reply = row["reply"] as? String,
+              !requests.contains(where: { $0.id != ref && $0.task == id }) else { return false }
+        if let old {
+            guard !old.finished, !old.capturing, old.here.isEmpty, old.owner == nil || old.owner === book else { return false }
+            complete(ref, ["ok": ok == 1, "task": id, "model": row["model"] as? String ?? "", "say": reply], speak: false)
+        } else {
+            guard let pending = book.visible.first(where: { $0.id == ref && $0.place == .wingman && !$0.rejected }),
+                  let lane = row["lane"] as? String, !reply.isEmpty, (pending.mode == "ChatGPT advice") == (lane == "codex"),
+                  let stamp = row["ts"] as? Double else { return false }
+            let turn = Request(id: ref, text: pending.text, codex: lane == "codex", task: id,
+                               progress: ok == 1 ? "Done" : "Needs attention", answeredBy: ReplyName.label(row["model"] as? String ?? ""),
+                               reply: reply, finished: true, failed: ok != 1, started: Date(timeIntervalSince1970: stamp / 1000))
+            requests.insert(turn, at: requests.firstIndex(where: { $0.started < turn.started }) ?? requests.count)
+            if ok == 1 { book.finish(ref) }
+        }
+        Cards.shared.put(row["cards"], task: id)
+        Cards.shared.undo(task: id, row["back"] as? Int)
+        return true
+    }
+
     func recover() async {
         let epoch = session, book = currentBook
-        guard requests.contains(where: { !$0.finished && !$0.capturing && $0.here.isEmpty }),
-              let items = await get("/v1/tasks?n=100") as? [[String: Any]],
-              session == epoch, book === currentBook else { return }
+        guard !LocalAnswer.on, !Fixture.on else { return }
         for r in requests where !r.finished && !r.capturing && r.here.isEmpty {
-            guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id || (r.task != nil && $0["id"] as? Int == r.task) }),
-                  let ok = row["ok"] as? Int else { continue }
-            if let id = row["id"] as? Int { Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int) }
-            complete(r.id, ["ok": ok == 1, "task": row["id"] as Any, "model": row["model"] as? String ?? "", "say": row["reply"] as? String ?? "The answer is in Settings, More, Everything it did."], speak: false)
+            guard epoch == session, book === currentBook, !Task.isCancelled else { return }
+            await recoverReceipt(r.id)
+        }
+        guard epoch == session, book === currentBook, !Task.isCancelled, !LocalAnswer.on,
+              requests.contains(where: { !$0.finished && !$0.capturing && $0.here.isEmpty }),
+              let items = await get("/v1/tasks?n=100") as? [[String: Any]],
+              session == epoch, book === currentBook, !LocalAnswer.on else { return }
+        // Legacy fallback. Numeric task IDs alone can be reused on a different server.
+        for r in requests where !r.finished && !r.capturing && r.here.isEmpty {
+            guard let row = items.first(where: { ($0["client_ref"] as? String) == r.id }),
+                  let id = row["id"] as? Int, r.task == nil || r.task == id, (row["ts"] as? Double ?? 0) > clearedAt,
+                  let ok = row["ok"] as? Int, let reply = row["reply"] as? String else { continue }
+            Cards.shared.put(row["cards"], task: id); Cards.shared.undo(task: id, row["back"] as? Int)
+            complete(r.id, ["ok": ok == 1, "task": id, "model": row["model"] as? String ?? "", "say": reply], speak: false)
         }
     }
 
@@ -956,7 +1053,12 @@ final class Brain: ObservableObject {
     /// Brings back what you asked before the app closed, from any of your devices.
     func restore() async {
         let current = session, book = currentBook
-        guard !Fixture.on, let rows = await get("/v1/tasks?n=60") as? [[String: Any]], session == current, book === currentBook else { return }
+        guard !Fixture.on, !LocalAnswer.on, let rows = await get("/v1/tasks?n=60") as? [[String: Any]], session == current, book === currentBook, !LocalAnswer.on else { return }
+        for item in book.visible.filter({ $0.place == .wingman && !$0.rejected && ["Wingman","ChatGPT advice","Photos"].contains($0.mode) }).prefix(4) {
+            guard session == current, book === currentBook, !LocalAnswer.on, !Task.isCancelled else { return }
+            if !rows.contains(where: { $0["client_ref"] as? String == item.id }) { await recoverReceipt(item.id) }
+        }
+        guard session == current, book === currentBook, !LocalAnswer.on, !Task.isCancelled else { return }
         var known = Set(requests.map(\.id))
         var tasks = Set(requests.compactMap(\.task))
         var older: [Request] = []
@@ -991,7 +1093,14 @@ final class Brain: ObservableObject {
 
     /// Clears the conversation here and the brain's recent context. Memory, rules and History stay.
     func startOver() {
-        cancelCurrent()
+        WorkShelf.shared.startNew()
+        if requests.contains(where: { !$0.finished }) {
+            requests.removeAll(where: { $0.finished })
+            lastSay = ""
+            SaidHere.forget()
+            notice = "New conversation. Your earlier requests are still in Tasks."
+            return
+        }
         clearedAt = Date().timeIntervalSince1970 * 1000
         requests.removeAll(where: \.finished)
         lastSay = ""
@@ -1070,7 +1179,18 @@ final class Brain: ObservableObject {
             } catch { notice = error.localizedDescription }
         }
     }
-    private var hereTask: Task<Void, Never>?
+    private var localJobs: [String: Task<Void, Never>] = [:]
+    private var localTail: String?
+
+    /// Local inference is foreground work. These rows retain their draft and are never auto-resumed.
+    func pauseLocalWork() {
+        for (id, job) in localJobs {
+            guard let row = requests.first(where: { $0.id == id && !$0.finished }),
+                  !row.onComputer, row.kept else { continue }
+            job.cancel()
+            complete(id, ["ok": false, "say": "Local work was interrupted. Review your saved draft before trying again."], speak: false)
+        }
+    }
     private func answerHere(_ id: String, _ text: String) {
         let recent = requests.filter { !$0.here.hasPrefix("Screen") && $0.finished && !$0.failed && $0.id != id && Date().timeIntervalSince($0.ended ?? $0.started) < 1800 }
         if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].here = LocalAnswer.ready ? LocalAnswer.name : UIDevice.current.model; requests[i].kept = LocalAnswer.on; requests[i].progress = "Checking your request" }
@@ -1084,9 +1204,16 @@ final class Brain: ObservableObject {
                   let i = self.requests.firstIndex(where: { $0.id == id && $0.running && $0.reply.isEmpty }) else { return }
             self.requests[i].progress = detail
         }
-        let previous = hereTask
-        previous?.cancel()
-        hereTask = Task {
+        let previous = localTail.flatMap { localJobs[$0] }
+        localTail = id
+        if previous != nil, let i = requests.firstIndex(where: { $0.id == id }) {
+            requests[i].progress = "Queued on this device"
+        }
+        localJobs[id] = Task { @MainActor in
+            defer {
+                localJobs[id] = nil
+                if localTail == id { localTail = nil }
+            }
             do {
                 await previous?.value
                 try Task.checkCancellation()
@@ -1163,7 +1290,7 @@ final class Brain: ObservableObject {
                         return
                     }
                     if question {
-                        let input = LocalAnswer.turns(rules: LocalAnswer.questionRules, before: before, now: text)
+                        let input = LocalAnswer.turns(rules: LocalAnswer.questionRules + MiniRules.shared.planning(text), before: before, now: text)
                         let answer = try await explain(input, model: model, progress: report)
                         try Task.checkCancellation()
                         guard current() else { throw CancellationError() }
@@ -1196,7 +1323,7 @@ final class Brain: ObservableObject {
                 // Imported models and computers must finish and pass the same
                 // prose checks as Winglet before displaying an answer.
                 let general = LocalAnswer.rules(device: UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad")
-                let turns = LocalAnswer.turns(rules: question ? LocalAnswer.questionRules : general, before: before, now: text)
+                let turns = LocalAnswer.turns(rules: (question ? LocalAnswer.questionRules : general) + MiniRules.shared.planning(text), before: before, now: text)
                 let said = try await LocalAnswer.ask(turns, source, writing: question, question: question, model: selected, progress: report) { [weak self] piece in
                     guard let self, current(), let i = self.requests.firstIndex(where: { $0.id == id && !$0.finished }) else { return }
                     self.requests[i].reply += piece
@@ -1248,7 +1375,7 @@ final class Brain: ObservableObject {
         quieten(all: true)
         let turns = requests.filter { !$0.finished && (id == nil || $0.id == id) }
         if id == nil || turns.contains(where: { $0.here.hasPrefix("Screen") }) { screenTask?.cancel() }
-        if id == nil || turns.contains(where: { !$0.here.isEmpty && !$0.here.hasPrefix("Screen") }) { hereTask?.cancel() }
+        for turn in turns { localJobs[turn.id]?.cancel() }
         let epoch = session, book = currentBook
         let remote = turns.filter { !$0.capturing && $0.here.isEmpty && ($0.owner == nil || $0.owner === book) }.map(\.id)
         for i in requests.indices where !requests[i].finished && (id == nil || requests[i].id == id) {
@@ -1272,7 +1399,7 @@ final class Brain: ObservableObject {
                 for start in stride(from: 0, to: remote.count, by: 40) {
                     guard session == epoch, book === currentBook else { return }
                     let batch = Array(remote.dropFirst(start).prefix(40))
-                    let result = try await postTurn("/v1/tasks/interrupt", ["refs": batch], timeout: 6)
+                    let result = try await postTurn("/v1/work/interrupt", ["refs": batch], timeout: 6)
                     guard session == epoch, book === currentBook else { return }
                     let stopped = result["stopped"] as? [String] ?? []
                     for i in requests.indices where stopped.contains(requests[i].id) { requests[i].reply = "Stop requested." }
@@ -1296,6 +1423,6 @@ final class Brain: ObservableObject {
         #if DEBUG
         if testBook != nil { return nil }
         #endif
-        return try? await SharedConfig.get(path)
+        return try? await SharedConfig.readChatValue(path)
     }
 }

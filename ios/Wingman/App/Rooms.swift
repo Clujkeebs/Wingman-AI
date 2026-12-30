@@ -437,12 +437,17 @@ struct AgentTalk: View {
         let name = agent?.name ?? "", code = agent?.code == true
         let headerStopsRun = agent?.working == true && agent?.run != nil
         let needsStop = voice.speaking || (!headerStopsRun && (agent?.working == true || agent?.run != nil))
-        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: needsStop, typed: $typed, typing: $typing, level: voice.level, questionPending: !questions.isEmpty,
+        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: needsStop, typed: $typed, typing: $typing, level: voice.level, questionPending: !questions.isEmpty || agent?.waiting == true,
                     talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {
                         if voice.speaking { voice.stopSpeaking() }
                         else { Task { await chat.say("stop") } }
-                    }, send: send) {
+                    }, send: { send() }) {
                         ShareStatus()
+                        if let a = agent, a.waiting, a.options.isEmpty, !a.questionID.isEmpty, !typed.isEmpty,
+                           MiniRules.shared.agentIntent(typed) == "work" {
+                            Button("Answer this question") { send(answering: a.questionID) }
+                                .frame(minHeight: 44).accessibilityHint(Text(a.question))
+                        }
                         if chat.pending > 0 { ProgressView("Sending…").font(.footnote) }
                         if privateAnswers && !Alone.on {
                             NoteLine(text: "This agent runs on your server. Private mode is on.", button: "Use server") { privateAnswers = false }
@@ -460,10 +465,11 @@ struct AgentTalk: View {
             .padding(.horizontal, page.gutter).padding(.vertical, 8).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
     }
-    private func send() {
+    private func send(answering questionID: String? = nil) {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let held = MiniRules.shared.withdrawn(text) { Brain.shared.notice = held; return }
         let words = typed
-        if Hand.shared.give(words, on: .agent(slug), accepted: {
+        if questionID == nil, Hand.shared.give(words, on: .agent(slug), accepted: {
             if typed == words { typed = "" }
             if stage.drafts[.agent(slug)] == words { stage.drafts[.agent(slug)] = "" }
         }) { Haptics.tick(); return }
@@ -472,12 +478,12 @@ struct AgentTalk: View {
         let book = DraftBook.shared
         guard !LocalAnswer.on else { Brain.shared.notice = "Private chat is on. This draft is still here."; return }
         guard book.begin(id, place: .agent(slug), text: typed, mode: "Agent") else { return }
-        typed = ""; typing = false
+        typed = ""
         stage.drafts[.agent(slug)] = "" // here too: the page may be gone before the field says so
         Haptics.tick()
         Task {
             guard book === DraftBook.shared else { book.hold(id, rejected: true); return }
-            await chat.say(text, reference: id)
+            await chat.say(text, reference: id, questionID: questionID)
         }
     }
     private func follow() async {
@@ -565,7 +571,11 @@ struct AgentTop: View {
             Spacer(minLength: 8)
             LiveCallButton(target: agent).labelStyle(.iconOnly)
             if agent.working, agent.run != nil { Button(action: stop) { QuietLabel(text: "Stop") }.buttonStyle(Pressed()).disabled(stopping).keyboardShortcut(.escape, modifiers: []).accessibilityLabel("Stop \(agent.name)") }
-            Button(action: more) { RoundKey(icon: "ellipsis", size: 44) }.buttonStyle(Pressed()).accessibilityLabel("More about \(agent.name)")
+            Menu {
+                Button("Check progress") { Task { await AgentChat.open(agent.slug).inspect() } }
+                    .disabled(LocalAnswer.on)
+                Button("Details", action: more)
+            } label: { RoundKey(icon: "ellipsis", size: 44) }.accessibilityLabel("More about \(agent.name)")
         }
         .modifier(TalkTop(page: page, alone: alone))
     }
@@ -719,6 +729,7 @@ struct NewTalk: View {
     }
     private func send() {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let held = MiniRules.shared.withdrawn(text) { Brain.shared.notice = held; return }
         guard !text.isEmpty else { return }
         typed = ""; typing = false; stage.drafts[.new] = ""
         new.make(text)

@@ -142,12 +142,13 @@ struct GroupTalk: View {
     }
     private func send() {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let held = MiniRules.shared.withdrawn(text) { Brain.shared.notice = held; return }
         guard !text.isEmpty, !chat.sending else { return }
         let id = UUID().uuidString
         let book = DraftBook.shared
         guard !LocalAnswer.on else { Brain.shared.notice = "Private chat is on. This draft is still here."; return }
         guard book.begin(id, place: .group(slug), text: typed, mode: "Group") else { return }
-        typed = ""; typing = false; stage.drafts[.group(slug)] = ""
+        typed = ""; stage.drafts[.group(slug)] = ""
         Haptics.tick()
         Task {
             guard book === DraftBook.shared else { book.hold(id, rejected: true); return }

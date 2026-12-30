@@ -24,7 +24,7 @@ import type { Provider } from "../core/models.js";
 import { asData, scan } from "../core/firewall.js";
 import { KINS, SHAPES } from "../core/birds.js";
 import { fromOf } from "../core/known.js";
-import { redact } from "../core/redact.js";
+import { sensitiveFact, redact } from "../core/redact.js";
 import { beginning, StepWatch, type OwnerStep } from "../core/steps.js";
 import { agentEnv } from "../core/agent-env.js";
 import { chownSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -104,6 +104,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
   });
   const txt = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const mine = scope === "me", agent = scope.startsWith("agent-") ? w.agents.get(scope.slice(6)) : null;
+  let goalRevision = agent ? w.goals.on(agent.id)?.revision : undefined;
   const pick = (name: string) => { const a = w.agents.find(name); if (!a) throw new Error(`No agent fits "${name}". There are: ${w.agentList().map(x => x.name).join(", ") || "none"}.`); return a; };
   /** Under the answer stands who has it now, live, with a tap to its own page. */
   const working = (slug: string) => { if (mine) w.showAgent(slug, w.warmTask); };
@@ -251,7 +252,8 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
       const l = () => w.runs.items(agent.id).map(i => `#${i.id} ${i.what} (done when: ${i.done_when})`).join("\n") || "nothing open"; if (a.do === "list") return l(); if (taint.on) throw new Error("not while something suspicious was read");
       if (a.do === "add") { const i = w.runs.add(agent.id, a.what ?? "", a.done_when ?? "", a.serves ?? ""); return `#${i.id} is on it`; } if (!a.id) throw new Error("say which: id"); if (!w.runs.close(a.id, agent.id, a.do === "done" ? "done" : "dropped", a.proof ?? "")) throw new Error("there is no such open item"); return `closed. Open:\n${l()}`; })),
     tool("my_goal", "Being locked in: you go on round after round by yourself until one thing is done. do: start (what; until: ISO time; rounds) for an end-to-end launch the owner requests, or when the owner says to lock in, keep going or not stop until it is done; done (said: what shows it; everything on my_list has to be closed first); stuck (said: what stands in the way and what they would have to do); show.", { do: z.enum(["start", "done", "stuck", "show"]), what: z.string().max(600).optional(), until: z.string().max(40).optional(), launch: z.boolean().optional().describe("For a requested end-to-end app launch, including preparation for distribution and outreach. Never implies permission to publish or spend."), review: z.boolean().optional().describe("Require review even for standing permissions during this goal."), rounds: z.number().int().min(1).max(40).optional(), said: z.string().max(600).optional() }, async a => tryIt(() => {
-      if (a.do === "show") return w.goals.line(agent) || "you are not locked in on anything"; if (a.do === "start") { if (taint.on && !taint.seen) throw new Error("not while something suspicious was read"); const until = a.until == null ? null : Date.parse(a.until); w.goals.start(agent, a.what ?? "", { until, launch: a.launch, review: a.review, most: a.rounds, now: false }); return "you are locked in. Put the parts on my_list now and begin; after this run the next one starts by itself"; }
+      if (a.do === "show") return w.goals.line(agent) || "you are not locked in on anything"; if (a.do === "start") { if (taint.on && !taint.seen) throw new Error("not while something suspicious was read"); const until = a.until == null ? null : Date.parse(a.until); w.goals.start(agent, a.what ?? "", { until, launch: a.launch, review: a.review, most: a.rounds, now: false }); goalRevision = w.goals.on(agent.id)?.revision; return "you are locked in. Put the parts on my_list now and begin; after this run the next one starts by itself"; }
+      if (goalRevision !== w.goals.on(agent.id)?.revision) throw new Error("The mission changed.");
       w.goals.end(agent, a.do, a.said ?? ""); return a.do === "done" ? "closed. Now say in your last message what came of it, in at most three sentences: they hear exactly that" : "closed. They hear what you wrote"; })),
     LEARN, USAGE,
     tool("colleague", "The owner's other agents, when one of them knows something better or it is their job. do: who (who there is and what they do), ask (name; what: exactly what you need, with everything they have to know). It is written into a thread between you two. You don't wait for it: do the rest, and you are woken with the answer.", { do: z.enum(["who", "ask"]), name: z.string().max(60).optional(), what: z.string().max(4000).optional() }, async a => tryIt(() => {
@@ -292,11 +294,14 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
     name: "wingman", version: "0.1.0", alwaysLoad: true,
     tools: ([...teamTools,
       tool("recall", "Search Wingman's memory (about the owner, their apps, accounts, projects, past runs).", { query: z.string() }, async a => txt((await w.memory.recall(a.query, [...w.core.scopes(a.query), scope], 8)).map(m => `- (${m.layer}) ${m.body}`).join("\n") || "nothing stored")),
-      tool("remember", "Keep something for good in the owner's Tact memory, where every AI they use finds it: a fact or preference about them (semantic) or how they want something done (procedural). One clear sentence.", { text: z.string(), layer: z.enum(["semantic", "procedural", "episodic"]).optional() }, async a => {
-        if (a.layer === "episodic") { await w.memory.add("episodic", a.text, { scope }); return txt("stored"); }
-        // Something suspicious was read: it stays here, and never reaches the memory his other AIs work from.
-        if (taint.on) { await w.memory.add(a.layer ?? "semantic", a.text, { scope }); return txt("stored for this job only"); }
-        await w.core.remember(a.text, { layer: a.layer, said: mine, project: agent ? w.core.projectOf(agent) : undefined }); return txt("stored"); }),
+      tool("remember", "Ask before saving one owner preference for future model prompts. No credentials or permissions.", { text: z.string(), layer: z.enum(["semantic", "procedural", "episodic"]).optional() }, async a => {
+        const text=a.text.trim();
+        if (!mine || taint.on || !text || text.length>300 || sensitiveFact(text) || scan(text).flagged || a.layer==="episodic")
+          return txt("Nothing saved. The owner can review a safe preference in What it remembers.");
+        const answer = await w.askConfirm("Remember “"+text+"” on the server?", ["Future AI providers can see this preference. It grants no permissions."], false);
+        if(answer!=="approved") return txt("Nothing saved.");
+        w.core.preference(text);
+        return txt("Saved in What it remembers."); }),
       tool("show", "Put a card under your answer, drawn by their device. kinds: choices (title, note, value, picture or link as https addresses you really saw; they tap one and you hear which), checklist (items to tick), table (columns, rows), facts (label, value, trend), chart (line or bar; points as [label, number]), text (title, text: something you wrote for them to use, whole and ready to copy, in plain text without Markdown). Real data only, never made-up numbers or pictures.", { card: Card }, async a => tryIt(() => {
         const c = a.card as z.infer<typeof Card>; if (c.kind === "mini" && !w.minis.get(c.slug)) throw new Error("there is no such app"); if (c.kind === "file" && !w.shelf.file(c.id)) throw new Error("there is no such file");
         if (c.kind === "text") {
@@ -305,7 +310,7 @@ export function buildServers(w: Wingman, scope: string, taint: Taint = w.taint, 
           if (!w.drawsText) { const f = w.shelf.take(`${(c.title ?? "").replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/\s+/g, " ").trim() || "Text"}.txt`, Buffer.from(c.text), true); w.show({ kind: "file", id: f.id }, { task: mine ? w.warmTask : null, agent }); return "handed over as a file. Do not repeat what is in it."; }
         }
         w.show(c, { task: mine ? w.warmTask : null, agent }); return c.kind === "text" ? "shown, with a button to copy it. Do not repeat it, and do not copy it for them." : "shown. Do not repeat what is on it."; })),
-      tool("give_file", "Hand the owner a file from your own folder: a PDF, a picture, a table, a recording. It appears in the conversation, to open, save and send on.", { path: z.string(), title: z.string().optional().describe("the file name they see") }, async a => tryIt(() => { const f = w.shelf.give(a.path, w.workdir(scope), agent?.id ?? null, a.title); w.show({ kind: "file", id: f.id }, { task: mine ? w.warmTask : null, agent }); return `handed over: ${f.name}`; })),
+      tool("give_file", "Hand the owner a file from your own folder: a PDF, a picture, a table, a recording. It appears in the conversation, to open, save and send on.", { path: z.string(), title: z.string().optional().describe("the file name they see") }, async a => tryIt(() => { const f = w.shelf.give(a.path, w.workdir(scope), agent?.id ?? null, a.title); w.show({ kind: "file", id: f.id }, { task: mine ? w.warmTask : null, agent }); if (agent && goalRevision) w.goals.recordFile(agent,goalRevision,f.id); return `handed over: ${f.name} (file #${f.id})`; })),
       ...(mine ? [tool("remove_app", "Delete one of their small apps with everything in it. Only when they asked for exactly that. They can take it back for a day (take_back).", { app: z.string() }, async a => tryIt(() => { const m = w.minis.find(a.app); if (!m) throw new Error(`there is no app called ${a.app}. There are: ${w.minis.list().map(x => x.spec.title).join(", ") || "none"}`); return w.dropMinis([m.slug]); }))] : []),
       tool("make_app", MAKE_APP, { app: MiniSpec, changes: z.string().optional().describe("the title of the app this replaces, when it is a change") }, async a => tryIt(() => {
         const was = a.changes ? w.minis.find(a.changes) : null; if (a.changes && !was) throw new Error(`there is no app called ${a.changes}`); const m = w.minis.save(a.app, was?.slug);
@@ -519,6 +524,8 @@ export class WarmSession {
 
   /** The session must not inherit the request that happened to start it: that one's device, task and stop signal would stick. */
   start() { if (!this.q) this.w.outside(() => this.open()); }
+  // Used only for one isolated request. Keep its abort signal, task and device scope.
+  startForRequest() { if (!this.q) this.open(); }
   private open() {
     this.started = Date.now();
     this.about = this.w.aboutMe();

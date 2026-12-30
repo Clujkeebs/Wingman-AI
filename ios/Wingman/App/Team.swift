@@ -99,7 +99,7 @@ final class AgentChat: ObservableObject {
                 missionSkills = MissionSkill.catalog(row["missionSkills"])
                 catalogLoaded = true
             }
-            supportsStatus = row["directReceipt"] as? Int == 1
+            supportsStatus = row["boundDecisions"] as? Int == 1
             agent = AgentItem(row)
             let now = (row["messages"] as? [[String: Any]] ?? []).compactMap(AgentMessage.init)
             if now != messages { messages = now }
@@ -133,13 +133,22 @@ final class AgentChat: ObservableObject {
     private var screenTask: Task<Void, Never>?
     func closeGuide() { screenTask?.cancel(); screenReply = "" }
 
-    nonisolated static func statusQuestion(_ text: String) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            .range(of: #"^(?:status|what['’]s the status|any updates?|how['’]s it going|how is it going|what are you working on)[.!?]*$"#,
-                   options: .regularExpression) != nil
+    static func statusQuestion(_ text: String) -> Bool {
+        ["inspect", "clarify"].contains(MiniRules.shared.agentIntent(text))
     }
 
-    func say(_ text: String, spoken: Bool = false, reference: String? = nil) async {
+    func inspect() async {
+        guard !Fixture.on, isCurrentBook, !LocalAnswer.on else { return }
+        do {
+            let row = try await SharedConfig.readFromChat(path + "/status")
+            guard isCurrentBook, !Task.isCancelled, !LocalAnswer.on else { return }
+            deliveryNote = row["answer"] as? String ?? "Status unavailable."
+        } catch {
+            if isCurrentBook && !LocalAnswer.on { deliveryNote = "Couldn’t check progress. Refresh or update your server." }
+        }
+    }
+
+    func say(_ text: String, spoken: Bool = false, reference: String? = nil, questionID: String? = nil) async {
         let book = DraftBook.shared
         guard scope === book else {
             if let reference { book.hold(reference, rejected: true) }
@@ -149,50 +158,59 @@ final class AgentChat: ObservableObject {
         var dispatched = false
         defer { if !dispatched && reference != nil { book.finish(ref) } }
         guard !Fixture.on else { return }
-        if VisualPrivacy.shared.handle(text) { return }
-        if ScreenLink.covered && ScreenGuide.requested(text, sharing: true) {
-            Brain.shared.notice = "Eyes closed. Tap Open eyes to allow screen access."
+        if let held = MiniRules.shared.withdrawn(text) {
+            dispatched = true
+            if reference != nil { book.hold(ref, rejected: true) }
+            deliveryNote = held
             return
         }
-        Brain.shared.ownerSpeaking()
-        closeGuide()
-        if ScreenShare.shared.available, ScreenGuide.stops(text) {
-            ScreenShare.shared.disconnect()
-            Brain.shared.notice = "Screen access is off. Tap the red indicator to stop the iPadOS broadcast."
-            return
-        }
-        if !ScreenShare.shared.available && ScreenGuide.requiresFrame(text) {
-            screenReply = ScreenGuide.missing
-            return
-        }
-        if ScreenGuide.requested(text, sharing: ScreenShare.shared.available) {
-            screenReply = "Checking the shared screen…"
-            let hush = Voice.shared.hushes
-            screenTask = Task {
-                do {
-                    let result = try await ScreenShare.shared.guide(text, privateOnly: LocalAnswer.on, advice: false, agent: slug)
-                    try Task.checkCancellation()
-                    screenReply = result.text
-                    if spoken && Speech.When.current.allows(spoken: true) && hush == Voice.shared.hushes {
-                        if let receipt = result.receipt, ServerVoice.chosen, !LocalAnswer.on { Voice.shared.say(receipt) }
-                        else { Voice.shared.say(result.text, kept: result.local) }
-                    }
-                } catch { if !Task.isCancelled { screenReply = error.localizedDescription } }
+        if questionID == nil {
+            if VisualPrivacy.shared.handle(text) { return }
+            if ScreenLink.covered && ScreenGuide.requested(text, sharing: true) {
+                Brain.shared.notice = "Eyes closed. Tap Open eyes to allow screen access."
+                return
             }
-            return
+            Brain.shared.ownerSpeaking()
+            closeGuide()
+            if ScreenShare.shared.available, ScreenGuide.stops(text) {
+                ScreenShare.shared.disconnect()
+                Brain.shared.notice = "Screen access is off. Tap the red indicator to stop the iPadOS broadcast."
+                return
+            }
+            if !ScreenShare.shared.available && ScreenGuide.requiresFrame(text) {
+                screenReply = ScreenGuide.missing
+                return
+            }
+            if ScreenGuide.requested(text, sharing: ScreenShare.shared.available) {
+                screenReply = "Checking the shared screen…"
+                let hush = Voice.shared.hushes
+                screenTask = Task {
+                    do {
+                        let result = try await ScreenShare.shared.guide(text, privateOnly: LocalAnswer.on, advice: false, agent: slug)
+                        try Task.checkCancellation()
+                        screenReply = result.text
+                        if spoken && Speech.When.current.allows(spoken: true) && hush == Voice.shared.hushes {
+                            if let receipt = result.receipt, ServerVoice.chosen, !LocalAnswer.on { Voice.shared.say(receipt) }
+                            else { Voice.shared.say(result.text, kept: result.local) }
+                        }
+                    } catch { if !Task.isCancelled { screenReply = error.localizedDescription } }
+                }
+                return
+            }
         }
         let name = agent?.name ?? HomeFeed.shared.agents.first { $0.slug == slug }?.name
         guard !LocalAnswer.on else {
             back(text, "Private is on, so I didn’t send that. \(name ?? "It") works on your server. To talk to it, turn private off in Settings, Your AIs.")
             return
         }
-        let status = Self.statusQuestion(text)
-        if status && !supportsStatus {
+        let status = questionID == nil && Self.statusQuestion(text)
+        if !supportsStatus && MiniRules.shared.agentIntent(text) != "stop" {
             await load()
             guard book === DraftBook.shared, !Task.isCancelled, !LocalAnswer.on, supportsStatus else {
                 dispatched = true
                 if reference != nil { book.hold(ref, rejected: true) }
-                if book === DraftBook.shared { deliveryNote = "Couldn’t confirm status support. Refresh the agent or update your server. Nothing sent." }
+                else if book === DraftBook.shared { back(text, "Refresh the agent or update your server. Nothing sent.") }
+                if book === DraftBook.shared { deliveryNote = "Couldn’t verify safe question handling. Refresh the agent or update your server. Nothing sent." }
                 return
             }
         }
@@ -202,11 +220,13 @@ final class AgentChat: ObservableObject {
         defer { pending -= 1 }
         do {
             dispatched = true
-            let response = try await SharedConfig.postFromChat(path + "/say", ["text": text, "ref": ref, "direct": true])
+            var payload: [String: Any] = ["text": text, "ref": ref, "direct": true]
+            if let questionID { payload["question"] = questionID; payload["intent"] = "answer" }
+            let response = try await SharedConfig.postFromChat(path + (status ? "/status" : "/decide"), payload)
             guard book === DraftBook.shared else { book.hold(ref); return }
             if response["kind"] as? String == "blocked", response["ref"] as? String == ref {
                 if reference != nil { book.hold(ref, rejected: true) }
-                deliveryNote = response["reason"] as? String == "paused" ? "Paused. Resume explicitly before starting work." : "No eligible AI. Check this agent’s AI in Details. Nothing started."
+                deliveryNote = DraftBook.Receipt.agent(response, ref: ref).message
                 return
             }
             guard response["ok"] as? Bool == true else { throw SharedConfig.APIError.invalid }

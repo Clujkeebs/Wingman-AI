@@ -38,7 +38,7 @@ struct ReplyPicker: View {
             return LocalAnswer.selectionLabel
         }
         if advice { return "ChatGPT · advice" }
-        if assistant.active { return "ChatGPT" }
+        if assistant.selected { return assistant.active ? "ChatGPT" : "Reconnect ChatGPT" }
         return ais.reply.isEmpty ? "Choose AI" : ais.reply
     }
     var body: some View {
@@ -61,7 +61,7 @@ struct ReplyPicker: View {
             }
             if !Alone.on {
                 Section("Server · pinned agents keep their AI") {
-                    Button("Auto") { select("auto") }
+                    Button("Server Auto") { select("auto") }
                     Button("Server default") { select("server") }
                     if !feed.guest {
                         Button(assistant.connected ? "ChatGPT options…" : "Connect ChatGPT…") { connect = true }
@@ -71,7 +71,7 @@ struct ReplyPicker: View {
                     }
                 }
             }
-            if !ais.problem.isEmpty && !Alone.on {
+            if (!ais.problem.isEmpty || ais.sendingRoute == nil) && !Alone.on {
                 Button("Retry loading server models") { Task { await ais.load(); await assistant.refresh() } }
             }
             if Alone.on { Button("Pair a server for ChatGPT…") { Stage.shared.settings("ais") } }

@@ -56,6 +56,7 @@ final class Stage: ObservableObject {
     /// The board lies over the talk, where there is no place beside it.
     @Published var skills = false
     @Published var quickActions = false
+    @Published var workList = false
     @Published var who = false
     /// Shows who does what: beside the talk when that place is free, else over it.
     func openBoard(beside: Bool) {
@@ -271,6 +272,7 @@ struct ShellView: View {
         .sheet(isPresented: $services.mailForm) { MailForm() }
         .sheet(isPresented: $stage.skills) { SkillMarket() }
         .sheet(isPresented: $stage.quickActions) { QuickActions() }
+        .sheet(isPresented: $stage.workList) { WorkList() }
         .sheet(isPresented: $stage.who) { BoardSheet() }
         .sheet(item: $pages.showing) { SignInPage(want: $0).presentationSizing(.page) }
         .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
@@ -468,6 +470,7 @@ struct RoomBack: ViewModifier {
 
 struct SideList: View {
     enum Style { case full, faces, names }
+    @ObservedObject private var work = WorkShelf.shared
     let style: Style, canFold: Bool
     @Environment(\.dynamicTypeSize) private var type
     @EnvironmentObject var brain: Brain
@@ -497,6 +500,19 @@ struct SideList: View {
             ScrollView {
                 VStack(spacing: style == .names ? 8 : 2) {
                     wingman
+                    if !Fixture.on && style != .faces {
+                        Button { stage.workList = true } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label("Tasks and chats", systemImage: "list.bullet.rectangle")
+                                if style == .full {
+                                    if let title = work.focusedTitle { Text(title).font(.caption).foregroundStyle(.secondary) }
+                                    let active = brain.requests.filter { !$0.finished }.count
+                                    if active > 0 { Text("\(active) in progress").font(.caption) }
+                                }
+                            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).padding(.horizontal, 8)
+                    }
                     if !feed.agents.isEmpty { head("Your agents") }
                     ForEach(feed.team + feed.sessions) { a in row(a) }
                     if !feed.groups.isEmpty { head("Groups") }

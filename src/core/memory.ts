@@ -7,7 +7,7 @@
 // to FTS5 alone when embeddings are off or failing. Scope is 'me' (shared) or a project slug: a
 // project never sees another project's memory.
 import { DB } from "./db.js";
-import { redact } from "./redact.js";
+import { redact, sensitiveFact } from "./redact.js";
 
 export type Layer = "episodic" | "semantic" | "procedural";
 export interface Mem { id: number; layer: Layer; scope: string; key: string | null; body: string; tags: string; score?: number }
@@ -70,6 +70,7 @@ export class Memory {
 
   /** RRF of BM25 and cosine. scopes: which walls this caller may see (e.g. ['me', 'project-x']). */
   async recall(query: string, scopes: string[] = ["me"], k = 6, layers?: Layer[]): Promise<Mem[]> {
+    if (sensitiveFact(query)) return [];
     const ph = scopes.map(() => "?").join(",");
     const layerSql = layers?.length ? ` and m.layer in (${layers.map(() => "?").join(",")})` : "";
     const args = [...scopes, ...(layers ?? [])];

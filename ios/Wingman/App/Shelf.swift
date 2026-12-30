@@ -193,6 +193,7 @@ final class Hand: ObservableObject {
         guard owner === DraftBook.shared else { return true }
         guard !pending(p) else { return true }
         guard !things.isEmpty else { return false }
+        if let held = MiniRules.shared.withdrawn(words) { Brain.shared.notice = held; return true }
         guard !LocalAnswer.on else { Brain.shared.notice = "Private is on, so files stay on this device."; return true }
         func received() {
             withAnimation(Spring.answer) { held[p]?.removeAll { things.contains($0) } }

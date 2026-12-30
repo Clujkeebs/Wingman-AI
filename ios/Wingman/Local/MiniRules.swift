@@ -39,6 +39,18 @@ final class MiniRules {
     private static var zone: String { TimeZone.current.identifier }
 
     /// What needs no model at all: sums, the clock, the calendar, lists, timers, sound. Nil: that is for a model.
+    func withdrawn(_ text: String) -> String? {
+        guard let result = call("checkIntent", [text]) as? String else { return "Couldn’t check this request. Please try again." }
+        return result.isEmpty ? nil : result
+    }
+    func compare(_ kind: String, rows: [[String: Any]], budget: String) -> String {
+        call("planDraft", [kind, rows, budget]) as? String ?? "Couldn’t compare these entries."
+    }
+    func planning(_ text: String) -> String {
+        let extra = call("planningAdvice", [text]) as? String ?? ""
+        return extra.isEmpty ? "" : " " + extra
+    }
+    func agentIntent(_ text: String) -> String { call("agentIntent", [text]) as? String ?? "work" }
     func holdCommand(_ text: String) -> String? { call("holdCommand", [text]) as? String }
     enum Conversation: String { case question, lookup, access, other }
     func conversation(_ text: String) -> Conversation {
@@ -46,6 +58,7 @@ final class MiniRules {
     }
     /// Suggest only. A nil recommendation retains the existing default.
     func preferredSource(_ text: String) -> String? { call("preferredSource", [text]) as? String }
+    func declinedSearch(_ text: String) -> Bool { (call("declinesLookup", [text]) as? Bool) ?? true }
     func privateTerms(_ text: String) -> Bool { (call("privateTerms", [text]) as? Bool) ?? true }
     func topic(_ text: String) -> String { call("topic", [text]) as? String ?? "" }
     func references(_ index: String, _ object: [String: Any]) -> [[String: String]]? {

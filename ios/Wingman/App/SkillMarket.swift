@@ -45,6 +45,16 @@ struct SkillMarket: View {
                     Text("These templates add text to your Wingman draft. Review it before sending.")
                         .font(.subheadline).foregroundStyle(Palette.ink2)
                 }
+                let plans = DraftKind.allCases.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+                if !plans.isEmpty {
+                    Section("Local planners") {
+                        ForEach(plans, id: \.self) { kind in
+                            NavigationLink { DraftPlanner(kind: kind) } label: {
+                                Label(kind.title, systemImage: kind.icon).frame(minHeight: 44)
+                            }
+                        }
+                    }
+                }
                 ForEach(["Saved", "Everyday", "Create", "Work"], id: \.self) { group in
                     let list = ChatSkill.filtered(search, pins: pins, section: group)
                     if !list.isEmpty {
@@ -58,9 +68,9 @@ struct SkillMarket: View {
                         }
                     }
                 }
-                if ChatSkill.filtered(search, pins: pins).isEmpty { Text("No matching templates.") }
+                if plans.isEmpty && ChatSkill.filtered(search, pins: pins).isEmpty { Text("No matching templates.") }
             }
-            .searchable(text: $search, prompt: "Search templates")
+            .searchable(text: $search, prompt: "Search planners and templates")
             .navigationTitle("Draft templates")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(item: $selected) { skill in detail(skill) }
@@ -84,5 +94,155 @@ struct SkillMarket: View {
                 if let data = try? JSONEncoder().encode(ids) { saved = String(decoding: data, as: UTF8.self) }
             }
         }.navigationTitle(skill.title)
+    }
+}
+
+
+enum DraftKind: String, CaseIterable {
+    case shopping, trip, schedule
+    var title: String {
+        switch self {
+        case .shopping: return "Compare shopping offers"
+        case .trip: return "Plan a trip"
+        case .schedule: return "Check a schedule"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .shopping: return "cart"
+        case .trip: return "suitcase"
+        case .schedule: return "calendar"
+        }
+    }
+}
+
+struct DraftPlan: Codable {
+    enum SaveIssue: Error { case unsafeEntry }
+    struct Entry: Codable, Identifiable {
+        var id = UUID()
+        var name = "", amount = "", fees = ""
+        var start = Date.now
+        var end = Date.now.addingTimeInterval(3600)
+        var row: [String: Any] {
+            ["name": name, "amount": amount, "fees": fees,
+             "start": Int(start.timeIntervalSince1970 / 60) * 60000,
+             "end": Int(end.timeIntervalSince1970 / 60) * 60000]
+        }
+    }
+    var entries = [Entry()]
+    var budget = ""
+}
+
+extension DraftBook {
+    private func planURL(_ kind: DraftKind) -> URL {
+        directory.appendingPathComponent("plan-" + kind.rawValue + ".plist")
+    }
+    func readPlan(_ kind: DraftKind) throws -> DraftPlan? {
+        let url = planURL(kind)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try PropertyListDecoder().decode(DraftPlan.self, from: Data(contentsOf: url))
+    }
+    func storePlan(_ value: DraftPlan?, kind: DraftKind) throws {
+        let url = planURL(kind)
+        if let value {
+            // Validate the storage boundary too. A hardware keyboard can paste
+            // arbitrary text into a decimal field. Allow partially typed prices.
+            let amounts = [value.budget] + value.entries.flatMap { [$0.amount, $0.fees] }
+            guard (1...12).contains(value.entries.count),
+                  amounts.allSatisfy({ $0.isEmpty || ($0.utf16.count <= 10 && $0.range(of: #"^[0-9]{1,7}([.,][0-9]{0,2})?\z"#, options: .regularExpression) != nil) }),
+                  value.entries.allSatisfy({ $0.name.utf16.count <= 90 && !MiniRules.shared.privateTerms($0.name) })
+            else { throw DraftPlan.SaveIssue.unsafeEntry }
+            try save(value, url)
+        }
+        else if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+}
+
+/// Separate from the message editor and provider. Only the reviewed search box can leave this view.
+private struct DraftPlanner: View {
+    let kind: DraftKind
+    @Environment(\.openURL) private var openURL
+    @State private var book: DraftBook?
+    @State private var plan = DraftPlan()
+    @State private var query = ""
+    @State private var note = ""
+    @State private var deleting = false
+    @State private var loaded = false
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Stays on this device. Only saved drafts resume. Don’t enter credentials or payment details.")
+                if kind != .schedule {
+                    TextField("Budget in USD (optional)", text: $plan.budget).keyboardType(.decimalPad)
+                }
+                if kind != .shopping { Text("All times in " + TimeZone.current.identifier) }
+            }
+            ForEach($plan.entries) { $entry in
+                Section {
+                    TextField(kind == .shopping ? "Offer or store" : "Activity", text: $entry.name)
+                    if kind != .schedule {
+                        TextField("Price in USD", text: $entry.amount).keyboardType(.decimalPad)
+                        TextField("Fees, shipping and taxes", text: $entry.fees).keyboardType(.decimalPad)
+                    }
+                    if kind != .shopping {
+                        DatePicker("Starts", selection: $entry.start)
+                        DatePicker("Ends", selection: $entry.end)
+                    }
+                    if plan.entries.count > 1 {
+                        Button("Remove entry", role: .destructive) {
+                            let id = entry.id
+                            plan.entries.removeAll { $0.id == id }
+                        }
+                    }
+                }
+            }
+            Section {
+                Button("Add entry") { plan.entries.append(.init()) }.disabled(plan.entries.count >= 12)
+                Text(MiniRules.shared.compare(kind.rawValue, rows: plan.entries.map(\.row), budget: plan.budget))
+                    .textSelection(.enabled).monospacedDigit()
+                Button("Save draft on this device") { save(plan) }
+                Button("Delete draft", role: .destructive) { deleting = true }
+                if !note.isEmpty { Text(note) }
+            }
+            if kind != .schedule {
+                Section {
+                    TextField("Public search terms", text: $query)
+                    Button("Open DuckDuckGo in browser") {
+                        guard let book, book === DraftBook.shared, !Fixture.on,
+                              !MiniRules.shared.privateTerms(query), !MiniRules.shared.declinedSearch(query),
+                              let url = Research.destination(nil, query: query) else {
+                            note = "Use short public terms without private details or links."
+                            return
+                        }
+                        openURL(url) { ok in if !ok { note = "Couldn’t open the browser." } }
+                    }.disabled(query.isEmpty || Fixture.on)
+                } footer: {
+                    Text("Only the terms you enter here go to DuckDuckGo when you tap. Check the source and enter prices yourself.")
+                }
+            }
+        }
+        .navigationTitle(kind.title)
+        .disabled(!loaded || book !== DraftBook.shared)
+        .task {
+            guard book == nil else { return }
+            let scope = DraftBook.shared
+            book = scope
+            do { plan = try scope.readPlan(kind) ?? DraftPlan(); loaded = true }
+            catch { note = "Couldn’t restore this draft. It has been left unchanged." }
+        }
+        .confirmationDialog("Delete this plan from the device?", isPresented: $deleting) {
+            Button("Delete draft", role: .destructive) { save(nil) }
+        }
+    }
+    private func save(_ value: DraftPlan?) {
+        guard let book, book === DraftBook.shared, loaded else { return }
+        do {
+            try book.storePlan(value, kind: kind)
+            if value == nil { plan = DraftPlan() }
+            note = value == nil ? "Draft deleted." : "Draft saved."
+        } catch DraftPlan.SaveIssue.unsafeEntry {
+            note = "Use short public labels and only USD amounts in cost fields. The saved copy is unchanged."
+        } catch { note = "Couldn’t update this draft. The previous copy is unchanged." }
     }
 }

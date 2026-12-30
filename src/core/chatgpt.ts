@@ -117,7 +117,7 @@ export class ChatGPT {
   }
 
   // Serialize login, logout and polling so two devices never start competing logins.
-  account(action: "status" | "login" | "cancel" | "logout" = "status"): Promise<AccountState> {
+  account(action: "status" | "verify" | "login" | "cancel" | "logout" = "status"): Promise<AccountState> {
     const result = this.chain.then(() => this.update(action));
     this.chain = result.then(() => {}, () => {});
     return result;
@@ -140,7 +140,8 @@ export class ChatGPT {
     // A completion event can be missed while the device is in Safari.
     // Reconcile with the actual account without extending the life of the pending code.
     if (!this.pending) this.timeout();
-    const { account } = await this.rpc("account/read", { refreshToken: false });
+    // Explicit revalidation only. Never refresh on each poll while Safari is open.
+    const { account } = await this.rpc("account/read", { refreshToken: action === "verify" && !this.pending });
     if (account?.type === "chatgpt") {
       this.pending = undefined;
       this.message = undefined;

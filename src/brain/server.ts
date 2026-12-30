@@ -1,3 +1,4 @@
+import { withdrawal, agentIntent } from "../core/withdrawal.js";
 // HTTP + WebSocket surface of the brain. Every route but /health and the static web dot (/app) needs the owner token.
 //   POST /v1/say            {text}            -> SSE: ack, delta, done (or JSON with ?json=1)
 //   POST /v1/speech         {text, voice?}    -> audio/wav, one sentence (503 while the voice loads)
@@ -13,7 +14,8 @@ import { MOTIONS, ACCENTS } from "../core/birds.js";
 import { missionKey } from "./goals.js";
 import { methods, missionSkills } from "./mission-skills.js";
 import { TACT_ENDPOINT } from "../core/tact.js";
-import { redactPrivate } from "../core/redact.js";
+import { scan as scanFact } from "../core/firewall.js";
+import { sensitiveFact, redactPrivate } from "../core/redact.js";
 import { siteOf } from "../core/vault.js";
 import { transcribe, SttError } from "./transcribe.js";
 import { DEFAULT_VOICE, VOICES, speak } from "./speech.js";
@@ -80,16 +82,19 @@ const json = (res: ServerResponse, code: number, obj: unknown) => { res.writeHea
 // Older clients have no reference. For new clients claim the ID before the first
 // await. Never retry an uncertain side effect just because the connection died.
 async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target: string, input: unknown, send: () => Promise<object>, localStatus?: () => object, agentCreated?: number) {
-  if (ref == null) return json(res, 200, await send());
-  if (typeof ref !== "string" || !/^[\w-]{8,80}$/.test(ref)) return json(res, 400, { error: "Invalid message reference." });
+  const sendResult = (result: any) => json(res, result.kind === "conflict" ? 409 : 200, result);
+  if (ref == null && !localStatus) return sendResult(await send());
+  if (ref != null && (typeof ref !== "string" || !/^[\w-]{8,80}$/.test(ref))) return json(res, 400, { error: "Invalid message reference." });
+  if (ref != null && (w.work.owns(ref) || kvGet(w.db,"turn:v1:"+ref) || w.db.prepare("select 1 from tasks where client_ref=?").get(ref)))
+    return json(res,409,{error:"This reference belongs to a different request."});
   const key = "delivery:" + ref;
   const digest = createHash("sha256").update(JSON.stringify([target, input])).digest("hex");
-  const old = kvGet(w.db, key);
+  const old = ref == null ? null : kvGet(w.db, key);
   if (old) {
     const saved = JSON.parse(old);
     if (saved.digest !== digest) return json(res, 409, { error: "This reference belongs to a different message." });
     if (!saved.result) return json(res, 409, { error: "Delivery is unconfirmed. Check the conversation before sending again." });
-    return json(res, 200, saved.result);
+    return sendResult(saved.result);
   }
   const record = { digest, at: Date.now(), ...(agentCreated == null ? {} : { target, agentCreated }) };
   if (localStatus) {
@@ -98,11 +103,11 @@ async function deliverOnce(w: Wingman, res: ServerResponse, ref: unknown, target
     let result: object;
     try {
       result = localStatus();
-      kvSet(w.db, key, JSON.stringify({ ...record, result }));
+      if (ref != null) kvSet(w.db, key, JSON.stringify({ ...record, result }));
       w.db.exec("commit");
     } catch (error) { w.db.exec("rollback"); throw error; }
     w.emit({ type: "agents" });
-    return json(res, 200, result);
+    return sendResult(result);
   }
   kvSet(w.db, key, JSON.stringify(record));
   const result = await send();
@@ -185,7 +190,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
     route(req, res, url).catch(e => { w.log(`request failed: ${e?.message ?? e}`); failed(res, e, "That didn't work."); });
   });
   /** After a body that was cut off, the connection is of no more use. */
-  const failed = (res: ServerResponse, e: any, say: string) => { if (res.headersSent) return void res.end(); const big = e?.message === "body too large"; if (big) res.setHeader("connection", "close"); json(res, big ? 413 : 500, { error: big ? "That is too much at once." : say }); };
+  const failed = (res: ServerResponse, e: any, say: string) => { if (res.headersSent) return void res.end(); const big = e?.message === "body too large"; if (big) res.setHeader("connection", "close"); json(res, big ? 413 : e?.code==="TURN_CONFLICT" ? 409 : 500, { error: big ? "That is too much at once." : say }); };
   /** Their computers: which are in, let one in, sign one out. "me" is the one that asks. */
   const live = new Map<number, number>(); // programs on computers that are there right now, and how many lines each has: a new one may come before the old one ends
   const doors = async (req: IncomingMessage, res: ServerResponse, p: string, person: number): Promise<unknown> => {
@@ -306,14 +311,24 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         }
       }
       if (!authed(req, url)) { if (site.lost(req, res, url)) return; return json(res, 401, { error: "owner token required" }); }
-      if (p === "/v1/screen/guide" || p === "/v1/tasks/interrupt") {
+      // Old servers ignore unknown JSON fields. A guarded write must never reach a legacy handler there.
+      const bound = p === "/v1/say-bound", stopAll = p === "/v1/work/stop-all";
+      const scopedInterrupt = p === "/v1/work/interrupt";
+      const shortcut = p === "/v1/shortcut/say";
+      if (bound || stopAll || scopedInterrupt || shortcut || req.method === "POST" && /^\/v1\/agents\/[a-z0-9-]+\/(?:decide|status)$/.test(p)) {
+        res.setHeader("Cache-Control","no-store");
+        if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res,403,{error:"Owner access required."});
+        if ((bound || stopAll || shortcut) && (req.method !== "POST" || url.searchParams.get("json") !== "1"))
+          return json(res,405,{error:"Use a guarded JSON request."});
+      }
+      if (scopedInterrupt || p === "/v1/screen/guide" || p === "/v1/tasks/interrupt") {
         res.setHeader("cache-control", "no-store");
         if (!eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, {});
         if (req.method !== "POST") return json(res, 405, {});
-        if (p === "/v1/tasks/interrupt") {
+        if (scopedInterrupt || p === "/v1/tasks/interrupt") {
           const b = z.object({ refs: z.array(z.string().min(1).max(120)).min(1).max(40) }).strict().safeParse(JSON.parse(await body(req, 8000)));
           if (!b.success) return json(res, 400, {});
-          return json(res, 200, { stopped: b.data.refs.filter(ref => w.interrupt(ref)) });
+          return json(res, 200, { stopped: b.data.refs.filter(ref => w.work.owns(ref) ? w.work.cancel(ref) : w.interrupt(ref)) });
         }
         const b = screenQuestion.safeParse(JSON.parse(await body(req, 830_000)));
         if (!b.success) return json(res, 400, {});
@@ -390,17 +405,46 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (p === "/v1/assistant" && req.method === "POST") {
           const opts = z.object({ use: z.boolean().optional(), vision: z.boolean().optional(), unattended: z.boolean().optional() }).strict().safeParse(JSON.parse(await body(req)));
           if (!opts.success) return json(res, 400, { error: "Expected assistant preferences." });
+          if (opts.data.use && !(await w.gptAccount("verify")).connected) return json(res,409,{error:"Reconnect ChatGPT before choosing it."});
           return json(res, 200, w.configureGPT(opts.data));
         }
         if (p === "/v1/context/reset" && req.method === "POST") {
           w.resetContext();
           return json(res, 200, { ok: true });
         }
-        if (p === "/v1/context" && req.method === "GET") return json(res, 200, {
-          facts: w.memory.list("me", "semantic").slice(0,40).map(({id,body}) => ({ id, body })),
+        if (p === "/v1/context/fact" && req.method === "POST") {
+          if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res,403,{error:"Owner access required."});
+          const input = z.object({consent:z.literal(true), text:z.string().trim().min(1).max(300),
+            id:z.number().int().positive().optional(), revision:z.string().regex(/^personal:[a-f0-9]{32}$/).optional()})
+            .strict().safeParse(JSON.parse(await body(req,4096)));
+          if (!input.success || !!input.data.id!==!!input.data.revision || sensitiveFact(input.data.text) || scanFact(input.data.text).flagged)
+            return json(res,400,{error:"Confirm a short preference without passwords, keys, codes or private messages."});
+          const {id,text}=input.data,revision="personal:"+randomBytes(16).toString("hex"), now=Date.now();
+          if (id) {
+            const changed=w.db.prepare("update memory set body=?,key=?,updated=?,vec=null where id=? and scope='me' and layer='semantic' and key=?")
+              .run(text,revision,now,id,input.data.revision!);
+            if (!changed.changes) return json(res,409,{error:"This memory changed. Refresh before editing."});
+            return json(res,200,{id,revision});
+          }
+          // No embedding or Tact request. Local SQLite FTS triggers maintain the search index.
+          return json(res,200,w.core.preference(text));
+        }
+        if (p === "/v1/context" && req.method === "GET") {
+          const facts = w.memory.list("me","semantic").slice(0,40)
+            .map(({id,body,key}) => ({id,body,...(key?.startsWith("personal:") ? {revision:key}:{})}));
+          // Keep all saved preferences reachable even after newer facts push them out of recents.
+          if (url.searchParams.get("preferences")==="all" && !inner && eq(req.headers.authorization ?? "", "Bearer " + token)) {
+            const shown=new Set(facts.map(f=>f.id));
+            const saved=w.db.prepare("select id,body,key as revision from memory where scope='me' and layer='semantic' and key like 'personal:%' order by updated desc,id desc")
+              .all() as {id:number;body:string;revision:string}[];
+            facts.push(...saved.filter(f=>!shown.has(f.id)));
+          }
+          return json(res, 200, {
+          facts,
           lessons: w.db.prepare("select id,summary as body from tact_runs where kind='lesson' order by id desc limit 40").all(),
           recent: w.db.prepare("select count(*) as n from (select id from tasks where ok=1 and lane in ('quick','screen','direct') and ts>=? limit 5)").get(w.contextSince)?.n
-        });
+          });
+        }
         if (p === "/v1/tact/lesson" && req.method === "POST") {
           const text = String(JSON.parse(await body(req)).text ?? "").trim();
           if (!text || text.length > 290) return json(res, 400, { error: "Use 1 to 290 characters." });
@@ -410,6 +454,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (p === "/v1/context/forget" && req.method === "POST") {
           const data = JSON.parse(await body(req));
           if (!Number.isSafeInteger(data.id)) return json(res, 400, { error: "Missing ID" });
+          if (data.kind==="fact" && (data.revision!=null || w.db.prepare("select 1 from memory where id=? and key like 'personal:%'").get(data.id))) {
+            if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res,403,{error:"Owner access required."});
+            if (typeof data.revision!=="string" || !data.revision.startsWith("personal:") ||
+                !w.db.prepare("delete from memory where id=? and key=? and scope='me' and layer='semantic'").run(data.id,data.revision).changes)
+              return json(res,409,{error:"Memory changed. Refresh first."});
+            return json(res,200,{ok:true});
+          }
           if (data.kind === "lesson") w.db.prepare("delete from tact_runs where kind='lesson' and id=?").run(data.id);
           else if (data.kind === "fact" && w.db.prepare("select id from memory where scope='me' and layer='semantic' and id=?").get(data.id)) await w.core.forget(data.id);
           else return json(res, 404, { error: "Unknown memory" });
@@ -430,11 +481,13 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const action = p.slice("/v1/codex/".length);
         if (action === "status" && req.method === "GET") return json(res, 200, await w.gptAccount());
         if (req.method !== "POST") return json(res, 405, { error: "POST required" });
-        if (action === "login" || action === "cancel" || action === "logout") {
+        if (action === "verify" || action === "login" || action === "cancel" || action === "logout") {
           return json(res, 200, await w.gptAccount(action));
         }
-        if (action === "ask") {
+        if (action === "ask" || action === "ask-once") {
           const b = JSON.parse(await body(req, 3_000_000));
+          if (action === "ask-once" && !z.string().uuid().safeParse(b?.ref).success)
+            return json(res,400,{error:"A message reference is required."});
           let image: Buffer | undefined;
           if (b.jpeg !== undefined) {
             if (typeof b.jpeg !== "string") return json(res, 400, { error: "Invalid image" });
@@ -445,7 +498,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           }
           const text = String(b.text ?? "").trim();
           if (!text) return json(res, 400, { error: "A question is required" });
-          return json(res, 200, await w.askChatGPT(text, typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
+          if (withdrawal(text)) return json(res, 409, { error: withdrawal(text) });
+          return json(res, 200, await w.askChatGPT(text, typeof b.ref === "string" ? b.ref : undefined,
             Number.isSafeInteger(b.previous) ? b.previous : undefined, image));
         }
         return json(res, 404, { error: "Unknown Codex action" });
@@ -581,7 +635,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         if (!b.success) return json(res, 400, { error: "Pick an AI for replies." });
         if (b.data.choice === "chatgpt") {
           if (inner || !eq(req.headers.authorization ?? "", "Bearer " + token)) return json(res, 403, { error: "Owner access required." });
-          if (!(await w.gptAccount()).connected) return json(res, 409, { error: "Reconnect ChatGPT before selecting it." });
+          if (!(await w.gptAccount("verify")).connected) return json(res, 409, { error: "Reconnect ChatGPT before selecting it." });
         }
         try { return json(res, 200, w.chooseReply(b.data.choice)); }
         catch (e: any) { return json(res, 400, { error: e.message }); }
@@ -641,6 +695,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (m[2] === "say") {
             const b = JSON.parse(await body(req)), text = String(b.text ?? "").trim();
             if (!text || text.length > 8000) return json(res, 400, { error: "Use 1 to 8,000 characters." });
+          if (withdrawal(text)) return json(res, 409, { error: withdrawal(text) });
             return await deliverOnce(w, res, b.ref, "group:" + g.id, text, async () => { w.groups.say(g, text); return { ok: true }; });
           }
           return json(res, 200, { ok: true });
@@ -745,61 +800,83 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           if (req.method === "DELETE") { w.dropNote(a, id); return json(res, 200, { ok: true }); } return json(res, 200, { note: w.noteFor(a, id, text) });
         } catch (e: any) { return json(res, 400, { error: e.message }); }
       } }
-      { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen))?$/); if (m) {
+      { const m = p.match(/^\/v1\/agents\/([a-z0-9-]+)(?:\/(say|seen|status|decide))?$/); if (m) {
         const a = w.agents.get(m[1]!); if (!a) return json(res, 404, { error: "That agent is gone." });
-        if (m[2] === "say" && req.method === "POST") {
-          const b = JSON.parse(await body(req)), t = String(b.text ?? "").trim();
-          if (!t) return json(res, 400, { error: "Say something." });
-          try {
-            // Only stand-alone status questions. Instructions, explicit choices and Stop retain their handlers.
-            const status = b.question == null && /^(?:status|what['’]s the status|any updates?|how['’]s it going|how is it going|what are you working on)[.!?]*$/i.test(t);
-            const report = () => {
-              const queued = w.db.prepare("select id from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=? and json_extract(task,'$.group') is null order by id limit 1").get(a.id);
-              const workerEligible = w.agentWorkerEligible(a);
-              const state = w.paused || a.status === "paused" ? "paused" : a.status === "waiting" ? "blocked"
-                : a.status === "working" ? "running" : queued ? "queued" : "idle";
-              const answer = state === "paused" ? "Paused. Checking status did not resume work."
-                : state === "blocked" ? "Waiting for your answer. Check the open question."
-                : state === "running" ? "A run is in progress. No final result yet."
-                : state === "queued" ? workerEligible ? "Queued. The task has not started."
-                  : "Queued. No eligible AI is available for this agent. Check its AI in Details."
-                : "No active run or queued direct task. Check the last result in this conversation.";
-              const ownerId = w.agents.say(a.id, "owner", t);
-              w.agents.read(ownerId);
-              const replyId = w.agents.say(a.id, "agent", answer);
-              return { ok: true, kind: "status", ref: b.ref, ownerId, replyId, state, queueId: queued?.id ?? null, workerEligible };
-            };
-            return await deliverOnce(w, res, b.ref, "agent:" + a.id, [t, b.question], async () => {
-              if (b.question != null) {
-                // A choice belongs to one question. It cannot approve a different pending tool.
-                const key = "agent:options:" + a.id, q = JSON.parse(kvGet(w.db, key) || "null");
-                if (w.paused || w.agents.byId(a.id)?.status !== "waiting" || typeof b.question !== "string" || !b.question || b.question !== q?.id ||
-                    !Array.isArray(q.options) || !q.options.includes(t)) throw new Error("stale");
-                kvSet(w.db, key, "null");
-                w.agents.say(a.id, "owner", t);
-                w.startAgent(a, "message");
-                w.emit({ type: "agents" });
-                return { ok: true };
-              }
+        if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
+        const pending = () => !!JSON.parse(kvGet(w.db,"agent:options:"+a.id) || "null")?.q || w.agents.openAsks().some(q => q.agent === a.id);
+        const inspect = () => {
+          const queued = w.db.prepare("select id from queue where lane='agent' and status='queued' and json_extract(task,'$.agent')=? and json_extract(task,'$.group') is null order by id limit 1").get(a.id);
+          const workerEligible = w.agentWorkerEligible(a);
+          const state = w.paused || a.status === "paused" ? "paused" : a.status === "waiting" && pending() ? "blocked"
+            : a.status === "working" ? "running" : queued ? "queued" : "idle";
+          const answer = state === "paused" ? "Paused. Checking status did not resume work."
+            : state === "blocked" ? "Waiting for your answer. Check the open question."
+            : state === "running" ? "A run is in progress. No final result yet."
+            : state === "queued" ? workerEligible ? "Queued. The task has not started."
+              : "Queued. No eligible AI is available for this agent. Check its AI in Details."
+            : "No active run or queued direct task. Check the last result in this conversation.";
+          return {state,queueId:queued?.id ?? null,workerEligible,answer};
+        };
+        if (m[2] === "status" && req.method === "GET") {
+          res.setHeader("Cache-Control","no-store");
+          return json(res,200,inspect());
+        }
+        const guarded = m[2] === "decide" || m[2] === "status";
+        if ((guarded || m[2] === "say") && req.method === "POST") {
+          const b = JSON.parse(await body(req));
+          if (guarded) {
+            const spec = z.object({ref:z.string().regex(/^[\w-]{8,80}$/), text:z.string().trim().min(1).max(16000),
+              direct:z.literal(true), question:z.string().min(1).max(256).optional(), intent:z.literal("answer").optional()}).strict();
+            if (!spec.safeParse(b).success || (b.intent && !b.question))
+              return json(res,400,{error:"Check the message and its question."});
+          }
+          const t = String(b.text ?? "").trim();
+          if (!t) return json(res,400,{error:"Say something."});
+          if (withdrawal(t)) return json(res,409,{error:withdrawal(t)});
+          const intent = b.question != null ? "answer" : agentIntent(t);
+          if (guarded && (m[2] === "status") !== (intent === "inspect" || intent === "clarify"))
+            return json(res,400,{error:"The request does not match the operation. Refresh the conversation."});
+          if (guarded) w.night.touch();
+          const block = (reason:string) => ({ok:false,kind:"blocked",ref:b.ref,reason});
+          const report = () => {
+            const snapshot = inspect();
+            const ownerId=w.agents.say(a.id,"owner",t);
+            w.agents.read(ownerId);
+            const replyId=w.agents.say(a.id,"agent",snapshot.answer);
+            return {ok:true,kind:"status",ref:b.ref,ownerId,replyId,...snapshot};
+          };
+          const answer = () => {
+            const key="agent:options:"+a.id, q=JSON.parse(kvGet(w.db,key)||"null");
+            if (w.agents.byId(a.id)?.status !== "waiting" || typeof b.question!=="string" || !b.question ||
+                b.question!==q?.id || !Array.isArray(q.options) || (!q.options.includes(t) && !(b.direct===true && b.intent==="answer" && q.options.length===0)))
+              return {ok:false,kind:"conflict",ref:b.ref,error:"That question changed or was answered. Refresh to see what is still open."};
+            if (w.paused) return block("paused");
+            const ready=w.agentWorkerEligible(a,t);
+            // Older versions submitted choices without direct. Keep their answer durably queued.
+            if (!ready && b.direct===true) return block("worker");
+            kvSet(w.db,key,"null");
+            const ownerId=w.agents.say(a.id,"owner",t);
+            w.startAgent(a,"message");
+            if (w.agentBusy(a.id)) w.agents.set(a.id,{status:"idle"});
+            return {ok:true,kind:"answer",ref:b.ref,ownerId,state:ready?"queued":"blocked",workerEligible:ready};
+          };
+          const sync = intent==="answer" ? answer : intent==="inspect" || intent==="clarify" ? report : undefined;
+          const input = b.intent==="answer" ? [t,b.question,"answer"] : [t,b.question];
+          return await deliverOnce(w,res,b.ref,"agent:"+a.id,input,async()=>{
+              if (intent==="stop") { w.replyWhileBusy(a,t); return {ok:true}; }
+              if (b.direct===true && pending()) return block("question");
+              if (b.direct===true && (w.paused || a.status==="paused" || !w.agentWorkerEligible(a,t)))
+                return block(w.paused || a.status==="paused" ? "paused" : "worker");
               const o = w.tips.open(), which = o?.agent === a.id ? whichOnes(t, o.tips.length) : null;
               if (o && which) {
                 w.agents.read(w.agents.say(a.id, "owner", t));
                 w.agents.say(a.id, "agent", w.tips.keep(o.id, which));
                 w.emit({ type: "agents" });
-              } else if (b.direct === true && b.ref && !/^(?:please )?(?:stop|cancel)(?: (?:now|this|that|the current task|what you're doing|working))?[.!?]*$/i.test(t)
-                  && a.status !== "waiting" && !w.agents.openAsks().some(q => q.agent === a.id)
-                  && (w.paused || a.status === "paused" || !w.agentWorkerEligible(a, t))) {
-                return { ok: false, kind: "blocked", ref: b.ref, reason: w.paused || a.status === "paused" ? "paused" : "worker" };
               } else if (!w.replyWhileBusy(a, t) && !await w.crew.here(a, t)) w.tellAgent(a, t);
               return { ok: true };
-            }, status ? report : undefined, a.created);
-          } catch (err) {
-            if (err instanceof Error && err.message === "stale") return json(res, 409, { error: "That question changed or was answered. Refresh to see what is still open." });
-            throw err;
-          }
+            }, sync, a.created);
         }
-        if (m[2] === "seen" && req.method === "POST") { w.agents.see(a.id); w.emit({ type: "agents" }); return json(res, 200, { ok: true }); }
-        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), directReceipt: 1, ...(url.searchParams.get("agentOptions") === "1" ? { missionSkills, animalStyle: 1, missionReceipt: 1 } : {}), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), ...w.fileChoices(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
+        if (!m[2] && req.method === "GET") return json(res, 200, { ...w.agentView(a), directReceipt: 1, agentDecisions: 1, boundDecisions: 1, ...(url.searchParams.get("agentOptions") === "1" ? { missionSkills, animalStyle: 1, missionReceipt: 1 } : {}), messages: w.agents.messages(a.id, Number(url.searchParams.get("n") ?? 60)).map(x => ({ id: x.id, ts: x.ts, who: x.who, text: x.who === "owner" ? forEyes(x.text) : x.text, ...(x.who === "owner" && !x.taken && w.agentBusy(a.id) ? { state: "waits" } : {}), ...(x.told ? { told: x.told } : {}) })), cards: w.shelf.ofAgent(a.id), routines: w.routines.list(a), notes: w.notesOf(a), apps: w.appsFor(a), ...w.fileChoices(a), goal: w.goals.view(a), items: w.runs.items(a.id, true).filter(i => i.state === "open" || (i.closed ?? 0) > Date.now() - 7 * 86_400_000).slice(-30).map(i => ({ id: i.id, what: i.what, done_when: i.done_when, state: i.state, proof: i.proof, at: i.closed ?? i.at })), data: w.tables.list(a.id), how: { days: 30, ...w.runs.how(a.id, Date.now() - 30 * 86_400_000) } });
         if (!m[2] && req.method === "DELETE") { await w.crew.do({ do: "remove", who: [a.slug] }, null); return json(res, 200, { ok: true }); }
         if (!m[2] && (req.method === "POST" || req.method === "PATCH")) {
           const b = z.object({ bird: z.object({ shape: z.string(), kin: z.string(), motion: z.enum(MOTIONS).optional(), accent: z.enum(ACCENTS).optional() }).strict().optional(), fileComputer: z.number().int().nonnegative().optional(), apps: z.record(z.string().max(60), z.enum(["all", "read", "off"])).optional(), name: z.string().trim().min(1).max(40).optional(), role: z.string().trim().min(1).max(4000).optional(), schedule: z.string().max(200).nullable().optional(), paused: z.boolean().optional(), may: z.array(z.enum(["send", "post", "delete", "grant"])).optional(), ai: z.number().int().nullable().optional() }).strict().safeParse(JSON.parse(await body(req)));
@@ -836,9 +913,57 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/push/test" && req.method === "POST") { w.pushOut?.({ title: "Wingman", body: "Notifications work.", url: "/app", tag: "test" }); return json(res, 200, { ok: pushCount(w) > 0 }); }
 
       if (p === "/mcp/hands") return serveMcp(() => buildHandsMcp(() => w.hands, async (t, a) => w.gateHand(t.name, a, "me")), req, res);
-      if (p === "/v1/say" && req.method === "POST") {
+      const managed = p === "/v1/work/say";
+      if (managed || p === "/v1/work/history" || p === "/v1/work" || p === "/v1/work/thread") {
+        res.setHeader("Cache-Control","no-store");
+        if(inner || !eq(req.headers.authorization ?? "", "Bearer "+token))return json(res,403,{error:"Owner access required."});
+        if(p==="/v1/work/history"&&req.method==="GET"){
+          const result=w.work.history(url.searchParams.get("id")??"");
+          return result?json(res,200,result):json(res,404,{error:"Conversation unavailable."});
+        }
+        if(p==="/v1/work" && req.method==="GET")return json(res,200,w.work.list());
+        if(p==="/v1/work/thread" && req.method==="POST"){
+          const change=z.object({id:z.string().uuid(),revision:z.number().int().positive(),title:z.string().optional(),pinned:z.boolean().optional()}).strict().safeParse(JSON.parse(await body(req,2048)));
+          if(!change.success)return json(res,400,{error:"Check the conversation."});
+          const c=change.data;
+          return json(res,200,w.work.rename(c.id,c.revision,c.title,c.pinned));
+        }
+        if(!managed||req.method!=="POST"||url.searchParams.get("json")!=="1")return json(res,405,{error:"Invalid operation."});
+      }
+      if ((managed || bound || stopAll || shortcut || p === "/v1/say") && req.method === "POST") {
         const b = JSON.parse(await body(req, 12_000_000));
+        if (shortcut) {
+          // Shortcuts have no conversation UI. Keep their early ACK, but never send
+          // their command to a downgraded server or run it with a disconnected default.
+          const spec=z.object({source:z.literal("shortcut"),ref:z.string().uuid(),text:z.string().trim().min(1).max(16000),
+            originDevice:z.string().max(200).optional(),ack:z.literal(true).optional()}).strict().safeParse(b);
+          if (!spec.success || (!b.ack && b.text!=="status")) return json(res,400,{error:"Check the shortcut."});
+          if (w.settings().use && !w.settings().active) return json(res,409,{error:"Reconnect ChatGPT in Wingman."});
+          b.replyBinding=w.replyBinding();
+        }
+        if (bound || stopAll) {
+          const base = z.object({ref:z.string().uuid(), text:z.string().trim().min(1).max(16000),
+            originDevice:z.string().max(200).optional(), source:z.enum(["chat","voice"]).optional(),
+            heard:z.string().max(16000).optional(), listen:z.unknown().optional()});
+          const spec = stopAll ? base.extend({text:z.literal("stop everything")}).strict()
+            : base.extend({replyBinding:z.string().regex(/^[0-9a-f]{64}$/), requireCodex:z.boolean().optional(),
+              pictures:z.array(z.string()).max(4).optional(), others:z.array(z.string().max(500)).max(3).optional()}).strict();
+          if (!spec.safeParse(b).success) return json(res,400,{error:"Check the request, reference and selected model."});
+        }
+        if(managed) {
+          const id=z.string().uuid();
+          const spec=z.object({text:z.string().trim().min(1).max(16000),ref:id,originDevice:z.string().max(200).optional(),tz:z.string().max(80).optional(),
+            thread:id.optional(),after:id.optional(),replace:id.optional(),resume:z.boolean().optional(),
+            source:z.enum(["chat","voice"]).optional(),replyBinding:z.string().regex(/^[0-9a-f]{64}$/),requireCodex:z.boolean().optional(),
+            others:z.array(z.string().max(500)).max(3).optional(),heard:z.string().max(16000).optional(),listen:z.unknown().optional()}).strict().safeParse(b);
+          if(!spec.success)return json(res,400,{error:"Check your work request."});
+          if(b.after && b.replace)return json(res,400,{error:"Choose one task relationship."});
+          if(w.paused)return json(res,409,{error:"Resume Wingman before sending work."});
+        }
         const text = String(b.text ?? "");
+        if (b.ref != null && (typeof b.ref!=="string" || !b.ref.trim() || b.ref.length>80)) return json(res,400,{error:"Invalid reference."});
+        if (b.requireCodex === true && (!url.searchParams.get("json") || b.ack === true)) return json(res,409,{error:"This request requires guarded chat."});
+        if (withdrawal(text)) return json(res, 409, {error:withdrawal(text)});
         const pictures = pictures_(b.pictures); if (pictures === null) return json(res, 400, { error: "I can't read that picture." });
         const tz = typeof b.tz === "string" ? b.tz : undefined;
         if (b.ack === true) {
@@ -848,7 +973,8 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           const accept = (id: number) => { if (!sent) { sent = true; json(res, 200, { id, ack: true }); } };
           try {
             accept((await w.handle(text, {
-              ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
+              ref: typeof b.ref === "string" ? b.ref : undefined,
+              replyBinding: shortcut ? b.replyBinding : undefined,
               source: b.source === "shortcut" ? "shortcut" : "chat", desk: b.desk === true, door: doorOf(req),
               device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
               test: b.test === true, tz, pictures, onAccept: accept,
@@ -857,6 +983,9 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
           return;
         }
         if (url.searchParams.get("json")) {
+          if (!shortcut && b.replyBinding !== undefined && (typeof b.replyBinding !== "string" || b.replyBinding !== w.replyBinding() ||
+              (b.requireCodex===true) !== w.settings().use))
+            return json(res,409,{error:"The selected AI changed. Refresh and check the model before sending."});
           if (b.requireCodex === true && (inner || !eq(req.headers.authorization ?? "", "Bearer " + token))) {
             return json(res, 403, { error: "Owner access required." });
           }
@@ -864,20 +993,36 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
             return json(res, 409, { error: "ChatGPT is no longer selected or connected. Review the model before sending." });
           }
           if (b.listen && typeof b.listen === "object" && !b.test) w.noteListening(b.listen);
-          return json(res, 200, await w.handle(text, {
-            ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined,
+          const execute=(onAccept?:(id:number)=>void)=> {
+            if((managed || bound) && ((managed && w.paused) || w.replyBinding()!==b.replyBinding || w.settings().use!==(b.requireCodex===true) || (b.requireCodex&&!w.settings().active)))
+              throw Object.assign(new Error("Check the selected route before restarting work."),{code:"TURN_CONFLICT"});
+            return w.handle(text, {onAccept,
+            ref: typeof b.ref === "string" ? b.ref : undefined,
             source: b.source === "shortcut" ? "shortcut" : b.source === "voice" ? "voice" : "chat",
             device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
-            test: b.test === true, tz, pictures, others: Array.isArray(b.others) ? b.others.slice(0, 3).map(String) : undefined,
-          }));
+            test: b.test === true, replyBinding:b.replyBinding, requireCodex:b.requireCodex===true, tz, pictures, others: Array.isArray(b.others) ? b.others.slice(0, 3).map(String) : undefined,
+          })};
+          if(bound || stopAll)return json(res,200,{...await execute(),ref:b.ref});
+          if(!managed)return json(res,200,await execute());
+          const result=await w.work.submit(b,execute);
+          return json(res,200,{...result,thread:w.work.threadOf(b.ref),ref:b.ref});
         }
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-        let task = -1;
-        const off = w.on(e => { if (("task" in e && (e as any).task === task) || e.type === "confirm" || e.type === "speak") res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); });
-        const origAck = w.on(e => { if (e.type === "ack" && task < 0) { task = e.task; res.write(`event: ack\ndata: ${JSON.stringify(e)}\n\n`); } });
-        const r = await w.handle(text, { ref: typeof b.ref === "string" ? b.ref.slice(0, 80) : undefined, source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device), tz, pictures });
-        off(); origAck();
-        res.write(`event: result\ndata: ${JSON.stringify(r)}\n\n`);
+        let task = -1, acknowledged = false;
+        const event = (name:string,value:unknown) => { if (!res.destroyed) res.write('event: '+name+'\ndata: '+JSON.stringify(value)+'\n\n'); };
+        const off = w.on(e => {
+          if (task < 0 || !("task" in e) || e.task !== task) return;
+          if (e.type==="ack") acknowledged=true;
+          event(e.type,e);
+        });
+        try {
+          const r = await w.handle(text, { ref: typeof b.ref === "string" ? b.ref : undefined,
+            source: b.source === "shortcut" ? "shortcut" : "chat", device: devName(b.device) ?? deviceFromText(text) ?? devName(b.originDevice),
+            tz, pictures, onAccept:id=>{task=id;} });
+          if (!acknowledged && r.task>0) event("ack",{type:"ack",task:r.task,ref:b.ref,lane:r.lane,say:"",ms:r.ackMs});
+          event("result",r);
+        } catch (e:any) { event("error",{error:e?.code==="TURN_CONFLICT"?e.message:"Delivery unconfirmed. Check the original."}); }
+        finally { off(); }
         return res.end();
       }
       if (p === "/v1/prefetch" && req.method === "POST") { w.prefetch(String(JSON.parse(await body(req)).partial ?? "")); return json(res, 202, { ok: true }); }
@@ -887,8 +1032,12 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       if (p === "/v1/reports") return json(res, 200, { ...w.autopilot.open(), brief: w.autopilot.brief("evening") });
       if (p.startsWith("/v1/reports/") && req.method === "POST") { w.autopilot.resolve(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
       if (p === "/v1/memory" && req.method === "GET") return json(res, 200, url.searchParams.get("q") ? await w.memory.recall(url.searchParams.get("q")!, ["me", ...(url.searchParams.get("scope") ? [url.searchParams.get("scope")!] : [])], 20) : w.memory.list(url.searchParams.get("scope") ?? "me", (url.searchParams.get("layer") as any) || undefined));
-      if (p === "/v1/memory" && req.method === "POST") { const b = JSON.parse(await body(req)); return json(res, 200, { id: b.key || (b.scope && b.scope !== "me") ? await w.memory.add(b.layer ?? "semantic", String(b.text), { scope: b.scope ?? "me", key: b.key }) : await w.core.remember(String(b.text), { layer: b.layer, said: true }) }); }
-      if (p.startsWith("/v1/memory/") && req.method === "DELETE") { await w.core.forget(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
+      if (p === "/v1/memory" && req.method === "POST") { const b = JSON.parse(await body(req));
+        if (String(b.key).startsWith("personal:") || sensitiveFact(String(b.text))) return json(res,400,{error:"Use a safe fact without credentials."});
+        return json(res, 200, { id: b.key || (b.scope && b.scope !== "me") ? await w.memory.add(b.layer ?? "semantic", String(b.text), { scope: b.scope ?? "me", key: b.key }) : await w.core.remember(String(b.text), { layer: b.layer, said: true }) }); }
+      if (p.startsWith("/v1/memory/") && req.method === "DELETE") {
+        if (w.db.prepare("select id from memory where id=? and key like 'personal:%'").get(Number(p.split("/")[3]))) return json(res,409,{error:"Remove this preference from What it remembers."});
+        await w.core.forget(Number(p.split("/")[3])); return json(res, 200, { ok: true }); }
       if (p === "/v1/rules" && req.method === "GET") return json(res, 200, w.db.prepare("select * from rules order by id").all());
       if (p === "/v1/rules" && req.method === "POST") { const b = JSON.parse(await body(req)); const id = w.rules.add(String(b.text), b.match ?? {}, b.effect ?? "confirm"); return json(res, 200, { id }); }
       if (p.match(/^\/v1\/rules\/\d+$/) && req.method === "POST") { const b = JSON.parse(await body(req)); w.approveRule(Number(p.split("/")[3]), !!b.active); return json(res, 200, { ok: true }); }
@@ -940,7 +1089,7 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
         const unknown = () => json(res, 200, { kind: "unknown", ref });
         if (!a || saved?.target !== "agent:" + a.id || saved.agentCreated !== a.created || !saved.result) return unknown();
         const result = saved.result;
-        if (result.kind === "blocked" && result.ref === ref) return json(res, 200, result);
+        if ((result.kind === "blocked" || result.kind === "conflict") && result.ref === ref) return json(res, 200, result);
         if (result.kind === "status" && result.ref === ref) {
           const { ownerId, replyId } = result;
           const row = w.db.prepare(`select r.text from agent_msgs o join agent_msgs r on r.agent=o.agent
@@ -952,9 +1101,19 @@ export function startServer(w: Wingman, port = Number(process.env.PORT ?? 8787),
       const delivery = p.match(/^\/v1\/deliveries\/([\w-]{8,80})$/);
       if (delivery && req.method === "GET") {
         const ref = delivery[1]!, entry = kvGet(w.db, "delivery:" + ref);
-        const task = w.db.prepare("select id,ok from tasks where client_ref=? order by id limit 1").get(ref) as { id: number; ok: number | null } | undefined;
+        res.setHeader("Cache-Control","no-store");
+        const task = w.db.prepare("select id,ts,lane,model,ok,text,reply,client_ref from tasks where client_ref=? and coalesce(origin,'')<>'test' order by id limit 1").get(ref) as any;
         const result = entry && JSON.parse(entry).result;
-        return json(res, 200, { received: !!task || (!!result && result.kind !== "blocked"), task: task?.id, ok: task?.ok });
+        const owner = !inner && eq(req.headers.authorization ?? "", "Bearer " + token);
+        const workState=w.work.state(ref);
+        if (workState && ["running","waiting","queued","uncertain"].includes(workState)) {
+          return json(res,200,{received:true,task:task?.id,workState,uncertain:workState==="uncertain"});
+        }
+        const uncertain = !task && !!kvGet(w.db,"turn:v1:"+ref) || !!entry && !result;
+        return json(res, 200, { received: !!task || (!!result && result.ok === true), task: task?.id, ok: task?.ok,
+          ...(uncertain ? {uncertain:true}:{}),
+          ...(owner && task && task.ok!=null ? {row:{...task,cards:w.shelf.ofTask(task.id),back:w.back.ofTask(task.id)}}:{}) });
+
       }
       if (p === "/v1/tasks") return json(res, 200, w.db.prepare("select * from tasks where coalesce(origin,'')<>'test' order by id desc limit ?").all(Number(url.searchParams.get("n") ?? 50)).map((r: any) => ({ ...r, from: requestFrom(r), cards: w.shelf.ofTask(r.id), back: w.back.ofTask(r.id) })));
       // Apps up to build 38 drop a row called "tact" on arrival, so they get it under another name.

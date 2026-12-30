@@ -914,8 +914,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         endpoint?.cancel()
         level = 0
         request?.endAudio(); request = nil
+        let generation = recognitionID
         finishing = Task { [weak self] in
             do { try await Task.sleep(for: Voice.lastWord) } catch { return }
+            guard !Task.isCancelled, self?.recognitionID == generation else { return }
             self?.deliver()
         }
     }
@@ -945,6 +947,11 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         else { rest() }
         if t.isEmpty, let pending, !talkMode, reply == nil {
             say(pending.text, kept: pending.kept)
+            return
+        }
+        if !noting, !SharedConfig.flowMode, let held = MiniRules.shared.withdrawn(t) {
+            problem = held
+            keepUnsent(t)
             return
         }
         if let reply {
@@ -1211,7 +1218,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         c.togglePlayPauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.talk() }; return .success }
         c.nextTrackCommand.isEnabled = true
         c.nextTrackCommand.removeTarget(nil)
-        c.nextTrackCommand.addTarget { _ in Task { @MainActor in Brain.shared.cancelCurrent() }; return .success }
+        c.nextTrackCommand.addTarget { _ in Task { @MainActor in Brain.shared.stop() }; return .success }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [MPMediaItemPropertyTitle: "Wingman", MPMediaItemPropertyArtist: "Listening"]
     }
 }

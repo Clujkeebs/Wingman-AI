@@ -46,14 +46,14 @@ struct WingmanApp: App {
                     switch url.host {
                     case "open": Wiring.show(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
                     case "talk": if voice.authorized { Wiring.askToTalk() }
-                    case "stop": Wiring.quiet(); brain.cancelCurrent()
+                    case "stop": Wiring.quiet(); brain.stop()
                     default: break
                     }
                 }
                 .onChange(of: phase) { _, p in
                     Diary.note(p == .active ? "active" : p == .background ? "background" : "inactive")
                     if p == .active { Wiring.onActive() }
-                    if p == .background { Wiring.onLeave() }
+                    if p == .background { brain.pauseLocalWork(); Wiring.onLeave() }
                     if p != .inactive { relay.front(p == .active) }
                 }
         }

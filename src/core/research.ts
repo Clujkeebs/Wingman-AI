@@ -1,11 +1,11 @@
 // No network or action authority. These helpers also run inside JavaScriptCore.
 // The iPad asks the owner before submitting a query to a fixed public endpoint.
 import { scan } from "./firewall.js";
-import { redactPrivate } from "./redact.js";
+import { redactPrivate, sensitiveFact } from "./redact.js";
 
 export function privateTerms(input: string): boolean {
   const words = input.normalize("NFKC").replace(/\s+/g, " ");
-  return /[\p{Cf}\p{Cc}]/u.test(input) || redactPrivate(input, false) !== input || (words !== input && redactPrivate(words, false) !== words) ||
+  return /[\p{Cf}\p{Cc}]/u.test(input) || sensitiveFact(input) || (words !== input && redactPrivate(words, false) !== words) ||
     /\b(?:my|our) (?:[a-z-]+ ){0,2}(?:calendar|schedule|contacts?|accounts?|emails?|inbox|messages?|wallet|address|files?|password|token|keys?|notes?|passport|credit card|debit card|routing number|bank details|medical records?|health records?|diagnosis|tax id|balance|ssn|location|verification code|security code|login code|passcode|phone number|recovery phrase|seed phrase)\b|[^\s@]+@[^\s@]+|\b(?:https?:\/\/|www\.)\S+|\b0x[0-9a-f]{40,}\b/i.test(words) ||
     /\b(?:seed phrase|recovery phrase|private key|security code|login code|verification code|api[ _-]?key)\s*[:=]/i.test(words);
 }
@@ -15,10 +15,19 @@ export function accessQuestion(input: string): boolean {
   return /^(?:are you (?:online|connected to (?:the )?(?:internet|web|wifi))|can you (?:go online|search online|(?:use|search|browse|access) (?:the )?(?:internet|web|wifi))|do you have (?:access to (?:the )?(?:internet|web|wifi)|(?:internet|web|wifi) access))[.?!]*$/.test(q);
 }
 
+// Keep an offline question answerable, but never turn it into a proposed network request.
+export function offlineOnly(input:string): boolean {
+  const words=input.replace(/\s+/g," ").replace(/’/g,"'");
+  return /\b(?:without (?:using |accessing |searching |browsing )?(?:the )?(?:internet|web|network)|without going online|offline only|only offline|no (?:web|internet|online) (?:access|search(?:es)?|lookups?|browsing)|no internet)\b/i.test(words)
+    || /(?:^|[.!?,;:]\s*|\bbut\s+)(?:please )?(?:don't|do not|never) (?:go online|use (?:the )?(?:web|internet)|browse|search|look (?:it )?up)\b/i.test(words);
+}
+
 // A stand-alone instruction to skip a lookup isn't a query. Do not consume
 // the rest of a multi-sentence question or change any network preference.
 export function declinesLookup(input: string): boolean {
   const words = input.trim().replace(/’/g, "'").replace(/[.?!]+$/, "").replace(/\s+/g, " ");
+  if (/^(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:search|check|find|look up|research|google|browse)\b/i.test(words) &&
+      (offlineOnly(words) || /\b(?:don't|do not|never) (?:go online|use (?:the )?(?:web|internet)|browse|search|look (?:it )?up)\b/i.test(words))) return true;
   return /^(?:please )?(?:do not|don't|never) (?:browse (?:online|the web|the internet)|go online|(?:look|check) online|check the (?:web|internet)|look (?:(?:it|this|that) )?up|search(?: online| the (?:web|internet))?|google)\b/i.test(words)
     && !/[.!?,;:]|\b(?:then|instead|just|but|and)\b/i.test(words);
 }
@@ -27,7 +36,7 @@ export function declinesLookup(input: string): boolean {
 // prefill only the public subject. Never resolve a pronoun using chat history.
 type SearchDraft = { terms: string; source?: "news" | "reference" | "web" };
 export function requestedSearch(input: string): SearchDraft | null {
-  if (!input || input.length > 512) return null;
+  if (!input || input.length > 512 || offlineOnly(input)) return null;
   const words = input.trim().replace(/’/g, "'").replace(/[.?!]+$/, "").replace(/\s+/g, " ")
     .replace(/^(?:please )?(?:(?:can|could|would|will) you (?:please )?)?/i, "");
   if (/^search the (?:web|internet)(?: for me)?$/i.test(words)) return {terms: "", source: "web"};
@@ -50,6 +59,8 @@ export function requestedSearch(input: string): SearchDraft | null {
     const service = (trailing?.[2] ?? explicit?.[1])?.toLowerCase();
     return {terms: (trailing?.[1] ?? explicit?.[2])!, source: service === "wikipedia" ? "reference" : service === "bing news" ? "news" : "web"};
   }
+  const quote = /^(?:check|show me|find) (?:the )?(?:live|current|latest) (.{1,80} (?:prices?|fares?|rates?))$/i.exec(words);
+  if (quote) return {terms: quote[1]!, source: "web"};
   const price = /^what(?:'s| is| are) (?:the )?current prices?(?: (?:for|of) (.+))?$/i.exec(words);
   if (price) return {terms: price[1] ?? "", source: "web"};
   const selling = /^how much (?:is|are) (.+ selling for(?: right)? now)$/i.exec(words);
@@ -71,7 +82,7 @@ export function requestedSearch(input: string): SearchDraft | null {
 
 export function topic(question: string): string {
   const words = question.trim().replace(/’/g, "'").replace(/\s+/g, " ");
-  if (!words || words.length > 512 || privateTerms(question) || declinesLookup(words) || accessQuestion(words)) return "";
+  if (!words || words.length > 512 || privateTerms(question) || offlineOnly(words) || declinesLookup(words) || accessQuestion(words)) return "";
   const lookup = /^(?:please )?(?:(?:can|could|would) you (?:please )?)?(?:look up|(?:look|check) online for) (.+)$/i.exec(words.replace(/[.?!]+$/, ""));
   const subject = requestedSearch(words)?.terms ?? lookup?.[1]?.replace(/ for me$/i, "") ?? words.replace(/[.?!]+$/, "")
     .replace(/^(?:please |(?:can|could|would) you (?:please )?)?/i, "")

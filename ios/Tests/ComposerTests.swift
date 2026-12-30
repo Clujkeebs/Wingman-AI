@@ -215,6 +215,31 @@ final class ComposerTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
+    @MainActor func testChoiceFromPreviousAccountCannotSubmitOrCloseCurrentQuestion() async {
+        let delivery = ChoiceDelivery()
+        var current = false
+        var sent = 0, closed = 0, refreshed = 0
+        let stale = delivery.send(key: "same", choice: "Blue", isCurrent: { current },
+                                  deliver: { _ in sent += 1; return true },
+                                  done: { closed += 1 }, refresh: { refreshed += 1 })
+        XCTAssertNil(stale)
+        XCTAssertEqual(sent, 0)
+        current = true
+        let active = delivery.send(key: "same", choice: "Blue", isCurrent: { current },
+                                   deliver: { _ in
+                                       sent += 1
+                                       current = false
+                                       await Task.yield()
+                                       return true
+                                   }, done: { closed += 1 }, refresh: { refreshed += 1 })
+        await active?.value
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(closed, 0)
+        XCTAssertEqual(refreshed, 0)
+        XCTAssertTrue(delivery.busy.isEmpty)
+        XCTAssertNil(delivery.errors["same"])
+    }
+
     @MainActor func testQ02FailedPickStaysOpenAndRetryKeepsTheOriginalReference() async {
         let delivery = ChoiceDelivery()
         var sent = [String](), closed = 0
@@ -287,6 +312,81 @@ final class NativeSendTests: XCTestCase {
         XCTAssertFalse(Fixture.on || LocalAnswer.on || ScreenLink.covered)
         return b
     }
+
+    @MainActor func testFinalRetractionPrecedesCaptureAndDelivery() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        var captures = 0
+        b.testCamera = { captures += 1; return nil }
+        for text in ["Remind me to call Jo, cancel that", "Start a timer. Scratch that", "Open Maps, wait"] {
+            XCTAssertFalse(b.submitEditor(text, original: text, codex: false, jpeg: nil))
+            XCTAssertFalse(b.notice.isEmpty)
+        }
+        await Task.yield()
+        XCTAssertEqual(captures, 0)
+        XCTAssertTrue(b.requests.isEmpty)
+        XCTAssertEqual(b.testBook?.visible.count, 0)
+        XCTAssertNil(MiniRules.shared.withdrawn("Remind me to cancel my subscription"))
+    }
+
+    @MainActor func testLocalSecondMessageQueuesWithoutCancellingFirst() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        b.testCamera = nil
+        let settings = SharedConfig.defaults, models = LocalModels.shared
+        let keys = [LocalAnswer.onKey, LocalAnswer.computerKey, "useChatGPT", "flowMode", "localModel"]
+        let saved = keys.map { settings.object(forKey: $0) }
+        let choice = models.chosen, states = models.states
+        defer {
+            models.pretend(states); models.chosen = choice
+            for (key, value) in zip(keys, saved) {
+                if let value { settings.set(value, forKey: key) } else { settings.removeObject(forKey: key) }
+            }
+        }
+        models.pretend([MiniRules.model: .ready, MiniRules.quick: .ready])
+        LocalAnswer.chooseDevice("")
+        var starts = 0, allowFirst = false
+        b.testQuestion = { _, _ in
+            starts += 1
+            if starts == 1 {
+                while !allowFirst { try await Task.sleep(for: .milliseconds(10)) }
+                return "It is possible to lose money."
+            }
+            return "A trade depends on the players involved."
+        }
+        defer { allowFirst = true; b.cancelCurrent() }
+        let first = "Can i make money in NFTs."
+        XCTAssertTrue(b.submitEditor(first, original: first, codex: false, jpeg: nil))
+        try await waitFor { starts == 1 }
+        let a = try XCTUnwrap(b.requests.first?.id)
+        let side = "Is an NBA 2K trade always fair?"
+        XCTAssertTrue(b.submitEditor(side, original: side, codex: false, jpeg: nil))
+        let second = try XCTUnwrap(b.requests.first?.id)
+        XCTAssertNotEqual(a, second)
+        XCTAssertEqual(starts, 1)
+        XCTAssertTrue(b.requests.contains(where: { $0.id == a && !$0.finished }))
+        b.cancelCurrent(only: second)
+        allowFirst = true
+        try await waitFor { b.requests.first(where: { $0.id == a })?.finished == true }
+        XCTAssertEqual(b.requests.first(where: { $0.id == a })?.failed, false)
+        XCTAssertEqual(b.requests.first(where: { $0.id == second })?.failed, true)
+        XCTAssertEqual(starts, 1)
+    }
+
+    @MainActor func testRestoredLocalDraftIsNotAReceiptOrAQueuedAction() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = DraftBook(directory: root)
+        let id = UUID().uuidString
+        XCTAssertTrue(first.begin(id, place: .wingman, text: "My private question", mode: "On-device request"))
+        let after = DraftBook(directory: root)
+        XCTAssertEqual(after.visible.map(\.id), [id])
+        XCTAssertEqual(after.visible.first?.mode, "On-device request")
+        XCTAssertEqual(after.visible.first?.text, "My private question")
+    }
+
 
     @MainActor func testDeviceQuestionUsesTextOnceAndLiveQueryRequiresApproval() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -367,7 +467,7 @@ final class NativeSendTests: XCTestCase {
         var posts = 0
         b.testPost = { path, payload in
             posts += 1
-            XCTAssertEqual(path, "/v1/codex/ask")
+            XCTAssertEqual(path, "/v1/codex/ask-once")
             XCTAssertEqual(payload["jpeg"] as? String, photo.base64EncodedString())
             throw URLError(.timedOut)
         }
@@ -406,6 +506,24 @@ final class NativeSendTests: XCTestCase {
         XCTAssertEqual(DraftBook(directory: root).visible.map(\.id), [first.id])
     }
 
+    @MainActor func testStaleServerDoesNotRetryOnLegacyEndpoint() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let b = camera(root)
+        let words = "Describe this label"
+        b.testCamera = { Data([7, 2, 9]) }
+        var paths = [String]()
+        b.testPost = { path, _ in
+            paths.append(path)
+            throw SharedConfig.APIError.said("Unknown endpoint")
+        }
+        XCTAssertEqual(b.submitDraft(words, original: words, place: .wingman), .pending)
+        try await waitFor { b.requests.first?.uncertain == true }
+        XCTAssertEqual(paths, ["/v1/say-bound?json=1"])
+        XCTAssertEqual(b.requests.first?.uncertain, true)
+        XCTAssertEqual(DraftBook(directory: root).visible.first?.text, words)
+    }
+
     @MainActor func testCameraKeepsOriginalRefUntilOneResult() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -419,7 +537,7 @@ final class NativeSendTests: XCTestCase {
             return await withCheckedContinuation { resume = $0 }
         }
         b.testPost = { path, body in
-            XCTAssertEqual(path, "/v1/say?json=1")
+            XCTAssertEqual(path, "/v1/say-bound?json=1")
             XCTAssertEqual(body["pictures"] as? [String], [bytes.base64EncodedString()])
             calls.append(try XCTUnwrap(body["ref"] as? String))
             return ["ok": true, "task": 42, "say": "Blue"]
@@ -492,7 +610,7 @@ final class NativeSendTests: XCTestCase {
         let photo = Data([1, 9, 8])
         var calls = 0
         b.testPost = { path, body in
-            XCTAssertEqual(path, "/v1/codex/ask")
+            XCTAssertEqual(path, "/v1/codex/ask-once")
             XCTAssertEqual(body["jpeg"] as? String, photo.base64EncodedString())
             calls += 1
             throw URLError(.timedOut)
@@ -827,9 +945,22 @@ final class NativeSendTests: XCTestCase {
     @MainActor func testStatusQuestionsDoNotSwallowWorkOrControls() {
         XCTAssertTrue(AgentChat.statusQuestion("Status?"))
         XCTAssertTrue(AgentChat.statusQuestion("Any updates?"))
+        XCTAssertTrue(AgentChat.statusQuestion("Any updates on this?"))
+        XCTAssertTrue(AgentChat.statusQuestion("Why this option?"))
+        XCTAssertEqual(MiniRules.shared.agentIntent("Please stop"), "stop")
         for other in ["Status? Then send a note", "Stop", "No", "Check the website status"] {
             XCTAssertFalse(AgentChat.statusQuestion(other))
         }
+    }
+
+    @MainActor func testReceiptRequiresBothIdentitiesAndCurrentHistory() {
+        let row: [String: Any] = ["id": 20, "client_ref": "current", "ok": 1, "ts": 200.0, "reply": "Answer"]
+        let receipt: [String: Any] = ["row": row, "received": true, "ok": 1, "task": 20]
+        XCTAssertNotNil(Brain.matchedReceipt(receipt, ref: "current", expected: 20, after: 100))
+        XCTAssertNil(Brain.matchedReceipt(receipt, ref: "previous", expected: 20, after: 100))
+        XCTAssertNil(Brain.matchedReceipt(receipt, ref: "current", expected: 3, after: 100))
+        XCTAssertNil(Brain.matchedReceipt(receipt, ref: "current", expected: nil, after: 200))
+        XCTAssertEqual(DraftBook.Receipt(["received": false, "uncertain": true]), .unavailable)
     }
 
     @MainActor func testAgentRecoveryNeedsOriginalReceipt() {

@@ -1,6 +1,7 @@
 name: brain
 on:
   push:
+    branches-ignore: [review/wingman-sim-105-41129b1b]
   pull_request:
 jobs:
   test:

@@ -116,6 +116,9 @@ enum Research {
 
     @MainActor static func search(_ index: Index, query: String,
                                   fetch: (URL) async throws -> Data = Research.download) async throws -> Result {
+        guard !MiniRules.shared.declinedSearch(query) else {
+            throw Problem(message: "Search is off for this request. No terms were sent.")
+        }
         guard query.utf16.count <= 160, !MiniRules.shared.privateTerms(query) else {
             throw Problem(message: "Remove private details or links from the search terms.")
         }
@@ -178,7 +181,7 @@ struct ResearchSheet: View {
     @Environment(\.openURL) private var openURL
 
     private var privateQuery: Bool {
-        !query.isEmpty && (query.utf16.count > 160 || MiniRules.shared.privateTerms(query))
+        !query.isEmpty && (query.utf16.count > 160 || MiniRules.shared.privateTerms(query) || MiniRules.shared.declinedSearch(query))
     }
     var body: some View {
         NavigationStack {
@@ -188,6 +191,8 @@ struct ResearchSheet: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(1...4)
                     if query.utf16.count > 160 {
                         Text("Shorten your search to 160 characters.").foregroundStyle(Palette.bad)
+                    } else if !query.isEmpty && MiniRules.shared.declinedSearch(query) {
+                        Text("These words ask to stay offline. Nothing was searched.").foregroundStyle(Palette.bad)
                     } else if privateQuery {
                         Text("Remove private details or links before searching.").foregroundStyle(Palette.bad)
                     }

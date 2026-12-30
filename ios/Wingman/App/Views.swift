@@ -533,22 +533,29 @@ struct VoicePage: View {
 
 /// Everything Wingman keeps about you, in one list: facts, and lessons from your corrections.
 struct MemoryView: View {
-    private struct Row: Identifiable { let id: String; let key: Int; let kind: String; let body: String }
+    private struct Row: Identifiable { let id: String; let key: Int; let kind: String; let body: String; let revision: String? }
     @State private var facts: [Row] = []
     @State private var lessons: [Row] = []
     @State private var q = ""
     @State private var fact = ""
+    @State private var editing: Row?
+    @State private var scope: DraftBook?
+    @State private var saving = false
+    @State private var loadID = UUID()
     @State private var problem = ""
     @State private var loaded = false
 
     var body: some View {
         Listing {
             Section {
+                if editing != nil { Button("Cancel edit") { editing = nil; fact = "" } }
                 HStack {
                     TextField("Remember that I…", text: $fact, axis: .vertical).lineLimit(1...4)
-                    Button("Save") { save() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(Palette.buttonText).controlSize(.small)
-                        .disabled(fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(editing == nil ? "Save" : "Update") { save() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(Palette.buttonText).frame(minHeight: 44)
+                        .disabled(saving || fact.utf16.count > 300 || fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                Text("Saving adds this preference to your Wingman server. Future AI providers may see it. Never enter passwords, codes or payment details. Forget removes this preference. Past chats and backups can still contain it.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             Section { NavigationLink("What it learned from you", value: "learned") }
             if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
@@ -568,7 +575,14 @@ struct MemoryView: View {
         if !list.isEmpty {
             Section(title) {
                 ForEach(list) { row in
-                    Text(row.body).textSelection(.enabled)
+                    VStack(alignment: .leading) {
+                        Text(row.body).textSelection(.enabled)
+                        if row.revision != nil {
+                            Button("Edit preference") { editing = row; fact = row.body }
+                                .disabled(saving || (!fact.isEmpty && editing?.key != row.key))
+                                .frame(minHeight: 44)
+                        }
+                    }
                         .swipeActions(allowsFullSwipe: false) { Button("Forget", role: .destructive) { forget(row) } }
                 }
             }
@@ -577,34 +591,60 @@ struct MemoryView: View {
 
     private func save() {
         let text = fact.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let scope, scope === DraftBook.shared, !saving else { return }
+        let original = fact
+        var payload: [String: Any] = ["text": text, "consent": true]
+        if let editing, let revision = editing.revision { payload["revision"] = revision; payload["id"] = editing.key }
+        saving = true
         Task {
-            do { _ = try await SharedConfig.post("/v1/memory", ["text": text]); fact = ""; await load() }
-            catch { problem = error.localizedDescription }
+            defer { saving = false }
+            guard scope === DraftBook.shared else { return }
+            do {
+                let result = try await SharedConfig.postFromChat("/v1/context/fact", payload)
+                guard scope === DraftBook.shared, result["id"] is Int, result["revision"] is String else { return }
+                if fact == original { fact = ""; editing = nil }
+                q = ""
+                await load()
+            } catch { if scope === DraftBook.shared { problem = error.localizedDescription } }
         }
     }
     private func forget(_ row: Row) {
+        guard let scope, scope === DraftBook.shared, !saving else { return }
+        var payload: [String: Any] = ["kind": row.kind, "id": row.key]
+        if let revision = row.revision { payload["revision"] = revision }
         Task {
-            do { _ = try await SharedConfig.post("/v1/context/forget", ["kind": row.kind, "id": row.key]); await load() }
-            catch { problem = error.localizedDescription }
+            guard scope === DraftBook.shared else { return }
+            do {
+                _ = try await SharedConfig.postFromChat("/v1/context/forget", payload)
+                guard scope === DraftBook.shared else { return }
+                if editing?.id == row.id { editing = nil; fact = "" }
+                await load()
+            } catch { if scope === DraftBook.shared { problem = error.localizedDescription } }
         }
     }
     private func parse(_ list: Any?, _ kind: String) -> [Row] {
         (list as? [[String: Any]] ?? []).compactMap { r in
             guard let id = r["id"] as? Int, let body = r["body"] as? String else { return nil }
-            return Row(id: kind + String(id), key: id, kind: kind, body: body)
+            let key = (r["revision"] ?? r["key"]) as? String
+            return Row(id: kind + String(id), key: id, kind: kind, body: body, revision: key?.hasPrefix("personal:") == true ? key : nil)
         }
     }
     private func load() async {
+        let book = DraftBook.shared, token = UUID()
+        if scope !== book { scope = book; editing = nil; fact = ""; facts = []; lessons = [] }
+        loadID = token
         do {
             if q.isEmpty {
-                let all = try await SharedConfig.get("/v1/context") as? [String: Any]
+                let all = try await SharedConfig.readChatValue("/v1/context?preferences=all") as? [String: Any]
+                guard loadID == token, book === DraftBook.shared, !Task.isCancelled else { return }
                 facts = parse(all?["facts"], "fact"); lessons = parse(all?["lessons"], "lesson")
             } else {
-                let hits = try await SharedConfig.get("/v1/memory?q=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")) as? [[String: Any]] ?? []
+                let hits = try await SharedConfig.readChatValue("/v1/memory?q=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")) as? [[String: Any]] ?? []
+                guard loadID == token, book === DraftBook.shared, !Task.isCancelled else { return }
                 facts = parse(hits.filter { $0["layer"] as? String == "semantic" }, "fact"); lessons = []
             }
             problem = ""
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        } catch { if loadID == token, book === DraftBook.shared, !Task.isCancelled { problem = error.localizedDescription } }
         loaded = true
     }
 }
