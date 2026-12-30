@@ -10,6 +10,11 @@ RUN test "$(node -v)" = v22.16.0 && go version | grep -q ' go1.26.0 ' && \
     npm ci --ignore-scripts --no-audit --no-fund && \
     node node_modules/playwright-core/cli.js install --with-deps chromium webkit && \
     chown -R node:node /work
+# Match the archive utilities used by the production Dockerfile and the appkit fixture.
+RUN if command -v zip >/dev/null; then echo "zip already present"; else echo "zip missing before correction"; fi; \
+    if command -v unzip >/dev/null; then echo "unzip already present"; else echo "unzip missing before correction"; fi; \
+    apt-get update -qq && apt-get install -y --no-install-recommends zip=3.0-13 unzip=6.0-28 && \
+    zip -v >/dev/null && unzip -v >/dev/null && echo "archive tools verified"
 USER node
 RUN cd helper && go mod download && go mod verify
 # No application code in any networked RUN instruction.
