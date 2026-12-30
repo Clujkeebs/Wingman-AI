@@ -47,9 +47,6 @@ python3 ../tools/slow_files.py >"$work/loopback.log" 2>&1 &
 server=$!
 sleep 1
 kill -0 "$server" || { echo "Loopback fixture failed, aborting"; exit 1; }
-xcodebuild test-without-building -xctestrun "${runner[0]}" -destination "id=$UDID" \
+python3 -u "$here/check-log.py" "$work/tests.log" xcodebuild test-without-building -xctestrun "${runner[0]}" -destination "id=$UDID" \
   -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 420 \
-  >"$work/tests.log" 2>&1 || { echo "XCTest failed."
-  grep -Eo "Test Case '-[[]([[:alnum:]_.]+) test[[:alnum:]_]+[]]' (failed|skipped)|[A-Za-z0-9_]+[.]swift:[0-9]+(:[0-9]+)?: error:|Executed [0-9]+ tests?, with [0-9]+ failures?|Failed to boot|Unable to find a destination|Simulator device failed to launch|Timed out waiting" "$work/tests.log" | head -20 || true
-  exit 1; }
-python3 "$here/check-log.py" "$work/tests.log"
+  -resultBundlePath "$work/Tests.xcresult"
