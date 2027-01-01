@@ -12,7 +12,21 @@ const until = async (f: () => unknown, ms = 20_000) => { const t = Date.now(); w
 const sent = (from = 0) => asked.slice(from).map(x => JSON.stringify(x.body)).join("\n");
 
 test("what is said in the first seconds after a stop starts the agent again, and the stopped run is over first", { timeout: 60_000 }, async () => {
-  await w.ais.add({ preset: "deepseek", key: KEY }); w.ais.setRole("agents", 1); next.commands = ["sleep 4"]; const a = w.makeAgent({ name: "Shopper", role: "looks for things" }, "look at the shops"), now = () => w.agents.byId(a.id)!; await until(() => w.nowOn.size); await wait(200);
+  await w.ais.add({ preset: "deepseek", key: KEY }); w.ais.setRole("agents", 1); next.commands = ["sleep 4"];
+  // The generic Bash "doing" label can be retired by "quiet" before the
+  // 10 ms poll. Observe the same live label at the event, then require that
+  // this agent's run (not a different job) is still active when we stop it.
+  const started = new Set<number>();
+  const off = w.on(e => {
+    if (e.type === "step" && e.phase === "doing" && e.qid != null && w["nowOn"].has(e.qid)) started.add(e.qid);
+  });
+  const a = w.makeAgent({ name: "Shopper", role: "looks for things" }, "look at the shops"), now = () => w.agents.byId(a.id)!;
+  try {
+    await until(() => active(a.id) && started.has(w.agentView(now()).run));
+    await wait(200);
+    assert.equal(active(a.id), true);
+    assert.equal(started.has(w.agentView(now()).run), true);
+  } finally { off(); }
   w.stopAgent(now()); w.tellAgent(now(), "find me a flat in Berlin"); const n = asked.length, one = active(a.id); await until(() => /flat in Berlin/.test(sent(n))); await idle(); assert.equal(one, true, "it was still ending");
   assert.equal(w.agents.hasNew(a.id), false); assert.equal(w.agents.messages(a.id).at(-1)!.text, "Done."); assert.equal(now().status, "idle"); assert.equal(active(a.id), false); assert.deepEqual(w.runs.list(a.id).map(r => r.outcome), ["done", "stopped"]); w.ais.remove(1);
 });

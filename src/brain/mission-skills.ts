@@ -4,7 +4,7 @@ export type Method = typeof methods[number];
 type Key = Exclude<Method, "auto" | "off">;
 const guides: Record<Key, { title: string; cue: RegExp; detail: string }> = {
   review: {
-    title: "Read-only review", cue: /\b(code review|pull request|review (?:the |this )?(?:diff|code|patch)|audit (?:the |this )?(?:code|changes)|read.only review)\b/i,
+    title: "Read-only review", cue: /\b(code review|pull request|(?:review|audit) (?:the |this )?(?:diff|code|patch|changes)|read.only review)\b/i,
     detail: "Use read-only inspection. Leave files unchanged. Tie each finding to a file, a trigger, its impact and a way to verify it. Distinguish observed failures from risks."
   },
   debug: {
@@ -12,7 +12,7 @@ const guides: Record<Key, { title: string; cue: RegExp; detail: string }> = {
     detail: "Record a failing input or test first. Trace its cause. If edits are in scope, make the smallest reversible change. Compare the same check before and after and name checks you could not run."
   },
   test: {
-    title: "Test behavior", cue: /\b(regression test|unit tests?|integration tests?|test coverage|test plan)\b/i,
+    title: "Test behavior", cue: /\b(regression tests?|unit tests?|integration tests?|test coverage|test plan)\b/i,
     detail: "Identify an observable outcome. Cover success, rejection and interrupted retry with synthetic data. Separate simulated behavior from results on a device."
   },
   build: {
@@ -49,12 +49,29 @@ export const missionSkills = methods.slice(2).map(id => {
   return { id, title, detail };
 });
 
+const requestedWork = /^(?:review|audit|inspect|look over|do (?:an?|the|this)|fix|diagnose|investigate|find|check|cover|prepare|plan|write|give|make|add|create|design|run|build|generate|suggest|come up with|propose|what (?:are|new)|rank|sort|organi[sz]e|turn|outline|list|break down|pick|weigh|lay out|show|pull|extract)\b/;
+
 /** Resolve once for the mission. Ambiguous tasks can always continue without advice. */
 export function chooseMethod(what: string, method: Method = "auto"): Key | undefined {
   if (method === "off") return;
   if (method !== "auto") return method;
-  if (/\b(don't|do not|never|avoid|no skill|ignore|cancel|stop)\b/i.test(what)) return;
-  return (Object.keys(guides) as Key[]).find(key => guides[key].cue.test(what));
+  // A reported phrase or an object of a different operation isn't a request
+  // for that skill. Mask examples for selection only, never for execution.
+  const text = what.toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g," ").trim();
+  if (/\b(don't|do not|never|avoid|no skill|ignore|cancel|stop|no longer|not|didn't)\b/.test(text)) return;
+  const body = text.replace(/“[^”]*”|"[^"]*"|\x60[^\x60]*\x60|(?:^|\s)'[^']*'(?=\s|[.,!?;:]|$)/g," … ")
+    .replace(/^(?:(?:can|could|would|will) you |i (?:want|need) you to |i (?:need|want|would like) (?:an? )?|i'd like (?:you to |an? )?)/,"")
+    .replace(/^please[, ]+/,"").replace(/^help me /,"");
+  const matches = (Object.keys(guides) as Key[]).filter(key => guides[key].cue.test(body));
+  const key = matches[0];
+  if (!key || matches.length !== 1) return;
+  const phrase = guides[key].cue.exec(body)!;
+  if (phrase.index === 0) {
+    return /^(?:\?| (?:is|are|was|were|means?|sounds?)\b)/.test(body.slice(phrase[0].length)) ? undefined : key;
+  }
+  // For example, "prepare a test plan" implies testing. "Send the
+  // test plan" and "where's the test plan?" provide no such evidence.
+  return requestedWork.test(body) ? key : undefined;
 }
 
 export function skillAdvice(id: unknown): string {

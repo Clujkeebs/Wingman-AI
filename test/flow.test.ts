@@ -20,8 +20,9 @@ const fresh = (transport?: any) => { const d = mkdtempSync(join(tmpdir(), "wm-")
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const H = { authorization: "Bearer test-owner-token", "content-type": "application/json" };
 
-test("Flow: 'type ...' cleans the speech and types it into the open field; dictionary and snippets apply", async () => {
+test("Flow: 'type ...' cleans the speech and types it into the open field; dictionary and snippets apply", async t => {
   const runner = new FakeRunner(); const host = await runner.listen();
+  t.after(() => runner.close());
   const w = fresh(new HttpTransport(host));
   await w.hands.client.pair("flow-test");
   await w.handle("open notes"); await w.hands.tap([{ x: 1010, y: 70 }]);           // New Note: a text field is focused
@@ -35,13 +36,18 @@ test("Flow: 'type ...' cleans the speech and types it into the open field; dicti
   assert.equal(hist[0].app, "com.apple.mobilenotes");
 });
 
-test("two devices: iPad and iPhone relays, pairing over the relay, 'on my phone' goes to the phone", async () => {
+test("two devices: iPad and iPhone relays, pairing over the relay, 'on my phone' goes to the phone", async t => {
   const w = fresh();
   const srv = startServer(w, 0); await new Promise(r => srv.once("listening", r));
   const port = (srv.address() as any).port, base = `http://127.0.0.1:${port}`;
   const ipad = new FakeRunner(), phone = new FakeRunner();
+  t.after(() => { srv.close(); });
   const r1 = runRelayClient(`ws://127.0.0.1:${port}`, "test-owner-token", await ipad.listen(), () => {}, "ipad");
+  t.after(r1.stop);
+  t.after(() => ipad.close());
   const r2 = runRelayClient(`ws://127.0.0.1:${port}`, "test-owner-token", await phone.listen(), () => {}, "iphone");
+  t.after(r2.stop);
+  t.after(() => phone.close());
   for (let i = 0; i < 50 && w.listDevices().filter(d => d.connected).length < 2; i++) await wait(20);
   assert.deepEqual(w.listDevices().map(d => [d.name, d.connected]).sort(), [["ipad", true], ["iphone", true]]);
   for (const n of ["ipad", "iphone"]) assert.equal((await fetch(`${base}/v1/devices/${n}/pair`, { method: "POST", headers: H })).status, 200);
@@ -61,12 +67,12 @@ test("two devices: iPad and iPhone relays, pairing over the relay, 'on my phone'
   await w.hands.tap([{ x: 1010, y: 70 }]);
   const dot = new WebSocket(`ws://127.0.0.1:${port}/v1/dot?device=ipad`, { headers: { authorization: "Bearer test-owner-token" } });
   await new Promise(r => dot.once("open", r));
+  t.after(() => { dot.close(); });
   const got = new Promise<any>(r => dot.on("message", m => { const e = JSON.parse(String(m)); if (e.type === "flow") r(e); }));
   dot.send(JSON.stringify({ type: "dictate", text: "new line bullet buy milk", ref: "x" }));
   const fe = await got;
   assert.equal(fe.device, "ipad"); assert.equal(ipad.ipad.draft, "- Buy milk");
   assert.equal((await fetch(`${base}/v1/relay?device=../x`)).status, 401);
-  dot.close(); r1.stop?.(); r2.stop?.(); srv.close();
 });
 
 test("keyboard only gets its device's dictation and approvals survive a reconnect", async t => {
@@ -108,6 +114,7 @@ test("native commands default to their source, explicit device names win, and qu
   const client = w.deviceFor("iphone").hands.client;
   const relay = client.transport;
   client.transport = new HttpTransport(await runner.listen());
+  t.after(() => runner.close());
   await client.pair("offline-test");
   client.transport = relay;
   w.queueDevice({ device:"iphone", goal:"read my screen" });

@@ -7,7 +7,7 @@
 // to FTS5 alone when embeddings are off or failing. Scope is 'me' (shared) or a project slug: a
 // project never sees another project's memory.
 import { DB } from "./db.js";
-import { redact } from "./redact.js";
+import { redact, sensitiveFact } from "./redact.js";
 
 export type Layer = "episodic" | "semantic" | "procedural";
 export interface Mem { id: number; layer: Layer; scope: string; key: string | null; body: string; tags: string; score?: number }
@@ -41,6 +41,14 @@ export class RemoteEmbedder implements Embedder {
   }
 }
 
+// SQLite already supplies bytes. Read only this blob, even when the driver
+// returns a subview. Preserve the existing fallback for malformed widths.
+function readVector(bytes: Uint8Array): Float32Array {
+  if (bytes instanceof Uint8Array && bytes.byteOffset % 4 === 0 && bytes.byteLength % 4 === 0)
+    return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  return new Float32Array(new Uint8Array(bytes).buffer);
+}
+
 const cos = (a: Float32Array, b: Float32Array) => { let s = 0; const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) s += a[i] * b[i]; return s; };
 const ftsQuery = (q: string) => (q.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []).map(w => `"${w}"*`).join(" OR ");
 
@@ -70,18 +78,27 @@ export class Memory {
 
   /** RRF of BM25 and cosine. scopes: which walls this caller may see (e.g. ['me', 'project-x']). */
   async recall(query: string, scopes: string[] = ["me"], k = 6, layers?: Layer[]): Promise<Mem[]> {
+    if (sensitiveFact(query)) return [];
     const ph = scopes.map(() => "?").join(",");
     const layerSql = layers?.length ? ` and m.layer in (${layers.map(() => "?").join(",")})` : "";
     const args = [...scopes, ...(layers ?? [])];
     const fq = ftsQuery(query);
-    const bm: Mem[] = fq ? (this.db.prepare(`select m.id, m.layer, m.scope, m.key, m.body, m.tags from memory_fts f join memory m on m.id=f.rowid where memory_fts match ? and m.scope in (${ph})${layerSql} order by bm25(memory_fts) limit 30`).all(fq, ...args) as any) : [];
     let sem: Mem[] = [];
     try {
       const [qv] = await this.embedder.embed([query]).catch(() => this.fallback.embed([query]));
-      const rows = this.db.prepare(`select m.id, m.layer, m.scope, m.key, m.body, m.tags, m.vec from memory m where m.scope in (${ph})${layerSql} and m.vec is not null order by m.updated desc limit 2000`).all(...args) as any[];
-      sem = rows.map(r => ({ ...r, score: cos(qv, new Float32Array(new Uint8Array(r.vec).buffer)) })).filter(r => r.score > 0.05).sort((a, b) => b.score - a.score).slice(0, 30);
-      sem.forEach(r => delete (r as any).vec);
+      const rows = this.db.prepare(`select m.id, m.layer, m.scope, m.key, m.body, m.tags, m.vec from memory m where m.scope in (${ph})${layerSql} and m.vec is not null order by m.updated desc limit 2000`).all(...args) as unknown as (Mem & { vec: Uint8Array })[];
+      const matches: { row: Mem; score: number }[] = [];
+      for (const row of rows) {
+        const score = cos(qv, readVector(row.vec));
+        if (score > 0.05) matches.push({ row, score });
+      }
+      sem = matches.sort((a, b) => b.score - a.score).slice(0, 30)
+        .map(({ row: { id, layer, scope, key, body, tags } }) => ({ id, layer, scope, key, body, tags }));
     } catch { /* FTS only */ }
+    // A preference can be changed or forgotten while the encoder runs.
+    // Read both indexes after that await, including on encoder failure,
+    // before attributing any use to a row whose id could be reused.
+    const bm: Mem[] = fq ? (this.db.prepare(`select m.id, m.layer, m.scope, m.key, m.body, m.tags from memory_fts f join memory m on m.id=f.rowid where memory_fts match ? and m.scope in (${ph})${layerSql} order by bm25(memory_fts) limit 30`).all(fq, ...args) as any) : [];
     const fused = new Map<number, Mem & { score: number }>();
     const add = (list: Mem[]) => list.forEach((m, rank) => { const cur = fused.get(m.id); const s = 1 / (60 + rank + 1); fused.set(m.id, { ...m, score: (cur?.score ?? 0) + s }); });
     add(bm); add(sem);

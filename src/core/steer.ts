@@ -26,7 +26,7 @@ const two = (n: number) => String(n).padStart(2, "0");
 export function hours(said: string, had = ""): string | null {
   // "Every morning at 7 and every evening at 6" are two of them.
   const both = said.toLowerCase().split(/,? and (?=(?:every|each|once|on (?:weekends?|weekdays?))\b)/); if (both.length > 1 && !new RegExp(`^${DAY}$`).test(both[1]!.replace(/^(?:every|each) /, ""))) { const all = both.map(b => hours(b, had)); return all.every(Boolean) ? all.join(", ") : null; }
-  let s = ` ${digits(said.toLowerCase().replace(/[’']/g, "'").replace(/[.!?,]+/g, " "))} `.replace(/ (?:only|instead|from now on|now|please|just|automatically|by itself|on its own|again|as well|then)(?= )/g, "").replace(/\s+/g, " ").trim();
+  let s = ` ${digits(said.toLowerCase().replace(/[’']/g, "'").replace(/(\d\s*)([ap])\.m\.?\b/g, "$1$2m").replace(/[.!?,]+/g, " "))} `.replace(/ (?:only|instead|from now on|now|please|just|automatically|by itself|on its own|again|as well|then)(?= )/g, "").replace(/\s+/g, " ").trim();
   if (/^\d{1,2}(?::\d\d)?(?: ?[ap]\.?m\.?)?(?: |$)/.test(s)) s = `at ${s}`;
   if (/^(?:when|if) (?:i|we) (?:say|ask|tell|want|need)(?: (?:it|to|so|for it|it to))*$|^on (?:request|demand)$|^manually$/.test(s)) return "";
   const each = s.match(/^(?:run )?(?:every|once every|each) (?:(\d+|a couple of|a couple|couple of|a few|[a-z]+) )?(half (?:an )?hour|minutes?|mins?|hours?|days?)$/);
@@ -44,7 +44,7 @@ export function hours(said: string, had = ""): string | null {
     for (const x of all) {
       if (x.w) { times.push(x.w === "noon" ? "12:00" : "00:00"); continue; }
       let n = Number(x.h); const m = Number(x.mi ?? 0), half = String(x.ap ?? (all.length > 1 && Number(x.h) > 5 && all.length === 2 && x === all[0] && /^p/.test(last ?? "") ? "am" : last ?? "")).replace(/\./g, "");
-      if (n > 23 || m > 59) { bad = true; continue; }
+      if (n > 23 || m > 59 || ((half === "am" || half === "pm") && (n < 1 || n > 12))) { bad = true; continue; }
       if (half === "pm" && n < 12) n += 12; else if (half === "am" && n === 12) n = 0; else if (half !== "am" && half !== "pm" && n <= 12 && n > 0) n = /night/.test(part) ? n === 12 ? 0 : n < 5 ? n : n + 12 : part === "evening" ? n === 12 ? 0 : n + 12 : part === "afternoon" ? n % 12 + 12 : part ? n % 12 : n < 6 ? n + 12 : n;
       times.push(`${two(n)}:${two(m)}`);
     }

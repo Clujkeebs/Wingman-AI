@@ -1,7 +1,8 @@
+import { taskList } from "./task-list.js";
 import { night } from "./night.js";
 // What opens beside the talk: the details of an agent or a group, everything that is yours, and the settings. One page at a time, each with a
 // way back.
-import { ACCOUNTS } from "./accounts.js";
+import { ACCOUNTS, chatGPTInstructions } from "./accounts.js";
 import { api, homeNow, S } from "./api.js";
 import { boardPanel } from "./board.js";
 import { copy, total } from "./cards.js";
@@ -21,7 +22,108 @@ import { allowMic, setAloud, setVoice, speak, V } from "./voice.js";
 /** What this is, in the words on the page. */
 const THIS = /Android|iPhone|iPod/.test(navigator.userAgent) && /Mobi/.test(navigator.userAgent) ? "phone" : matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches ? "tablet" : "computer";
 
+function transcriptPage(n,act){
+  const target=S.home?.transcriptTarget;
+  const state=n.state==="hearing" ? "Transcribing on the paired server…" :
+    n.state==="ready" ? "Transcript saved" : n.why || "Couldn’t finish the transcript.";
+  const lines=n.lines || [];
+  return [h("h2",{class:"title"},n.title),dim(moment(n.at)),h("p",{role:"status"},state),
+    ...lines.map(line=>h("p",{},line.text)),
+    target ? sure("bin","Delete transcript","Remove the transcript and any remaining recording from Notes?","Delete",event=>tryIt(async()=>{
+      const button=event.currentTarget;
+      if(target!==S.home?.transcriptTarget)throw Error("Reopen this note on the original server.");
+      const deleted=await api("/v1/notes/"+n.id,{method:"DELETE",headers:{"x-wingman-recording-target":target}});
+      if(deleted?.ok && button.isConnected)act.room({kind:"notes"});
+    })) : null];
+}
+// GitHub returns its verification address AND a one-time code. Stay in
+// the authenticated tab so the person can read it before visiting GitHub.
+// Keep the code out of notes, URLs, storage and other account views.
+function githubSetup() {
+  const box = h("section", { class: "github-setup", "aria-label": "GitHub sign-in", hidden: true, tabindex: "-1" });
+  const page = "https://github.com/login/device";
+  let active, expiry;
+  function clear() {
+    clearTimeout(expiry);
+    active = null;
+    box.hidden = true;
+    box.replaceChildren();
+  }
+  async function start(from, again) {
+    if (!from.isConnected || !box.isConnected) return;
+    const reveal = () => { box.focus({preventScroll:true}); box.scrollIntoView({block:"start"}); };
+    if (active) return reveal();
+    const mine = active = {};
+    // This limits display, not validity. GitHub can expire or decline
+    // a code earlier. The server's CLI is also bounded to 15 minutes.
+    expiry = setTimeout(clear, 15 * 60_000);
+    const here = () => active === mine && box.isConnected;
+    const message = h("p", {role:"status"}, "Getting a GitHub code…");
+    const close = h("button", { type:"button", class:"pill quiet", disabled:true, onclick:()=>{
+      clear(); if (from.isConnected) from.focus();
+    } }, "Dismiss");
+    const show = (...nodes) => {
+      box.replaceChildren(h("h3", {}, "GitHub sign-in"), ...nodes, message, close);
+      box.hidden = false;
+      reveal();
+    };
+    async function reload() {
+      close.disabled = true;
+      message.textContent = "Checking GitHub access…";
+      show();
+      await again();
+      if (here()) clear();
+    }
+    show();
+    let result;
+    try { result = await api("/v1/oauth/github/start", {body:{},signal:AbortSignal.timeout(30_000)}); }
+    catch {
+      if (here()) message.textContent = "Couldn’t get a code. Check the connection before trying again.";
+      return;
+    }
+    finally { if (here()) close.disabled = false; }
+    if (!here()) return;
+    if (result?.connected === true && !result.code && !result.url) {
+      return reload();
+    }
+    if (typeof result?.code !== "string" || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(result.code) ||
+        (result.url && result.url !== page)) {
+      message.textContent = "No usable GitHub code. Check the connection before trying again.";
+      return;
+    }
+    const link = h("a", {href:page, class:"pill main", target:"_blank", rel:"noopener noreferrer"}, "Open GitHub");
+    const check = h("button", {type:"button", class:"pill", onclick:async () => {
+      if (check.disabled || !here()) return;
+      check.disabled = true;
+      message.textContent = "Checking sign-in…";
+      try {
+        const status = await api("/v1/oauth/github/status", {cache:"no-store",signal:AbortSignal.timeout(10_000)});
+        if (!here()) return;
+        if (status.connected === true && !status.code) {
+          await reload();
+          return;
+        }
+        if (status.connected === false && status.code === result.code) {
+          message.textContent = "Waiting for GitHub. Check again after approving.";
+        } else {
+          message.textContent = "This code is no longer current. Dismiss it and check the account before starting again.";
+          show();
+        }
+      } catch {
+        if (here()) message.textContent = "Sign-in unconfirmed. Check again when you’re online.";
+      } finally {
+        if (here()) check.disabled = false;
+      }
+    }}, "Check sign-in");
+    message.textContent = "After approving, return here to check sign-in.";
+    show(h("p", {}, "Enter this code only at github.com/login/device."),
+      h("strong", {dir:"ltr"}, result.code), h("div", {}, link, check));
+  }
+  return {box, start, clear};
+}
+
 export const ROOMS = {
+  tasks: taskList,
   agent: agentPanel, group: groupPanel, board: boardPanel, table: tableRoom, learn: learnRoom, ...ACCOUNTS, ...PALS, ...FEEDBACK, ...FLOWS, night,
   things(_r, act) {
     const open = k => () => act.room({ kind: k }), mail = S.home?.mail, own = (S.home?.reminders ?? []).filter(r => r.kind !== "lock");
@@ -86,11 +188,11 @@ export const ROOMS = {
     return page("Files", act, THINGS, load("/v1/files", (l, again) => l.length ? h("ul", { class: "todo kept" }, l.map(f => h("li", {}, icon("file"), h("span", { class: "w" }, h("b", {}, f.name), h("small", {}, `${f.from ? `${f.from}, ` : ""}${size(f.size)}, ${moment(f.ts)}`), f.install && !IOS ? h("small", {}, "Open this on your iPad to install it") : null), installer(f), h("a", { class: "round", href: `/v1/files/${f.id}`, download: f.name, "aria-label": `Save ${f.name}` }, icon("load", 18)), h("button", { class: "round", type: "button", "aria-label": `Delete ${f.name}`, onclick: () => tryIt(async () => { await api(`/v1/files/${f.id}`, { method: "DELETE" }); again(); }) }, icon("bin", 18))))) : dim("What your agents make is here. To hand one over yourself, drop it anywhere on this page.")));
   },
   notes(_r, act) {
-    return page("Notes", act, THINGS, load("/v1/notes", l => l.length ? rows(l.map(n => row("note", n.title || "Notes", moment(n.at), () => act.room({ kind: "note", id: n.id })))) : dim("Say “take notes” on your iPad in a meeting or a class. The short version and the to-dos are here afterwards.")));
+    return page("Notes", act, THINGS, load("/v1/notes?transcripts=1", l => l.length ? rows(l.map(n => row("note", n.title || "Notes", n.transcript && n.state!=="ready" ? n.state==="held" ? "Stopped" : "Transcribing" : moment(n.at), () => act.room({ kind: "note", id: n.id })))) : dim("Say “take notes” on your iPad in a meeting or a class. The short version and the to-dos are here afterwards.")));
   },
   note(r, act) {
     const list = (t, l) => l?.length ? [h("h2", {}, t), h("ul", { class: "points" }, l.map(x => h("li", {}, x)))] : null;
-    return page("Notes", act, { kind: "notes" }, load(`/v1/notes/${r.id}`, n => [h("h2", { class: "title" }, n.title || "Notes"), h("p", { class: "dim" }, `${moment(n.at)}, ${Math.max(1, Math.round(n.secs / 60))} minutes`), n.sum?.gist ? h("p", { class: "gist" }, n.sum.gist) : dim(n.why || "The short version is being written."),
+    return page("Notes", act, { kind: "notes" }, load(`/v1/notes/${r.id}`, n => n.transcript ? transcriptPage(n,act) : [h("h2", { class: "title" }, n.title || "Notes"), h("p", { class: "dim" }, `${moment(n.at)}, ${Math.max(1, Math.round(n.secs / 60))} minutes`), n.sum?.gist ? h("p", { class: "gist" }, n.sum.gist) : dim(n.why || "The short version is being written."),
       n.sum?.tasks?.length ? [h("h2", {}, "To do"), h("ul", { class: "points" }, n.sum.tasks.map(t => h("li", {}, h("b", {}, t.what), t.who || t.due ? h("small", {}, [t.who, t.due].filter(Boolean).join(", ")) : null)))] : null, list("Decided", n.sum?.decided), list("What matters", n.sum?.points), list("Still open", n.sum?.open),
       n.lines?.length ? h("details", { class: "whole" }, h("summary", {}, "Every word"), n.lines.map(x => h("p", {}, x.text))) : null]));
   },
@@ -118,21 +220,110 @@ export const ROOMS = {
       h("p", { class: "paper" }, maybe("/privacy", h("a", { href: "/privacy", target: "_blank", rel: "noopener" }, "Privacy")), maybe("/terms", h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms"))));
   },
   apps(_r, act) {
+    // A directory response may replace the original button. The intent
+    // belongs to this page and service, not the lifetime of that element.
+    const github = githubSetup(), opening = new Set();
+    let visit = 0;
+    const leave = () => { visit++; github.clear(); };
+    window.addEventListener("pagehide", leave);
     // Their own list is here at once, with its real state. Over two thousand more are looked for on the server while a name is written.
     const find = h("input", { type: "search", placeholder: "Find an app", "aria-label": "Find an app" }), many = h("p", { class: "dim", hidden: true }), list = h("div", { class: "loads" }); let all = [], more = [], asked = "", there = true, due = 0;
     /** For whoever has no account there. What Wingman gets for it stands right under the link, or there is no link. */
     const join = x => x.state === "available" && x.join?.note && /^https:\/\//i.test(x.join.url) ? [h("small", { class: "join" }, h("a", { href: x.join.url, target: "_blank", rel: "noopener sponsored" }, "No account yet? Get one")), h("small", {}, x.join.note)] : null;
-    const line = (x, again) => { const on = x.state === "connected", bad = x.state === "broken"; return h("li", {}, h("div", { class: "line" }, h("span", { class: "letter" }, x.name[0]), h("span", { class: "w" }, h("b", {}, x.name), h("small", { class: bad ? "bad" : "" }, on ? x.who || x.detail || "Connected" : bad ? x.detail || "Not answering. Sign in again." : x.state === "blocked" ? x.detail : x.what), join(x)),
+    const line = (x, again) => { const on = x.state === "connected", bad = x.state === "broken", apiKey = x.id === "openai" && x.key; return h("li", {}, h("div", { class: "line" }, h("span", { class: "letter" }, x.name[0]), h("span", { class: "w" }, h("b", {}, apiKey ? "OpenAI API" : x.name), h("small", { class: bad ? "bad" : "" }, on ? x.who || x.detail || "Connected" : bad ? x.detail || "Not answering. Sign in again." : x.state === "blocked" ? x.detail : x.what), join(x)),
       on ? x.id === "tact" || !x.removable ? icon("check", 18) : h("button", { class: "pill quiet", type: "button", onclick: () => tryIt(async () => { await api(`/v1/oauth/${x.id}/signout`, { method: "POST" }); again(); }) }, "Disconnect") : x.state === "blocked" || x.how === "none" ? null
-        : h("button", { class: "pill", type: "button", onclick: () => x.how === "form" ? act.room({ kind: "mailbox" }) : tryIt(async () => { const r = await api(`/v1/oauth/${x.id}/start`, { body: {} }); if (r.url) location.href = r.url; else if (r.code) note(`Type ${r.code} at github.com/login/device.`); else again(); }) }, x.how === "form" ? "Set up" : "Sign in"))); };
+        : h("button", { class: "pill", type: "button", onclick: async event => {
+            if (x.how === "form") return act.room({ kind: "mailbox" });
+            const from = event.currentTarget;
+            if (!from.isConnected || from.disabled || opening.has(x.id)) return;
+            const mine = ++visit, here = () => mine === visit && find.isConnected;
+            if (x.id === "github") return github.start(from, again);
+            github.clear();
+            opening.add(x.id);
+            from.disabled = true;
+            try {
+              const result = await api(`/v1/oauth/${x.id}/start`, {body:{}});
+              if (!here()) return;
+              if (result.url) location.href = result.url;
+              else await again();
+            } catch (e) {
+              if (here()) note(e.message);
+            } finally {
+              opening.delete(x.id);
+              from.disabled = false;
+            }
+          } }, x.how === "form" ? "Set up" : apiKey ? "Set up API" : "Sign in"))); };
     const words = () => find.value.trim().toLowerCase(), fits = (x, q) => !q || `${x.name} ${x.what}`.toLowerCase().includes(q);
     const draw = again => {
       const q = words(), looks = there && q.length > 1 && asked !== q, mine = new Set(all.map(x => x.id)), own = new Set(more.map(x => x.id)), hit = [...all.filter(x => fits(x, q) || asked === q && own.has(x.id)), ...(q.length > 1 ? more.filter(x => !mine.has(x.id) && (asked === q || fits(x, q))) : [])], on = hit.filter(x => x.state === "connected" || x.state === "broken"), off = hit.filter(x => !on.includes(x)).slice(0, q ? 40 : 12);
-      list.replaceChildren(...[on.length ? [h("h2", {}, "In use"), h("ul", { class: "rows" }, on.map(x => line(x, again)))] : null, off.length ? [h("h2", {}, on.length ? "More" : "To connect"), h("ul", { class: "rows" }, off.map(x => line(x, again)))] : null, looks ? h("div", { class: "row looks" }, h("i", { class: "spin" }), h("span", {}, "Looking through all of them")) : !hit.length ? dim("Nothing by that name yet. Ask Wingman for it: many more can be added when you say which.") : null].flat(2).filter(Boolean));
+      list.replaceChildren(...[on.length ? [h("h2", {}, "In use"), h("ul", { class: "rows" }, on.map(x => line(x, again)))] : null, off.length ? [h("h2", {}, on.length ? "More" : "To connect"), h("ul", { class: "rows" }, off.map(x => line(x, again)))] : null, looks ? h("div", { class: "row looks" }, h("i", { class: "spin" }), h("span", {}, "Looking through all of them")) : !hit.length && hint.hidden ? dim("Nothing by that name yet. Ask Wingman for it: many more can be added when you say which.") : null].flat(2).filter(Boolean));
     };
-    /** A moment after the last key, so that not every letter is a question. An older brain has no such list, and then the page is what it was. */
-    const seek = again => { clearTimeout(due); const q = words(); if (!there || q.length === 1) return; due = setTimeout(async () => { let r; try { r = await api(`/v1/services/find?q=${encodeURIComponent(q)}`); } catch (e) { if (e.status === 404) there = false; else if (q) note(e.message); r = { found: [] }; } if (q !== words()) return; if (r.all) { many.textContent = `${r.all.toLocaleString()} apps in all. Write a name to find yours.`; many.hidden = false; } more = r.found; asked = q; if (q) draw(again); }, q ? 250 : 0); };
-    return page("Apps and accounts", act, SETTINGS, find, many, load("/v1/services?v=2", (l, again) => { all = l; find.oninput = () => { draw(again); seek(again); }; draw(again); if (many.hidden) seek(again); return list; }));
+    // The local instructions remain usable while the connected-app list
+    // loads or is down. Directory refreshes must not close an open guide.
+    const hint = h("div", { hidden: true });
+    const suggest = () => {
+      const match = /^(chat\s*gpt|open\s*ai|codex)$/.test(words());
+      if (match === !hint.hidden) return;
+      hint.hidden = !match;
+      hint.replaceChildren();
+      if (match) hint.append(S.guest ? dim("Only the server owner can connect ChatGPT.") :
+        h("div", { class: "box" }, h("details", { class: "reply-help" },
+          h("summary", {}, "ChatGPT for replies"), chatGPTInstructions())));
+    };
+    let pending, refresh;
+    function cancel() {
+      clearTimeout(due);
+      pending?.abort();
+      pending = null;
+    }
+    // Debounce only the directory lookup. Even a repeated query has a new owner.
+    const seek = again => {
+      cancel();
+      const q = words();
+      if (!there || q.length === 1) return;
+      const job = pending = new AbortController();
+      const active = () => pending === job && find.isConnected && q === words();
+      due = setTimeout(async () => {
+        if (!active()) return;
+        let r;
+        try {
+          r = await api(`/v1/services/find?q=${encodeURIComponent(q)}`, { signal: job.signal });
+        } catch (e) {
+          if (!active()) return;
+          if (e.status === 404) there = false;
+          else if (q) note(e.message);
+          r = { found: [] };
+        }
+        if (!active()) return;
+        if (r.all) {
+          many.textContent = `${r.all.toLocaleString()} apps in all. Write a name to find yours.`;
+          many.hidden = false;
+        }
+        more = r.found;
+        asked = q;
+        if (q) draw(again);
+      }, q ? 250 : 0);
+    };
+    find.oninput = () => {
+      leave();
+      suggest();
+      if (refresh) { draw(refresh); seek(refresh); }
+    };
+    const panel = page("Apps and accounts", act, SETTINGS, find, hint, github.box, many, load("/v1/services?v=2", (l, again) => {
+      if (!find.isConnected) return null;
+      all = l;
+      refresh = again;
+      suggest();
+      draw(again);
+      if (many.hidden || words()) seek(again);
+      return list;
+    }));
+    panel.dispose = () => {
+      window.removeEventListener("pagehide", leave);
+      cancel();
+      leave();
+    };
+    return panel;
   },
   mailbox(_r, act) {
     const at = h("input", { type: "email", placeholder: "you@example.com", autocomplete: "off", "aria-label": "Mail address" }), pass = h("input", { type: "password", autocomplete: "off", "aria-label": "App password", placeholder: "App password" }), how = h("p", { class: "dim" }, "Type your address, and Wingman says where the app password comes from.");
@@ -146,7 +337,30 @@ export const ROOMS = {
       h("h2", {}, "Rules"), load("/v1/rules", (l, again) => l.filter(r => r.active).length ? h("ul", { class: "rows" }, l.filter(r => r.active).map(r => h("li", {}, h("div", { class: "line" }, h("span", { class: "w" }, h("b", {}, r.text)), h("button", { class: "round", type: "button", "aria-label": "Take this rule away", onclick: () => tryIt(async () => { await api(`/v1/rules/${r.id}`, { body: { active: false } }); again(); }) }, icon("close", 16)))))) : dim("None. Say “never text my ex” or “always ask before posting”.")));
   },
   voice(_r, act) {
-    return page("Voice", act, SETTINGS, h("div", { class: "box" }, toggle("Answer out loud when I talk", V.aloud, setAloud, "What you type is answered in writing.")), h("h2", {}, "How it sounds here"), load("/v1/voices", v => { const all = [{ id: "", name: "The usual one", about: v.voices.find(x => x.id === v.usual)?.name ?? "" }, ...v.voices.filter(x => x.id !== v.usual), ...v.own.flatMap(o => o.voices.map(x => ({ id: `own:${o.ai}:${x.id}`, name: x.name, about: o.name })))]; const ul = h("ul", { class: "rows" }, all.map(x => h("li", {}, h("label", { class: "line pickone" }, h("input", { type: "radio", name: "voice", checked: V.voice === x.id, onchange: () => { setVoice(x.id); void speak("This is how I sound now.", { sample: x.id || v.usual }); } }), h("span", { class: "w" }, h("b", {}, x.name), h("small", {}, x.about)))))); return ul; }));
+    const output = toggle("Answer out loud when I talk", V.aloud, setAloud, "What you type is answered in writing.");
+    const notice = h("p", { class:"dim", role:"status", hidden:V.voice !== null },
+      V.review ? "After signing in again, choose a voice before listening." : "Voice changed in another tab. Choose a voice here before listening.");
+    const panel = page("Voice", act, SETTINGS, h("div", { class: "box" }, output), h("h2", {}, "How it sounds here"),
+      notice, load("/v1/voices", v => {
+        const all = [{ id: "", name: "The usual one", about: v.voices.find(x => x.id === v.usual)?.name ?? "" },
+          ...v.voices.filter(x => x.id !== v.usual),
+          ...v.own.flatMap(o => o.voices.map(x => ({ id: `own:${o.ai}:${x.id}`, name:x.name, about:o.name })))];
+        return h("ul", { class: "rows" }, all.map(x => h("li", {}, h("label", { class: "line pickone" },
+          h("input", { type:"radio", name:"voice", checked:V.voice === x.id, onchange:() => {
+            setVoice(x.id);
+            notice.hidden = true;
+            void speak("This is how I sound now.", { sample:x.id || v.usual });
+          }}),
+          h("span", { class:"w" }, h("b", {}, x.name), h("small", {}, x.about))))));
+      }));
+    // Preserve focus and scroll. A tab changing audio doesn't need another
+    // catalogue request or a second voice preview here.
+    panel.syncVoice = () => {
+      output.querySelector("input").checked = V.aloud;
+      notice.hidden = V.voice !== null;
+      if (V.voice === null) for (const radio of panel.querySelectorAll('input[name="voice"]')) radio.checked = false;
+    };
+    return panel;
   },
   computers(_r, act) {
     return page("Computers", act, SETTINGS, load("/v1/doors", (v, again) => [h("ul", { class: "rows" }, v.list.map(d => h("li", {}, h("div", { class: "line" }, icon("desk"), h("span", { class: "w" }, h("b", {}, d.name), h("small", {}, d.helper ? `Wingman can use it${d.on ? "" : ", when it’s on"}` : d.me ? "This page" : `Last here ${moment(d.last)}`)), h("button", { class: "pill quiet", type: "button", onclick: () => d.me ? act.leave() : tryIt(async () => { await api(`/v1/doors/${d.id}`, { method: "DELETE" }); again(); }) }, "Sign out"))))), dim(`To use another one, open ${v.page.replace(/^https?:\/\//, "")} there and say the six digits it shows to Wingman.`), uses(v, again), v.list.some(d => d.helper && d.here) ? null : ring()]));

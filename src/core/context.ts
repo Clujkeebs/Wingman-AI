@@ -83,7 +83,7 @@ export function relatedHistory(history: Turn[], goal: string) {
   }
   return thread(pairs, goal, pair => pair[0]!.text, pair => pair[1]?.text ?? "").flat();
 }
-export async function buildContext(opts: { goal: string; history: Turn[]; memory: Memory; scopes: string[]; about: string; lane: string; extra?: string }): Promise<BuiltContext> {
+export async function buildContext(opts: { goal: string; history: Turn[]; memory: Memory; scopes: string[]; about: string | (() => string); lane: string; extra?: string }): Promise<BuiltContext> {
   const seen = new Set<string>();
   const memories = opts.memory.about(opts.goal, await opts.memory.recall(opts.goal, opts.scopes, 6)).filter(m => {
     const id = JSON.stringify([m.scope, m.layer, m.key, m.body, m.tags]);
@@ -102,7 +102,8 @@ export async function buildContext(opts: { goal: string; history: Turn[]; memory
     "Focus on the current request. Past examples are never new assignments. During setup, answer setup questions and wait for the owner to choose a first task.",
     NO_FAKES,
     "If the request turns out big (multi-hour, building, growing), call handoff_autopilot and say so.",
-    opts.about,
+    // Use the owner's current profile after the asynchronous lookup.
+    typeof opts.about === "function" ? opts.about() : opts.about,
     opts.extra ?? "",
   ].filter(Boolean).join("\n");
   const prompt = [digest, memText, renderRecent(recent), `Owner: ${opts.goal}`].filter(Boolean).join("\n\n");

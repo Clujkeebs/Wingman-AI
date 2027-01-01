@@ -14,7 +14,7 @@ process.env.WINGMAN_QUIET = "1";
 delete process.env.TACT_MCP_URL;
 
 // A real child using the documented app-server and exec JSON lines, with no network or subscription.
-function fixture(mode: "normal" | "network" | "silent" | "delayed" | "lateCancel" = "normal") {
+function fixture(mode: "normal" | "network" | "silent" | "delayed" | "lateCancel" | "stale" | "initFailure" | "unavailable" = "normal") {
   const dataDir = mkdtempSync(join(tmpdir(), "wingman-codex-"));
   const bin = join(dataDir, "fake-cli.cjs");
   writeFileSync(bin, `#!/usr/bin/env node
@@ -27,9 +27,20 @@ if (args[0] === "app-server") {
     const {method,id,params} = JSON.parse(line);
     if (!id) return;
     let result = {};
+    if ("${mode}" === "initFailure") {
+      const fs = require("node:fs");
+      if (method === "initialize" && !fs.existsSync("./started")) {
+        fs.writeFileSync("./started","1");
+        return send({id,error:{message:"initialize failed private-test-only"}});
+      }
+      if (method === "initialize") connected = true;
+      if (!connected) return send({id,error:{message:"not initialized"}});
+    }
+    if (method === "account/read" && params.refreshToken && "${mode}" === "stale") connected=false;
     if (method === "account/read") result = {account:connected && ("${mode}" !== "delayed" || ++reads >= 3) ? {type:"chatgpt",planType:"plus",email:"private@example.org"} : null};
     if (method === "account/login/start") {
       if (params.type !== "chatgptDeviceCode") process.exit(1);
+      if ("${mode}" === "unavailable") return send({id,error:{message:"method unavailable private-test-only"}});
       if ("${mode}" === "network") return send({id,error:{message:"error sending request for url private-test-only"}});
       result = {type:params.type,loginId:"id",verificationUrl:"https://auth.openai.com/codex/device",userCode:"TEST-1234"};
       timer = setTimeout(() => { connected = true; if ("${mode}" !== "silent") send({method:"account/login/completed",params:{loginId:"id",success:true}}); }, 250);
@@ -303,5 +314,84 @@ test("owner choice is read back and a revoked ChatGPT route cannot fall through 
   assert.equal(ordinary,0);
   assert.equal(selected.codexGuard,true);
   assert.equal(refused.status,409);
+  assert.equal(w.queueList().length,0);
+});
+
+test("owner verification refreshes a stale managed account before route selection and never chooses a fallback",async t=>{
+ const w=fixture("stale"),server=startServer(w,0);
+ await once(server,"listening");
+ t.after(()=>{server.close();w.chatgpt.close()});
+ const url="http://127.0.0.1:"+(server.address() as any).port+"/v1/";
+ const headers={authorization:"Bearer test-token"};
+ const post=(path:string,body={})=>fetch(url+path,{method:"POST",headers,body:JSON.stringify(body)});
+ assert.equal((await post("codex/login")).status,200);
+ await new Promise(resolve=>setTimeout(resolve,450));
+ assert.equal((await w.gptAccount()).connected,true);
+ assert.equal((await post("ais/reply",{choice:"chatgpt"})).status,409);
+ assert.equal(w.settings().active,false);
+ assert.equal(w.settings().use,false);
+ const verify=await post("codex/verify");
+ assert.equal(verify.status,200);
+ assert.equal(verify.headers.get("cache-control"),"no-store");
+ assert.equal((await verify.json() as any).connected,false);
+ assert.notEqual((await fetch(url+"codex/verify",{method:"POST"})).status,200);
+});
+
+test("recheck opens a fresh Codex child after initialization fails without enabling ChatGPT", async t => {
+  const w = fixture("initFailure"), server = startServer(w,0);
+  await once(server,"listening");
+  t.after(()=>{ server.close(); w.chatgpt.close(); });
+  const url="http://127.0.0.1:"+(server.address() as any).port+"/v1/codex/status";
+  const status=()=>fetch(url,{headers:{authorization:"Bearer test-token"}});
+  const first = await status();
+  assert.equal(first.ok, false);
+  assert.doesNotMatch(await first.text(),/private-test-only/);
+  const next = await status();
+  assert.equal(next.status,200);
+  assert.deepEqual(await next.json(), {connected:true,plan:"plus"});
+  assert.equal(w.settings().use,false);
+});
+
+test("an unavailable device-code method does not blame user settings or reveal RPC text", async t=>{
+  const w=fixture("unavailable");
+  t.after(()=>w.chatgpt.close());
+  const result=await w.gptAccount("login");
+  assert.equal(result.connected,false);
+  assert.match(result.message ?? "", /server/i);
+  assert.doesNotMatch(result.message ?? "", /private-test-only|enable device code/i);
+  assert.equal(w.settings().active,false);
+});
+
+test("paired browser checks local Codex before ACK, even after a silent login and later revocation",async t=>{
+  const w=fixture("silent"),server=startServer(w,0);
+  await once(server,"listening");
+  t.after(async()=>{server.close();await once(server,"close");w.chatgpt.close()});
+  const origin="http://127.0.0.1:"+(server.address() as any).port;
+  const headers={authorization:"Bearer test-token","content-type":"application/json"};
+  const owner=(path:string,body:object={})=>fetch(origin+"/v1/"+path,{method:"POST",headers,body:JSON.stringify(body)});
+  const pair=await fetch(origin+"/door/key",{method:"POST",headers:{origin},body:JSON.stringify({key:"test-token"})});
+  assert.equal(pair.status,200);await pair.json();
+  const cookie=pair.headers.get("set-cookie")!.split(";")[0]!;
+  assert.equal((await owner("codex/login")).status,200);
+  // The synthetic server does not send a login-completed notification.
+  const until=Date.now()+3000;
+  while(!w.settings().connected && Date.now()<until){
+    await new Promise(r=>setTimeout(r,50));
+    await w.gptAccount("status");
+  }
+  assert.equal(w.settings().connected,true);
+  assert.equal(w.settings().use,false);
+  assert.equal((await owner("ais/reply",{choice:"chatgpt"})).status,200);
+  const replyBinding=w.replyBinding(),ref="chat-browser-revoked";
+  await w.chatgpt.account("logout");
+  assert.equal(w.settings().active,true,"cached choice intentionally stale");
+  const send=await fetch(origin+"/v1/say",{method:"POST",headers:{cookie,origin,"content-type":"application/json"},
+    body:JSON.stringify({ack:true,desk:true,text:"Explain why autumn leaves change colour.",ref,replyBinding})});
+  const data=await send.json() as any;
+  assert.equal(send.status,409);assert.equal(data.beforeDispatch,"model");
+  assert.doesNotMatch(JSON.stringify(data),/private@|TEST-1234|verificationUrl|planType/);
+  assert.equal(w.settings().active,false);assert.equal(w.settings().use,true);
+  assert.equal(w.db.prepare("select 1 from tasks where client_ref=?").get(ref),undefined);
+  assert.equal(w.db.prepare("select 1 from kv where k=?").get("turn:v1:"+ref),undefined);
   assert.equal(w.queueList().length,0);
 });

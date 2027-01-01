@@ -1,10 +1,10 @@
-// The owner's own AIs: any service or server with a key. Each can answer questions, drive the screen, or run agents, and one
-// that fails never leaves him without an answer: Wingman's usual model takes over. Keys stay here. They are never listed,
-// logged, or given to a model.
+// Owner-configured models for chat, screen tasks and agents. Keep service
+// keys out of logs and responses. An attached image is part of the request.
+import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { DB, kvGet, kvSet } from "./db.js";
-import { hasPicture, openrouterChat, withoutPictures, type ChatMsg, type ChatOpts, type ChatOut } from "./models.js";
+import { hasPicture, openrouterChat, type ChatMsg, type ChatOpts, type ChatOut } from "./models.js";
 import { redact } from "./redact.js";
 
 export interface Preset { id: string; name: string; /** Speaks the usual chat format here. */ url: string; /** Where he makes a key. */ keys: string;
@@ -57,9 +57,29 @@ export function plainWhy(name: string, status: number, text: string): string {
   return `${name} answered with an error (${status || redact(text).slice(0, 80) || "no answer"}).`;
 }
 
+/** The service rejected a request containing a photo. Its reason can be
+ * specific to this request, not a permanent limitation of the model. */
+export class PhotoRejected extends Error {
+  constructor(status: number) {
+    super(status === 413
+      ? "This request was too large. Try a smaller photo."
+      : "This model couldn’t process the message with your photo. Check the model and attach the photo again.");
+  }
+}
+
 export class Ais {
+  private epoch = randomUUID();
+  get selectionEpoch() { return this.epoch; }
   constructor(private db: DB, public fetcher: typeof fetch = fetch, private look?: typeof lookup) {
     db.exec("create table if not exists ais (id integer primary key, preset text not null, name text not null, url text not null, model text not null default '', key text not null, ok integer not null default 1, why text not null default '')");
+    // Browser confirmations and older native clients address connections
+    // by number. SQLite normally reuses the highest deleted rowid, which
+    // could retarget an old request. Remember only the high-water mark,
+    // atomically with each delete (including the bulk account cleanup).
+    db.exec(`create trigger if not exists ais_retire_id after delete on ais begin
+      insert into kv(k,v) values('ais:retired-through',old.id)
+      on conflict(k) do update set v=excluded.v where cast(kv.v as integer)<old.id;
+    end`);
     if (!(db.prepare("pragma table_info(agents)").all() as any[]).some(c => c.name === "ai")) try { db.exec("alter table agents add column ai integer"); } catch { /* no agents table yet */ }
   }
   all(): Ai[] { return this.db.prepare("select * from ais order by id").all() as unknown as Ai[]; }
@@ -74,20 +94,59 @@ export class Ais {
   /** Whoever runs it may keep what it reads. Nothing private goes there. */
   leaky(a: Ai): boolean { return !!PRESETS.find(p => p.id === a.preset)?.free && (!a.key || /free/i.test(a.model)) || /[:/-]free$/i.test(a.model); }
   canRunAgents(a: Ai): boolean { return !!PRESETS.find(p => p.id === a.preset)?.agents; }
+  // An open settings editor belongs to this connection on this server.
+  // A restart loses the revisions, so stale saves require a fresh review.
+  private edits = new Map<number, string>();
+  private editRevision(id: number) {
+    const saved = this.edits.get(id);
+    if (saved) return saved;
+    const revision = randomUUID();
+    this.edits.set(id, revision);
+    return revision;
+  }
+  canEditRevision(id: number, revision: string) {
+    return this.edits.get(id) === revision;
+  }
   /** For the app and for models: everything but the key. */
   view() {
     const roles = Object.fromEntries(ROLES.map(r => [r, this.role(r)?.id ?? null])) as Record<Role, number | null>;
-    return { roles, presets: PRESETS.map(p => ({ id: p.id, name: p.name, keys: p.keys, agents: !!p.agents, voices: !!p.voices || p.id === "openai", ...(p.free ? { free: true, note: p.note } : {}) })), list: this.all().map(a => ({ id: a.id, preset: a.preset, name: a.name, model: a.model, key: a.key ? `…${a.key.slice(-4)}` : "", ok: !!a.ok, why: a.why, agents: this.canRunAgents(a), ...(this.leaky(a) ? { free: true } : {}) })) };
+    return { roles, presets: PRESETS.map(p => ({ id: p.id, name: p.name, keys: p.keys, agents: !!p.agents, voices: !!p.voices || p.id === "openai", ...(p.free ? { free: true, note: p.note } : {}) })), list: this.all().map(a => ({ id: a.id, editRevision: this.editRevision(a.id), preset: a.preset, name: a.name, model: a.model, key: a.key ? `…${a.key.slice(-4)}` : "", ok: !!a.ok, why: a.why, agents: this.canRunAgents(a), ...(this.leaky(a) ? { free: true } : {}) })) };
   }
   private headers(a: Ai): Record<string, string> { if (a.preset === "elevenlabs") return { "content-type": "application/json", "xi-api-key": a.key }; return { "content-type": "application/json", ...(a.key ? { authorization: `Bearer ${a.key}`, ...(a.preset === "anthropic" ? { "x-api-key": a.key, "anthropic-version": "2023-06-01" } : {}) } : {}) }; }
   /** Checks the key by asking for the list of models, then keeps it. */
-  async add(o: { preset: string; key: string; url?: string; name?: string; model?: string }): Promise<{ id: number; models: string[] }> {
+  async add(o: { preset: string; key: string; url?: string; name?: string; model?: string }, saved?: (id:number,inserted:boolean)=>void): Promise<{ id: number; models: string[] }> {
     const p = PRESETS.find(x => x.id === o.preset); if (!p) throw new Error("That service isn't known.");
-    const key = o.key.trim(); if (!key && p.id !== "other" && !p.free) throw new Error("The key is missing."); if (p.free && !key) { const there = this.all().find(x => x.preset === p.id && !x.key); if (there) return { id: there.id, models: [there.model] }; } if (/\s/.test(key) || key.length > 400) throw new Error("That doesn't look like a key.");
+    const key = o.key.trim();
+    if (!key && p.id !== "other" && !p.free) throw new Error("The key is missing.");
+    if (/\s/.test(key) || key.length > 400) throw new Error("That doesn't look like a key.");
+    const gift = () => p.free && !key ? this.all().find(x => x.preset === p.id && !x.key) : undefined;
+    const reuse = (row:Ai) => {
+      saved?.(row.id,false);
+      return { id:row.id, models:[row.model] };
+    };
+    const existing = gift();
+    if (existing) return reuse(existing);
     const a: Ai = { id: 0, preset: p.id, name: (o.name?.trim() || p.name).slice(0, 40), url: p.id === "other" ? await publicUrl(o.url ?? "", this.look) : p.url, model: "", key, ok: 1, why: "" };
     const models = await this.models(a), model = o.model && models.includes(o.model) ? o.model : best(p.id, models);
-    const id = Number(this.db.prepare("insert into ais(preset,name,url,model,key) values(?,?,?,?,?)").run(a.preset, a.name, a.url, model, key).lastInsertRowid);
-    return { id, models };
+    // A second device can finish adding this keyless service during discovery.
+    // Check and insert synchronously. Keyed profiles remain independent.
+    const arrived = gift();
+    if (arrived) return reuse(arrived);
+    // The connection and its original receipt must either both survive or
+    // both roll back. No transaction spans service discovery.
+    this.db.exec("savepoint add_connection");
+    try {
+      const id = Number(this.db.prepare(`insert into ais(id,preset,name,url,model,key)
+        select max(coalesce((select max(id) from ais),0),
+                   coalesce((select cast(v as integer) from kv where k='ais:retired-through'),0))+1,
+               ?,?,?,?,?`).run(a.preset, a.name, a.url, model, key).lastInsertRowid);
+      saved?.(id,true);
+      this.db.exec("release add_connection");
+      return { id, models };
+    } catch (error) {
+      this.db.exec("rollback to add_connection; release add_connection");
+      throw error;
+    }
   }
   async models(a: Ai): Promise<string[]> {
     if (a.preset === "elevenlabs") { await this.voices(a); return ["eleven_flash_v2_5", "eleven_multilingual_v2"]; }
@@ -98,21 +157,77 @@ export class Ais {
     if (!ids.length) throw new Error(`${a.name} lists no models for this key.`);
     return ids.sort();
   }
-  set(id: number, v: { model?: string; name?: string }) { const a = this.get(id); if (!a) throw new Error("That AI is gone."); this.db.prepare("update ais set model=?, name=?, ok=1, why='' where id=?").run((v.model ?? a.model).slice(0, 200), (v.name?.trim() || a.name).slice(0, 40), id); }
-  remove(id: number) { this.db.prepare("delete from ais where id=?").run(id); for (const r of ROLES) if (Number(kvGet(this.db, `ai:${r}`)) === id) kvSet(this.db, `ai:${r}`, ""); this.db.prepare("update agents set ai=null, session_id=null where ai=?").run(id);
+  // Only the latest text request for a particular model can change its
+  // availability. Other conversations still receive their own outcomes.
+  private latest = new Map<number, symbol>();
+  private observe(a: Ai) {
+    const same = () => this.get(a.id)?.model === a.model;
+    if (!same()) return () => false;
+    const token = Symbol();
+    this.latest.set(a.id, token);
+    return () => this.latest.get(a.id) === token && same();
+  }
+  set(id: number, v: { model?: string; name?: string }) {
+    const a = this.get(id);
+    if (!a) throw new Error("That AI is gone.");
+    const model = (v.model ?? a.model).slice(0, 200);
+    const name = (v.name?.trim() || a.name).slice(0, 40);
+    if (model === a.model) {
+      // Renaming or saving again is not evidence of a working connection.
+      if (name !== a.name) {
+        this.db.prepare("update ais set name=? where id=?").run(name,id);
+        this.edits.delete(id);
+      }
+      return;
+    }
+    this.db.prepare("update ais set model=?, name=?, ok=1, why='' where id=?").run(model,name,id);
+    this.edits.delete(id);
+    this.latest.delete(id); // Also invalidate an edit away and back.
+  }
+  remove(id: number) {
+    this.edits.delete(id);
+    this.latest.delete(id);
+    if (this.db.prepare("delete from ais where id=?").run(id).changes) this.epoch = randomUUID();
+    for (const r of ROLES) if (Number(kvGet(this.db, `ai:${r}`)) === id) kvSet(this.db, `ai:${r}`, ""); this.db.prepare("update agents set ai=null, session_id=null where ai=?").run(id);
     if ((this.db.prepare("pragma table_info(agents)").all() as any[]).some(c => c.name === "session_by")) this.db.prepare("update agents set session_by=-1 where session_by=?").run(id); } // the next one that is added may get this number, and it can't read what this one had
 
-  mark(a: Ai, why: string) { this.db.prepare("update ais set ok=?, why=? where id=?").run(why ? 0 : 1, redact(why).slice(0, 200), a.id); }
-  /** Models that turned a picture down. They go on with words alone. */
-  private blind = new Set<string>();
+  mark(a: Ai, why: string) {
+    const ok = why ? 0 : 1, reason = redact(why).slice(0, 200);
+    if (this.db.prepare("update ais set ok=?, why=? where id=? and model=? and (ok<>? or why<>?)")
+      .run(ok, reason, a.id, a.model, ok, reason).changes) this.edits.delete(a.id);
+  }
+  startTest(a: Ai) {
+    const current = this.observe(a);
+    const response = this.text(a, [{role:"user",content:"Say hello in three words."}],
+      {maxTokens:300,totalMs:30_000}, current);
+    return {current,response};
+  }
   async chat(a: Ai, messages: ChatMsg[], o: ChatOpts = {}): Promise<ChatOut> {
     if (hasPicture(messages)) {
-      const id = `${a.id}:${a.model}`; if (this.blind.has(id)) return this.chat(a, withoutPictures(messages), o);
+      // An instruction or question can depend on what the photo shows.
+      // Neither this request nor a later one may silently lose the image.
       try { return await openrouterChat(messages, { ...o, model: a.model, at: { url: a.url, headers: this.headers(a), name: a.name, preset: a.preset, fetcher: this.fetcher } }); }
-      catch (e: any) { if (o.signal?.aborted || e?.partial || ![400, 404, 413, 415, 422].includes(e?.status)) throw e; const r = await this.chat(a, withoutPictures(messages), o); this.blind.add(id); return r; }
+      catch (e: any) {
+        if (o.signal?.aborted || e?.partial || ![400, 404, 413, 415, 422].includes(e?.status)) throw e;
+        throw new PhotoRejected(e.status);
+      }
     }
-    try { const r = await openrouterChat(messages, { ...o, model: a.model, at: { url: a.url, headers: this.headers(a), name: a.name, preset: a.preset, fetcher: this.fetcher } }); if (!a.ok) this.mark(a, ""); return r; }
-    catch (e: any) { if (!o.signal?.aborted && e?.status) { const why = plainWhy(a.name, e.status, e.message); if (e.status !== 429) this.mark(a, why); throw Object.assign(new Error(why), { partial: e.partial }); } throw e; }
+    return this.text(a, messages, o, this.observe(a));
+  }
+  private async text(a: Ai, messages: ChatMsg[], o: ChatOpts, current: () => boolean): Promise<ChatOut> {
+    try {
+      const r = await openrouterChat(messages, { ...o, model: a.model, at: {
+        url: a.url, headers: this.headers(a), name: a.name, preset: a.preset, fetcher: this.fetcher
+      } });
+      const usable = r.calls?.length ? !!o.tools?.length : !!r.text.trim();
+      if (!a.ok && usable && !r.stopped && !r.cut && current()) this.mark(a, "");
+      return r;
+    } catch (e: any) {
+      if (o.signal?.aborted || !e?.status) throw e;
+      const why = plainWhy(a.name, e.status, e.message);
+      if (e.status !== 429 && current()) this.mark(a, why);
+      throw Object.assign(new Error(why), { partial: e.partial });
+    }
   }
   /** The voices one of his AIs can speak with. */
   async voices(a: Ai): Promise<{ id: string; name: string }[]> {
@@ -129,7 +244,13 @@ export class Ais {
     const r = a.preset === "openai" ? await this.fetcher(`${a.url}/audio/speech`, { ...o, body: JSON.stringify({ model: "gpt-4o-mini-tts", voice, input: text, response_format: "pcm" }) })
       : a.preset === "elevenlabs" ? await this.fetcher(`${a.url}/text-to-speech/${voice}?output_format=pcm_24000`, { ...o, body: JSON.stringify({ text, model_id: /^eleven_/.test(a.model) ? a.model : "eleven_flash_v2_5" }) }) : null;
     if (!r) throw new Error(`${a.name} has no voices.`);
-    if (!r.ok) { const why = plainWhy(a.name, r.status, await r.text().catch(() => "")); this.mark(a, why); throw new Error(why); }
+    if (!r.ok) {
+      const why = plainWhy(a.name, r.status, await r.text().catch(() => ""));
+      // A voice has its own model and limits. Only a voice-only service
+      // uses playback as the health check for the entire connection.
+      if (a.preset === "elevenlabs") this.mark(a, why);
+      throw new Error(why);
+    }
     return Buffer.from(await r.arrayBuffer());
   }
   /** What an agent's process needs to run on this AI, in place of the usual sign-in. */

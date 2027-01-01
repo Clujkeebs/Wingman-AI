@@ -360,3 +360,43 @@ test("a model cannot announce a send before any tool ran", async t => {
   assert.match(result.say, /verify/);
   assert.doesNotMatch(spoken.join(""), /sent the email/);
 });
+
+test("bound native creation, receipt readback and a duplicate POST produce exactly one stored draft per intention", async t => {
+  const {w,runner}=await fixture(t,false);
+  const server=startServer(w,0);
+  await once(server,"listening");
+  t.after(()=>server.close());
+  const { randomUUID }=await import("node:crypto");
+  const base="http://127.0.0.1:"+(server.address() as any).port+"/v1/work/new-job";
+  const headers={authorization:"Bearer gpt-test","content-type":"application/json"};
+  const post=async (job:object)=>{
+    const r=await fetch(base,{headers,method:"POST",body:JSON.stringify(job)});
+    assert.equal(r.status,200);
+    return await r.json() as any;
+  };
+  const seen=async (ref:string)=>await (await fetch(base+"/"+ref,{headers})).json() as any;
+  for (const daily of [false,true]) {
+    const goal="DRAFT_CASE "+(daily?"Daily field notes":"Single field notes");
+    const ref=randomUUID(), job={ref,goal,device:"iphone",...(daily?{schedule:"daily 08:00",timezone:"America/Chicago"}:{})};
+    const [one,two]=await Promise.all([post(job),post(job)]);
+    assert.equal(one.id,two.id);
+    if(daily){
+      w.db.prepare("update jobs set next_at=? where id=?").run(Date.now()-1,one.id);
+      await w.tick();
+    }
+    const scope=daily?"routine-"+one.id:"inbox";
+    await waitFor(()=>w.queueList().length===(daily?2:1) && w.queueList().every(q=>q.status==="done"));
+    const receipt=await seen(ref);
+    assert.equal(receipt.state,daily?"scheduled":"done");
+    assert.equal(receipt.id,one.id);
+    assert.equal((await post(job)).id,one.id);
+    await w.tick();
+    const drafts=w.db.prepare("select body from drafts where scope=?").all(scope);
+    assert.equal(drafts.length,1);
+    assert.ok(String(drafts[0]!.body).includes(goal));
+    assert.ok(w.queueList().every(q=>q.device==="iphone" && q.status==="done"));
+  }
+  assert.equal(w.queueList().length,2);
+  assert.equal(w.db.prepare("select count(*) as count from drafts").get()!.count,2);
+  assert.equal(runner.ipad.taps,0);
+});

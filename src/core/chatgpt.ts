@@ -23,6 +23,9 @@ export class ChatGPT {
   private nextID = 0;
   private verifyUntil = 0;
   private pending?: { id: string; code: string };
+  // Only while the serialized device-code start RPC is unresolved. Its notification
+  // may share a stdout read with the result, before the awaiting caller resumes.
+  private starting?: Map<string, boolean>;
   private message?: string;
   private timer?: NodeJS.Timeout;
   private chain = Promise.resolve();
@@ -52,6 +55,7 @@ export class ChatGPT {
   private stop(server = this.server) {
     if (!server || this.server !== server) return;
     this.server = undefined;
+    this.starting = undefined;
     this.verifyUntil = 0;
     clearTimeout(this.timer);
     if (this.pending) this.message = "Sign-in ended. Request a new code.";
@@ -83,6 +87,21 @@ export class ChatGPT {
     }
   }
 
+  private completion(id: unknown, success: unknown) {
+    if (typeof id !== "string" || !id || id.length > 512 || typeof success !== "boolean") return;
+    if (this.starting) {
+      // Retain no RPC body, code or reason. First terminal event wins.
+      if (this.starting.size < 8 && !this.starting.has(id)) this.starting.set(id, success);
+      return;
+    }
+    if (!this.pending || id !== this.pending.id) return;
+    this.pending = undefined;
+    this.message = success ? undefined : loginError;
+    this.verifyUntil = success ? Date.now() + 30_000 : 0;
+    this.timeout();
+    if (success) this.onLogin?.(); // prompts a read, never selects a provider
+  }
+
   private async start() {
     if (this.server) return;
     const server = this.server = this.launch(["app-server"]);
@@ -93,31 +112,35 @@ export class ChatGPT {
       if (this.server !== server) return;
       let msg;
       try { msg = JSON.parse(line); } catch { return; }
-      if (msg.method === "account/login/completed" && this.pending && msg.params?.loginId === this.pending.id) {
-        this.pending = undefined;
-        const approved = msg.params.success === true;
-        this.message = approved ? undefined : loginError;
-        this.verifyUntil = approved ? Date.now() + 30_000 : 0;
-        if (approved) this.onLogin?.(); // prompts a read, never selects a provider
-        this.timeout();
-      } else if (!msg.method) {
+      if (msg?.method === "account/login/completed") {
+        this.completion(msg.params?.loginId, msg.params?.success);
+      } else if (msg && !msg.method) {
         const call = this.requests.get(msg.id);
         if (msg.error) {
           // Do not surface RPC messages. They can contain a code, URL or other private data.
           const reason = String(msg.error.message ?? "");
           call?.reject(/error sending request|network|connect error|timed out|dns|certificate|connection refused/i.test(reason)
-            ? new Error(networkError) : unavailable());
+            ? new Error(networkError)
+            : /device[ _-]?code.{0,50}(disabled|not enabled|not allowed)|enable device[ _-]?code/i.test(reason)
+              ? new Error(loginError) : unavailable());
         }
         else call?.resolve(msg.result);
       }
     });
     this.timeout();
-    await this.rpc("initialize", { clientInfo: { name: "wingman_native", title: "Wingman", version: "0.3.0" } });
-    server.stdin.write('{"method":"initialized"}\n');
+    // A live process isn't necessarily an initialized protocol session. A failed
+    // handshake must not poison every later Refresh on the same server.
+    try {
+      await this.rpc("initialize", { clientInfo: { name: "wingman_native", title: "Wingman", version: "0.3.0" } });
+      server.stdin.write('{"method":"initialized"}\n');
+    } catch (error) {
+      this.stop(server);
+      throw error;
+    }
   }
 
   // Serialize login, logout and polling so two devices never start competing logins.
-  account(action: "status" | "login" | "cancel" | "logout" = "status"): Promise<AccountState> {
+  account(action: "status" | "verify" | "login" | "cancel" | "logout" = "status"): Promise<AccountState> {
     const result = this.chain.then(() => this.update(action));
     this.chain = result.then(() => {}, () => {});
     return result;
@@ -140,7 +163,8 @@ export class ChatGPT {
     // A completion event can be missed while the device is in Safari.
     // Reconcile with the actual account without extending the life of the pending code.
     if (!this.pending) this.timeout();
-    const { account } = await this.rpc("account/read", { refreshToken: false });
+    // Explicit revalidation only. Never refresh on each poll while Safari is open.
+    const { account } = await this.rpc("account/read", { refreshToken: action === "verify" && !this.pending });
     if (account?.type === "chatgpt") {
       this.pending = undefined;
       this.message = undefined;
@@ -157,15 +181,26 @@ export class ChatGPT {
     if (action === "login") {
       this.message = undefined;
       try {
+        const early = this.starting = new Map<string, boolean>();
         const login = await this.rpc("account/login/start", { type: "chatgptDeviceCode" });
-        if (login.type !== "chatgptDeviceCode" || login.verificationUrl !== "https://auth.openai.com/codex/device" ||
-            !login.loginId || !/^[A-Z0-9-]{6,20}$/i.test(login.userCode ?? "")) throw unavailable();
+        if (this.starting !== early || login?.type !== "chatgptDeviceCode" ||
+            login.verificationUrl !== "https://auth.openai.com/codex/device" ||
+            typeof login.loginId !== "string" || !login.loginId || login.loginId.length > 512 ||
+            typeof login.userCode !== "string" || !/^[A-Z0-9-]{6,20}$/i.test(login.userCode)) throw unavailable();
+        this.starting = undefined;
         this.pending = { id: login.loginId, code: login.userCode };
+        const completed = early.get(login.loginId);
+        if (completed !== undefined) {
+          this.completion(login.loginId, completed);
+          return completed ? { connected: false, verifying: true } : { connected: false, message: loginError };
+        }
         this.timeout();
         return { connected: false, userCode: this.pending.code };
       } catch (error) {
+        this.starting = undefined;
         this.stop();
-        this.message = error instanceof Error && error.message === networkError ? networkError : loginError;
+        this.message = error instanceof Error && [networkError, loginError].includes(error.message)
+          ? error.message : "The Wingman server couldn’t start Codex device login. Check its Codex installation and try again.";
       }
     }
     return { connected: false, message: this.message };

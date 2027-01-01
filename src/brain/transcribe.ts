@@ -18,9 +18,25 @@ export function transcribeProvider(): SttProvider | undefined {
 const LOCAL_MODEL = () => process.env.WINGMAN_STT_LOCAL_MODEL ?? "onnx-community/whisper-base.en";
 let asr: Promise<any> | undefined;
 /** Load the local Whisper pipeline once. Safe to call at boot to warm it up. */
-export function localAsr(): Promise<any> {
+export function localAsr(offline = false): Promise<any> {
   asr ??= (async () => {
     const t = await import("@huggingface/transformers");
+    if(offline){
+      // pipeline() in Transformers.js 4 discovers files before applying
+      // local_files_only. Load each component with the offline option instead.
+      // Do not change global model policy for simultaneous voice sessions.
+      const id=LOCAL_MODEL();
+      const options={cache_dir:join(process.env.WINGMAN_DATA ?? "./data","models"),local_files_only:true};
+      const config=await t.AutoConfig.from_pretrained(id,options);
+      const kind=config.model_type;
+      if(!kind)throw new Error("Missing speech model type.");
+      const loader=[t.AutoModelForSpeechSeq2Seq,t.AutoModelForCTC].find(c=>c.supports(kind));
+      if(!loader)throw new Error("Unsupported speech model.");
+      const tokenizer=await t.AutoTokenizer.from_pretrained(id,options);
+      const processor=await t.AutoProcessor.from_pretrained(id,options);
+      const model=await loader.from_pretrained(id,{...options,config,dtype:"q8"});
+      return new t.AutomaticSpeechRecognitionPipeline({task:"automatic-speech-recognition",model,tokenizer,processor});
+    }
     t.env.cacheDir = join(process.env.WINGMAN_DATA ?? "./data", "models");
     return t.pipeline("automatic-speech-recognition", LOCAL_MODEL(), { dtype: "q8" } as any);
   })().catch(e => { asr = undefined; throw e; });
@@ -53,8 +69,8 @@ function pcmOf(file: string, from: number, seconds: number): Promise<Float32Arra
 }
 
 /** A whole recording, five minutes at a time, by the model on this machine: never with a paid key. Three hours at most. `cut`: it goes on, but not here. */
-export async function* hearFile(path: string, from = 0): AsyncGenerator<{ until: number; lines: { t: number; text: string }[]; cut?: "long" | "damaged" }> {
-  const PIECE = 300, MOST = 3 * 3600, run = await localAsr();
+export async function* hearFile(path: string, from = 0, offline = false): AsyncGenerator<{ until: number; lines: { t: number; text: string }[]; cut?: "long" | "damaged" }> {
+  const PIECE = 300, MOST = 3 * 3600, run = await localAsr(offline);
   for (let at = from; ; at += PIECE) {
     if (at >= MOST) { if ((await pcmOf(path, at, 2).catch(() => [])).length) yield { until: at, lines: [], cut: "long" }; return; }
     const pcm = await pcmOf(path, at, PIECE).catch(e => { if (at > 0) return null; throw e; }); if (!pcm) return void (yield { until: at, lines: [], cut: "damaged" }); if (pcm.length < 16000 * 0.5) return;

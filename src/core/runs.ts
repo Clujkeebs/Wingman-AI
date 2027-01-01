@@ -1,7 +1,7 @@
 // What each run of an agent came to, kept by code and not by the agent: why it ran, what it was asked, how it ended, what it cost. It is what
 // an agent is told about itself at the start of the next run, what it can search later, and what a claim is checked against. Beside it the
 // agent's own list for work that lasts longer than one run.
-import type { DB } from "./db.js";
+import { kvGet, type DB } from "./db.js";
 import { scan } from "./firewall.js";
 import { redactPrivate } from "./redact.js";
 
@@ -61,7 +61,22 @@ export class Runs {
     const open = this.items(agent), same = open.find(x => x.what.toLowerCase() === t.toLowerCase()); if (same) return same; if (open.length >= 12) throw new Error("There are 12 open already. Finish or drop one first.");
     const id = Number(this.db.prepare("insert into agent_items(agent,what,done_when,serves,at) values(?,?,?,?,?)").run(agent, t, d, serves.replace(/\s+/g, " ").trim().slice(0, 160), Date.now()).lastInsertRowid); return this.db.prepare("select * from agent_items where id=?").get(id) as unknown as Item;
   }
-  close(id: number, agent: number, state: "done" | "dropped", proof: string): boolean { if (proof.trim().length < 3) throw new Error(state === "done" ? "Say what shows that it is done." : "Say why."); return !!this.db.prepare("update agent_items set state=?, proof=?, closed=? where id=? and agent=? and state='open'").run(state, redactPrivate(proof, false).slice(0, 300), Date.now(), id, agent).changes; }
+  close(id: number, agent: number, state: "done" | "dropped", proof: string): boolean {
+    if (state === "done" && /^(?:yes|ok(?:ay)?|done|true|complete[d]?|verified|success)[.! ]*$/i.test(proof.trim()))
+      throw new Error("Say what shows that it is done.");
+    if (state === "done") {
+      const goal = JSON.parse(kvGet(this.db,"agent:goal:"+agent) || "null");
+      if (goal?.state==="on" && goal.launch?.includes(id)) {
+        const file = Number(proof.trim().match(/^file #(\d+)\b/i)?.[1]);
+        const receipt = goal.evidence?.find((x:{id:number})=>x.id===file);
+        const used = this.items(agent,true).filter(x=>goal.launch.includes(x.id) && x.state==="done")
+          .map(x=>Number(x.proof.match(/^file #(\d+)\b/i)?.[1]));
+        if (!receipt || goal.evidence.some((x:{id:number;digest:string})=>used.includes(x.id) && x.digest===receipt.digest))
+          throw new Error("Each launch item needs a different give_file receipt from this mission. Begin proof with file #ID.");
+        proof = proof.trim();
+      }
+    }
+    if (proof.trim().length < 3) throw new Error(state === "done" ? "Say what shows that it is done." : "Say why."); return !!this.db.prepare("update agent_items set state=?, proof=?, closed=? where id=? and agent=? and state='open'").run(state, redactPrivate(proof, false).slice(0, 300), Date.now(), id, agent).changes; }
 }
 
 /** They put right what it did. Only plain words for that: a new wish is no correction. */

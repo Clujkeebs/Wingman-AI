@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { openDb } from "../src/core/db.ts";
 import { Browsers } from "../src/hands/browser.ts";
-import { EAR } from "../src/hands/pad.ts";
+import { EAR, PadPages } from "../src/hands/pad.ts";
 import { buildServers } from "../src/brain/agent.ts";
 import { buildSystem, namesSite, Wingman } from "../src/brain/wingman.ts";
 
@@ -176,4 +176,37 @@ test("a page opens on the device that knows them there, and stays on it", async 
 
 test("the Swift test runs the scripts as they are now", async () => {
   const { scripts } = await import("../tools/pad-scripts.ts"); assert.equal(readFileSync(new URL("../ios/Tests/pad-scripts.json", import.meta.url), "utf8"), scripts(), "write them again: npx tsx tools/pad-scripts.ts");
+});
+
+// Navigation can start just after the app acknowledges a click. Only the follow-up
+// collection reports late. Never invite a second click, or infer one from a read.
+test("a navigation first observed during the follow-up read retains only an acknowledged click", async () => {
+  const url = "https://example.invalid/start", spot = { i: 0, k: "Button", names: ["Continue"], b: [0, 0, 80, 44] };
+  for (const confirmed of [false, true]) {
+    let steps = 0, clicks = 0;
+    const pages = new PadPages(async a => {
+      if (a.op === "open") return { url };
+      assert.equal(a.op, "run");
+      if (a.settle) {
+        clicks++;
+        return confirmed ? { url, value: JSON.stringify("ok") } : { url, late: true };
+      }
+      if (++steps === 1) return { url, value: JSON.stringify({ items: [spot] }) };
+      if (steps === 2) return { url, value: JSON.stringify({ kind: spot.k, names: spot.names }) };
+      return { url, late: true };
+    }, async host => host === "example.invalid" ? host : null);
+    await pages.open("me", url);
+    if (confirmed) {
+      const after = await pages.click("me", 1);
+      assert.match(after.text, /It was done, and the next page is still loading\. Do not do it again/);
+      assert.equal(after.elements.length, 0);
+      assert.throws(() => pages.spot("me", 1), /nothing to use/);
+    } else {
+      await assert.rejects(pages.click("me", 1), /^Error: The page is still loading\./);
+    }
+    const read = await pages.read("me");
+    assert.match(read.text, /still loading/);
+    assert.doesNotMatch(read.text, /It was done|Continue/);
+    assert.equal(clicks, 1);
+  }
 });

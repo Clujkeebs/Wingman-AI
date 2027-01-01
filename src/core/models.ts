@@ -77,7 +77,43 @@ export interface ChatOpts { model?: string; maxTokens?: number; onDelta?: (t: st
   at?: { url: string; headers: Record<string, string>; name: string; preset: string; fetcher?: typeof fetch };
   tools?: { name: string; description: string; schema: object }[] }
 
-/** OpenRouter chat completions with streaming; onDelta gets text as it arrives (actions run as they stream). */
+/** A dropped stream can still contain valid JSON for the beginning of a plan. */
+export class IncompleteReply extends Error {
+  constructor() { super("The model reply was incomplete. Check the task before trying again."); }
+}
+
+type ToolCall = NonNullable<ChatOut["calls"]>[number];
+function appendProposal(calls: ToolCall[], part: any) {
+  // Some services omit the index when sending a whole call.
+  const index = part?.index ?? calls.length;
+  if (!part || !Number.isSafeInteger(index) || index < 0 || index > calls.length) throw new IncompleteReply();
+  const x = calls[index] ??= { id: "", name: "", args: "" };
+  const id = part.id, name = part.function?.name, args = part.function?.arguments;
+  if (id) {
+    if (typeof id !== "string" || x.id && x.id !== id) throw new IncompleteReply();
+    x.id = id;
+  }
+  if (name) {
+    if (typeof name !== "string" || x.name && x.name !== name) throw new IncompleteReply();
+    x.name = name;
+  }
+  if (args != null) x.args += typeof args === "string" ? args : JSON.stringify(args);
+}
+
+function validateProposals(calls: ToolCall[]) {
+  // Check the whole envelope before returning even its first call. Each tool
+  // still needs its own schema, permission check and success receipt.
+  const ids = new Set<string>();
+  for (const [index, call] of calls.entries()) {
+    call.id ||= "call_" + index;
+    if (!call.name.trim() || ids.has(call.id)) throw new IncompleteReply();
+    ids.add(call.id);
+    let args: unknown;
+    try { args = JSON.parse(call.args || "{}"); } catch { throw new IncompleteReply(); }
+    if (!args || typeof args !== "object" || Array.isArray(args)) throw new IncompleteReply();
+  }
+}
+
 /** Wingman writes a picture as { type: "image", mime, data }. These services want an address. */
 export const hasPicture = (messages: ChatMsg[]) => messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image"));
 export const withoutPictures = (messages: ChatMsg[]): ChatMsg[] => messages.map(m => Array.isArray(m.content) ? { ...m, content: m.content.filter(p => p.type === "text").map(p => p.text).join("\n") } : m);
@@ -86,14 +122,17 @@ export async function openrouterChat(messages: ChatMsg[], opts: ChatOpts = {}): 
   const model = opts.model ?? FAST_MODEL();
   const t0 = performance.now();
   let text = "", buf = "", input = 0, output = 0, first = 0;
-  const calls: { id: string; name: string; args: string }[] = [], at = opts.at, who = at?.name ?? "openrouter";
+  const calls: ToolCall[] = [], at = opts.at, who = at?.name ?? "openrouter";
   const late = new AbortController(), timeout = () => late.abort(new Error(`${who} took too long`));
   const total = setTimeout(timeout, opts.totalMs ?? 30_000), wait = opts.firstMs ? setTimeout(timeout, opts.firstMs) : undefined;
   const signal = AbortSignal.any([late.signal, ...(opts.signal ? [opts.signal] : []), ...(opts.stop ? [opts.stop] : [])]);
-  const sofar = (more: Partial<ChatOut> = {}): ChatOut => ({ text, input, output, model, ms: performance.now() - t0, firstTokenMs: first, ...(calls.length ? { calls: calls.filter(Boolean) } : {}), ...more });
+  const sofar = (more: Partial<ChatOut> = {}): ChatOut => ({ text, input, output, model, ms: performance.now() - t0, firstTokenMs: first, ...(calls.length && !more.cut && !more.stopped ? { calls } : {}), ...more });
   // A reply that ends early never reports its usage, so estimate it.
   const partial = (more: Partial<ChatOut>) => sofar({ input: input || Math.ceil(JSON.stringify(withoutPictures(messages)).length / 4) + (hasPicture(messages) ? 1300 : 0), output: output || Math.ceil(text.length / 4), ...more });
-  try {
+  // A custom transport may ignore abort, and one chunk can contain several
+  // tool or text events. Stop our wait and guard every delivery independently.
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const receive = async () => {
     const router = !at || at.preset === "openrouter", max = opts.maxTokens ?? 400;
     const r = await (at?.fetcher ?? fetch)(`${at?.url ?? "https://openrouter.ai/api/v1"}/chat/completions`, {
       method: "POST", signal, ...(at ? { redirect: "error" as const } : {}),
@@ -101,36 +140,85 @@ export async function openrouterChat(messages: ChatMsg[], opts: ChatOpts = {}): 
       body: JSON.stringify({ model, messages: asUrls(messages), stream: true, ...(at?.preset === "openai" ? { max_completion_tokens: Math.max(max, 2000) } : { max_tokens: max }), ...(router ? { usage: { include: true } } : at?.preset === "mistral" ? {} : { stream_options: { include_usage: true } }), ...(opts.quick && router ? { reasoning: thinking(model) } : {}),
         ...(opts.tools?.length ? { tools: opts.tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } })) } : {}) }),
     });
+    if (signal.aborted) {
+      void r.body?.cancel().catch(() => {});
+      signal.throwIfAborted();
+    }
+    reader = r.body?.getReader();
     if (r.status === 429) throw Object.assign(new Error(`${who} rate limited`), { rateLimited: true, status: 429 });
-    if (!r.ok || !r.body) throw Object.assign(new Error(`${who} ${r.status}: ${(await r.text()).slice(0, 200)}`), { status: r.status || 502 });
-    const dec = new TextDecoder();
-    for await (const chunk of r.body as any) {
-      buf += dec.decode(chunk, { stream: true });
+    const dec = new TextDecoder("utf-8", { fatal: r.ok });
+    if (!r.ok || !reader) {
+      let message = "";
+      while (reader && message.length < 200) {
+        const next = await reader.read();
+        signal.throwIfAborted();
+        if (next.done) break;
+        message += dec.decode(next.value, { stream: true });
+      }
+      throw Object.assign(new Error(`${who} ${r.status}: ${message.slice(0, 200)}`), { status: r.status || 502 });
+    }
+    // A transport close or a usage record by itself is not a finish event.
+    // Accept the explicit finish reason also from services that omit [DONE].
+    let done = false, finish = "", fragment = "";
+    while (!done) {
+      const next = await reader.read();
+      signal.throwIfAborted();
+      try { buf += next.done ? dec.decode() + "\n" : dec.decode(next.value, { stream: true }); }
+      catch { throw new IncompleteReply(); }
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line && fragment) throw new IncompleteReply();
         if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (data === "[DONE]") continue;
-        let j: any; try { j = JSON.parse(data); } catch { continue; /* keep-alive comments */ }
-        if (j.error) throw new Error(`${who}: ${String(j.error.message ?? "stream error").slice(0, 200)}`);
-        const d = j.choices?.[0]?.delta?.content;
-        for (const c of j.choices?.[0]?.delta?.tool_calls ?? []) {
-          // Pieces of one call share an index. Some services send each call whole, without one.
-          const i = c.index ?? calls.length, x = calls[i] ??= { id: c.id ?? `call_${i}`, name: "", args: "" }; clearTimeout(wait);
-          if (c.id) x.id = c.id; if (c.function?.name) x.name = c.function.name; x.args += typeof c.function?.arguments === "string" ? c.function.arguments : c.function?.arguments ? JSON.stringify(c.function.arguments) : "";
+        const data = fragment + line.slice(5).trim();
+        if (!data) continue;
+        if (data === "[DONE]") { done = true; break; }
+        let j: any;
+        try { j = JSON.parse(data); fragment = ""; }
+        catch { fragment = data + "\n"; continue; } // A data field can span lines within an event.
+        if (!j || j.error) throw new IncompleteReply();
+        if (j.choices == null ? !j.usage : !Array.isArray(j.choices) || j.choices.length > 1) throw new IncompleteReply();
+        const choice = j.choices?.[0], delta = choice?.delta, d = delta?.content, parts = delta?.tool_calls ?? [];
+        if (choice?.error || (choice?.index ?? 0) !== 0) throw new IncompleteReply();
+        if ((d != null && typeof d !== "string") || !Array.isArray(parts)) throw new IncompleteReply();
+        if (finish && (d || parts.length)) throw new IncompleteReply();
+        const reason = choice?.finish_reason;
+        if (reason) {
+          if (reason !== "stop" && reason !== "tool_calls" || finish && finish !== reason) throw new IncompleteReply();
+          finish = reason;
         }
-        if (d && !opts.stop?.aborted) { if (!first) { first = performance.now() - t0; clearTimeout(wait); } text += d; opts.onDelta?.(d); }
+        for (const c of parts) { appendProposal(calls, c); clearTimeout(wait); }
+        if (d && !opts.stop?.aborted) { if (!first) { first = performance.now() - t0; clearTimeout(wait); } text += d; opts.onDelta?.(d); signal.throwIfAborted(); }
         if (j.usage) { input = j.usage.prompt_tokens ?? 0; output = j.usage.completion_tokens ?? 0; }
       }
+      if (next.done) break;
     }
+    if (fragment || (!done && !finish && (text || calls.length))) throw new IncompleteReply();
+    if (!calls.length && (finish === "tool_calls" || at && !text.trim())) throw new IncompleteReply();
+    validateProposals(calls);
     return sofar();
+  };
+  let abort!: () => void;
+  const interrupted = new Promise<never>((_, reject) => { abort = () => reject(signal.reason); });
+  try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", abort, { once: true });
+    return await Promise.race([receive(), interrupted]);
   } catch (e: any) {
     if (opts.signal?.aborted) throw e;
     if (opts.stop?.aborted) return partial({ stopped: true });
     const why = late.signal.aborted ? late.signal.reason : e;
     throw text ? Object.assign(why, { partial: partial({ cut: true }) }) : why;
-  } finally { clearTimeout(total); clearTimeout(wait); }
+  } finally {
+    signal.removeEventListener("abort", abort);
+    clearTimeout(total);
+    clearTimeout(wait);
+    if (reader) {
+      // Never let an unresponsive transport hold up cancellation or cleanup.
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
 }
 
 /** One turn of the screen loop. Its lines run as they arrive, so the second model is asked only when the first
@@ -145,7 +233,7 @@ export async function fastChat(messages: ChatMsg[], opts: ChatOpts & { onUse?: (
     const out = await ask(first);
     opts.onUse?.(out);
     if (out.text.trim() || out.stopped || first === FAST_FALLBACK()) return out;
-  } catch (e) { if (opts.signal?.aborted || first === FAST_FALLBACK()) throw e; }
+  } catch (e) { if (opts.signal?.aborted || e instanceof IncompleteReply || first === FAST_FALLBACK()) throw e; }
   const out = await ask(FAST_FALLBACK());
   opts.onUse?.(out);
   return out;

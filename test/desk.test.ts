@@ -1,7 +1,7 @@
 // Wingman on a computer, used in a real browser: come in, ask, watch it work, answer a question, talk to an agent, make one, hand over a file.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,9 @@ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, asyn
   const sees = (sel: string, re: RegExp) => p.waitForFunction(([s, r]: any) => [...document.querySelectorAll(s)].some(e => new RegExp(r).test(e.textContent ?? "")), [sel, re.source]);
 
   // In, without a key.
-  await p.goto(`${at}/app`); await sees(".digits", /\d{3} \d{3}/); const code = (await p.textContent(".digits"))!; await w.handle(`connect my computer ${code}`, { source: "voice" }); await p.waitForSelector(".desk"); assert.equal(await p.evaluate(() => document.cookie), ""); await sees(".side .who", /Scout.*Done: It dropped to \$479/);
+  await p.goto(`${at}/app`); await sees(".digits", /\d{3} \d{3}/); const code = (await p.textContent(".digits"))!; await w.handle(`connect my computer ${code}`, { source: "voice" }); await p.waitForSelector(".desk"); assert.equal(await p.evaluate(() => document.cookie), ""); // Unread is not a task completion receipt. Keep the actual name and price.
+  await sees(".side .who", /Scout.*New reply: It dropped to \$479/);
+  assert.doesNotMatch(await p.locator('.side .who:has-text("Scout")').first().innerText(), /Done:/);
   // Ask, watch, read. What somebody writes is never markup.
   await p.fill("textarea", "What should I ship first?"); await p.keyboard.press("Enter"); await sees(".steps .now", /Looking at what is open/); await sees(".said", /^Ship the label preview <img src=x onerror=alert\(1\)> first\.$/); assert.equal(await p.locator(".said img").count(), 0); assert.equal(await p.locator(".you", { hasText: "ship first" }).count(), 1);
   await p.click('.ticks label:has-text("Print the price tags")'); await p.waitForTimeout(200); assert.deepEqual(w.shelf.get(1).state.ticked, [0]); await p.reload(); await sees(".said", /Ship the label/); assert.equal(await p.locator(".ticks input").first().isChecked(), true, "it is still so afterwards");
@@ -45,7 +47,38 @@ test("the whole way through, in a real browser", { skip, timeout: 90_000 }, asyn
   // One sentence, and there is a new one.
   await p.click(".who.new"); await p.click('button:has-text("New agent")'); await p.fill("textarea", "Find flats in Boston"); await p.keyboard.press("Enter"); await sees(".head h1", /Flat Hunter/); assert.match(p.url(), /#agent=flat-hunter$/);
   // A file comes out, and one goes in.
-  await p.click(".things"); await p.click('.page .line:has-text("Files")'); const [dl] = await Promise.all([p.waitForEvent("download"), p.click('.kept li:has-text("Ten shops") a')]); assert.equal(dl.suggestedFilename(), "Ten shops.pdf"); await p.click(".who.wingman"); await p.setInputFiles("input[type=file]", { name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("hello") }); await p.fill("textarea", "What is in this?"); await p.keyboard.press("Enter"); await sees(".head h1", /Shared/); await sees(".you", /What is in this\?\s*hello\.txt$/);
+  await p.click(".things"); await p.click('.page .line:has-text("Files")'); const [dl] = await Promise.all([p.waitForEvent("download"), p.click('.kept li:has-text("Ten shops") a')]); assert.equal(dl.suggestedFilename(), "Ten shops.pdf");
+  // A document has no implicit destination. Keep the original file download
+  // and follow the owner's explicit choice all the way to the stored bytes.
+  const reader=w.makeAgent({name:"Bookkeeper",role:"Read invoices"});
+  const model=Number(w.db.prepare("insert into ais(preset,name,url,model,key,ok) values('openrouter','Workshop','https://example.invalid/v1','spruce-1','',1)").run().lastInsertRowid);
+  w.agentAi(reader,model);w.emit({type:"agents"});
+  const writes:string[]=[];
+  p.on("request",r=>{
+    const path=new URL(r.url()).pathname;
+    if(r.method()==="POST" && (/^\/v1\/share/.test(path)||/\/(attachment|chat|say)$/.test(path)))writes.push(path);
+  });
+  await p.click(".who.wingman");
+  await p.setInputFiles("input[type=file]", { name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+  await p.fill("textarea","What is in this?");await p.keyboard.press("Enter");
+  assert.equal(await p.inputValue("textarea"),"What is in this?");
+  await p.getByRole("combobox",{name:"File recipient"}).selectOption(reader.slug);
+  await sees(".file-destination",/spruce-1/);
+  await p.getByRole("button",{name:"Move draft",exact:true}).click();
+  await sees(".head h1",/Bookkeeper/);
+  assert.equal(await p.inputValue("textarea"),"What is in this?");
+  assert.deepEqual(writes,[]);
+  assert.equal(w.agents.get("shared"),null);
+  await p.keyboard.press("Enter");
+  await sees(".you",/^What is in this\?\s+1-hello\.txt$/);
+  assert.equal(await p.locator(".you").count(),1);
+  const received=w.agents.messages(reader.id).filter((m:any)=>m.who==="owner");
+  assert.equal(received.length,1);
+  const saved=received[0].text.match(/from-owner-[a-f0-9]{32}\/1-hello\.txt/);
+  assert.ok(saved);assert.equal(readFileSync(join(w.workdir("agent-"+reader.slug),saved[0]),"utf8"),"hello");
+  assert.deepEqual(writes,["/v1/agents/bookkeeper/attachment","/v1/agents/bookkeeper/attachment","/v1/agents/bookkeeper/chat"]);
+  assert.equal(w.agents.get("shared"),null);
+  console.log("DESKFILE",JSON.stringify({writes,count:received.length,explicit:reader.slug}));
   // Signing out counts once the server says so, never before.
   await p.route("**/v1/doors/me", r => r.abort()); await p.click(".cog"); await p.click("text=Sign this computer out"); await sees(".note", /still signed in/); assert.equal(await p.locator(".desk").count(), 1); assert.equal(w.doors.list().length, 1); await p.unroute("**/v1/doors/me"); wrong.length = 0;
   // Signed out from the iPad: this page closes by itself.

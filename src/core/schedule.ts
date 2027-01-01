@@ -23,3 +23,41 @@ export function nextRun(spec: string, from = Date.now(), tz = process.env.WINGMA
   }
   return from + 86_400_000;
 }
+
+/** Validate all parts before creating an agent or touching a saved job.
+ * Calendar slots overlap by local weekday and minute. Intervals are elapsed
+ * time, so only an identical duration is a duplicate. */
+export function agentSchedule(schedule: string): string {
+  const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  const used = new Set<string>();
+  const take = (key: string) => {
+    if (used.has(key)) throw new Error("This schedule repeats a time. List each run once.");
+    used.add(key);
+  };
+  return schedule.split(",").map(part => {
+    const s = part.trim().toLowerCase();
+    const clock = /^(daily|weekdays|weekly (sun|mon|tue|wed|thu|fri|sat)) ([01]?\d|2[0-3]):([0-5]\d)$/.exec(s);
+    if (clock) {
+      const time = clock[3]!.padStart(2, "0") + ":" + clock[4];
+      const on = clock[2] ? [clock[2]] : clock[1] === "weekdays" ? days.slice(1, 6) : days;
+      for (const day of on) take(day + " " + time);
+      return clock[1] + " " + time;
+    }
+    const repeat = /^every (\d+) ?(m|min|h|hr|d)$/.exec(s);
+    if (repeat) {
+      const n = Number(repeat[1]), unit = repeat[2]![0]!;
+      const ms = n * (unit === "m" ? 60_000 : unit === "h" ? 3_600_000 : 86_400_000);
+      if (ms > 0 && Number.isSafeInteger(ms) && Date.now() + ms <= 8.64e15) {
+        take(String(ms));
+        return "every " + n + unit;
+      }
+    }
+    throw new Error("That is not a schedule. Try daily 08:30, weekdays 08:30, weekly mon 08:30 or every 4h.");
+  }).join(", ");
+}
+
+/** Invalid older clocks remain stored but cannot trigger automatic work. */
+export function validAgentSchedule(schedule: string | null): boolean {
+  if (!schedule) return false;
+  try { agentSchedule(schedule); return true; } catch { return false; }
+}

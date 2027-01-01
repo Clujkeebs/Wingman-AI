@@ -28,8 +28,8 @@ test("it is the agent the talk was about, and nothing else", () => {
 });
 test("when it runs is said from its hours", async () => {
   const d = mkdtempSync(join(tmpdir(), "wdh-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), a = w.agents.create({ name: "Scout", role: "x" }), say = async (s: string) => (await w.handle(s)).say;
-  assert.match(await say("how often does Scout check?"), /^Scout only runs when you ask for it\./); w.scheduleAgent(a, "daily 08:00"); assert.match(await say("when does Scout run again"), /^Scout runs every day at 8 AM, next (?:today|tomorrow) at 8 AM\.$/); assert.match(await say("make it run only on weekdays"), /every weekday/); assert.match(await say("how often does it check"), /^Scout runs every weekday at 8 AM/);
-  w.pauseAgent(w.agents.byId(a.id), true); assert.equal(await say("when does Scout run"), "Scout is paused. Else it runs every weekday at 8 AM.");
+  assert.match(await say("how often does Scout check?"), /^Scout only runs when you ask for it\./); w.scheduleAgent(a, "daily 08:00"); assert.match(await say("when does Scout run again"), /^Scout runs every day at 8 AM\. The next recurring run is scheduled for (?:today|tomorrow) at 8 AM\.$/); assert.match(await say("make it run only on weekdays"), /every weekday/); assert.match(await say("how often does it check"), /^Scout runs every weekday at 8 AM/);
+  w.pauseAgent(w.agents.byId(a.id), true); assert.equal(await say("when does Scout run"), "Scout is paused. Its usual schedule is every weekday at 8 AM.");
 });
 test("each in one plain sentence", () => {
   assert.equal(tellOne(a("Scout", { status: "working", step: "Comparing three stores" })), "Scout is comparing three stores."); assert.equal(tellOne(a("Scout", { status: "working" })), "Scout is working on it."); assert.equal(tellOne(a("Shop page", { status: "waiting", asks: "Put the new product page live?" })), "Shop page waits for your answer: Put the new product page live?");
@@ -58,7 +58,10 @@ test("nothing made up goes online, unless they said it themselves", () => {
 test("what it does is told while it does it, also while it is only just writing it", () => {
   const d = mkdtempSync(join(tmpdir(), "wdn-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), a = w.agents.create({ name: "Scout", role: "x" }); w.agents.set(a.id, { status: "working" });
   const id = Number(w.db.prepare("insert into queue(ts,lane,task,status) values(?,'agent',?,'running')").run(Date.now(), JSON.stringify({ agent: a.id })).lastInsertRowid), see = () => w.agentList()[0].step;
-  assert.equal(see(), null); w.step(id, "Opening ebay.com", "doing"); assert.equal(see(), "Opening ebay.com"); assert.equal(w.whoDoesWhat("all"), "Scout is opening ebay.com."); w.step(id, "Opened ebay.com", "done"); w.step(id, "Working", "quiet"); assert.equal(see(), "Opening ebay.com"); w.step(id, "Reading the page", "doing"); assert.equal(see(), "Reading the page");
+  assert.equal(see(), null); w.step(id, "Opening ebay.com", "doing"); assert.equal(see(), "Opening ebay.com"); assert.equal(w.whoDoesWhat("all"), "Scout is opening ebay.com."); w.step(id, "Opened ebay.com", "done");
+  assert.equal(see(), null, "the completed open is no longer live");
+  assert.equal(w.db.prepare("select text from steps where qid=?").get(id).text,"Opened ebay.com");
+  w.step(id, "Working", "quiet"); assert.equal(see(), null, "quiet cannot resurrect the completed open"); w.step(id, "Reading the page", "doing"); assert.equal(see(), "Reading the page");
   const begins = (name: string, type = "tool_use") => beginning({ type: "stream_event", event: { type: "content_block_start", content_block: { type, name } } });
   assert.equal(begins("mcp__wingman__publish_site"), "Building the page"); assert.equal(begins("Write"), "Writing it"); assert.equal(begins("mcp__tact__recall"), null); assert.equal(begins("Write", "text"), null); assert.equal(beginning({ type: "assistant", message: { content: [] } }), null);
 });

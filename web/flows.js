@@ -2,23 +2,43 @@
 // together is in flow-edit.js.
 import { answer, api, onFlows, S } from "./api.js";
 import { copy } from "./cards.js";
-import { h, icon, moment, plain, sure } from "./dom.js";
+import { awayZone, h, icon, moment, onceWhen, plain, sure } from "./dom.js";
 import { edit, editor, unfinished } from "./flow-edit.js";
-import { dim, load, page, part, rows, THINGS, toggle, tryIt } from "./page.js";
+import { dim, load, page, part, rows, THINGS, toggle, tryIt, routineSwitch } from "./page.js";
 import { note } from "./talk.js";
 
 const LIST = { kind: "flows" }, flip = (label, on, set) => h("input", { type: "checkbox", role: "switch", "aria-label": label, checked: on, onchange: e => set(e.target.checked) });
 export const DO = { ask: "brain", agent: "people", mail: "reply", doc: "file", call: "globe", copy: "copy", code: "code", table: "grid", get: "search", tell: "bell", set: "pen", wait: "timer", approve: "hand", run: "play", if: "link", each: "list", else: "link" };
 /** What the server says about `path`, drawn again when an automation moved. What somebody is typing into stays as it is. */
 function live(path, draw) {
-  const box = h("div", { class: "loads" }, h("i", { class: "spin" })); let sig = "", late = false;
+  const box = h("div", { class: "loads" }, h("i", { class: "spin" })); let sig = "", late = false, issued = 0;
   const go = async (force = false) => {
-    let d; try { d = await api(path); } catch (e) { if (!sig || e.status === 404) box.replaceChildren(dim(e.message), e.status === 404 ? null : h("button", { class: "pill", type: "button", onclick: () => go(true) }, "Try again")); return; }
+    const ticket = ++issued;
+    let d; try { d = await api(path); } catch (e) { if (ticket !== issued) return; if (!sig || e.status === 404) box.replaceChildren(dim(e.message), e.status === 404 ? null : h("button", { class: "pill", type: "button", onclick: () => go(true) }, "Try again")); return; }
+    if (ticket !== issued) return;
     const now = JSON.stringify([d, S.confirms.map(c => c.id)]), at = document.activeElement, inside = box.contains(at); if (!force && now === sig) return; if (!force && inside && /^(?:INPUT|TEXTAREA|SELECT)$/.test(at.tagName) && at.type !== "checkbox") { late = true; return; }
-    const held = inside ? at.getAttribute("aria-label") || at.textContent : "", open = [...box.querySelectorAll("details[open]")].map(x => x.dataset.key); sig = now; late = false; box.replaceChildren(...[draw(d, () => go(true))].flat(9).filter(Boolean));
+    const held = inside ? at.getAttribute("aria-label") || at.textContent : "", open = [...box.querySelectorAll("details[open]")].map(x => x.dataset.key); sig = now; late = false; box.replaceChildren(...[draw(d, () => go(true), afterSwitch)].flat(9).filter(Boolean));
     for (const x of box.querySelectorAll("details")) if (open.includes(x.dataset.key)) x.open = true; if (held) [...box.querySelectorAll("button, input")].find(b => (b.getAttribute("aria-label") || b.textContent) === held)?.focus({ preventScroll: true });
   };
-  box.addEventListener("focusout", () => { if (late) setTimeout(go, 50); }); let due = 0; const off = onFlows(() => { if (!box.isConnected) return off(); clearTimeout(due); due = setTimeout(go, 150); }); void go(); return box;
+  box.addEventListener("focusout", () => { if (late) setTimeout(go, 50); });
+  let due = 0, checking;
+  // The same change can arrive first by socket or by HTTP. Fold both into
+  // one forced read, even when a rejected write left the setting unchanged.
+  const afterSwitch = () => {
+    clearTimeout(due);
+    return checking ??= new Promise(resolve => setTimeout(() => {
+      checking = null;
+      resolve(box.isConnected ? go(true) : undefined);
+    }, 150));
+  };
+  const off = onFlows(() => {
+    if (!box.isConnected) return off();
+    if (checking) return;
+    clearTimeout(due);
+    due = setTimeout(() => { if (box.isConnected) void go(); }, 150);
+  });
+  void go();
+  return box;
 }
 const post = (path, body = {}) => api(path, { body }), more = (key, title, ...kids) => h("details", { class: "others", "data-key": key }, h("summary", {}, title, icon("down", 16)), h("div", { class: "box" }, kids));
 
@@ -40,11 +60,32 @@ function flows(_r, act) {
   return page("Automations", act, THINGS, h("form", { class: "entry flowmake", onsubmit: make }, say, bad, h("div", { class: "row wrap" }, go, h("button", { class: "pill", type: "button", onclick: () => act.room({ kind: "flowpicks" }) }, "Templates"), h("button", { class: "pill", type: "button", onclick: () => { edit(null); act.room({ kind: "flowedit" }); } }, "Start empty"))),
     unfinished() ? h("div", { class: "box" }, h("button", { class: "line", type: "button", onclick: () => act.room({ kind: "flowedit" }) }, icon("pen"), h("span", { class: "w" }, h("b", {}, unfinished()), h("small", {}, "Not saved yet")), icon("next", 16))) : null,
     gone ? h("div", { class: "box" }, h("div", { class: "line" }, h("span", { class: "w" }, h("b", {}, `“${gone.title}” is gone`), h("small", {}, "It can be brought back for a day")), h("button", { class: "pill quiet", type: "button", onclick: () => tryIt(async () => { const id = gone.id; await post(`/v1/flows/${id}/back`); gone = null; act.room({ kind: "flow", id }); }) }, "Bring it back"))) : null,
-    live("/v1/flows", (v, again) => {
+    live("/v1/flows", (v, again, afterSwitch) => {
       const set = (path, on) => tryIt(async () => { try { await post(path, { on }); } finally { again(); } });
       const line = f => { const [tone, t] = stands(f); return h("li", {}, h("div", { class: "line" }, h("button", { class: "w", type: "button", onclick: () => open(f) }, h("b", {}, f.title), h("small", {}, f.when), h("small", { class: tone }, t)), flip(`${f.title}: on`, f.on, on => set(`/v1/flows/${f.id}`, on)))); }, l = [...v.flows].sort((a, b) => b.asks.length - a.asks.length);
-      return [l.length ? h("ul", { class: "rows" }, l.map(line)) : dim("Nothing runs by itself yet. Say above what should happen, or take a template."), copies(),
-        v.others.length ? part("Set up earlier", h("ul", { class: "rows" }, v.others.map(o => h("li", {}, h("div", { class: "line" }, h(o.agent ? "button" : "div", { class: "w", ...(o.agent ? { type: "button", onclick: () => act.go({ agent: o.agent }) } : {}) }, h("b", {}, o.title), h("small", {}, o.when), o.then && o.then !== o.title ? h("small", {}, plain(o.then).slice(0, 120)) : null), flip(`${o.title}: on`, o.on, on => set(o.path, on))))))) : null];
+      return [l.length ? h("ul", { class: "rows" }, l.map(line)) : v.others.length ? null : dim("Nothing runs by itself yet. Say above what should happen, or take a template."), copies(),
+        v.others.length ? part("Set up earlier", h("ul", { class: "rows" }, v.others.map(o => {
+          // Even older servers expose the one-time id in the action path.
+          // A switch here used to remove the appointment irreversibly.
+          const timer = o.agent && /\/routines\/(o\d+)$/.exec(o.path)?.[1];
+          const visit = () => {
+            act.go({ agent: o.agent });
+            if (timer) act.side("details", "timer:" + timer);
+          };
+          const zone = awayZone(o);
+          const words = [h("b", {}, o.title), h("small", {}, timer ? onceWhen(o) : zone ? o.when + " · " + zone : o.when),
+            zone && o.on && Number.isFinite(o.next) ?
+              h("small", {}, (o.next > Date.now() ? "Next: " : "Due: ") + moment(o.next) + " here") : null,
+            o.then && o.then !== o.title ? h("small", {}, plain(o.then).slice(0, 120)) : null];
+          if (timer) return h("li", {}, h("button", {class:"line", type:"button", onclick:visit},
+            h("span", {class:"w"}, words), icon("next", 16)));
+          const id = /^w\d+$/.test(o.key) ? o.key :
+            o.switch && o.key === o.agent + ":" + o.switch.id ? o.switch.id : "";
+          const label = h(o.agent ? "button" : "div", { class: "w", ...(o.agent ? { type: "button", onclick: visit } : {}) }, words);
+          return h("li", {}, h("div", { class: "line" }, label,
+            o.agent ? routineSwitch(o,o.agent,id,o.switch,label,afterSwitch) :
+              flip(`${o.title}: on`, o.on, on => set(o.path, on))));
+        }))) : null];
     }));
 }
 /** Text that an automation put ready, the newest first. */

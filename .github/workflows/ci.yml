@@ -17,6 +17,14 @@ jobs:
       - run: go vet ./... && go test ./... && go build -o /dev/null .
         working-directory: helper
         env: { CGO_ENABLED: "0" }
+      # Use the runner's installed Chromium browser. Some tests launch Playwright directly.
+      - name: Locate Chrome for the browser tests
+        run: |
+          set -eu
+          chrome="$(command -v google-chrome || command -v chromium)"
+          test -x "$chrome"
+          "$chrome" --version
+          echo "WINGMAN_CHROMIUM=$chrome" >> "$GITHUB_ENV"
       - run: npm test
       # The eval gate: a change lands only if the pass rate does not drop and latency/tokens don't regress.
       - run: npx tsx src/evals/run.ts --gate

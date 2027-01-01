@@ -16,6 +16,24 @@ const FRAME = "The cursor is in a part of the page that comes from another site,
 const WAIT = "The page is still loading. Read it again in a moment.";
 /** As the app runs it: the answer comes back as words. */
 export const wrap = (js: string) => `return JSON.stringify(${js})`;
+/** A committed document may still contain only its title or part of a form.
+ * Wait inside the same read, never retry the preceding gesture. Interactive
+ * is enough, so slow images and other subresources do not block collection. */
+export const READ = `await (async () => {
+  if (document.readyState === "loading") {
+    await new Promise(resolve => {
+      const ready = () => {
+        document.removeEventListener("readystatechange", ready);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(ready, 800);
+      document.addEventListener("readystatechange", ready);
+    });
+    if (document.readyState === "loading") return null;
+  }
+  return ${COLLECT};
+})()`;
 /** Finds what is used, brings it into sight, and does what a hand would. */
 const at = (i: number) => `const e = window.__wm && window.__wm[${i}]; if (!e || !e.isConnected) return "gone"; e.scrollIntoView({ block: "center", inline: "nearest" });`;
 export const CLICK = (i: number) => run(`${at(i)} if (e.disabled || e.getAttribute("aria-disabled") === "true") return "off"; const b = e.getBoundingClientRect(), o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, button: 0, pointerId: 1, pointerType: "touch", isPrimary: true };
@@ -53,7 +71,14 @@ export class PadPages {
   /** One step there. Where the page is afterwards comes along with every answer. */
   private async step(scope: string, args: Omit<Parameters<OnPad>[0], "page">, ms = 20_000): Promise<any> {
     const r = await this.pad({ ...args, page: scope } as Parameters<OnPad>[0], ms, args.op === "open" ? undefined : this.pages.get(scope)?.device).catch(e => { if (/^closed$/i.test(e.message)) { this.pages.delete(scope); this.onChange(scope); throw new Error("That page was closed. Open it again."); } throw e; }), p = this.pages.get(scope);
-    if (p && typeof r?.url === "string") { p.url = r.url; p.title = String(r.title ?? "").slice(0, 160); p.device = r.device ?? p.device; p.late = !!r.late; } if (r?.value == null) return null;
+    if (p && typeof r?.url === "string") { p.url = r.url; p.title = String(r.title ?? "").slice(0, 160); p.device = r.device ?? p.device; p.late = !!r.late; }
+    // Navigation may have begun after evaluation. An acknowledgement
+    // belongs to the completed gesture, but the old controls are stale.
+    if (p && r?.late) {
+      p.late = true; p.spots = []; p.seen = null; p.field = undefined;
+      if (args.op === "run" && !args.settle) return null;
+    }
+    if (r?.value == null) return null;
     try { return JSON.parse(r.value); } catch { throw new Error("The page gave no answer. Read it again."); }
   }
   /** The app waits for the page that a step led to, which can take a while. */
@@ -61,7 +86,9 @@ export class PadPages {
   private async does(scope: string, js: string, no: Record<string, string>): Promise<Seen> {
     const how = await this.script(scope, js, true), p = this.page(scope); if (how !== "ok") throw new Error(how == null && p.late ? WAIT : no[how] ?? CHANGED); this.onChange(scope); if (p.late) return this.later(p, LATE);
     // It happened, whatever comes of reading on: they tapped into the page, or it closed itself.
-    return this.read(scope).catch(e => this.later(p, done(e.message)));
+    // Navigation can start between the acknowledged gesture and collection.
+    // Keep the acknowledgement for this step alone, never for a later plain read.
+    return this.read(scope).then(seen => p.late ? this.later(p, LATE) : seen, e => this.later(p, done(e.message)));
   }
   /** What is there still is the page before, so nothing of it is shown or used. */
   private later(p: Leaf, say: string): Seen { p.spots = []; return p.seen = { url: p.url, title: p.title, elements: [], text: say, more: false }; }
@@ -76,7 +103,9 @@ export class PadPages {
     this.onChange(scope); return p.late ? this.later(p, `(${WAIT})`) : this.read(scope);
   }
   async read(scope: string): Promise<Seen> {
-    const g: any = await this.script(scope, COLLECT), p = this.page(scope), elements: Element[] = [], lines: string[] = []; if (!g) return this.later(p, `(${WAIT})`); p.spots = []; let more = !!g?.more, size = 0;
+    const g: any = await this.script(scope, READ), p = this.page(scope), elements: Element[] = [], lines: string[] = [];
+    if (!g) { p.late = true; return this.later(p, `(${WAIT})`); }
+    p.spots = []; let more = !!g?.more, size = 0;
     for (const x of g?.items ?? []) {
       const words = x.k === "StaticText" ? x.t : /Field|TextView|PopUpButton/.test(x.k) ? x.names[0] ?? "" : x.names.join(" / "), v = x.v && x.v !== "(filled)" && /Field|TextView/.test(x.k) && SECRET_FIELD.test(x.names.join(" ")) ? "(filled)" : cut(String(x.v ?? "")), text = `${words}${v ? ` = ${v}` : ""}`; if (!text.trim() && x.k === "StaticText") continue;
       if ((size += text.length) > 14_000) { more = true; break; } const n = elements.length + 1;

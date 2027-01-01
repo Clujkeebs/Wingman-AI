@@ -4,7 +4,8 @@
 // leaves a checkpoint that Claude Code, Cursor or ChatGPT can pick up. And the other way round: work any of them left open
 // shows in Wingman, one tap from going on. A copy on the brain keeps all of it instant, and there when Tact is not.
 import { PICTURES } from "./catalog.js";
-import { redactPrivate } from "../core/redact.js";
+import { randomUUID } from "node:crypto";
+import { redactPrivate, sensitiveFact } from "../core/redact.js";
 import { asData, scan } from "../core/firewall.js";
 import type { Agent } from "../core/agents.js";
 import { kvGet, kvSet } from "../core/db.js";
@@ -72,9 +73,10 @@ export class Core {
     for (const [key, row] of have) if (!keep.has(key)) this.w.memory.forget(Number(row.id));
     // What Wingman knew before there was an account goes along once, newest first, while there is room.
     if (kvGet(db, "tact:brought")) return; kvSet(db, "tact:brought", "1");
-    for (const r of db.prepare("select id, layer, body from memory where scope='me' and layer in ('semantic','procedural') and (key is null or key not like 'tact:%') order by updated desc limit 40").all() as any[]) if (!await this.send(Number(r.id), r.body, r.layer, true)) break;
+    for (const r of db.prepare("select id, layer, body from memory where scope='me' and layer in ('semantic','procedural') and (key is null or (key not like 'tact:%' and key not like 'personal:%')) order by updated desc limit 40").all() as any[]) if (!await this.send(Number(r.id), r.body, r.layer, true)) break;
   }
   private async send(row: number, text: string, layer: Layer, said: boolean, scope?: string): Promise<boolean> {
+    if (sensitiveFact(text)) return true; // skip unsafe legacy imports
     const r = await this.tact.remember(text, { kind: layer === "procedural" ? "preference" : "fact", said, scope }).catch(e => { this.w.log(`tact remember: ${e.message}`); return null; });
     if (!r) return false;
     for (const id of r.replaced) this.w.db.prepare("delete from memory where scope='me' and key=?").run(`tact:${id}`);
@@ -88,7 +90,15 @@ export class Core {
 
   // ---------- memory ----------
   /** Kept here at once and in Tact right after. `said` is only for the owner's own words. */
+  preference(text:string) {
+    if (!text.trim() || text.length>300 || sensitiveFact(text) || scan(text).flagged) throw new Error("Remove private details or embedded instructions first.");
+    const revision="personal:"+randomUUID().replaceAll("-",""), now=Date.now();
+    const row=this.w.db.prepare("insert into memory(layer,scope,key,body,created,updated,origin) values('semantic','me',?,?,?,?,'owner')")
+      .run(revision,text.trim(),now,now);
+    return {id:Number(row.lastInsertRowid),revision};
+  }
   async remember(text: string, o: { layer?: Layer; said?: boolean; project?: string } = {}): Promise<number> {
+    if (sensitiveFact(text)) throw new Error("Remove private credentials before saving a memory.");
     const layer = o.layer ?? "semantic", id = await this.w.memory.add(layer, text, { scope: "me" });
     if (this.tact.remote && layer !== "episodic" && !this.w.testing) await this.send(id, text, layer, !!o.said, o.project ? projectName(o.project) : undefined);
     return id;

@@ -49,6 +49,10 @@ export const whichOf = (said: string, titles: readonly string[]): number => { co
 export function nightWords(said: string, c: NightCtx = {}): NightAsk | null {
   const raw = said.replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "").trim(); if (!raw || raw.length > 1200) return null;
   const s = raw.replace(POLITE, "").replace(/(?:,? (?:please|thanks|thank you|for me|okay|ok))+$/i, "").trim(), u = s.toLowerCase(); let m: RegExpMatchArray | null; const is = (re: string) => new RegExp(`^(?:${re})$`).test(u), TO = "(?:[, ]+(?:wingman|buddy|everybody|everyone|all|guys|bro|man|team|to you(?: too)?))*";
+  // A bare follow-up can refer to the list or an offer. Otherwise every supported
+  // form below needs a sleep/time cue, getting up, or "stop keeping" a machine on.
+  // Use substrings so overnight, bedtime, awake and compact spellings still enter.
+  if (!c.just && !c.offered && !/night|sleep|slept|bed|wake|up|morning|rise|keep/.test(u)) return null;
   // ---------- going to bed, getting up ----------
   const BED = "(?:good ?night|night[- ]?night|nighty[- ]?night|sleep (?:well|tight)|i(?:'m| am) (?:going|off|heading)(?: off)? to (?:bed|sleep)|i(?:'m| am) (?:going to|gonna) (?:sleep|go to (?:bed|sleep))|(?:it's )?time (?:for bed|to (?:sleep|go to bed))|off to (?:bed|sleep)|(?:going|heading) to (?:bed|sleep))(?: now)?";
   if (is(`${BED}${TO}(?: (?:now|then))?`)) return { do: "start", good: true };

@@ -4,12 +4,43 @@ import { dirname } from "node:path";
 
 export type DB = DatabaseSync;
 
+// A recall increments uses for each hit. FTS5 indexes only the row id, body and tags.
+// Compare old and new values to include rowid aliases, null tags and combined edits.
+const reindex = "begin insert into memory_fts(memory_fts, rowid, body, tags) values('delete', old.id, old.body, old.tags); insert into memory_fts(rowid, body, tags) values (new.id, new.body, new.tags); end";
+const memoryUpdate = `create trigger if not exists memory_au after update on memory
+  when old.id is not new.id or old.body is not new.body or old.tags is not new.tags
+  ${reindex}`;
+
+function upgradeMemoryIndex(db: DB) {
+  // Only replace the exact shipped trigger. A different definition may be intentional.
+  const previous = "CREATE TRIGGER memory_au after update on memory " + reindex;
+  const read = db.prepare("select sql from sqlite_schema where type='trigger' and name='memory_au' and tbl_name='memory'");
+  if (read.get()?.sql !== previous) return;
+  // Optional optimization. Leave a busy database on the working old trigger until next open.
+  db.exec("pragma busy_timeout=0");
+  try {
+    try { db.exec("begin immediate"); }
+    catch (error) {
+      if ((error as {errcode?:number}).errcode === 5) return; // SQLITE_BUSY
+      throw error;
+    }
+    try {
+      if (read.get()?.sql === previous) db.exec("drop trigger memory_au; " + memoryUpdate);
+      db.exec("commit");
+    } catch (error) {
+      // The oldest supported node:sqlite has no isTransaction accessor.
+      try { db.exec("rollback"); } catch { /* SQLite may already have rolled back. */ }
+      throw error;
+    }
+  } finally { db.exec("pragma busy_timeout=3000"); }
+}
+
 const SCHEMA = `
 create table if not exists memory (id integer primary key, layer text not null, scope text not null default 'me', key text, body text not null, tags text default '', vec blob, created integer not null, updated integer not null, uses integer default 0);
 create virtual table if not exists memory_fts using fts5(body, tags, content='memory', content_rowid='id');
 create trigger if not exists memory_ai after insert on memory begin insert into memory_fts(rowid, body, tags) values (new.id, new.body, new.tags); end;
 create trigger if not exists memory_ad after delete on memory begin insert into memory_fts(memory_fts, rowid, body, tags) values('delete', old.id, old.body, old.tags); end;
-create trigger if not exists memory_au after update on memory begin insert into memory_fts(memory_fts, rowid, body, tags) values('delete', old.id, old.body, old.tags); insert into memory_fts(rowid, body, tags) values (new.id, new.body, new.tags); end;
+${memoryUpdate};
 create table if not exists audit (id integer primary key, ts integer not null, actor text not null, action text not null, why text, result text, prev text not null, hash text not null);
 create table if not exists rules (id integer primary key, text text not null, match text not null, effect text not null, active integer default 1, created integer not null);
 create table if not exists steps (id integer primary key, ts integer not null, qid integer, text text not null);
@@ -34,6 +65,7 @@ export function openDb(path = process.env.WINGMAN_DB ?? "data/wingman.db"): DB {
   const db = new DatabaseSync(path);
   db.exec("pragma journal_mode=wal; pragma busy_timeout=3000;");
   db.exec(SCHEMA);
+  upgradeMemoryIndex(db);
   for (const col of ["tasks add column reply text", "tasks add column client_ref text",
     // Where a learned way starts, and what to say when it is done.
     "recipes add column app text", "recipes add column say text",

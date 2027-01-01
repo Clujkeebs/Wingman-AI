@@ -111,14 +111,14 @@ export class Steps {
       if (m && text.length > 6000) throw new Fail("This reply is too long for a draft. Shorten it before reviewing it.");
       if (m) { await w.mail.change(m.thread, { text }); return { v: { ...v, sent: false, where: "replies" }, mark: t.mark }; }
       // Without a mailbox the finished text stays with the run, ready to copy or to open in their mail program.
-      if (!box?.draft) return { v: { ...v, sent: false, where: "here" }, mark: t.mark }; try { await box.draft({ to: v.to, subject, text, id: c.id }); } catch (e: any) { throw e instanceof MailTrouble ? new Error(e.plain) : e; } w.audit.log(`flow:${c.flow.id}`, "mail.draft", v.to); return { v: { ...v, sent: false, where: "drafts" }, mark: t.mark };
+      if (!box?.draft) return { v: { ...v, sent: false, where: "here" }, mark: t.mark }; try { await box.draft({ to: v.to, subject, text, id: c.id }); } catch (e: any) { throw e instanceof MailTrouble ? new Error(e.plain) : e; } w.audit.log(`flow:${c.flow.id}`, "mail.draft", c.id, "saved"); return { v: { ...v, sent: false, where: "drafts" }, mark: t.mark };
     }
     const d = w.rules.decide({ action: "mail.send", text: `${subject} ${text}`.slice(0, 2000), recipient: v.to, effects: ["send"], mutates: true, source: "agent" }); if (d.effect === "block") throw new Fail(`One of your rules says no: ${this.no(d.because)}.`);
     const snapshot = JSON.stringify([m?.thread, m?.last, v.to, subject, text]);
     const approval = "send:" + createHash("sha256").update(snapshot).digest("hex");
     c.yes(approval, `Send this mail to ${v.to}?`, [`About: ${subject}`, text], ["send"]);
     try { if (m) await w.mail.now(m, text); else if (box?.send) await box.send({ to: v.to, subject, text, id: c.id }); else throw new Fail("Your mail is not linked."); } catch (e: any) { throw new Fail(e instanceof MailTrouble ? e.plain : `Your mail didn't take it: ${cut(one(String(e.message)), 160)}`); }
-    w.audit.log(`flow:${c.flow.id}`, "mail.send", v.to, subject.slice(0, 80)); return { v: { ...v, sent: true, where: "sent" }, mark: t.mark };
+    w.audit.log(`flow:${c.flow.id}`, "mail.send", c.id, "sent"); return { v: { ...v, sent: true, where: "sent" }, mark: t.mark };
   }
   private doc(s: Of<"doc">, c: Ctx): Out {
     const w = this.w; c.may(["files", ...(s.app ? [`read:app:${s.app}`] : s.agent ? [`read:table:${s.agent}/${s.table!.toLowerCase()}`] : [])]); let name = one(c.fill(s.file).text.replace(/[^\p{L}\p{N} ._()-]+/gu, " ")).slice(0, 90) || "Note"; if (!TEXTS.test(name)) name = s.app || s.agent ? `${name}.csv` : `${name}.md`; let text: string, mark: Out["mark"] = 1, open = false, n = 0;

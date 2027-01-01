@@ -1,15 +1,17 @@
 // Steering the owner's agents, done at once and without a model: stop, pause, carry on, run now or later, other hours, another name, gone.
 // What changes an agent can be taken back for a day, also that it is gone: until then nothing of it is thrown away.
+import { createHash } from "node:crypto";
 import type { Agent } from "../core/agents.js";
 import { kvGet, kvSet } from "../core/db.js";
 import type { EffectKind } from "../core/effects.js";
-import { sayHours, steerHere, type Steer, type Team } from "../core/steer.js";
+import { describeHours, recurrence } from "./crew-hours.js";
+import { steerHere, type Steer, type Team } from "../core/steer.js";
 import { LOOKOUT, type Wingman } from "./wingman.js";
 import { SELF } from "./ship.js";
 
 /** What one step changed about an agent, as it was before. Nothing else is touched when that step is taken back: a permission that was taken
  *  away since stays away, and a pause from later stays a pause. */
-export interface Was { slug: string; /** It was there. */ here?: boolean; name?: string; hours?: { schedule: string | null; task: string | null }; pause?: { on: boolean; until: string | null; /** It was in the middle of something, or waited for an answer. */ busy: boolean }; quiet?: boolean; may?: { may: EffectKind[]; free: { kind: EffectKind; place: string }[] }; once?: number[] }
+export interface Was { slug: string; /** It was there. */ here?: boolean; name?: string; hours?: { schedule: string | null; task: string | null; timezone?: string; expected?: string; off?: {schedule:string; task:string; timezone?:string} }; pause?: { on: boolean; until: string | null; /** It was in the middle of something, or waited for an answer. */ busy: boolean }; quiet?: boolean; may?: { may: EffectKind[]; free: { kind: EffectKind; place: string }[] }; once?: number[] }
 const and = (l: string[]) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`, DAY = 86_400_000;
 
 const COUNTS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"], safe = (s: string | null | undefined): any => { try { return JSON.parse(s ?? "null"); } catch { return null; } };
@@ -25,8 +27,32 @@ export class Crew {
   /** `newest`: the last thing they asked. What was meant holds only while nothing else was asked since. */
   team(newest = 0, here?: string): Team { const m = this.about && this.about.task >= newest ? this.about : null, near = here ?? (m && this.w.agents.get(m.slug) ? m.slug : undefined); return { agents: this.w.agents.list().filter(a => a.slug !== LOOKOUT && a.slug !== SELF).map(a => ({ slug: a.slug, name: a.name, schedule: a.schedule, waits: a.status === "waiting" || this.w.asksOwner(a.id) })), near, loose: !!m?.loose, those: m?.slug === "*", now: Date.now(), tz: this.w.ownerZone() ?? "America/New_York", else: n => !!this.w.hands.knows(n), find: s => this.w.agents.find(s)?.slug ?? null }; }
 
+  /** Undo is persisted across restarts. A panel edit token deliberately
+   * expires at restart, so bind this to the saved timer generation instead.
+   * Include the last deactivated job when a command removed the schedule. */
+  private hoursStamp(id: number): string {
+    const w = this.w, a = w.agents.byId(id)!;
+    const view = w.agentModelView(a);
+    const main = "kind='agent' and json_extract(spec,'$.agent')=? and json_extract(spec,'$.once') is null and json_extract(spec,'$.routine') is null";
+    const jobs = w.db.prepare(`select id, active, schedule, spec, next_at, last_at from jobs where ${main} and active in (1,2) order by id`).all(id);
+    const last = jobs.length ? null : w.db.prepare(`select max(id) as generation from jobs where ${main}`).get(id);
+    return createHash("sha256").update(JSON.stringify([
+      "clock", a.id, a.created, a.slug, a.name, a.role, a.repo, a.branch, a.schedule, a.task, a.may,
+      a.status==="paused", w.paused, view.selected, view.choices, view.server, view.fallback,
+      w.auto.on, w.ais.role("agents")?.id, w.modelHold(id), kvGet(w.db,`agent:title:${id}`),
+      kvGet(w.db,`agent:off:${id}`), jobs, last
+    ])).digest("hex");
+  }
   private was(a: Agent, what: ("here" | "name" | "hours" | "pause" | "quiet" | "may" | "once")[]): Was {
-    const w = this.w, all: Required<Was> = { slug: a.slug, here: true, name: a.name, hours: { schedule: a.schedule, task: a.task }, pause: { on: a.status === "paused", until: kvGet(w.db, `agent:until:${a.id}`) ?? null, busy: w.agentBusy(a.id) || w.asksOwner(a.id) }, quiet: this.quiet(a), may: { may: a.may, free: w.agents.free(a.id) }, once: w.onceOf(a.id) };
+    const w = this.w;
+    const main = what.includes("hours") ? w.routines.list(a).find(r=>r.id==="m1") : undefined;
+    const hours: NonNullable<Was["hours"]> = {schedule:a.schedule, task:a.task, timezone:main?.timezone};
+    if (what.includes("here") && main?.schedule && !a.schedule && !main.on) {
+      // Removal clears this separately stored switch. Undo must restore
+      // the disabled timing without scheduling even a temporary run.
+      hours.off = {schedule:main.schedule, task:main.task, timezone:main.timezone};
+    }
+    const all: Required<Was> = { slug: a.slug, here: true, name: a.name, hours, pause: { on: a.status === "paused", until: kvGet(w.db, `agent:until:${a.id}`) ?? null, busy: w.agentBusy(a.id) || w.asksOwner(a.id) }, quiet: this.quiet(a), may: { may: a.may, free: w.agents.free(a.id) }, once: w.onceOf(a.id) };
     return { slug: a.slug, ...Object.fromEntries(what.map(k => [k, all[k]])) };
   }
   /** It works as always, and only its questions ring. */
@@ -39,7 +65,25 @@ export class Crew {
     else if (was.here) throw new Error(`${a.name} is there already.`);
     if (was.name !== undefined) w.agents.set(id, { name: was.name }); if (was.may) { w.agents.set(id, { may: was.may.may }); w.agents.setFree(id, was.may.free); } if (was.quiet !== undefined) w.notices.setRings(a.slug, !was.quiet);
     if (was.here) w.routines.rest(id, false);
-    if (was.hours) { w.agents.set(id, { task: was.hours.task }); w.scheduleAgent(a, was.hours.schedule, was.hours.task ?? undefined); }
+    if (was.hours) {
+      const saved = was.hours;
+      if (saved.expected !== undefined && this.hoursStamp(id) !== saved.expected)
+        throw new Error("The routine changed after that edit. Check its current hours before making another change.");
+      const zone = saved.timezone ?? w.routines.list(a).find(r=>r.id==="m1")?.timezone;
+      if (saved.schedule) { w.goodSchedule(saved.schedule); w.routineZone(zone); }
+      w.db.exec("savepoint restore_hours");
+      try {
+        w.agents.set(id, { task: saved.task });
+        w.scheduleAgent(w.agents.byId(id)!, saved.schedule, saved.task ?? undefined, zone);
+        if (saved.off && !saved.schedule && was.here)
+          kvSet(w.db, `agent:off:${id}`, JSON.stringify(saved.off));
+        w.db.exec("release restore_hours");
+      } catch (e) {
+        w.db.exec("rollback to restore_hours; release restore_hours");
+        throw e;
+      }
+      w.emit({type:"flows"});
+    }
     if (was.once) { w.dropOnce(id); for (const at of was.once) if (at > Date.now()) w.runAgentAt(w.agents.byId(id)!, at); }
     if (was.pause) { w.pauseAgent(w.agents.byId(id)!, was.pause.on, was.pause.until ? Number(was.pause.until) : undefined); if (was.pause.busy && !was.pause.on && !w.agentBusy(id) && !w.asksOwner(id)) w.tellAgent(w.agents.byId(id)!, "Carry on where you stopped. What you had asked is closed: ask it again if you still need it.", "note"); }
     w.refreshWarm(); w.emit({ type: "agents" });
@@ -72,7 +116,7 @@ export class Crew {
     return { rows: rows.map(({ slug, did, needs }) => ({ slug, did, needs })), say };
   }
   /** Does it and says what is so now. */
-  async do(ask: Steer, task: number | null): Promise<{ ok: boolean; say: string }> {
+  async do(ask: Steer, task: number | null, sent?: string): Promise<{ ok: boolean; say: string }> {
     const w = this.w, all = this.pick(ask.who), names = and(all.map(a => a.name)), one = all.length === 1 ? all[0]! : null, every = ask.who === "all" && all.length > 2, them = every ? `All ${all.length}` : names, are = (n: number) => n > 1 ? "are" : "is", yes = (say: string) => ({ ok: true, say });
     if (!all.length) return ask.who === "all" ? yes("You have no agents yet. Say what one should do, and it starts.") : { ok: false, say: "That agent is gone." };
     if (one && ask.do !== "remove") this.meant(one.slug, task, ask.do === "found" || ask.do === "open"); else if (!one && ask.do !== "remove") this.meantAll(task);
@@ -127,14 +171,50 @@ export class Crew {
         this.keep(a, `It's called ${a.name} again.`, task, "name"); w.agents.set(a.id, { name }); w.audit.log("owner", "agent.change", a.slug, "name"); w.refreshWarm(); w.emit({ type: "agents" }); return yes(`It's called ${name} now.`);
       }
       case "when": {
-        for (const a of all) { this.keep(a, a.schedule ? `${a.name} runs ${sayHours(a.schedule)} again.` : `${a.name} only runs when you ask for it again.`, task, "hours"); w.scheduleAgent(a, ask.schedule || null); w.audit.log("owner", "agent.change", a.slug, "schedule"); } w.emit({ type: "agents" });
-        const off = all.some(a => a.status === "paused"), s = all.length > 1 ? "" : "s"; return yes(`${names} ${ask.schedule ? `now run${s} ${sayHours(ask.schedule)}` : `now only run${s} when you ask for it`}.${off ? ` ${all.length > 1 ? "They are" : "It is"} still paused.` : ""}`);
+        const viewer = w.ownerZone(sent) ?? "America/New_York";
+        const schedule = ask.schedule ? w.goodSchedule(ask.schedule) : null;
+        const changes = all.map(a => {
+          const row = w.routines.list(a).find(r => r.id === "m1");
+          const zone = w.routineZone(row?.timezone ?? viewer);
+          return {a,row,zone};
+        });
+        const stopped = changes.find(x => x.row && !x.row.on);
+        if (stopped) return { ok:false, say:`${stopped.a.name} has that routine switched off. Open its routines to review the timing. Nothing changed.` };
+
+        const replies: string[] = [];
+        let changed = false;
+        w.db.exec("savepoint crew_hours");
+        try {
+          for (const {a,row,zone} of changes) {
+            const words = schedule ? recurrence(schedule,zone,viewer) : "only when you ask for it";
+            if (schedule === a.schedule) {
+              replies.push(`${a.name} already runs ${words}.`);
+              continue;
+            }
+            // Keep the actual stored clock and task. The last device to send
+            // a message can have a completely different time zone.
+            const was = this.was(a, ["hours"]);
+            const undo = a.schedule ? `${a.name} runs ${recurrence(a.schedule,zone,viewer)} again.` : `${a.name} only runs when you ask for it again.`;
+            w.scheduleAgent(a, schedule, row?.task, zone);
+            was.hours!.expected = this.hoursStamp(a.id);
+            w.back.note({on:"agent",id:a.id,was},undo,task);
+            w.audit.log("owner", "agent.change", a.slug, "schedule");
+            const outcome = schedule ? `now runs ${words}` : "now only runs when you ask for it";
+            replies.push(`${a.name} ${outcome}.` + (a.status==="paused" ? " It is still paused." : ""));
+            changed = true;
+          }
+          w.db.exec("release crew_hours");
+        } catch (e) {
+          w.db.exec("rollback to crew_hours; release crew_hours");
+          throw e;
+        }
+        if (changed) { w.emit({type:"agents"}); w.emit({type:"flows"}); }
+        return yes(replies.join(" "));
       }
       case "hours": {
-        const said = all.map(a => {
-          if (a.status === "paused") { const until = Number(kvGet(w.db, `agent:until:${a.id}`) ?? 0); return `${a.name} is paused${until > Date.now() ? ` until ${w.sayMoment(until)}` : ""}.${a.schedule ? ` Else it runs ${sayHours(a.schedule)}.` : ""}`; }
-          const next = w.agentView(w.agents.byId(a.id)!).next, once = w.onceOf(a.id)[0]; const more = w.routines.more(w.agents.byId(a.id)!); if (more.length) return `${a.name} runs ${and([...(a.schedule ? [sayHours(a.schedule)] : []), ...more.map(r => `${r.when[0]!.toLowerCase()}${r.when.slice(1)} (${r.title})`)])}${next ? `, next ${this.when(next).replace(/^at /, "today at ")}` : ""}.`; return a.schedule ? `${a.name} runs ${sayHours(a.schedule)}${next ? `, next ${this.when(next).replace(/^at /, "today at ")}` : ""}.` : once ? `${a.name} runs ${this.when(once)}, and then only when you ask for it.` : `${a.name} only runs when you ask for it. Say “run every morning at 8” and it does.`;
-        }); return yes(said.join(" "));
+        const viewer = w.ownerZone(sent) ?? "America/New_York";
+        return yes(all.map(a => describeHours(a.name, w.routines.list(a), viewer,
+          a.status === "paused" || w.paused, Number(kvGet(w.db, `agent:until:${a.id}`) ?? 0))).join(" "));
       }
       case "found": {
         const said = all.map(a => ({ a, m: w.agents.messages(a.id, 30).filter(m => m.who === "agent" && !m.text.startsWith("I stopped: ")).at(-1) }));
@@ -166,5 +246,5 @@ export class Crew {
 }
 /** "Scout is paused until Monday" in its own mouth. */
 export function asItself(say: string, name: string): string {
-  const N = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), s = say.replace(new RegExp(`^${N} is\\b`), "I'm").replace(new RegExp(`^${N} isn't\\b`), "I'm not").replace(new RegExp(`^${N} now (only )?runs\\b`), "I now $1run").replace(new RegExp(`^${N} runs\\b`), "I run").replace(new RegExp(`^${N} stopped\\b`), "I stopped").replace(/^It's called (.+) now\.$/, "I'm called $1 now.").replace(/ It runs again\b/, " I run again").replace(/ It is still\b/, " I'm still"); return s;
+  const N = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), s = say.replace(new RegExp(`^${N} already runs\\b`), "I already run").replace(new RegExp(`^${N} has\\b`), "I have").replace(new RegExp(`^${N} is\\b`), "I'm").replace(new RegExp(`^${N} isn't\\b`), "I'm not").replace(new RegExp(`^${N} now (only )?runs\\b`), "I now $1run").replace(new RegExp(`^${N} runs\\b`), "I run").replace(new RegExp(`^${N} stopped\\b`), "I stopped").replace(/^It's called (.+) now\.$/, "I'm called $1 now.").replace(/ It runs again\b/, " I run again").replace(/ It is still\b/, " I'm still"); return s;
 }

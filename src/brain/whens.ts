@@ -4,7 +4,8 @@
 import { z } from "zod";
 import { asData, scan } from "../core/firewall.js";
 import { formula } from "../core/minis.js";
-import type { DB } from "../core/db.js";
+import { randomUUID } from "node:crypto";
+import { kvSet, type DB } from "../core/db.js";
 import { events } from "./brief.js";
 import { jsonOf, think } from "./think.js";
 import { matchesSender } from "./sender.js";
@@ -42,16 +43,34 @@ export class Whens {
   get waitsForMail() { return this.active("mail").length > 0 || this.w.flows.waitsForMail; }
 
   // Reject recurring handoff loops, including ones closed by re-enabling a rule.
-  private checkChain(spec: WhenSpec) {
-    if (spec.once || !spec.then || spec.on.kind !== "agent") return;
+  private loops(spec: WhenSpec) {
+    if (spec.once || !spec.then || spec.on.kind !== "agent") return false;
     const pending = [spec.agent || "on-call"], seen = new Set<string>(), links = this.active("agent");
     while (pending.length) {
       const slug = pending.pop()!;
-      if (slug === spec.on.agent) throw new Error("This would keep waking the same agents in a loop. Make one step run only once.");
+      if (slug === spec.on.agent) return true;
       if (seen.has(slug)) continue;
       seen.add(slug);
       for (const { spec: s } of links) if (s.on.kind === "agent" && s.on.agent === slug && !s.once && s.then) pending.push(s.agent || "on-call");
     }
+    return false;
+  }
+  private checkChain(spec: WhenSpec) {
+    if (this.loops(spec)) throw new Error("That would start a loop. Turn off a return step or make one step run only once.");
+  }
+  // An active notification has no outgoing work until its first task
+  // is added. Validate the proposed instruction and switch together.
+  revise(id: number, patch: {title?:string; task?:string; on?:boolean}) {
+    const current = this.get(id);
+    if (!current) throw new Error("That one is gone.");
+    const spec = { ...current.spec };
+    if (patch.title?.trim()) spec.title = patch.title.trim().slice(0,60);
+    if (patch.task?.trim()) spec.then = patch.task.trim().slice(0,1000);
+    const on = patch.on ?? current.on;
+    if (on) this.checkChain(spec);
+    if (spec.agent && (on !== current.on || spec.title !== current.spec.title || spec.then !== current.spec.then))
+      kvSet(this.db,`routine-version:w${id}`,randomUUID());
+    this.db.prepare("update whens set spec=?,active=? where id=?").run(JSON.stringify(spec),on ? 1 : 0,id);
   }
   add(spec: WhenSpec): When {
     if (this.list().length >= 40) throw new Error("There are 40 of these already. Take one off first.");
@@ -63,7 +82,14 @@ export class Whens {
     this.checkChain(spec);
     const id = Number(this.db.prepare("insert into whens(at,spec,state) values(?,?,?)").run(Date.now(), JSON.stringify(spec), state).lastInsertRowid); this.w.emit({ type: "whens" }); return this.get(id)!;
   }
-  set(id: number, on: boolean) { const rule = this.get(id); if (!rule) throw new Error("That one is gone."); if (on) this.checkChain(rule.spec); this.db.prepare("update whens set active=? where id=?").run(on ? 1 : 0, id); this.w.emit({ type: "whens" }); }
+  set(id: number, on: boolean) {
+    const rule = this.get(id);
+    if (!rule) throw new Error("That one is gone.");
+    if (on) this.checkChain(rule.spec);
+    if (rule.spec.agent && rule.on !== on) kvSet(this.db,`routine-version:w${id}`,randomUUID());
+    this.db.prepare("update whens set active=? where id=?").run(on ? 1 : 0, id);
+    this.w.emit({ type: "whens" });
+  }
   remove(id: number) { this.db.prepare("delete from whens where id=?").run(id); this.w.emit({ type: "whens" }); }
   /** For the app and for the owner's ears. */
   view() { return this.list().map(r => ({ id: r.id, title: r.spec.title, when: this.said(r.spec), then: r.spec.then || "Tell me", on: r.on, fired: r.fired, last: r.last })); }
@@ -131,6 +157,14 @@ export class Whens {
     const current = this.get(r.id);
     if (!current?.on || current.at !== r.at) return;
     r = current;
+    // Earlier versions could save a cyclic instruction on an already
+    // enabled notification. Leave its data and firing history untouched.
+    if (this.loops(r.spec)) {
+      this.w.notices.add({kind:"problem",title:"Review: "+r.spec.title,
+        body:"This handoff would start a loop. Turn off a return step in Routines.",
+        key:"handoff-loop:"+r.id,once:true});
+      return;
+    }
     const now = Date.now(), done: string[] = r.spec.on.kind === "app" ? [] : (() => { try { return JSON.parse(r.state || "[]"); } catch { return []; } })();
     if (key && done.includes(key)) return; if (key) this.db.prepare("update whens set state=? where id=?").run(JSON.stringify([...done, key].slice(-60)), r.id);
     const day = new Date(now).toISOString().slice(0, 10), [d, n] = String((this.db.prepare("select day from whens where id=?").get(r.id) as any).day).split(" "), today = d === day ? Number(n) : 0;
