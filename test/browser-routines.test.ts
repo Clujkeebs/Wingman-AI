@@ -829,6 +829,9 @@ test("routine handoff edit refuses a loop while keeping the original notificatio
   // Once the old return edge is off, reopening and saving is legitimate.
   w.whens.set(one.id,false);
   await form.getByRole("button",{name:"Cancel",exact:true}).click();
+  // Firing also changed last and the edit revision. Reopen only once the
+  // panel has actually rendered the new occurrence, or 409 is correct.
+  await row.getByText(/Previous time/).waitFor({state:"visible"});
   await row.getByRole("button",{name:"Change",exact:true}).click();
   await task.fill(words);
   const sent=ack();await save.click();assert.equal((await sent).status(),200);
