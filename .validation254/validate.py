@@ -261,7 +261,7 @@ def build(scratch):
     common = PROJECT + ["-derivedDataPath",str(derived),"-skipPackageUpdates"]
     run_tool("unsigned-build",["xcodebuild",*common,"-sdk","iphonesimulator",
              "-destination","generic/platform=iOS Simulator","ARCHS=arm64 x86_64","ONLY_ACTIVE_ARCH=NO",
-             "CODE_SIGNING_ALLOWED=NO","CODE_SIGNING_REQUIRED=NO","build-for-testing"],1800)
+             "CODE_SIGNING_ALLOWED=NO","CODE_SIGNING_REQUIRED=NO","ENABLE_DEBUG_DYLIB=NO","build-for-testing"],1800)
     phase("products")
     directory = derived/"Build/Products"
     runs = list(directory.glob("*.xctestrun"))

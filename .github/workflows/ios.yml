@@ -34,4 +34,4 @@ jobs:
         run: |
           set -eu
           umask 077
-          env -i DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer USER=runner LOGNAME=runner PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" WINGMAN_DISPOSABLE_CI=1 WINGLET_QUICK_TEST_FILE="$RUNNER_TEMP/quick.gguf" "$PY_VALIDATOR" -I -B -u .validation254/validate.py --run "$PWD" 2>/dev/null
+          env -i DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer USER=runner LOGNAME=runner PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" WINGMAN_DISPOSABLE_CI=1 WINGLET_QUICK_TEST_FILE="$RUNNER_TEMP/quick.gguf" "$PY_VALIDATOR" -I -B -u .validation254/validate.py --run "$PWD" 2>/dev/null

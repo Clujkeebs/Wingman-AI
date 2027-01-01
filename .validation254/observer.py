@@ -35,6 +35,13 @@ HINTS = {k: re.compile(v, re.I) for k, v in {
     "runtime-link": r"llama\.framework|libllama\.",
     "debug-link": r"Wingman\.debug\.dylib|__preview\.dylib",
     "test-link": r"XCTest\.framework|libXCTest|XCTestCore\.framework",
+    "missing-swift": r"library not loaded:.{0,160}libswift",
+    "missing-embedded": r"library not loaded:.{0,80}@(rpath|executable_path|loader_path)",
+    "missing-system": r"library not loaded:.{0,80}/System/Library/",
+    "missing-usr-lib": r"library not loaded:.{0,80}/usr/lib/",
+    "missing-testkit": r"library not loaded:.{0,250}(XCTest|Testing|XCTAutomation|XCTDaemon)",
+    "missing-debug": r"library not loaded:.{0,200}debug\.dylib",
+    "invalid-image": r"invalid code signature|image not valid|unsigned|unsealed|bad signature",
     "dyld-missing": r"library not loaded|image not found|no such file",
     "missing-symbol": r"symbol not found|dyld.{0,40}missing symbol",
     "test-manager": r"testmanagerd|test runner|IDETestOperationsObserverErrorDomain|test process|failed to establish communication",
@@ -43,6 +50,18 @@ HINTS = {k: re.compile(v, re.I) for k, v in {
     "packages": r"could not resolve package|failed downloading|checksum of downloaded artifact",
     "tool-error": r"xcodebuild: error:|testing failed:|error domain=|NSUnderlyingError",
 }.items()}
+
+# Only public platform or pinned dependency identifiers, never paths or arbitrary names.
+for framework in ("FoundationXML","FoundationModels","AlarmKit","SwiftUI","AppIntents",
+                  "XCTest","CryptoKit","Charts","DeveloperToolsSupport","WidgetKit",
+                  "llama","UIKit","SwiftData","VisionKit","Speech","CoreML","CoreAudioTypes",
+                  "SwiftUICore","CoreImage","CoreMedia","CoreGraphics","Vision","CoreLocation",
+                  "swift_Concurrency","swiftCore","swiftObservation","swiftSynchronization",
+                  "swift_StringProcessing","swift_RegexParser","swiftCompatibility",
+                  "swiftFoundation","swiftDistributed",
+                  "swiftsimd","swiftCoreAudio","swiftXPC","swiftDarwin","swiftCoreImage",
+                  "swiftOSLog","swift_Observation","swiftos","swiftMetal","swiftAccelerate"):
+    HINTS["dependency-"+framework]=re.compile(r"library not loaded:.{0,320}(?:/|lib)"+re.escape(framework)+r"\b",re.I)
 
 def labels(text):
     return {k for k, pattern in HINTS.items() if pattern.search(text[:8192])}
