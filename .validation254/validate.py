@@ -82,9 +82,10 @@ def version(s):
     need(isinstance(s, str) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){0,3}",s))
     return s
 
-def select(runtimes, devices):
+def select(runtimes, devices, sdk="18.5"):
     available = {r["identifier"]: version(r["version"]) for r in runtimes
-                 if RUNTIME.fullmatch(r["identifier"]) and r.get("isAvailable") is True}
+                 if RUNTIME.fullmatch(r["identifier"]) and r.get("isAvailable") is True
+                 and r["version"].split(".")[:2]==sdk.split(".")[:2]}
     receipt("runtime-inventory", available=sorted(set(available.values()))[:24])
     choices = []
     for runtime, rows in devices.items():
@@ -99,7 +100,7 @@ def select(runtimes, devices):
     _, runtime, typ = max(choices)
     family = next((label for label in ("iPad-Pro", "iPad-Air", "iPad-mini")
                    if typ.split(".")[-1].startswith(label)), "iPad")
-    receipt("selected", runtime=available[runtime], family=family, strategy="highest-available")
+    receipt("selected", runtime=available[runtime], family=family, strategy="matching-sdk")
     return runtime, typ
 
 def check_device(rows, runtime, typ, uid):
@@ -283,7 +284,7 @@ def mac(scratch, quick):
     def devices():
         return json.loads(run_tool("devices",SIM+["list","devices","available","-j"]))["devices"]
     before = devices()
-    runtime, typ = select(runtimes,before)
+    runtime, typ = select(runtimes,before,version(run_tool("runtime-sdk",["xcrun","--sdk","iphonesimulator","--show-sdk-version"])))
     uid = run_tool("create",SIM+["create","Wingman253-"+str(os.getpid()),typ,runtime])
     need(UUID.fullmatch(uid) and not any(d.get("udid")==uid for rows in before.values() for d in rows))
     server = None
