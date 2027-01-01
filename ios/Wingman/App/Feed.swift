@@ -51,7 +51,7 @@ final class HomeFeed: ObservableObject {
     var team: [AgentItem] { agents.filter { !$0.code } }
     var sessions: [AgentItem] { agents.filter(\.code) }
     /// What they told you, in the talk.
-    var news: [NoticeItem] { Array(notices.filter { $0.inTalk(Fixture.now ?? Date()) }.prefix(12)) }
+    var news: [NoticeItem] { Array(notices.filter { $0.inMainChat(Fixture.now ?? Date()) }.prefix(12)) }
     /// What Wingman offers to do, until you answer.
     var ideas: [NoticeItem] { Array(notices.filter { $0.idea && !$0.seen && $0.approval.isEmpty }.prefix(3)) }
     var unseen: Int { notices.filter { !$0.seen }.count }
@@ -61,6 +61,7 @@ final class HomeFeed: ObservableObject {
         agents = []; groups = []; notices = []; reminders = []; work = []; busy = []
         lock = LockState(); guest = false; needsAi = false; paused = false; problem = ""; wanted = nil; wants = ""; mail = 0
         MiniApps.shared.list = []; Board.shared.forget(); Logins.shared.forget(); Usage.shared.forget(); Online.shared.take([]); Cards.shared.forget(); Notes.shared.empty(); TodayFeed.shared.leave()
+        Voice.shared.unsent = nil
         Stage.shared.drafts = [:]; Stage.shared.photo = nil
         Stage.shared.previous = nil; Stage.shared.quickActions = false
         FoldedQuestions.shared.clear()
@@ -68,8 +69,10 @@ final class HomeFeed: ObservableObject {
 
     func load() async {
         guard !frozen, SharedConfig.configured else { return }
+        let book = DraftBook.shared
         do {
             guard let home = try await SharedConfig.get("/v1/home") as? [String: Any] else { throw SharedConfig.APIError.invalid }
+            guard !Task.isCancelled, !frozen, book === DraftBook.shared else { return }
             func rows(_ key: String) -> [[String: Any]] { home[key] as? [[String: Any]] ?? [] }
             let fresh = home["fresh"] as? String ?? ""
             let storage = SharedConfig.defaults
@@ -121,11 +124,13 @@ final class HomeFeed: ObservableObject {
                 if now != brain.confirms { brain.confirms = now }
             }
             await Notify.shared.schedule(reminders)
+            guard !Task.isCancelled, !frozen, book === DraftBook.shared else { return }
             if UIApplication.shared.applicationState == .active { Notify.shared.caughtUp(notices) }
             let queue = try await SharedConfig.get("/v1/queue?n=12&active=1") as? [[String: Any]] ?? []
+            guard !Task.isCancelled, !frozen, book === DraftBook.shared else { return }
             work = queue.compactMap(Self.job)
             problem = ""
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        } catch { if !Task.isCancelled, book === DraftBook.shared { problem = error.localizedDescription } }
     }
 
     /// An agent's run shows on its own row, so it is not listed twice.

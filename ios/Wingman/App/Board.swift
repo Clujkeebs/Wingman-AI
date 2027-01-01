@@ -194,7 +194,9 @@ struct BoardLine: View {
 
     /// The step in hand. The live one of this device is quicker than the board.
     private var doing: String {
-        if let run = feed.agents.first(where: { $0.slug == row.slug })?.run, let step = brain.jobSteps[run]?.last.flatMap({ OwnerStep.shown($0.text) }) { return Self.flat(step) }
+        if let agent = feed.agents.first(where: { $0.slug == row.slug }), agent.working, agent.run != nil {
+            return Self.flat(brain.activity(agent) ?? "Working on server")
+        }
         return Self.flat(OwnerStep.shown(row.now) ?? "")
     }
     private static func flat(_ s: String) -> String { Doing.flat(Speech.plain(s)) }

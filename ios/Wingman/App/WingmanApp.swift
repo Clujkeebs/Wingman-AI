@@ -46,14 +46,14 @@ struct WingmanApp: App {
                     switch url.host {
                     case "open": Wiring.show(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
                     case "talk": if voice.authorized { Wiring.askToTalk() }
-                    case "stop": Wiring.quiet(); brain.cancelCurrent()
+                    case "stop": Wiring.quiet(); brain.stop()
                     default: break
                     }
                 }
                 .onChange(of: phase) { _, p in
                     Diary.note(p == .active ? "active" : p == .background ? "background" : "inactive")
                     if p == .active { Wiring.onActive() }
-                    if p == .background { Wiring.onLeave() }
+                    if p == .background { brain.pauseLocalWork(); Wiring.onLeave() }
                     if p != .inactive { relay.front(p == .active) }
                 }
         }
@@ -166,11 +166,9 @@ enum Wiring {
             refresh()
         }
         voice.onPartial = { t in
-            guard !voice.choosing else { return }
-            // The brain prepares for these words, so they must match what is sent at the end.
-            let fixed = Vocabulary.shared.fix(t, others: []).text, before = Stage.shared.before
-            let toWingman = before.isEmpty && !SharedConfig.flowMode && !SharedConfig.useChatGPT
-            if toWingman && Stage.shared.hearing == nil { brain.partial(fixed) }
+            // An unfinished utterance can still be withdrawn. Never prefetch it on the server.
+            guard !voice.choosing, voice.recordingIsCurrent else { return }
+            let fixed = Vocabulary.shared.fix(t, others: []).text
             bubble.update(state: "listening", text: fixed, ackMs: nil)
         }
         voice.onCommand = { t, others in
@@ -187,12 +185,12 @@ enum Wiring {
             }
             if Notes.shared.takes(phrase) { return } // about the notes it is taking, and nothing else
             let fixed = Vocabulary.shared.fix(t, others: others)
-            if Stage.shared.heard(fixed.text) { return } // it was said to an agent
+            if Stage.shared.heard(fixed.text, original: t) { return } // it was said to an agent
             let before = Stage.shared.takeBefore()
             if before == NewAgent.mark { NewAgent.shared.make(fixed.text) } // said on the page for a new agent
             else if SharedConfig.flowMode { brain.dictate(fixed.text) }
-            else if !SharedConfig.useChatGPT, Hand.shared.give(fixed.text, on: .wingman, spoken: true) { return } // with what you dropped
-            else { brain.say(fixed.text, codex: SharedConfig.useChatGPT, spoken: true, heard: fixed.changed ? t : nil, others: others) }
+            else if !SharedConfig.useChatGPT, Hand.shared.give(fixed.text, on: .wingman, spoken: true, originalSpeech: t) { return } // with what you dropped
+            else { voice.submitRoot(fixed.text, original: t, changed: fixed.changed, others: others, brain: brain) }
         }
         // The bubble and the Lock Screen follow what Wingman is really doing. These fire just before the value
         // changes, so look one turn later.

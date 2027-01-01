@@ -5,7 +5,7 @@ extension Notification.Name {
 }
 
 enum QuickChoice: Hashable {
-    case home, compose, skills, fresh, today, tact, settings, models, calls, newAgent, newGroup, board, share, bubble
+    case workList, home, compose, skills, fresh, today, tact, settings, models, calls, newAgent, newGroup, board, share, bubble
     case agent(String), group(String), draft(String)
 
     @MainActor func open() {
@@ -18,6 +18,7 @@ enum QuickChoice: Hashable {
                 try? await Task.sleep(for: .milliseconds(120))
                 NotificationCenter.default.post(name: .focusWingmanMessage, object: nil)
             }
+        case .workList: stage.workList = true
         case .skills: stage.skills = true
         case .fresh:
             stage.show(.day)
@@ -97,6 +98,7 @@ struct QuickActions: View {
     private var choices: [QuickItem] {
         var rows: [QuickItem] = [
             .init(.compose, "Write a message", "square.and.pencil", "⌘L"),
+            .init(.workList, "Tasks and chats", "list.bullet.rectangle", "History"),
             .init(.fresh, "New conversation", "bubble.left", "Keep memory"),
             .init(.skills, "Draft templates", "square.grid.2x2", "Drafts"),
             .init(.home, "Wingman", "house", "⌘1"),

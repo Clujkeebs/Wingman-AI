@@ -188,12 +188,19 @@ final class Hand: ObservableObject {
     }
 
     /// Sends it with your words. False when there is nothing to send along.
-    func give(_ words: String, on p: Place, spoken: Bool = false, accepted: @escaping () -> Void = {}) -> Bool {
+    func give(_ words: String, on p: Place, spoken: Bool = false, originalSpeech: String? = nil,
+              accepted: @escaping () -> Void = {}) -> Bool {
         let things = of(p)
+        let book = owner
+        @MainActor func keepVoice() {
+            guard book === DraftBook.shared, let originalSpeech else { return }
+            Voice.shared.unsent = Voice.Unsent(owner: book, place: p, text: originalSpeech)
+        }
         guard owner === DraftBook.shared else { return true }
-        guard !pending(p) else { return true }
+        guard !pending(p) else { keepVoice(); return true }
         guard !things.isEmpty else { return false }
-        guard !LocalAnswer.on else { Brain.shared.notice = "Private is on, so files stay on this device."; return true }
+        if let held = MiniRules.shared.withdrawn(words) { keepVoice(); Brain.shared.notice = held; return true }
+        guard !LocalAnswer.on else { keepVoice(); Brain.shared.notice = "Private is on, so files stay on this device."; return true }
         func received() {
             withAnimation(Spring.answer) { held[p]?.removeAll { things.contains($0) } }
             accepted()
@@ -201,30 +208,35 @@ final class Hand: ObservableObject {
         // Pictures for Wingman itself go with your words, like something you hold up. It answers right here.
         if p == .wingman, things.count <= 4, things.allSatisfy(\.isPicture) {
             let files = things.compactMap { if case .file(let d) = $0.what { return d } else { return nil } }
-            let book = DraftBook.shared, generation = VisualPrivacy.shared.generation
-            let advice = SharedConfig.useChatGPT
+            let generation = VisualPrivacy.shared.generation
+            let advice = SharedConfig.useChatGPT, route = OwnAis.shared.sendingRoute
             sending.insert(p)
             Task {
-                defer { sending.remove(p) }
+                var reserved = false
+                defer {
+                    sending.remove(p)
+                    if !reserved { keepVoice() }
+                }
                 guard book === DraftBook.shared, !Task.isCancelled else { return }
                 let small = await Task.detached(priority: .userInitiated) { files.compactMap { WingmanPhoto.jpeg($0) } }.value
                 guard book === DraftBook.shared else { return }
                 guard !Task.isCancelled, of(p) == things, generation == VisualPrivacy.shared.generation,
-                      advice == SharedConfig.useChatGPT else {
+                      advice == SharedConfig.useChatGPT, route == OwnAis.shared.sendingRoute else {
                     Brain.shared.notice = "Attachments or settings changed. Nothing sent."
                     return
                 }
                 guard small.count == files.count else { Brain.shared.notice = "I couldn’t read that picture."; return }
                 guard !LocalAnswer.on else { Brain.shared.notice = "Private is on. Your pictures are still here."; return }
-                guard Brain.shared.submitDraft(words.isEmpty ? "What is this?" : words, original: words,
+                guard Brain.shared.submitDraft(words.isEmpty ? "What is this?" : words, original: originalSpeech ?? words,
                                                place: p, spoken: spoken, pictures: small) != nil else { return }
+                reserved = true
                 received()
             }
             return true
         }
-        guard words.count <= 2000 else { Brain.shared.notice = "Use up to 2,000 characters with files. Your message is still here."; return true }
-        let ref = UUID().uuidString, book = DraftBook.shared
-        guard book.begin(ref, place: p, text: words, mode: "Files", attachments: things) else { return true }
+        guard words.count <= 2000 else { keepVoice(); Brain.shared.notice = "Use up to 2,000 characters with files. Your message is still here."; return true }
+        let ref = UUID().uuidString
+        guard book.begin(ref, place: p, text: originalSpeech ?? words, mode: "Files", attachments: things) else { keepVoice(); return true }
         sending.insert(p)
         Task {
             defer { sending.remove(p) }

@@ -1,6 +1,7 @@
 name: ipad
 on:
   push:
+    branches-ignore: [review/wingman-service-88a1c478]
     paths: ["ios/**", "tools/slow_files.py", ".github/workflows/ios.yml", "tools/ios_source.py"]
   workflow_dispatch:
     inputs:

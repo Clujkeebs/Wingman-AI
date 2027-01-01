@@ -7,20 +7,29 @@ final class ChoiceDelivery: ObservableObject {
     @Published private(set) var errors: [String: String] = [:]
     private var references: [String: (choice: String, ref: String)] = [:]
 
+    func refused(_ key: String, message: String) {
+        references[key] = nil // Only a definite refusal can be retried with a new ref.
+        errors[key] = message
+    }
+
     @discardableResult
-    func send(key: String, choice: String, deliver: @escaping (String) async throws -> Bool,
-              done: @escaping () -> Void, refresh: @escaping () async -> Void) -> Task<Void, Never>? {
-        guard busy.insert(key).inserted else { return nil }
+    func send(key: String, choice: String, isCurrent: @escaping @MainActor () -> Bool = { true },
+              deliver: @escaping @MainActor (String) async throws -> Bool,
+              done: @escaping () -> Void, refresh: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard isCurrent(), busy.insert(key).inserted else { return nil }
         errors[key] = nil
         let old = references[key]
         let ref = old?.choice == choice ? old!.ref : UUID().uuidString
         references[key] = (choice, ref)
         return Task {
             defer { busy.remove(key) }
-            if (try? await deliver(ref)) == true {
+            guard isCurrent(), !Task.isCancelled else { return }
+            let accepted = try? await deliver(ref)
+            guard isCurrent(), !Task.isCancelled else { return }
+            if accepted == true {
                 references[key] = nil
                 done()
-            } else {
+            } else if errors[key] == nil {
                 errors[key] = "Answer unconfirmed. Check the question before trying again."
             }
             await refresh()

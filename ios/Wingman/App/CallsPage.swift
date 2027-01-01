@@ -108,7 +108,7 @@ struct CallsPage: View {
                     .disabled(!available || voice.noting || voice.mode == .command)
                 if !state.isEmpty { Text(state).font(.callout) }
                 if !available {
-                    Text(LocalAnswer.on ? "Choose a conversational model like Qwen in Your AIs. Winglet is for short commands." : "Connect an AI for voice calls on your server or choose a local Qwen model.").font(.callout)
+                    Text(LocalAnswer.on ? "Choose a conversational model like Qwen in Models & sign-in. Winglet is for short commands." : "Connect an AI for voice calls on your server or choose a local Qwen model.").font(.callout)
                 }
             }
         } header: { Text("In-app voice call") } footer: {

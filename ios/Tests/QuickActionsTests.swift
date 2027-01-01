@@ -105,6 +105,30 @@ final class QuickActionsTests: XCTestCase {
         XCTAssertEqual(ReplyName.label("codex"), "ChatGPT")
     }
 
+    @MainActor func testPlannerResumesInOriginalScopeOnly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = DraftBook(directory: root)
+        var draft = DraftPlan()
+        draft.entries[0].name = "Ticket"
+        draft.entries[0].amount = "45"
+        draft.entries[0].fees = "3.50"
+        try first.storePlan(draft, kind: .trip)
+        draft.entries[0].fees = "backup code SAMPLE"
+        XCTAssertThrowsError(try first.storePlan(draft, kind: .trip))
+        draft.entries[0].fees = "0"
+        draft.entries[0].name = "secret key: SAMPLE"
+        XCTAssertThrowsError(try first.storePlan(draft, kind: .trip))
+        XCTAssertTrue(MiniRules.shared.declinedSearch("Seattle offline only"))
+        XCTAssertFalse(MiniRules.shared.declinedSearch("Seattle hotels"))
+        let saved = try XCTUnwrap(DraftBook(directory: root).readPlan(.trip))
+        XCTAssertTrue(MiniRules.shared.compare("trip", rows: saved.entries.map(\.row), budget: "").contains("$48.50"))
+        XCTAssertNil(try first.readPlan(.shopping))
+        XCTAssertNil(try DraftBook(directory: root.appendingPathComponent("other")).readPlan(.trip))
+        try first.storePlan(nil, kind: .trip)
+        XCTAssertNil(try first.readPlan(.trip))
+    }
+
     @MainActor func testLaterDoesNotAnswer() async {
         var sent = 0
         let q = Question(id: "1", from: "Scout", agent: nil, text: "Publish?", detail: "", yes: "Yes", no: "No",

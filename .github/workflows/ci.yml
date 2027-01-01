@@ -25,6 +25,11 @@ jobs:
           test -x "$chrome"
           "$chrome" --version
           echo "WINGMAN_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+      # Node 22 treats --test-timeout as a timer for the entire file, including
+      # every sequential browser visit. Use the locally verified Node 24 test runner.
+      # Keep the 60s timeout and the Node 22 install, type-check and service runtime.
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
       - run: npm test
       # The eval gate: a change lands only if the pass rate does not drop and latency/tokens don't regress.
       - run: npx tsx src/evals/run.ts --gate

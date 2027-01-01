@@ -121,13 +121,17 @@ final class GroupChat: ObservableObject {
 
     /// One talk per group, kept while you look elsewhere.
     private static var all: [String: GroupChat] = [:]
-    static func open(_ slug: String) -> GroupChat {
-        if let there = all[slug] { return there }
-        let new = GroupChat(slug); all[slug] = new
+    private let scope: DraftBook
+    var current: Bool { scope === DraftBook.shared && Self.all[slug] === self }
+    static func open(_ slug: String) -> GroupChat { open(slug, in: DraftBook.shared) }
+    static func open(_ slug: String, in book: DraftBook) -> GroupChat {
+        if let there = all[slug], there.scope === book { return there }
+        let new = GroupChat(slug, in: book); all[slug] = new
         return new
     }
-    private init(_ slug: String) {
+    private init(_ slug: String, in book: DraftBook) {
         self.slug = slug
+        self.scope = book
         if Fixture.on { group = HomeFeed.shared.groups.first { $0.slug == slug }; take(Fixture.group(slug)) }
     }
     private var path: String { "/v1/groups/" + slug }
@@ -138,33 +142,39 @@ final class GroupChat: ObservableObject {
         if open != asks { asks = open }
     }
     func load() async {
-        guard !Fixture.on else { return }
+        guard current, !Fixture.on else { return }
         do {
             guard let row = try await SharedConfig.get(path + "?n=80") as? [String: Any] else { throw SharedConfig.APIError.invalid }
+            guard current, !Task.isCancelled else { return }
             group = GroupItem(row) ?? group
             take(row)
             problem = ""
             if group?.unseen ?? 0 > 0 { _ = try? await SharedConfig.post(path + "/seen") }
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        } catch { if current && !Task.isCancelled { problem = error.localizedDescription } }
     }
     func say(_ text: String, reference: String? = nil) async {
-        let book = DraftBook.shared
+        let book = scope
+        guard current else {
+            if let reference { book.hold(reference, rejected: true) }
+            return
+        }
         let ref = reference ?? UUID().uuidString
         var dispatched = false
         defer { if !dispatched && reference != nil { book.finish(ref) } }
         if VisualPrivacy.shared.handle(text) { return }
         guard !Fixture.on else { return }
-        let name = group?.name ?? "the group"
-        guard !LocalAnswer.on else { return back(text, "Private is on, so I didn’t send that. Your agents work on your server. To talk to them, turn private off in Settings, Your AIs.") }
+        guard !LocalAnswer.on else { return back(text, "Your group works on the server. Choose a connected model in Models & sign-in. Nothing was sent.") }
         sending = true
         defer { sending = false }
         do {
             dispatched = true
             let response = try await SharedConfig.post(path + "/say", ["text": text, "ref": ref])
+            guard current else { book.hold(ref); return }
             guard response["ok"] as? Bool == true else { throw SharedConfig.APIError.invalid }
             if reference != nil { book.finish(ref) }
             await load()
         } catch {
+            guard current else { book.hold(ref); return }
             if reference != nil {
                 book.hold(ref, rejected: DraftBook.rejected(error))
                 Brain.shared.notice = "Check delivery before sending again. " + error.localizedDescription
@@ -177,19 +187,30 @@ final class GroupChat: ObservableObject {
     }
     /// Everybody in it stops what they do for it.
     func stop() async {
-        guard !Fixture.on else { return }
-        do { _ = try await SharedConfig.post(path + "/stop") } catch { problem = error.localizedDescription }
-        await load(); await HomeFeed.shared.load()
+        guard current, !Fixture.on else { return }
+        do { _ = try await SharedConfig.post(path + "/stop") } catch { if current { problem = error.localizedDescription } }
+        guard current else { return }
+        await load()
+        if current { await HomeFeed.shared.load() }
     }
     /// Nil when it is saved, else why not.
     func change(_ body: [String: Any]) async -> String? {
         guard !Fixture.on else { return nil }
-        do { group = GroupItem(try await SharedConfig.patch(path, body)) ?? group; await HomeFeed.shared.load(); return nil } catch { return error.localizedDescription }
+        guard current else { return "Reopen this group before editing." }
+        do {
+            let row = try await SharedConfig.patch(path, body)
+            guard current else { return "Account changed. Check the original group." }
+            group = GroupItem(row) ?? group
+            await HomeFeed.shared.load()
+            return nil
+        } catch { return error.localizedDescription }
     }
     func remove() async -> String? {
         guard !Fixture.on else { return nil }
+        guard current else { return "Reopen this group before removing it." }
         do {
             try await SharedConfig.delete(path)
+            guard current else { return "Account changed. Check the original group." }
             Self.all[slug] = nil
             Stage.shared.go(.wingman)
             await HomeFeed.shared.load()
@@ -198,10 +219,13 @@ final class GroupChat: ObservableObject {
     }
     static func make(_ draft: GroupDraft) async -> String? {
         guard !Fixture.on else { return nil }
+        let owner = DraftBook.shared
         do {
             let row = try await SharedConfig.post("/v1/groups", draft.body, timeout: 40)
+            guard owner === DraftBook.shared else { return "Account changed. Check the original account." }
             if let new = GroupItem(row), !HomeFeed.shared.groups.contains(where: { $0.slug == new.slug }) { HomeFeed.shared.groups.append(new) }
             await HomeFeed.shared.load()
+            guard owner === DraftBook.shared else { return "Account changed. Check the original account." }
             if let slug = row["slug"] as? String { Stage.shared.go(.group(slug)) }
             return nil
         } catch { return error.localizedDescription }

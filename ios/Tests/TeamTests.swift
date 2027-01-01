@@ -41,6 +41,51 @@ final class TeamTests: XCTestCase {
         XCTAssertFalse(notice(["seen": 1, "ts": now.timeIntervalSince1970 * 1000 - 3 * 86_400_000]).inTalk(now), "old news leaves"); XCTAssertTrue(notice(["seen": 1, "ts": now.timeIntervalSince1970 * 1000]).inTalk(now))
     }
 
+    func testOpeningMainChatDoesNotReadAgentOrGroupUpdates() {
+        let feed = HomeFeed()
+        let agent = notice(["id": 2, "agent":"elite-coder"])
+        let group = notice(["id": 3, "group":"shop"])
+        let approval = notice(["id":4, "agent":"elite-coder", "approval":"a3", "kind":"needs"])
+        let pick = notice(["id":5, "agent":"elite-coder","kind":"needs","options":["one","two"]])
+        feed.notices = [agent,group,approval,pick,notice(["id": 1])]
+        XCTAssertEqual(feed.news.map(\.id), [1])
+        XCTAssertEqual(feed.notices.filter { !$0.seen }.count, 5)
+        XCTAssertTrue(pick.asksToPick)
+        XCTAssertFalse(approval.inMainChat(Date()))
+    }
+
+    func testLiveWorkNeverBecomesAnotherAgentsOrAnUnfinishedCheckmark() {
+        let brain = Brain()
+        let a = agent(["status":"working","run":71,"step":"Searching sources"])
+        let b = agent(["status":"working","run":72,"slug":"writer"])
+        @MainActor func step(_ id: Int, _ phase: String, _ text: String, _ timestamp: Double) {
+            brain.handle(["type":"step","kind":"tool","qid":id,"phase":phase,"text":text,"ts":timestamp])
+        }
+        step(71,"doing","Searching sources",1000)
+        step(72,"doing","Editing the app",1100)
+        XCTAssertEqual(brain.activity(a),"Searching sources")
+        XCTAssertEqual(Doing.of(b,brain),"Editing the app")
+        XCTAssertNil(brain.jobSteps[71])
+        step(71,"done","Found two sources",1400)
+        step(71,"doing","Delayed event",1200)
+        XCTAssertNil(brain.activity(a))
+        XCTAssertEqual(brain.activity(b),"Editing the app")
+        XCTAssertEqual(brain.jobSteps[71]?.map(\.text),["Found two sources"])
+        step(72,"quiet","Working",1500)
+        XCTAssertNil(brain.activity(b))
+        step(72,"doing","mcp__gmail__search_threads",1600)
+        XCTAssertNil(brain.activity(b))
+        XCTAssertNil(brain.jobSteps[72])
+        brain.handle(["type":"step","qid":72,"text":"Comparing stores","ts":1700.0])
+        XCTAssertEqual(brain.activity(b),"Comparing stores")
+        brain.handle(["type":"step","qid":72,"kind":"text","text":"I plan to compare them.","ts":1800.0])
+        XCTAssertEqual(brain.activity(b),"Comparing stores")
+        XCTAssertNil(brain.jobSteps[72])
+        step(72,"done","Compared three stores",1900)
+        XCTAssertNil(brain.activity(b))
+        XCTAssertEqual(brain.jobSteps[72]?.map(\.text),["Compared three stores"])
+    }
+
     func testNotificationsOfferTheRightAnswer() {
         XCTAssertEqual(Notify.category(notice(["kind": "idea"]), several: false), "idea")
         XCTAssertEqual(Notify.category(notice(["agent": "scout"]), several: false), "agent")

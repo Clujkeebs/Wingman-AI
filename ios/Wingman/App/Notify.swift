@@ -222,7 +222,15 @@ final class Notify: NSObject, UNUserNotificationCenterDelegate {
                 let r = try await SharedConfig.post("/v1/notices/\(id)/do")
                 if r["ok"] as? Bool != true { tell("That didn’t start", "Ask Wingman for it instead.") }
             case "reply" where !(agent + group).isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-                _ = try await SharedConfig.post(group.isEmpty ? "/v1/agents/\(agent)/say" : "/v1/groups/\(group)/say", ["text": words])
+                if group.isEmpty {
+                    guard !LocalAnswer.on else { tell("Private mode is on", "Open the agent to review your reply."); return }
+                    let suffix = AgentChat.statusQuestion(words) ? "/status" : "/decide"
+                    let result = try await SharedConfig.postFromChat("/v1/agents/" + agent + suffix,
+                        ["text": words, "ref": UUID().uuidString, "direct": true])
+                    guard result["ok"] as? Bool == true else { tell("Reply blocked", "Open the agent to check its question and connection."); return }
+                } else {
+                    _ = try await SharedConfig.post("/v1/groups/\(group)/say", ["text": words])
+                }
                 _ = try? await SharedConfig.post("/v1/notices/seen", ["ids": [id]])
             case "no": _ = try await SharedConfig.post("/v1/notices/\(id)/dismissed")
             case UNNotificationDefaultActionIdentifier:

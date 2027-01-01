@@ -44,7 +44,7 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(AgentGoal(["what": "Find one", "state": "on", "runs": 12, "most": 12])?.line(now: now), "Round 12 of 12")
         XCTAssertTrue(try XCTUnwrap(AgentGoal(["what": "Find one", "state": "on", "runs": 0, "most": 3, "until": ms + 3_600_000])).line(now: now).hasPrefix("Round 1 of 3, until "))
         let done = AgentGoal(["what": "Find one", "state": "done", "said": "It is in the table Prices.", "ended": ms - 3_600_000])
-        XCTAssertEqual(done?.end(now: now), "Got it done: It is in the table Prices."); XCTAssertNil(done?.end(now: now.addingTimeInterval(86_400)), "for a day")
+        XCTAssertEqual(done?.end(now: now), "Agent report: It is in the table Prices."); XCTAssertNil(done?.end(now: now.addingTimeInterval(86_400)), "for a day")
         XCTAssertNil(AgentGoal(nil)); XCTAssertNil(AgentGoal(["state": "on"]))
     }
 

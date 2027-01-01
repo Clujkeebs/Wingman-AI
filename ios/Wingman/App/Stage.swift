@@ -56,6 +56,7 @@ final class Stage: ObservableObject {
     /// The board lies over the talk, where there is no place beside it.
     @Published var skills = false
     @Published var quickActions = false
+    @Published var workList = false
     @Published var who = false
     /// Shows who does what: beside the talk when that place is free, else over it.
     func openBoard(beside: Bool) {
@@ -152,13 +153,26 @@ final class Stage: ObservableObject {
         hearing = via == "carry-on" ? last : nil; before = ""
     }
     /// The words you just said, for a helper or a group. False when they are for Wingman.
-    func heard(_ text: String) -> Bool {
+    func heard(_ text: String, original: String? = nil) -> Bool {
         last = hearing
         guard let slug = hearing else { return false }
         hearing = nil
-        if slug.hasPrefix(Self.ear("")) { Task { await GroupChat.open(String(slug.dropFirst(Self.ear("").count))).say(text) }; return true }
-        if Hand.shared.give(text, on: .agent(slug)) { return true }
-        Task { await AgentChat.open(slug).say(text, spoken: true) }
+        let prefix = Self.ear("")
+        let group = slug.hasPrefix(prefix) ? String(slug.dropFirst(prefix.count)) : nil
+        if group == nil, Hand.shared.give(text, on: .agent(slug), spoken: true, originalSpeech: original ?? text) { return true }
+        let book = DraftBook.shared, id = UUID().uuidString
+        let place: Place = group.map { .group($0) } ?? .agent(slug)
+        let words = original ?? text
+        guard !LocalAnswer.on, book.begin(id, place: place, text: words, mode: group == nil ? "Agent" : "Group") else {
+            Voice.shared.unsent = Voice.Unsent(owner: book, place: place, text: words)
+            Brain.shared.notice = LocalAnswer.on ? "Private chat is on. Nothing sent." : book.problem
+            return true
+        }
+        Task {
+            guard book === DraftBook.shared, !LocalAnswer.on else { book.hold(id, rejected: true); return }
+            if let group { await GroupChat.open(group).say(text, reference: id) }
+            else { await AgentChat.open(slug).say(text, spoken: true, reference: id) }
+        }
         return true
     }
     /// What belongs in front of the words you just said to Wingman, once.
@@ -271,6 +285,7 @@ struct ShellView: View {
         .sheet(isPresented: $services.mailForm) { MailForm() }
         .sheet(isPresented: $stage.skills) { SkillMarket() }
         .sheet(isPresented: $stage.quickActions) { QuickActions() }
+        .sheet(isPresented: $stage.workList) { WorkList() }
         .sheet(isPresented: $stage.who) { BoardSheet() }
         .sheet(item: $pages.showing) { SignInPage(want: $0).presentationSizing(.page) }
         .fullScreenCover(isPresented: $paper.shown) { PaperScanner().ignoresSafeArea() }
@@ -468,6 +483,7 @@ struct RoomBack: ViewModifier {
 
 struct SideList: View {
     enum Style { case full, faces, names }
+    @ObservedObject private var work = WorkShelf.shared
     let style: Style, canFold: Bool
     @Environment(\.dynamicTypeSize) private var type
     @EnvironmentObject var brain: Brain
@@ -497,6 +513,19 @@ struct SideList: View {
             ScrollView {
                 VStack(spacing: style == .names ? 8 : 2) {
                     wingman
+                    if !Fixture.on && style != .faces {
+                        Button { stage.workList = true } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label("Tasks and chats", systemImage: "list.bullet.rectangle")
+                                if style == .full {
+                                    if let title = work.focusedTitle { Text(title).font(.caption).foregroundStyle(.secondary) }
+                                    let active = brain.requests.filter { !$0.finished }.count
+                                    if active > 0 { Text("\(active) in progress").font(.caption) }
+                                }
+                            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).padding(.horizontal, 8)
+                    }
                     if !feed.agents.isEmpty { head("Your agents") }
                     ForEach(feed.team + feed.sessions) { a in row(a) }
                     if !feed.groups.isEmpty { head("Groups") }
@@ -589,7 +618,8 @@ enum Doing {
     static func of(_ a: AgentItem, _ brain: Brain) -> String {
         if let q = brain.confirms.first(where: { $0.agent == a.slug }) { return "Asks: " + Answer.asked(q.plain) }
         if a.waiting { return a.question.isEmpty ? "Waits for your answer" : "Asks: " + a.question }
-        if a.working, let run = a.run, let step = brain.jobSteps[run]?.last.flatMap({ OwnerStep.shown($0.text) }) { return flat(Speech.plain(step)) }
+        if let step = brain.activity(a) { return flat(Speech.plain(step)) }
+        if a.working, a.run != nil { return "Working on server" }
         return a.line
     }
     nonisolated static func flat(_ s: String) -> String { s.replacing("\n", with: " ") }
@@ -801,14 +831,14 @@ struct PhoneTop: View {
             HStack(spacing: 4) {
                 title
                 Spacer(minLength: 8)
-                key("command", "Quick actions") { stage.quickActions = true }
                 ReplyPicker(compact: true)
                 LiveCallButton().labelStyle(.iconOnly)
                 Menu {
                     Button(Yours.first.name, systemImage: Yours.first.icon) { stage.show(Yours.first.corner) }
-                    Button("Settings", systemImage: "gearshape.fill") { stage.go(.settings) }
+                    Button("Quick actions", systemImage: "command") { stage.quickActions = true }
                 } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .accessibilityLabel("My things and settings")
+                .accessibilityLabel("More actions")
+                key("gearshape", "Settings") { stage.go(.settings) }
             }
             .padding(.leading, 20).padding(.trailing, 12)
             if let picker {
