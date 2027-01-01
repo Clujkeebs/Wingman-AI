@@ -31,7 +31,7 @@ enum MiniAnswer {
         case .pass(let why): return .beyond(why)
         case .run(let steps):
             progress?("Using device tools")
-            return await run(steps)
+            return await run(steps, intent: text)
         }
     }
 
@@ -40,17 +40,18 @@ enum MiniAnswer {
         if MiniRules.shared.undoes(text), let done = last, Date().timeIntervalSince(done.at) < 600 { return await undo(done.back, done.names) }
         switch MiniRules.shared.first(text) {
         case .say(let words): return .said(words)
-        case .run(let steps): return await run(steps)
+        case .run(let steps): return await run(steps, intent: text)
         default: return nil
         }
     }
     /// Is there anything in it for this device alone? Asked before it is sent anywhere.
     static func knows(_ text: String) -> Bool { MiniRules.shared.first(text) != nil }
 
-    private static func run(_ steps: [[String: Any]]) async -> Outcome {
+    private static func run(_ steps: [[String: Any]], intent: String) async -> Outcome {
         var said: [String] = [], back: [(what: String, args: [String: Any])] = [], names: [String] = []
         let route = LocalAnswer.selection, book = DraftBook.shared
         for step in steps {
+            if let held = MiniRules.shared.withdrawn(intent) { return .failed(held) }
             guard !Task.isCancelled, route == LocalAnswer.selection, book === DraftBook.shared else {
                 return .failed("Stopped. Check any steps already completed.")
             }
@@ -61,6 +62,7 @@ enum MiniAnswer {
                     let title = args["title"] as? String ?? "", rows = try await DeviceTools.run("todos", [:]) as? [[String: String]] ?? []
                     guard let one = MiniRules.shared.match(title, rows), let id = one["id"] else { throw DeviceTools.Problem("I don’t see just one “\(title)” in Reminders, so I ticked nothing off.") }
                     guard !Task.isCancelled, route == LocalAnswer.selection, book === DraftBook.shared else { throw CancellationError() }
+                    if let held = MiniRules.shared.withdrawn(intent) { return .failed(held) }
                     result = try await DeviceTools.run("finish_todo", ["id": id])
                     back.append(("reopen_todo", ["id": id]))
                 } else {

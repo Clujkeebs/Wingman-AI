@@ -122,6 +122,29 @@ final class FlockTests: XCTestCase {
         XCTAssertEqual(GroupDraft.called(["A"]), "A"); XCTAssertEqual(GroupDraft.called(["A", "B", "C"]), "A, B and C"); XCTAssertEqual(GroupDraft.called(["A", "B", "C", "D"]), "A, B and 2 more")
     }
 
+    func testSameGroupSlugNeverSharesDraftOrApprovalAcrossOwners() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = DraftBook(directory: root.appendingPathComponent("a"))
+        let b = DraftBook(directory: root.appendingPathComponent("b"))
+        let slug = UUID().uuidString, ref = UUID().uuidString
+        let first = GroupChat.open(slug, in: a)
+        first.unsent = "Only for A"
+        first.asks = ["approval-a"]
+        XCTAssertTrue(first === GroupChat.open(slug, in: a))
+        XCTAssertTrue(a.begin(ref, place: .group(slug), text: first.unsent))
+        let second = GroupChat.open(slug, in: b)
+        XCTAssertFalse(second === first)
+        XCTAssertTrue(second.unsent.isEmpty)
+        XCTAssertTrue(second.asks.isEmpty)
+        XCTAssertFalse(first.current)
+        await first.say("Only for A", reference: ref)
+        XCTAssertEqual(a.visible.count, 1)
+        XCTAssertEqual(a.visible.first?.rejected, true)
+        XCTAssertTrue(b.visible.isEmpty)
+        XCTAssertTrue(GroupChat.open(slug, in: b) === second)
+    }
+
     func testWhatYouSayToAGroupIsNotForWingman() {
         let stage = Stage()
         stage.hearing = Stage.ear("mugs"); stage.starts("tap")

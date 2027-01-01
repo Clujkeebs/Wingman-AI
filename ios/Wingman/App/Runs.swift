@@ -33,6 +33,7 @@ struct RunsView: View {
     @ObservedObject private var assistant = AssistantState.shared
     @State private var changing = false
     @State private var adding = false
+    @State private var jobMessage = ""
     @State private var routines: [RoutineItem] = []
     @State private var items: [RunItem] = []
     @State private var errorText = ""
@@ -66,6 +67,13 @@ struct RunsView: View {
                     NavigationLink { ChangesView() } label: { Label("Improvements", systemImage: "wand.and.stars") }
                 } footer: {
                     Footnote("Pause holds your agents and other background work. What you ask yourself still gets done.")
+                }
+                if !jobMessage.isEmpty {
+                    HStack {
+                        Text(jobMessage)
+                        Spacer()
+                        Button("Dismiss") { jobMessage = "" }.buttonStyle(.borderless)
+                    }
                 }
                 if !routines.isEmpty {
                     Section("Scheduled") {
@@ -120,9 +128,9 @@ struct RunsView: View {
             }
             .titled("Everything it did").refreshable { await load() }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button { adding = true } label: { Label("Schedule", systemImage: "plus") } }
+                ToolbarItem(placement: .topBarTrailing) { Button { jobMessage = ""; adding = true } label: { Label("New job", systemImage: "plus") } }
             }
-            .sheet(isPresented: $adding, onDismiss: { Task { await load() } }) { NewRunView() }
+            .sheet(isPresented: $adding, onDismiss: { Task { await load() } }) { NewRunView { jobMessage = $0 } }
             .task(id: phase) {
                 while phase == .active && !Task.isCancelled {
                     await load()
@@ -209,11 +217,127 @@ private struct RoutineItem: Identifiable {
         self.goal = goal
         self.next = Date(timeIntervalSince1970: next / 1000)
         self.schedule = schedule.capitalized
-        self.device = row["device"] as? String == "iphone" ? "iPhone" : "iPad"
+        let target = row["device"] as? String ?? ""
+        self.device = target == "iphone" ? "iPhone" : target == "ipad" ? "iPad" : target
         self.timezone = row["timezone"] as? String ?? ""
     }
 }
 
+/// A protected outbox slot for the Jobs sheet. Reading a slot never sends it.
+struct NativeJobTicket: Codable, Equatable {
+    static let path = "/v1/work/new-job"
+    let ref: String
+    let goal: String
+    let device: String
+    let schedule: String?
+    let timezone: String?
+
+    init(goal: String, device: String, cadence: String, at: Date, zone: TimeZone = .current) {
+        ref = UUID().uuidString.lowercased()
+        self.goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.device = device
+        if cadence == "once" {
+            schedule = nil
+            timezone = nil
+        } else {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let time = calendar.dateComponents([.hour, .minute], from: at)
+            schedule = cadence + String(format: " %02d:%02d", time.hour ?? 0, time.minute ?? 0)
+            timezone = zone.identifier
+        }
+    }
+
+    var body: [String: Any] {
+        var data: [String: Any] = ["ref": ref, "goal": goal, "device": device]
+        if let schedule, let timezone {
+            data["schedule"] = schedule
+            data["timezone"] = timezone
+        }
+        return data
+    }
+
+    var details: String {
+        let parts: [String?] = [schedule ?? "Once", timezone, device]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var lookup: String { Self.path + "/" + ref }
+
+    func receipt(_ value: [String: Any]) -> String? {
+        guard value["ref"] as? String == ref,
+              value["accepted"] as? Bool == true,
+              value["kind"] as? String == (schedule == nil ? "once" : "routine"),
+              let state = value["state"] as? String else { return nil }
+        if state == "archived", value["id"] == nil { return "The server accepted this job earlier. It’s no longer listed." }
+        guard let id = value["id"] as? Int, id > 0 else { return nil }
+        if state == "stopped" { return "This job has stopped." }
+        if schedule != nil { return state == "scheduled" ? "Schedule saved." : nil }
+        switch state {
+        case "queued": return "Job queued."
+        case "running": return "Job started."
+        case "done": return "The server marked this job finished. Check its result."
+        case "failed": return "The server reported a failure. Check the job before trying again."
+        default: return nil
+        }
+    }
+
+    @MainActor private static func file(_ book: DraftBook) -> URL {
+        book.directory.appendingPathComponent("pending-job.plist")
+    }
+
+    @MainActor static func load(_ book: DraftBook) throws -> [Self] {
+        do {
+            let data = try Data(contentsOf: file(book))
+            let items = try PropertyListDecoder().decode([Self].self, from: data)
+            var refs = Set<String>()
+            for value in items {
+                guard refs.insert(value.ref).inserted,
+                      UUID(uuidString: value.ref)?.uuidString.lowercased() == value.ref,
+                      (value.schedule == nil) == (value.timezone == nil) else { throw SharedConfig.APIError.invalid }
+            }
+            return items
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+    }
+
+    @MainActor func reserve(_ book: DraftBook) throws {
+        let items = try Self.load(book)
+        guard items.count < 20, !items.contains(where: { $0.ref == ref }) else { throw SharedConfig.APIError.invalid }
+        try book.save([self] + items, Self.file(book))
+    }
+
+    enum Operation { case create, check }
+
+    @MainActor func exchange(_ operation: Operation, in book: DraftBook,
+                             current: @MainActor () -> DraftBook,
+                             post: @MainActor (String, [String: Any]) async throws -> [String: Any],
+                             get: @MainActor (String) async throws -> [String: Any]) async throws -> String? {
+        try Task.checkCancellation()
+        guard current() === book, try Self.load(book).contains(self) else { throw SharedConfig.APIError.invalid }
+        let response: [String: Any]
+        switch operation {
+        case .create: response = try await post(Self.path, body)
+        case .check: response = try await get(lookup)
+        }
+        try Task.checkCancellation()
+        guard current() === book, try Self.load(book).contains(self) else { throw SharedConfig.APIError.invalid }
+        guard let message = receipt(response) else { return nil }
+        try remove(book)
+        return message
+    }
+
+    @MainActor func remove(_ book: DraftBook) throws {
+        var items = try Self.load(book)
+        guard let index = items.firstIndex(of: self) else { throw SharedConfig.APIError.invalid }
+        items.remove(at: index)
+        if items.isEmpty { try FileManager.default.removeItem(at: Self.file(book)) }
+        else { try book.save(items, Self.file(book)) }
+    }
+}
+
+@MainActor
 private struct NewRunView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var assistant = AssistantState.shared
@@ -224,6 +348,14 @@ private struct NewRunView: View {
     @State private var sending = false
     @State private var note = ""
     @State private var devices: [String] = []
+    @State private var scope: DraftBook?
+    @State private var pending: NativeJobTicket?
+    @State private var tickets: [NativeJobTicket] = []
+    @State private var ready = false
+    @State private var editingCopy = false
+    let report: (String) -> Void
+
+    init(report: @escaping (String) -> Void) { self.report = report }
 
     private var clean: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var recurring: Bool { cadence != "once" }
@@ -231,61 +363,171 @@ private struct NewRunView: View {
     var body: some View {
         NavigationStack {
             Listing {
-                Section("What should Wingman do?") {
-                    TextField("Prepare a short draft using my project notes…", text: $task, axis: .vertical)
-                        .lineLimit(4...12)
-                    if clean.utf16.count > 4000 { Text("Keep this task under 4,001 characters.").foregroundStyle(Palette.bad) }
-                }
-                Section {
-                    Picker("Run", selection: $cadence) {
-                        Text("Once").tag("once")
-                        Text("Every day").tag("daily")
-                        Text("Weekdays").tag("weekdays")
-                        Text("Every Monday").tag("weekly mon")
-                    }
-                    if recurring {
-                        DatePicker("At", selection: $when, displayedComponents: .hourAndMinute)
-                        Text(TimeZone.current.identifier).foregroundStyle(Palette.ink2)
-                    }
-                    if devices.count > 1 {
-                        Picker("On", selection: $device) { ForEach(devices, id: \.self) { Text($0 == "iphone" ? "iPhone" : $0 == "ipad" ? "iPad" : $0).tag($0) } }
-                    }
-                } footer: { Footnote("Research and writing run even when your devices are off. Work inside other apps waits until the device is connected.") }
-                if assistant.paused { Text("Background work is paused, so this waits until you tap Resume in Everything it did.").foregroundStyle(Palette.bad) }
+                if let scope, scope !== DraftBook.shared {
+                    Text("Your account changed. Close this sheet and reopen Jobs.")
+                } else if let pending {
+                    recovery(pending)
+                } else if ready {
+                    fields
+                } else if note.isEmpty { ProgressView() }
                 if !note.isEmpty { Text(note).foregroundStyle(Palette.bad) }
             }
             .disabled(sending)
-            .titled("New job")
+            .titled(pending == nil ? "New job" : "Check job")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(sending) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(recurring ? "Schedule" : "Queue") { submit() }
-                        .disabled(sending || clean.isEmpty || clean.utf16.count > 4000)
+                    if ready, pending == nil, scope === DraftBook.shared {
+                        Button(recurring ? "Schedule" : "Queue") { submit() }
+                            .disabled(sending || clean.isEmpty || clean.utf16.count > 4000)
+                    }
                 }
             }
-            .interactiveDismissDisabled(sending)
-            .task {
-                devices = (await Brain.shared.get("/v1/devices") as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-                if !devices.isEmpty, !devices.contains(device) { device = devices[0] }
+            .alert("Start a separate draft?", isPresented: $editingCopy) {
+                Button("Keep receipt", role: .cancel) {}
+                Button("Edit as new", role: .destructive) { editCopy() }
+            } message: {
+                Text("This removes the local recovery copy. The original may still run. Check your jobs first to avoid a duplicate. Only the text is copied.")
             }
+            .interactiveDismissDisabled(sending)
+            .task { await open() }
+        }
+    }
+
+    @ViewBuilder private func recovery(_ ticket: NativeJobTicket) -> some View {
+        Section(sending ? "Checking job" : "Receipt not confirmed") {
+            Text(ticket.goal).textSelection(.enabled)
+            Text(ticket.details).foregroundStyle(Palette.ink2)
+            Button("Check receipt") { check(ticket) }
+            Button("Edit as a new job", role: .destructive) { editingCopy = true }
+        } footer: {
+            Footnote("Checking only reads this job. Closing keeps the protected recovery copy here.")
+        }
+        if tickets.count > 1 {
+            Section("Other requests to check") {
+                ForEach(tickets.filter { $0.ref != ticket.ref }, id: \.ref) { other in
+                    Button { pending = other; note = "" } label: {
+                        VStack(alignment: .leading) {
+                            Text(other.goal).lineLimit(2)
+                            Text(other.details).font(.caption)
+                        }
+                    }
+                }
+            }
+        }
+        if tickets.count < 20 {
+            Button("Start a different job") {
+                task = ""
+                cadence = "once"
+                device = SharedConfig.deviceName
+                pending = nil
+                note = ""
+            }
+        } else {
+            Text("Check or clear an earlier request to make room for another job.")
+        }
+    }
+
+    @ViewBuilder private var fields: some View {
+        Section("What should Wingman do?") {
+            TextField("Prepare a short draft using my project notes…", text: $task, axis: .vertical)
+                .lineLimit(4...12)
+            if clean.utf16.count > 4000 { Text("Keep this task under 4,001 characters.").foregroundStyle(Palette.bad) }
+        }
+        Section {
+            Picker("Run", selection: $cadence) {
+                Text("Once").tag("once")
+                Text("Every day").tag("daily")
+                Text("Weekdays").tag("weekdays")
+                Text("Every Monday").tag("weekly mon")
+            }
+            if recurring {
+                DatePicker("At", selection: $when, displayedComponents: .hourAndMinute)
+                Text(TimeZone.current.identifier).foregroundStyle(Palette.ink2)
+            }
+            Picker("On", selection: $device) {
+                ForEach(devices, id: \.self) { Text($0 == "iphone" ? "iPhone" : $0 == "ipad" ? "iPad" : $0).tag($0) }
+            }
+        } footer: {
+            Footnote("Jobs need a running server and a connected AI. Device actions also need that device online. A protected copy stays here until receipt is confirmed.")
+        }
+        if assistant.paused { Text("Background work is paused. This job will wait for Resume.").foregroundStyle(Palette.bad) }
+    }
+
+    @MainActor private func open() async {
+        guard scope == nil else { return }
+        let book = DraftBook.shared
+        scope = book
+        do {
+            tickets = try NativeJobTicket.load(book)
+            pending = tickets.first
+            devices = [device]
+            ready = true
+        } catch {
+            note = "Couldn’t read the protected job. Unlock this device and reopen Jobs."
+            return
+        }
+        let rows = try? await SharedConfig.readChatValue("/v1/devices") as? [[String: Any]]
+        guard !Task.isCancelled, book === DraftBook.shared else { return }
+        for name in (rows ?? []).compactMap({ $0["name"] as? String }) where !devices.contains(name) {
+            devices.append(name)
         }
     }
 
     private func submit() {
-        var data: [String: Any] = ["goal": clean, "device": device]
-        if recurring {
-            let clock = Calendar.current.dateComponents([.hour, .minute], from: when)
-            data["schedule"] = cadence + String(format: " %02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
-            data["timezone"] = TimeZone.current.identifier
+        guard ready, let scope, scope === DraftBook.shared, pending == nil, !sending,
+              !clean.isEmpty, clean.utf16.count <= 4000 else { return }
+        guard SharedConfig.configured else { note = "Connect your Wingman server in Settings first."; return }
+        let ticket = NativeJobTicket(goal: clean, device: device, cadence: cadence, at: when)
+        do { try ticket.reserve(scope) } catch {
+            note = "Couldn’t save the job safely. Close and reopen Jobs to check for an earlier request."
+            return
         }
+        tickets.insert(ticket, at: 0)
+        pending = ticket
+        sendOrRead(ticket, .create)
+    }
+
+    private func check(_ ticket: NativeJobTicket) {
+        sendOrRead(ticket, .check)
+    }
+
+    private func sendOrRead(_ ticket: NativeJobTicket, _ operation: NativeJobTicket.Operation) {
+        guard !sending, let scope, scope === DraftBook.shared, pending == ticket else { return }
         sending = true
-        Task {
+        note = ""
+        Task { @MainActor in
             defer { sending = false }
             do {
-                let response = try await SharedConfig.post(recurring ? "/v1/routines" : "/v1/queue", data)
-                guard response["id"] is Int else { throw SharedConfig.APIError.invalid }
+                let result = try await ticket.exchange(operation, in: scope,
+                    current: { DraftBook.shared },
+                    post: { try await SharedConfig.postFromChat($0, $1, timeout: 30) },
+                    get: { try await SharedConfig.readFromChat($0) })
+                guard !Task.isCancelled, scope === DraftBook.shared, pending == ticket else { return }
+                guard let message = result else {
+                    note = "No matching receipt. Check your jobs before starting a new one."
+                    return
+                }
+                report(message)
                 dismiss()
-            } catch { note = "Look in Everything it did before you try again. " + error.localizedDescription }
+            } catch {
+                guard scope === DraftBook.shared, pending == ticket else { return }
+                note = "Couldn’t confirm this job. " + error.localizedDescription
+            }
         }
+    }
+
+    private func editCopy() {
+        guard !sending, let scope, scope === DraftBook.shared, let pending else { return }
+        do { try pending.remove(scope) } catch {
+            note = "This copy changed. Close and reopen Jobs."
+            return
+        }
+        tickets.removeAll { $0.ref == pending.ref }
+        task = pending.goal
+        cadence = "once"
+        device = SharedConfig.deviceName
+        self.pending = nil
+        note = ""
     }
 }

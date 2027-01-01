@@ -350,16 +350,20 @@ struct AgentMore: View {
     private func copy() { copying = true; Task { await chat.tell(chat.copy()); copying = false } }
 
     private var agentChoice: String {
-        if let id = agent.aiId { return id == 0 ? "Server provider" : able.first(where: { $0.id == id })?.displayModel ?? agent.ai }
+        if let id = agent.aiId {
+            if id == 0 { return "Prefer Claude if connected" }
+            guard let ai = able.first(where: { $0.id == id }), ai.ok, !ai.model.isEmpty else { return "Model unavailable" }
+            return ai.displayModel
+        }
         if !agent.ai.isEmpty { return agent.ai }
-        if ais.auto?.on == true { return "Auto" }
-        return able.first(where: { $0.id == ais.roles["agents"] })?.displayModel ?? "Server default"
+        if ais.auto?.on == true { return "Automatic by task" }
+        return able.first(where: { $0.id == ais.roles["agents"] && $0.ok })?.displayModel ?? "No preferred agent model"
     }
     private var thinks: some View {
         Menu {
-            Button("Follow agent default") { runOn(nil) }
-            Button("Server provider") { runOn(0) }
-            ForEach(able) { ai in Button(ai.displayModel) { runOn(ai.id) } }
+            Button("Use shared agent settings") { runOn(nil) }
+            Button("Prefer Claude if connected") { runOn(0) }
+            ForEach(able.filter { $0.ok && !$0.model.isEmpty }) { ai in Button(ai.displayModel) { runOn(ai.id) } }
         } label: { label("AI for the next run", agentChoice, "cpu", end: "chevron.up.chevron.down") }
         .buttonStyle(.plain)
     }

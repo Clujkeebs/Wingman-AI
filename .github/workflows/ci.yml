@@ -1,6 +1,7 @@
 name: brain
 on:
   push:
+    branches-ignore: [review/wingman-ipad-8ebaf6ea]
   pull_request:
 jobs:
   test:

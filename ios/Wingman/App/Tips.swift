@@ -179,7 +179,7 @@ struct LearnSheet: View {
         why = all.count == items.count ? "" : "One of the pictures couldn’t be read."
     }
     private func read() {
-        guard !LocalAnswer.on else { why = "Private is on, so nothing you send leaves this device. Turn it off in Settings, Your AIs."; return }
+        guard !LocalAnswer.on else { why = "Choose a connected model in Models & sign-in to share this with your server. Nothing was sent."; return }
         busy = true; why = ""; said = ""
         let link = Self.link(clean)
         Task {
