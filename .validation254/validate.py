@@ -117,7 +117,7 @@ def eligible(raw, uid):
 def test_args(runner, uid, mode, bundle):
     need(mode in ("smoke","full") and UUID.fullmatch(uid))
     args = ["xcodebuild","test-without-building","-xctestrun",str(runner),"-destination","id="+uid,
-            "-parallel-testing-enabled","NO","-test-timeouts-enabled","YES",
+            "-destination-timeout","180","-parallel-testing-enabled","NO","-test-timeouts-enabled","YES",
             "-maximum-test-execution-time-allowance","420","-resultBundlePath",str(bundle)]
     if mode == "smoke":
         args.append("-only-testing:WingmanTests/"+SMOKE.replace(".","/"))
@@ -300,8 +300,10 @@ def mac(scratch, quick):
     files, common = build(scratch)
     signatures = pin_products(files)
     runtimes = json.loads(run_tool("runtimes",SIM+["list","runtimes","-j"]))["runtimes"]
+    # CoreSimulator may still register the runtime after bootstatus returns.
+    # Bound that wait separately from the unchanged XCTest case limits.
     def devices():
-        return json.loads(run_tool("devices",SIM+["list","devices","available","-j"]))["devices"]
+        return json.loads(run_tool("devices",SIM+["list","devices","available","-j"],300))["devices"]
     before = devices()
     runtime, typ = select(runtimes,before,version(run_tool("runtime-sdk",["xcrun","--sdk","iphonesimulator","--show-sdk-version"])))
     uid = run_tool("create",SIM+["create","Wingman253-"+str(os.getpid()),typ,runtime])
@@ -321,8 +323,8 @@ def mac(scratch, quick):
             rows = devices()
             phase(mode+"-booted-ipad")
             check_device(rows,runtime,typ,uid)
-            run_tool(mode+"-registry",SIM+["listapps",uid])
-            desc = run_tool(mode+"-destination",["xcodebuild",*common,"-showdestinations"],120)
+            run_tool(mode+"-registry",SIM+["listapps",uid],180)
+            desc = run_tool(mode+"-destination",["xcodebuild",*common,"-showdestinations"],240)
             match = eligible(desc,uid)
             receipt(mode+"-destination-match", available=match)
             need(match)
