@@ -1292,10 +1292,12 @@ test("an identical later read unlocks the last verified switch after a refused p
     }
     await route.fulfill({response});
   });
-  await p.route("**"+path,async route=>{
-    active=true;
-    await route.abort();
+  // An unrelated refresh can start while the pause is still in flight.
+  // Only hold recovery reads after the browser sees the failed write.
+  p.on("requestfailed",request=>{
+    if(request.method()==="PATCH" && new URL(request.url()).pathname===path)active=true;
   });
+  await p.route("**"+path,route=>route.abort());
   await control.click();
   await first.promise;
   // A simultaneous progress event starts a second authoritative read.

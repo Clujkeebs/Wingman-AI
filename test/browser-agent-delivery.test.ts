@@ -1163,7 +1163,9 @@ test("file setup: a late response respects "+condition,opt,async t=>{
     assert.equal(await field.inputValue(),"Read a different paragraph");assert.ok(await chip.isVisible());
   }else if(condition==="changed room"){
     assert.equal(await field.inputValue(),"Separate question");assert.ok(!await chip.isVisible());
-    await p.locator(".who.new").click();
+    // Until the new agent arrives in the sidebar, New opens an editor
+    // directly. Wait for the actual two-agent menu before testing its item.
+    await p.locator('.who.new[aria-haspopup="menu"]').click();
     await p.getByRole("menuitem",{name:/New agent/i}).click();
     await p.getByRole("button",{name:"Review agent",exact:true}).waitFor();
     assert.equal(await field.inputValue(),fileText);assert.ok(await chip.isVisible());
