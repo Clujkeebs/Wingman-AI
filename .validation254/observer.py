@@ -31,7 +31,7 @@ HINTS = {k: re.compile(v, re.I) for k, v in {
     "install": r"(?:failed|unable|could not) to install|could not install|MIInstallerErrorDomain|IXUserPresentableErrorDomain|installation failed",
     "host-launch": r"test host|testhost|failed to launch|could not launch|unable to launch|early unexpected exit|FBSOpenApplication|failed to open application|RBSRequestErrorDomain",
     "loader": r"dyld.{0,60}(?:symbol|library)|library not loaded|image not found|bundle.{0,100}couldn.t be loaded",
-    "code-signature": r"code sign(?:ature|ing)|no cdhash|not valid for use in process|invalid signature",
+    "code-signature": r"not signed|resource envelope|sealed resource|code sign(?:ature|ing)|no cdhash|not valid for use in process|invalid signature",
     "runtime-link": r"llama\.framework|libllama\.",
     "debug-link": r"Wingman\.debug\.dylib|__preview\.dylib",
     "test-link": r"XCTest\.framework|libXCTest|XCTestCore\.framework",

@@ -280,14 +280,19 @@ def build(scratch):
     if cpu == "arm64":
         app = files[1].parent
         need(app.name == "Wingman.app" and app.parent.name.endswith("-iphonesimulator"))
-        for lib in sorted(app.rglob("*.dylib")):
-            if not lib.is_symlink():
-                run_tool("simulator-dylib",["codesign","--force","--sign","-",str(lib)])
-        run_tool("simulator-adhoc",["codesign","--force","--deep","--sign","-",str(app)],120)
-        run_tool("simulator-seal",["codesign","--verify","--deep","--strict",str(app)],120)
         libs = list(app.glob("Frameworks/*[Ll]lama*.framework"))
-        for lib in libs:
-            run_tool("simulator-library",["codesign","--verify","--strict",str(lib)])
+        need(len(libs)==1)
+        # --deep on a flat iOS app can miss the embedded binary framework.
+        # Sign the innermost code first, then explicitly verify each child.
+        objects = [p for p in app.rglob("*") if not p.is_symlink()
+                   and p.suffix in (".dylib",".framework",".xctest",".appex")]
+        objects.sort(key=lambda p:(-len(p.parts),str(p)))
+        for item in objects+[app]:
+            kind = item.suffix[1:]
+            run_tool("seal-"+kind,["codesign","--force","--sign","-",str(item)],120)
+        for item in objects+[app]:
+            run_tool("verify-"+item.suffix[1:],["codesign","--verify","--strict",str(item)],120)
+        run_tool("simulator-seal",["codesign","--verify","--deep","--strict",str(app)],120)
         receipt("simulator-dependencies", runtimeFrameworks=len(libs), debugLibrary=(app/"Wingman.debug.dylib").exists())
     return files, common
 
