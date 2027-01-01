@@ -16,7 +16,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from observer import ALL, REQUIRED, SMOKE, Observer, inspect_bundle, labels, receipt
 
-IOS = "8ebaf6ea60130f738db59bf7a97cab67d9d6a327"
+IOS = "6e60022c48998ea69e504379820c71a8b221c974"
 FIXTURE = "8921794397234d3c1e93709160d97e2b66c692ea4d3f1095ea8466273bae0fb3"
 QUICK = "7eff8b9aba57fc45700851a9228f4bc95108d8a4d8363248723a77902b3e1ead"
 CPUS = {"arm64", "x86_64"}

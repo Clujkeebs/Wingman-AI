@@ -17,7 +17,7 @@ jobs:
       - name: Verify app and test identities
         run: |
           set -eu
-          test "$(git rev-parse HEAD:ios)" = 8ebaf6ea60130f738db59bf7a97cab67d9d6a327
+          test "$(git rev-parse HEAD:ios)" = 6e60022c48998ea69e504379820c71a8b221c974
           py="$(for v in python3 python3.12 python3.13 python3.11 python3.14; do if "$v" -c 'import sys;sys.exit(int(sys.version_info < (3,11)))' 2>/dev/null; then command -v "$v"; break; fi; done)"
           test -n "$py"
           echo "PY_VALIDATOR=$py" >> "$GITHUB_ENV"

@@ -395,11 +395,13 @@ private struct NewRunView: View {
     }
 
     @ViewBuilder private func recovery(_ ticket: NativeJobTicket) -> some View {
-        Section(sending ? "Checking job" : "Receipt not confirmed") {
+        Section {
             Text(ticket.goal).textSelection(.enabled)
             Text(ticket.details).foregroundStyle(Palette.ink2)
             Button("Check receipt") { check(ticket) }
             Button("Edit as a new job", role: .destructive) { editingCopy = true }
+        } header: {
+            Text(sending ? "Checking job" : "Receipt not confirmed")
         } footer: {
             Footnote("Checking only reads this job. Closing keeps the protected recovery copy here.")
         }
