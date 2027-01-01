@@ -275,6 +275,20 @@ def build(scratch):
         archs = run_tool(label+"-arch",["xcrun","lipo","-archs",str(paths[0])]).split()
         receipt(label+"-slices", values=sorted(CPUS.intersection(archs)), matchesHost=cpu in archs)
         need(cpu in archs)
+    # The arm64 simulator must be able to load the test bundle and all embedded
+    # code. Use a disposable ad-hoc seal, as for the repo's photo check. No identity.
+    if cpu == "arm64":
+        app = files[1].parent
+        need(app.name == "Wingman.app" and app.parent.name.endswith("-iphonesimulator"))
+        for lib in sorted(app.rglob("*.dylib")):
+            if not lib.is_symlink():
+                run_tool("simulator-dylib",["codesign","--force","--sign","-",str(lib)])
+        run_tool("simulator-adhoc",["codesign","--force","--deep","--sign","-",str(app)],120)
+        run_tool("simulator-seal",["codesign","--verify","--deep","--strict",str(app)],120)
+        libs = list(app.glob("Frameworks/*[Ll]lama*.framework"))
+        for lib in libs:
+            run_tool("simulator-library",["codesign","--verify","--strict",str(lib)])
+        receipt("simulator-dependencies", runtimeFrameworks=len(libs), debugLibrary=(app/"Wingman.debug.dylib").exists())
     return files, common
 
 def mac(scratch, quick):
