@@ -985,7 +985,11 @@ test("routine removal from a stale tablet cannot erase the phone's new work",opt
   await p.locator(".person button.w").filter({hasText:"Draft planting notes"}).click();
   await input.fill(draft);
   const writes:string[]=[];
-  p.on("request",r=>{if(new URL(r.url()).pathname===path&&r.method()!=="GET")writes.push(r.method())});
+  p.on("request",r=>{if(new URL(r.url()).pathname===path&&r.method()!=="GET"){
+    // Keep this tablet stale until the write actually leaves. A refresh before
+    // the click should cancel it locally, covered by the open-dialog case.
+    writes.push(r.method());frozen=false;
+  }});
   const next="Review the greenhouse temperature";
   await phone.task.fill(next);
   const saved=phone.ack();await phone.save.click();assert.equal((await saved).status(),200);
@@ -997,17 +1001,18 @@ test("routine removal from a stale tablet cannot erase the phone's new work",opt
   const warning=p.getByRole("alertdialog");
   const commit=warning.getByRole("button",{name:"Remove routine",exact:true});
   assert.match(await row.innerText(),/Draft planting notes/);
-  const result=response();await remove.click();
+  await remove.click();
+  await warning.waitFor();
   const prompted=await warning.isVisible();
-  if(prompted){
-    assert.deepEqual(writes,[]);
-    assert.match(await warning.innerText(),/Draft planting notes/);
-    assert.equal(await p.evaluate(()=>document.activeElement?.textContent),"Keep it");
-    await shot("confirm");
-    await p.keyboard.press("Enter");await warning.waitFor({state:"hidden"});
-    assert.deepEqual(writes,[]);
-    await remove.click();frozen=false;await commit.click();
-  }
+  assert.deepEqual(writes,[]);
+  assert.match(await warning.innerText(),/Draft planting notes/);
+  assert.equal(await p.evaluate(()=>document.activeElement?.textContent),"Keep it");
+  await shot("confirm");
+  await p.keyboard.press("Enter");await warning.waitFor({state:"hidden"});
+  assert.deepEqual(writes,[]);
+  await remove.click();
+  await warning.waitFor();
+  const result=response();await commit.click();
   const r=await result;
   const current=w.routines.list(agent);
   console.log("REMOVESAVE",engine.name(),JSON.stringify({prompted,status:r.status(),writes,after:current.map(x=>x.task)}));
