@@ -3,8 +3,8 @@ import Foundation
 import FoundationXML
 #endif
 
-/// A single owner-approved request to the news index. No images, descriptions,
-/// tracking redirects, or article requests. Only the owner can open a result.
+/// Parse a single approved RSS response. Never load articles, images, entities
+/// or redirects. News requires a dated publisher, web needs an actual excerpt.
 enum PublicNews {
     static func url(_ terms: String) -> URL? {
         var c = URLComponents()
@@ -14,10 +14,11 @@ enum PublicNews {
         return c.url
     }
 
-    static func read(_ data: Data) -> [[String: String]]? {
+    static func read(_ data: Data, web: Bool = false) -> [[String: String]]? {
         guard data.count <= 256 * 1024, !data.contains(0), let xml = String(data: data, encoding: .utf8),
               !xml.contains("<!DOCTYPE"), !xml.contains("<!ENTITY") else { return nil }
         let feed = Feed()
+        feed.web = web
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = feed
@@ -31,7 +32,8 @@ enum PublicNews {
         var items: [[String: String]] = []
         private var fields: [String: String] = [:]
         private var invalid = false
-        private let wanted = ["title", "pubDate", "News:Source", "link"]
+        var web = false
+        private var wanted: [String] { web ? ["title", "description", "link"] : ["title", "pubDate", "News:Source", "link"] }
         private let date: DateFormatter = {
             let f = DateFormatter()
             f.locale = Locale(identifier: "en_US_POSIX")
@@ -73,7 +75,14 @@ enum PublicNews {
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
             defer { stack.removeLast() }
             guard stack == ["rss", "channel", "item"], !invalid, items.count < 20,
-                  let title = fields["title"], !title.isEmpty, let publisher = fields["News:Source"], !publisher.isEmpty,
+                  let title = fields["title"], !title.isEmpty else { return }
+            if web {
+                guard let url = fields["link"], let excerpt = fields["description"], !excerpt.isEmpty else { return }
+                // The bundled reference filter validates URLs and scans both fields before display.
+                items.append(["title": title, "url": url, "excerpt": excerpt])
+                return
+            }
+            guard let publisher = fields["News:Source"], !publisher.isEmpty,
                   let raw = fields["link"], let link = Self.publisherLink(raw),
                   let stamp = fields["pubDate"], stamp.utf8.count == 29, let day = date.date(from: stamp),
                   date.string(from: day) == stamp else { return }

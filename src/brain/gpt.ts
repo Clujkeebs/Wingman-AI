@@ -29,7 +29,7 @@ const tools = {
   notes: ["Read what was written down while the iPad listened to a meeting, class or recording: the write-up and the words. about is its name or subject; empty for the newest.", z.object({ about: z.string().max(200) })],
   projects: ["List the owner's projects and the numbers they track.", z.object({})],
   save_draft: ["Save a complete reusable answer, document or code sample to the owner's private Drafts. Creates a new version.", z.object({ title: short, body: z.string().trim().min(1).max(40_000) })],
-  read_draft: ["Read one existing private draft by number.", z.object({ id: z.int().positive() })],
+  read_draft: ["Read an existing draft by number within this conversation or assigned project.", z.object({ id: z.int().positive() })],
   handoff: ["Queue a long-running request only when background work is warranted.", z.object({ goal: z.string().min(1).max(4000) })],
   needs_owner: ["Record a specific blocker for the owner. This does not perform the blocked operation.", z.object({ question: short })],
 } as const;
@@ -51,9 +51,34 @@ interface Job {
   onText?: (s: string) => void; step: (text: string, phase?: OwnerStep["phase"]) => void;
 }
 
+// Scope before ranking or limiting. Topic similarity is not conversation
+// membership, and a chat tangent must not displace another project's answer.
+function recentExchanges(w: Wingman) {
+  if (w.testing) return [];
+  return w.work.recentPrompt("codex", w.work.current?.thread);
+}
+
+// Select this turn's model-visible drafts once. A thread owns its drafts
+// across requests. The owner's explicit Activity view remains independent.
+function draftsForTurn(w: Wingman, job: Job) {
+  const {scope, task} = job;
+  const room = !job.background && scope === "me" ? w.work.current : undefined;
+  if (!room) {
+    // A managed turn with lost context must not fall back to the owner's shelf.
+    return () => scope.startsWith("work:") ||
+      (!job.background && scope === "me" && w.work.isManagedTask(task)) ? undefined : scope;
+  }
+  const {thread, ref} = room;
+  const linked = w.db.prepare(`select 1 from owner_work j join tasks t on t.id=j.task and t.client_ref=j.ref
+    where j.thread=? and j.ref=? and j.task=? and j.state='running' and j.reason<>'stopping'`);
+  return () => task && linked.get(thread,ref,task) ? "work:"+thread : undefined;
+}
+
 export async function runGPT(w: Wingman, job: Job) {
   const { device, goal, scope, background, signal } = job;
   const hands = device.hands;
+  const draftScope = draftsForTurn(w, job);
+  let open = true;
   const vision = kvGet(w.db, "gpt:vision") === "1";
   const names = (Object.keys(tools) as Name[]).filter(n =>
     (n !== "recent_runs" || !background || !!job.previousGroup) &&
@@ -66,9 +91,10 @@ export async function runGPT(w: Wingman, job: Job) {
   });
   const scopes = [...new Set(["me",scope])];
   const memories = w.memory.about(goal, await w.memory.recall(goal, [...new Set([...scopes, ...w.core.scopes(goal)])], 5, ["semantic","procedural"]).catch(() => []));
-  const past = background ? [] : w.db.prepare("select text,reply from tasks where ok=1 and coalesce(origin,'')<>'test' and lane in ('quick','screen','direct') and ts>=? order by id desc limit 5").all(w.contextSince).reverse();
+  const past = background ? [] : recentExchanges(w);
   const history = thread(past, goal, row => String(row.text), row => String(row.reply));
-  const drafts = w.db.prepare("select id,title,scope from drafts where scope=? or ?=1 order by id desc limit 10").all(scope,Number(!background))
+  const shelf = draftScope();
+  const drafts = !shelf ? [] : w.db.prepare("select id,title from drafts where scope=? order by id desc limit 10").all(shelf)
     .filter(d => /\bdrafts?\b/i.test(goal) || overlap(goal, String(d.title)));
   const previousRuns = () => {
     const group = job.previousGroup;
@@ -109,6 +135,7 @@ export async function runGPT(w: Wingman, job: Job) {
   };
   async function invoke(tool: string, input: unknown, turn: AbortSignal): Promise<ToolResult> {
     const name = tool as Name;
+    if (!open) return output("This turn has ended.", true);
     if (blocker) return output(blocker, true);
     if (!names.includes(name)) return fail("That is not available for this run.");
     const mutation = deviceTools.has(name) && name !== "read_screen" && name !== "view_screen";
@@ -145,15 +172,18 @@ export async function runGPT(w: Wingman, job: Job) {
       if (!background) w.autopilot.report("needs", redactPrivate(args.question, false));
       return fail(redactPrivate(args.question, false));
     }
-    if (name === "read_draft") {
-      const row = w.db.prepare("select body from drafts where id=? and (scope=? or ?=1)").get(args.id, scope, Number(!background));
-      if (!row) return output("Draft not found.", true);
-      const draft = asData("Saved draft", String(row.body));
-      tainted ||= draft.flagged;
-      return output(draft.text);
-    }
-    if (name === "save_draft") {
-      const id = w.db.prepare("insert into drafts(ts,scope,title,body) values(?,?,?,?)").run(Date.now(), scope, redact(args.title), redact(args.body)).lastInsertRowid;
+    if (name === "read_draft" || name === "save_draft") {
+      // Check the original binding again at the point of use, including callbacks
+      // from a provider that arrives after cancellation, completion or relinking.
+      if (!open || !shelf || draftScope() !== shelf) return fail("This request is no longer active. Check Drafts in Activity.");
+      if (name === "read_draft") {
+        const row = w.db.prepare("select body from drafts where id=? and scope=?").get(args.id, shelf);
+        if (!row) return output("Draft unavailable here. Open Drafts in Activity to review other work.", true);
+        const draft = asData("Saved draft", String(row.body));
+        tainted ||= draft.flagged;
+        return output(draft.text);
+      }
+      const id = w.db.prepare("insert into drafts(ts,scope,title,body) values(?,?,?,?)").run(Date.now(), shelf, redact(args.title), redact(args.body)).lastInsertRowid;
       evidence = "Draft #" + id + " · " + redact(args.title);
       job.step("Saved a draft", "done");
       return output(evidence);
@@ -244,5 +274,5 @@ export async function runGPT(w: Wingman, job: Job) {
     const input = answer.input || estTokens(prompt), out = answer.output || estTokens(answer.text);
     w.meter.record("codex", answer.model, input, out);
     return { ok: !blocker, text: blocker || answer.text, model: answer.model, input, output: out, evidence };
-  } finally { if (acquired) busy.delete(device); }
+  } finally { open = false; if (acquired) busy.delete(device); }
 }

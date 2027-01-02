@@ -200,6 +200,11 @@ struct NoticeItem: Identifiable, Equatable {
     var asksToPick: Bool { kind == "needs" && approval.isEmpty && !options.isEmpty && !agent.isEmpty && !seen }
     /// Part of the talk: news of today, or what you have not seen. A question you answer with yes or no has its own place; one
     /// that needs words stands here, because it stands nowhere else.
+    // Only the room that owns an update can acknowledge it. Interactive
+    // approvals and options still go through the question inbox.
+    func inMainChat(_ now: Date) -> Bool {
+        agent.isEmpty && group.isEmpty && inTalk(now)
+    }
     func inTalk(_ now: Date, calendar: Calendar = .current) -> Bool { approval.isEmpty && !idea && !asksToPick && (!seen || calendar.isDate(at, inSameDayAs: now)) }
 }
 

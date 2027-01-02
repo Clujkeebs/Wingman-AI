@@ -3,6 +3,55 @@ import XCTest
 
 @MainActor
 final class SpeechStreamTests: XCTestCase {
+    func testMidUtteranceRouteChangeWithholdsFinalAndPreservesWords() throws {
+        let v = Voice.shared
+        let saved = (v.onCommand, v.onPartial, v.problem, v.unsent, SharedConfig.flowMode)
+        let always = UserDefaults.standard.object(forKey: "alwaysListen")
+        defer {
+            v.stopListening()
+            UserDefaults.standard.set(always, forKey: "alwaysListen")
+            (v.onCommand, v.onPartial, v.problem, v.unsent) = (saved.0, saved.1, saved.2, saved.3)
+            SharedConfig.flowMode = saved.4
+        }
+        UserDefaults.standard.set(false, forKey: "alwaysListen")
+        v.unsent = nil
+        v.onPartial = nil
+        var received = [String]()
+        v.onCommand = { text, _ in received.append(text) }
+        SharedConfig.flowMode = false
+        v.mode = .command
+        XCTAssertTrue(v.recordingIsCurrent)
+        v.hear("Please describe")
+        SharedConfig.flowMode = true
+        XCTAssertFalse(v.recordingIsCurrent)
+        v.hear("Please describe a lake")
+        v.talk() // Tapping again ends the turn without acquiring a microphone.
+        XCTAssertTrue(received.isEmpty)
+        XCTAssertEqual(try XCTUnwrap(v.unsent).text, "Please describe a lake")
+        XCTAssertTrue(v.problem.contains("Nothing was sent"))
+    }
+
+    func testBlockedSpokenAttachmentKeepsOriginalAndFileTogether() throws {
+        let hand = Hand(), voice = Voice.shared
+        let before = (voice.unsent, Brain.shared.notice, SharedConfig.defaults.object(forKey: LocalAnswer.onKey))
+        defer {
+            voice.unsent = before.0
+            Brain.shared.notice = before.1
+            SharedConfig.defaults.set(before.2, forKey: LocalAnswer.onKey)
+        }
+        voice.unsent = nil
+        SharedConfig.defaults.set(true, forKey: LocalAnswer.onKey)
+        let target = Place.agent("fixture")
+        let item = Handed(name: "draft", what: .text("One sample."))
+        hand.add(item, to: target)
+        XCTAssertTrue(hand.give("Read one", on: target, spoken: true, originalSpeech: "Read 1"))
+        let draft = try XCTUnwrap(voice.unsent)
+        XCTAssertEqual(draft.place, target)
+        XCTAssertEqual(draft.text, "Read 1")
+        XCTAssertEqual(hand.of(target), [item])
+        XCTAssertFalse(hand.pending(target))
+    }
+
     func testSpeechFailureNeverSendsThePartialCommand() {
         let v = Voice.shared, before = (v.onCommand, v.onPartial, v.problem, v.unsent)
         defer {

@@ -1,4 +1,4 @@
-// What was said. Your words on the right, Wingman's plain on the left, news from your agents with their bird, and what needs
+// What was said. Your words on the right, Wingman's plain on the left, main-chat notices, and what needs
 // you always last, right above the Talk button, with buttons that say what they do.
 import SwiftUI
 import PhotosUI
@@ -61,6 +61,7 @@ struct Question: Identifiable {
     }
     /// An agent asks which one. Your pick is sent to it as your words.
     @MainActor static func pick(_ id: String, _ a: AgentItem, _ text: String, _ options: [String], done: @escaping () -> Void = {}) -> Question {
+        let book = DraftBook.shared
         let key = a.questionID.isEmpty ? id : "choice-" + a.questionID
         return Question(id: key, from: a.name, agent: a, text: text, detail: "", yes: "", no: "", accept: {}, refuse: done, options: options,
                  choose: { said in
@@ -69,11 +70,18 @@ struct Question: Identifiable {
                         Brain.shared.notice = LocalAnswer.on ? "Your answer stays here while chat is local." : "This question needs a refresh. Open the agent to review it."
                         return
                     }
-                    ChoiceDelivery.shared.send(key: key, choice: said, deliver: { ref in
-                        let r = try await SharedConfig.post("/v1/agents/" + a.slug + "/say", ["text": said, "ref": ref, "question": a.questionID])
-                        return r["ok"] as? Bool == true
+                    ChoiceDelivery.shared.send(key: key, choice: said, isCurrent: {
+                        book === DraftBook.shared && !LocalAnswer.on
+                    }, deliver: { ref in
+                        guard book === DraftBook.shared, !LocalAnswer.on else { return false }
+                        let r = try await SharedConfig.postFromChat("/v1/agents/" + a.slug + "/decide", ["text": said, "ref": ref, "question": a.questionID, "direct": true])
+                        guard book === DraftBook.shared, !LocalAnswer.on, !Task.isCancelled else { return false }
+                        let receipt = DraftBook.Receipt.agent(r, ref: ref)
+                        if case .blocked = receipt { ChoiceDelivery.shared.refused(key, message: receipt.message) }
+                        return r["ok"] as? Bool == true && r["ref"] as? String == ref && r["kind"] as? String == "answer"
                     }, done: done, refresh: {
                         await HomeFeed.shared.load()
+                        guard book === DraftBook.shared, !LocalAnswer.on, !Task.isCancelled else { return }
                         await AgentChat.open(a.slug).load()
                     })
                  })
@@ -312,7 +320,7 @@ struct Turn: View {
                 }
             }
             if request.draftOnly && !request.failed {
-                Label("Draft · on device", systemImage: "pencil.line").font(.caption.bold()).foregroundStyle(Palette.accent)
+                Label(request.codeOnly ? "Code draft · not run" : "Draft · on device", systemImage: "pencil.line").font(.caption.bold()).foregroundStyle(Palette.accent)
             }
             if !request.answer.isEmpty {
                 answer.accessibilityIdentifier("chat.reply." + request.id).approvalBounds("reply").transition(.opacity)
@@ -341,7 +349,7 @@ struct Turn: View {
                             Text(verbatim: first.detail).font(.footnote).foregroundStyle(Palette.ink2)
                         } else if sources.reply.isEmpty {
                             Text(verbatim: first.detail).font(.subheadline).textSelection(.enabled)
-                            Text("Wikipedia excerpt").font(.caption).foregroundStyle(Palette.ink2)
+                            Text(sources.index.service + " excerpt").font(.caption).foregroundStyle(Palette.ink2)
                         }
                     }
                 }
@@ -383,7 +391,7 @@ struct Turn: View {
         if let sources = request.sources {
             return sources.index.service + " · " + String(sources.sources.count) + (sources.sources.count == 1 ? " source" : " sources")
         }
-        return request.needsWeb ? "Search online…" : "Check sources…"
+        return request.needsWeb ? "Search the web…" : "Check sources…"
     }
     @ViewBuilder private var answer: some View {
         if request.needsWeb && !request.uncertain {
@@ -619,7 +627,7 @@ struct WingmanTalk: View {
     /// The list that says "Offline" is not there in every window. The talk is.
     @ViewBuilder private var link: some View {
         if !brain.connected, brain.offline {
-            NoteLine(text: LocalAnswer.ready ? "I can’t reach your server. Until I can, the model on this device answers." : "I can’t reach your server, so this may be out of date.", button: "Try again") {
+            NoteLine(text: "Server offline. Your model hasn’t changed. Task updates may be delayed.", button: "Try again") {
                 brain.revive()
                 Task { await feed.load() }
             }
@@ -750,14 +758,14 @@ struct SetupBlock: View {
     @ObservedObject private var services = Services.shared
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var models = LocalModels.shared
-    /// On this device alone you can do without it. Then nobody asks again; it stays in Settings, Your AIs.
+    /// On this device alone you can do without it. Then nobody asks again; it stays in Models & sign-in.
     @AppStorage("miniLater", store: SharedConfig.defaults) private var later = false
     /// An agent stands still until you sign in to this.
     private var wanted: Service? { services.list.first { $0.id == feed.wants && $0.state != "connected" } }
 
     var body: some View {
         let think = ThinkNote.of(bare: feed.needsAi, alone: Alone.on, ready: LocalAnswer.ready, coming: models.coming != nil, fits: models.fits(models.suggested), later: later)
-        if think == .bring { NoteLine(text: "Wingman needs an AI to think with. Bring one you have.", button: "Choose") { Stage.shared.settings("ais") } }
+        if think == .bring { NoteLine(text: "No model is connected.", button: "Choose model") { Stage.shared.settings("ais") } }
         else if think != .none { mini }
         else if feed.paused { NoteLine(text: "Everything is paused, your agents too.", button: "Resume") { feed.resume() } }
         else if let s = wanted { signIn(s) }
@@ -768,7 +776,7 @@ struct SetupBlock: View {
             MiniOffer(title: "For questions there is Winglet", text: "Wingman’s own small model. It runs right here, for free. The everyday things work without it.",
                      other: ("Not now", { withAnimation(Spring.snappy) { later = true } }))
         } else {
-            MiniOffer(title: "Wingman needs an AI to think with", text: "Winglet, Wingman’s own small model, runs right here on this \(UIDevice.word), for free.", other: ("Bring your own", { Stage.shared.settings("ais") }))
+            MiniOffer(title: "Choose a model", text: "Winglet, Wingman’s own small model, runs right here on this \(UIDevice.word), for free.", other: ("More models", { Stage.shared.settings("ais") }))
         }
     }
     private func signIn(_ s: Service) -> some View {
@@ -847,19 +855,19 @@ struct Dock<Above: View>: View {
             if let draftPlace = destination ?? place, !Fixture.on {
                 DraftRecovery(place: draftPlace, text: $typed, typing: $typing)
             }
-            if let draft = speech.unsent, draft.place == (place ?? .wingman), !listening {
+            if let draft = speech.unsent, draft.owner === DraftBook.shared,
+               draft.place == (destination ?? place ?? .wingman), !listening {
                 HStack {
                     Button {
+                        guard speech.takeUnsent(draft) else { return }
                         typed = [typed, draft.text].filter { !$0.isEmpty }.joined(separator: " ")
-                        speech.unsent = nil
-                        speech.problem = ""
                         typing = true
                         focused = true
                     } label: {
                         Label("Edit unsent speech", systemImage: "pencil")
                     }
                     Spacer()
-                    Button("Discard") { speech.unsent = nil; speech.problem = "" }
+                    Button("Discard") { _ = speech.takeUnsent(draft) }
                 }.font(.subheadline).foregroundStyle(Palette.accent)
             }
             above()
@@ -966,16 +974,17 @@ struct Dock<Above: View>: View {
 
 /// Seven bars that follow your voice.
 struct Bars: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
     let level: Float, live: Bool, color: Color
     private let shape: [CGFloat] = [0.42, 0.66, 1, 0.58, 0.86, 0.5, 0.34]
     private func high(_ i: Int) -> CGFloat {
         let loud = CGFloat(min(max(level, 0), 1))
-        let part: CGFloat = live ? 0.45 + loud * 0.9 : 0.85
+        let part: CGFloat = live && !reduced ? 0.45 + loud * 0.9 : 0.85
         return max(5, 20 * shape[i] * part)
     }
     var body: some View {
         HStack(spacing: 4) { ForEach(shape.indices, id: \.self) { i in Capsule().fill(color).frame(width: 3, height: high(i)) } }
-        .frame(height: 27).animation(Spring.snappy, value: level).accessibilityHidden(true)
+        .frame(height: 27).animation(reduced ? nil : Spring.snappy, value: level).accessibilityHidden(true)
     }
 }
 
@@ -1029,10 +1038,7 @@ struct WingmanDock: View {
     @ViewBuilder private var options: some View {
         Toggle(isOn: Binding(get: { speak != .never }, set: { speak = $0 ? .spoke : .never; if !$0 { voice.stopSpeaking() } })) { Label("Spoken answers", systemImage: "speaker.wave.2") }
         if !Alone.on {
-            if LocalAnswer.ready { Toggle(isOn: Binding(get: { here }, set: { enabled in
-                if enabled { SharedConfig.defaults.set(false, forKey: LocalAnswer.computerKey); codex = false }
-                here = enabled
-            })) { Label("Private, on this device", systemImage: "lock") } }
+            Button("Choose a model", systemImage: "cpu") { Stage.shared.settings("ais") }
             Toggle(isOn: $flowMode) { Label("Dictation", systemImage: "text.cursor") }
         }
         if brain.requests.contains(where: { !$0.running }) { Button("Clear this talk", systemImage: "eraser") { withAnimation(Spring.snappy) { brain.startOver() } } }
@@ -1047,9 +1053,15 @@ struct WingmanDock: View {
             HStack(spacing: 8) {
                 if asksGPT {
                     PhotosPicker(selection: $picture, matching: .images) { Chip(text: jpeg == nil ? "Add a photo" : "Photo added", icon: "photo") }
-                    Button { codex = false; picture = nil; jpeg = nil } label: { Chip(text: "ChatGPT", icon: "xmark") }
+                    if picture != nil || jpeg != nil {
+                        Button { picture = nil; jpeg = nil } label: { Chip(text: "Remove photo", icon: "xmark") }
+                            .frame(minHeight: 44)
+                    }
                 }
-                if kept, !asksGPT { Button { here = false } label: { Chip(text: LocalAnswer.selection.source == .computer ? "My computer" : "Private, on this device", icon: "lock.fill") }.accessibilityHint("Turns it off") }
+                if kept, !asksGPT {
+                    Label(LocalAnswer.selection.source == .computer ? "My computer" : "On this device", systemImage: "lock.fill")
+                        .font(.caption).foregroundStyle(Palette.ink2)
+                }
                 if dictates { Button { flowMode = false } label: { Chip(text: "Dictation", icon: "text.cursor") }.accessibilityHint("Turns it off") }
                 Spacer(minLength: 0)
                 if dictates, !brain.lastFlow.isEmpty { Button("Copy result") { UIPasteboard.general.string = brain.lastFlow }.font(.footnote.weight(.medium)).foregroundStyle(Palette.signal) }
@@ -1081,7 +1093,7 @@ struct WingmanDock: View {
             }
         }
         Haptics.tick()
-        typed = ""; stage.correcting = nil; picture = nil; jpeg = nil; typing = false
+        typed = ""; stage.correcting = nil; picture = nil; jpeg = nil
         stage.drafts[place] = "" // here too: the page may be gone before the field says so
         if before.isEmpty { stage.photo = nil }
         if !before.isEmpty { stage.go(.wingman) }

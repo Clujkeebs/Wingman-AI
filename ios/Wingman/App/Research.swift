@@ -1,12 +1,13 @@
 // A per-question, user-approved lookup. No account cookies, server, uploaded chat
 // history or action planner. Links come from the public index, never the model.
 import SwiftUI
+import SafariServices
 
 enum Research {
     enum Index: String, CaseIterable {
-        case reference = "Reference", news = "News"
-        var service: String { self == .reference ? "Wikipedia" : "Bing News" }
-        var key: String { self == .reference ? "reference" : "news" }
+        case web = "Web", reference = "Wikipedia", news = "News"
+        var service: String { self == .web ? "Bing Web" : self == .reference ? "Wikipedia" : "Bing News" }
+        var key: String { self == .web ? "web" : self == .reference ? "reference" : "news" }
     }
     @MainActor static func suggest(for question: String) -> Index? {
         switch MiniRules.shared.preferredSource(question) {
@@ -15,6 +16,12 @@ enum Research {
         case "reference": return .reference
         default: return MiniRules.shared.conversation(question) == .lookup ? .news : .reference
         }
+    }
+    // No dedicated index suggested (e.g. prices) means web excerpts, never
+    // a quote feed. The browser remains a separate user action.
+    @MainActor static func initialIndex(_ question: String) -> Index {
+        if MiniRules.shared.conversation(question) == .access { return .web }
+        return suggest(for: question) ?? .web
     }
     struct Source: Identifiable, Equatable {
         let title: String, detail: String, url: URL
@@ -61,6 +68,9 @@ enum Research {
         var c = URLComponents()
         c.scheme = "https"
         switch index {
+        case .web:
+            c.host = "www.bing.com"; c.path = "/search"
+            c.queryItems = [URLQueryItem(name: "q", value: terms), URLQueryItem(name: "format", value: "rss")]
         case .reference:
             c.host = "en.wikipedia.org"; c.path = "/w/rest.php/v1/search/page"
             c.queryItems = [URLQueryItem(name: "q", value: terms), URLQueryItem(name: "limit", value: "4")]
@@ -116,6 +126,9 @@ enum Research {
 
     @MainActor static func search(_ index: Index, query: String,
                                   fetch: (URL) async throws -> Data = Research.download) async throws -> Result {
+        guard !MiniRules.shared.declinedSearch(query) else {
+            throw Problem(message: "Search is off for this request. No terms were sent.")
+        }
         guard query.utf16.count <= 160, !MiniRules.shared.privateTerms(query) else {
             throw Problem(message: "Remove private details or links from the search terms.")
         }
@@ -128,6 +141,8 @@ enum Research {
         switch index {
         case .reference:
             object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        case .web:
+            object = PublicNews.read(data, web: true).map { ["results": $0] }
         case .news:
             object = PublicNews.read(data).map { ["articles": $0] }
         }
@@ -148,17 +163,31 @@ enum Research {
     @MainActor static func summarize(_ result: Result, question: String) async throws -> (String, String) {
         let subject = result.summaryQuestion(question)
         let text = prompt(subject, result)
-        guard result.index == .reference, LocalAnswer.selection.source == .device, LocalAnswer.ready else {
+        guard result.index != .news, LocalAnswer.selection.source == .device, LocalAnswer.ready else {
             throw Problem(message: "Choose an on-device model to summarize excerpts.")
         }
         if LocalAnswer.usesSystem {
-            return (try await BuiltInAnswer.answer(text, context: [], writing: false, instructions: instructions), BuiltInAnswer.name)
+            let summary = try await BuiltInAnswer.answer(text, context: [], writing: false, instructions: instructions)
+            return (try LocalAnswer.checkedText(summary), BuiltInAnswer.name)
         }
         guard let model = LocalModels.shared.resolve(subject, followUp: false, question: true) else { throw LocalModels.Problem.nothing }
         let turns = LocalAnswer.turns(rules: instructions, before: [], now: text)
         let reply = try await LocalAnswer.ask(turns, .device, writing: true, question: true, model: model) { _ in }
-        return (reply, model.short)
+        return (try LocalAnswer.checkedText(reply), model.short)
     }
+}
+
+private struct SearchPage: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+/// Only the user opens a page. No scripts, extraction, credentials or navigation
+/// events pass between the browser and Wingman's tools.
+private struct SearchBrowser: UIViewControllerRepresentable {
+    let page: SearchPage
+    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: page.url) }
+    func updateUIViewController(_ view: SFSafariViewController, context: Context) {}
 }
 
 struct ResearchSheet: View {
@@ -166,8 +195,8 @@ struct ResearchSheet: View {
     let active: @MainActor () -> Bool
     @Binding var result: Research.Result?
     @State private var query = ""
-    // nil selects a deliberate external search. None of these options sends on selection.
-    @State private var index: Research.Index? = .reference
+    @State private var index: Research.Index = .web
+    @State private var browser: SearchPage?
     @State private var status = ""
     @State private var failure = ""
     @State private var job: Task<Void, Never>?
@@ -175,10 +204,9 @@ struct ResearchSheet: View {
     @State private var scope: DraftBook?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
-    @Environment(\.openURL) private var openURL
 
     private var privateQuery: Bool {
-        !query.isEmpty && (query.utf16.count > 160 || MiniRules.shared.privateTerms(query))
+        MiniRules.shared.declinedSearch(question) || !query.isEmpty && (query.utf16.count > 160 || MiniRules.shared.privateTerms(query) || MiniRules.shared.declinedSearch(query))
     }
     var body: some View {
         NavigationStack {
@@ -188,32 +216,29 @@ struct ResearchSheet: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(1...4)
                     if query.utf16.count > 160 {
                         Text("Shorten your search to 160 characters.").foregroundStyle(Palette.bad)
+                    } else if MiniRules.shared.declinedSearch(question) || (!query.isEmpty && MiniRules.shared.declinedSearch(query)) {
+                        Text("These words ask to stay offline. Nothing was searched.").foregroundStyle(Palette.bad)
                     } else if privateQuery {
                         Text("Remove private details or links before searching.").foregroundStyle(Palette.bad)
                     }
                     Picker("Source", selection: $index) {
-                        Text("Reference").tag(Optional(Research.Index.reference))
-                        Text("News").tag(Optional(Research.Index.news))
-                        Text("Web").tag(nil as Research.Index?)
+                        ForEach(Research.Index.allCases, id: \.self) { choice in
+                            Text(choice.rawValue).tag(choice)
+                        }
                     }
-                    if let index {
-                        Button("Search " + index.service, systemImage: "magnifyingglass") { start() }
-                            .disabled(privateQuery || Research.destination(index, query: query) == nil)
-                    }
-                    if index == nil || !failure.isEmpty {
-                        Button("Open in DuckDuckGo", systemImage: "safari") {
+                    Button("Search " + index.service, systemImage: "magnifyingglass") { start() }
+                        .disabled(privateQuery || Research.destination(index, query: query) == nil)
+                    if index == .web || !failure.isEmpty {
+                        Button("Browse DuckDuckGo instead", systemImage: "safari") {
                             guard !Fixture.on, scene == .active, scope === DraftBook.shared, !privateQuery,
                                   active(), let url = Research.destination(nil, query: query) else { return }
-                            openURL(url) { accepted in if !accepted { failure = "Couldn’t open the browser." } }
+                            browser = SearchPage(url: url)
                         }.disabled(privateQuery || Research.destination(nil, query: query) == nil)
                     }
                 } footer: {
-                    if let index {
-                        Text("Searching sends the terms above to " + index.service + ". Your chat history stays here. " +
-                             (index == .news ? "Dated headlines only. Open a publisher link to read the article." : "An available device model can summarize the excerpts here."))
-                    } else {
-                        Text("DuckDuckGo opens in your browser. Wingman can’t read those results.")
-                    }
+                    Text("Search sends only these terms to " + index.service + ". " +
+                         (index == .news ? "Dated headlines only." : "Excerpts may be outdated. A device model can summarize them.") +
+                         (index == .web || !failure.isEmpty ? " Browse sends the terms to DuckDuckGo and opens its site here." : ""))
                 }.disabled(job != nil)
                 if job != nil {
                     Section { HStack { AnswerPulse(); Text(status) }; Button("Stop", role: .cancel) { stop() } }
@@ -234,7 +259,11 @@ struct ResearchSheet: View {
                             .font(.footnote).foregroundStyle(.secondary)
                         ForEach(result.sources) { source in
                             VStack(alignment: .leading, spacing: 4) {
-                                Link(destination: source.url) { Text(verbatim: source.title) }
+                                Button {
+                                    guard !Fixture.on, scene == .active, scope === DraftBook.shared, active() else { return }
+                                    browser = SearchPage(url: source.url)
+                                } label: { Text(verbatim: source.title) }
+                                    .buttonStyle(.borderless)
                                 Text(verbatim: source.detail).font(.subheadline).textSelection(.enabled)
                                 Text(source.url.host ?? "").font(.caption).foregroundStyle(.secondary)
                             }
@@ -249,12 +278,13 @@ struct ResearchSheet: View {
             .navigationTitle("Check sources").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { stop(); dismiss() } } }
         }
+        .sheet(item: $browser) { page in SearchBrowser(page: page) }
         .onAppear {
             guard scope == nil else { return }
             scope = DraftBook.shared
             query = result?.query ?? MiniRules.shared.topic(question)
             if let result { index = result.index }
-            else { index = Research.suggest(for: question) }
+            else { index = Research.initialIndex(question) }
         }
         .onChange(of: query) { _, _ in failure = "" }
         .onChange(of: index) { _, _ in failure = "" }
@@ -265,7 +295,7 @@ struct ResearchSheet: View {
     private func stop() { generation = UUID(); job?.cancel(); job = nil }
     private func start() {
         guard scope === DraftBook.shared, job == nil, !privateQuery, !Fixture.on, active(), scene == .active else { return }
-        guard let choice = index else { return }
+        let choice = index
         let id = UUID(), terms = query, route = LocalAnswer.selection, book = DraftBook.shared
         generation = id; status = "Searching " + choice.service; failure = ""
         job = Task { @MainActor in
@@ -291,7 +321,7 @@ struct ResearchSheet: View {
             do {
                 guard current() else { return }
                 result = found
-                guard choice == .reference, LocalAnswer.ready, route.source == .device else { return }
+                guard choice != .news, LocalAnswer.ready, route.source == .device else { return }
                 status = "Reading excerpts on this device"
                 let (text, name) = try await Research.summarize(found, question: question)
                 guard current() else { return }

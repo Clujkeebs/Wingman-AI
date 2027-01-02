@@ -156,3 +156,22 @@ test("a model selection turns off Auto and preserves explicit agent assignments"
   w.auto.heard({ rateLimitType: "five_hour", status: "rejected", utilization: 0.99 });
   assert.equal(w.auto.now()?.day?.used, 100);
 });
+
+test("an advertised reply binding pins the adapter and rejects a changed selection", async()=>{
+ const s=service([[{content:"Synthetic answer."}]]),{w}=rig(s);
+ const one=await w.ais.add({preset:"openai",key:KEY});
+ const two=await w.ais.add({preset:"deepseek",key:KEY});
+ const route=w.chooseReply(one.id).replyBinding;
+ const text="Explain the difference between a moth and a butterfly";
+ w.chooseReply(two.id);
+ await assert.rejects(w.handle(text,{replyBinding:route,ref:"blocked-route"}),/changed/);
+ assert.equal(s.calls.filter(c=>c.body?.messages).length,0);
+ const current=w.chooseReply(one.id).replyBinding;
+ const result=await w.handle(text,{replyBinding:current,ref:"current-route"});
+ assert.equal(result.ok,true);
+ assert.equal(s.calls.filter(c=>c.body?.messages).length,1);
+ assert.match(s.calls.filter(c=>c.body?.messages)[0]!.url,/api\.openai\.com/);
+ w.ais.set(one.id,{model:"a-different-model"});
+ await assert.rejects(w.handle(text,{replyBinding:current}),/changed/);
+ assert.equal(s.calls.filter(c=>c.body?.messages).length,1);
+});

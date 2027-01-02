@@ -42,6 +42,16 @@ export function icon(name, size = 22) {
 }
 
 // ---------- time ----------
+export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+export function awayZone(r) {
+  if (!r.schedule || !/\b(?:daily|weekly|weekdays)\b/i.test(r.schedule)) return "";
+  if (!r.timezone) return "server time";
+  try {
+    const zone = new Intl.DateTimeFormat(undefined, { timeZone: r.timezone }).resolvedOptions().timeZone;
+    if (zone === deviceZone()) return "";
+    return zone.split("/").pop().replaceAll("_", " ") + " time";
+  } catch { return "server time"; }
+}
 const day = t => new Date(t).toDateString(), clockF = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 export const clock = t => clockF.format(t);
 /** "8:11 AM", "Yesterday, 8:42 AM", "Dec 12, 9:00 AM", "Tomorrow, 12:00 PM". */
@@ -49,6 +59,15 @@ export function moment(t, now = Date.now()) {
   if (day(t) === day(now)) return clock(t);
   if (day(t) === day(now - 864e5)) return `Yesterday, ${clock(t)}`; if (day(t) === day(now + 864e5)) return `Tomorrow, ${clock(t)}`;
   return `${new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${clock(t)}`;
+}
+/** A one-time task has an absolute date. Render the same local time on
+ *  both screens. A held or paused task has no next occurrence. */
+export function onceWhen(r) {
+  if (!Number.isFinite(r.next)) return r.when;
+  const at = new Date(r.next);
+  const day = at.toLocaleDateString(undefined, { month:"short", day:"numeric",
+    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year:"numeric" }) });
+  return `Once, ${day} at ${clock(r.next)} here`;
 }
 /** Only the day: "today", "yesterday", "Dec 12". */
 export const dayOf = (t, now = Date.now()) => day(t) === day(now) ? "today" : day(t) === day(now - 864e5) ? "yesterday" : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(new Date(t).getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) });
@@ -112,7 +131,12 @@ export function menu(by, items, o) {
   if (pop(by, el, o)) el.firstChild?.focus({ preventScroll: true }); return el;
 }
 /** The same question as `sure`, for where there is only a menu. */
-export function sureAt(by, ask, does, f) { const go = h("button", { class: "pill bad", type: "button", onclick: () => { unpop(); f(); } }, does); if (pop(by, h("div", { class: "asks-once", role: "alertdialog", "aria-label": ask }, h("p", {}, ask), h("div", { class: "row" }, go, h("button", { class: "pill", type: "button", onclick: unpop }, "Keep it"))))) go.focus({ preventScroll: true }); }
+export function sureAt(by, ask, does, f, { focusKeep = false } = {}) {
+  const go = h("button", { class: "pill bad", type: "button", onclick: () => { unpop(); f(); } }, does);
+  const keep = h("button", { class: "pill", type: "button", onclick: unpop }, "Keep it");
+  if (pop(by, h("div", { class: "asks-once", role: "alertdialog", "aria-label": ask },
+    h("p", {}, ask), h("div", { class: "row" }, go, keep)))) (focusKeep ? keep : go).focus({ preventScroll: true });
+}
 /** Something that can't be taken back by a click is asked once more, right where it stands. */
 export function sure(ic, words, ask, does, f) {
   const box = h("div", { class: "sure" }), first = () => box.replaceChildren(h("button", { class: "line bad", type: "button", onclick: () => { box.replaceChildren(h("p", {}, ask), h("div", { class: "row" }, h("button", { class: "pill bad", type: "button", onclick: f }, does), h("button", { class: "pill", type: "button", onclick: () => { first(); box.firstChild.focus(); } }, "Keep it"))); box.querySelector("button").focus(); } }, icon(ic), h("b", {}, words))); first(); return box;

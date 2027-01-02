@@ -49,20 +49,23 @@ struct ChatGPTSection: View {
             if !allowed {
                 Text(HomeFeed.shared.guest ? "Only the server owner can connect ChatGPT." : "Pair your Wingman server first.")
             } else if connected && scope === DraftBook.shared {
-                if advice && !local {
-                    Label("ChatGPT advice selected", systemImage: "checkmark")
-                } else {
-                    Button("Use ChatGPT for answers only") { select("advice") }
-                        .buttonStyle(.borderedProminent)
-                    Text("New questions go to Codex through this server. Advice cannot run tools or agents.").font(.footnote)
-                }
-                Label(plan.isEmpty ? "Connected" : "Connected · " + plan.capitalized, systemImage: "checkmark.circle.fill")
+                Label(plan.isEmpty ? "Signed in" : "Signed in · " + plan.capitalized, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Palette.good)
-                if assistant.active && !local && !SharedConfig.useChatGPT {
-                    Button("Use the server default instead") { select("server") }
+                if assistant.active && !local && !advice && ais.sendingRoute != nil && ais.reply == "ChatGPT" {
+                    Label("Using ChatGPT", systemImage: "checkmark")
                 } else {
-                    Button("Make ChatGPT the server default") { select("chatgpt") }
-                    if local { Text("Switching sends new questions to ChatGPT. Earlier local chats stay private.").font(.footnote) }
+                    Button("Use ChatGPT") { select("chatgpt") }
+                        .buttonStyle(.borderedProminent).disabled(polling)
+                    Text("For main chat. Background agents need a compatible model of their own.").font(.footnote)
+                }
+                DisclosureGroup("Connection options") {
+                    if advice && !local {
+                        Label("Answers only", systemImage: "checkmark")
+                    } else {
+                        Button("Use ChatGPT for answers only") { select("advice") }.disabled(polling)
+                        Text("Answers only can’t use tools or run tasks.").font(.footnote)
+                    }
+                    Button("Recheck account access") { run("verify") }
                 }
                 if !assistant.error.isEmpty { Text(assistant.error).foregroundStyle(Palette.bad) }
                 Button("Disconnect ChatGPT", role: .destructive) { confirming = true }
@@ -71,14 +74,14 @@ struct ChatGPTSection: View {
                     }
             } else if verifying && scope === DraftBook.shared && code.isEmpty {
                 ProgressView("Waiting for the server to verify the account…")
-                Button("Check again") { run("status") }
+                Button("Check again") { run("status") }.disabled(polling)
                 Button("Cancel sign-in", role: .cancel) { run("cancel") }
             } else if !code.isEmpty && scope === DraftBook.shared {
                 Text("Enter this code only on OpenAI’s sign-in page. Never share it.")
                 Text(code).font(.title.monospaced().bold()).textSelection(.enabled).privacySensitive()
                 Button("Copy code and open OpenAI") { openSignIn() }
                 Text("Paste the code, approve access, then come back here.").font(.callout)
-                Button("Check sign-in") { run("status") }
+                Button("Check sign-in") { run("status") }.disabled(polling)
                 Button("Cancel sign-in", role: .cancel) { run("cancel") }
             } else {
                 Button { run("login") } label: {
@@ -86,18 +89,18 @@ struct ChatGPTSection: View {
                 }
                 .disabled(!checked && note.isEmpty)
                 if !checked && !Fixture.on && note.isEmpty { ProgressView("Checking connection…") }
-                else { Text("We’ll copy a code and open OpenAI. Approve there, then return here to choose ChatGPT.").font(.footnote) }
+                else { Text("Get a one-time code, then open OpenAI to approve it. Return here to select ChatGPT.").font(.footnote) }
             }
-            if busy || choosing { ProgressView() }
+            if busy || choosing || (polling && connected) { ProgressView() }
             if !note.isEmpty {
                 Text(note).font(.callout).foregroundStyle(Palette.holdText)
                 Button("Refresh connection") { run("status") }
             }
         } header: {
-            Text("ChatGPT subscription")
+            Text("ChatGPT via Codex")
             if allowed, let host = URL(string: SharedConfig.brainURL)?.host { Text("Codex on " + host) }
         } footer: {
-            Footnote(connected ? "An account is connected to Codex on this server. Confirm the account in Safari before choosing it." : "Use a plan that includes Codex. Enable device code login in ChatGPT → Settings → Security. Your sign-in stays on your Wingman server. No API key needed.")
+            Footnote(connected ? "Confirm the account in Safari before choosing it. Codex usage limits apply. Signing in alone does not test a response." : "Use a ChatGPT plan with Codex access. In ChatGPT, open Settings → Security and enable device code login. A workspace admin may need to allow it. Codex keeps the sign-in on your server. API billing is separate.")
         }
         .disabled(busy || choosing || Fixture.on)
         .animation(reduced ? nil : Spring.snappy, value: connected)
@@ -127,7 +130,9 @@ struct ChatGPTSection: View {
             }
             do {
                 guard valid() else { return }
-                let read = try await SharedConfig.readFromChat("/v1/codex/status")
+                let read: [String: Any]
+                if target == "advice" { read = try await SharedConfig.postFromChat("/v1/codex/verify", [:], timeout: 30) }
+                else { read = try await SharedConfig.readFromChat("/v1/codex/status") }
                 guard valid() else { return }
                 guard try DeviceAccount(read).connected else {
                     connected = false
@@ -136,6 +141,12 @@ struct ChatGPTSection: View {
                 }
                 if target != "advice" {
                     if target == "chatgpt" {
+                        let models = try await SharedConfig.readFromChat("/v1/ais")
+                        guard valid() else { return }
+                        guard models["boundWrites"] as? Int == 1, (models["replyBinding"] as? String)?.count == 64 else {
+                            note = "Update the paired server to use ChatGPT for tasks. Answers only is available in Connection options."
+                            return
+                        }
                         let capability = try await SharedConfig.readFromChat("/v1/assistant")
                         guard valid() else { return }
                         guard capability["codexGuard"] as? Bool == true else {
@@ -147,19 +158,35 @@ struct ChatGPTSection: View {
                     guard valid() else { return }
                     let saved = try await SharedConfig.readFromChat("/v1/assistant")
                     guard valid() else { return }
-                    guard saved["use"] as? Bool == (target == "chatgpt"),
-                          target != "chatgpt" || saved["active"] as? Bool == true else {
-                        note = "Couldn’t confirm the server default. Check Your AIs before sending."
+                    guard saved["use"] as? Bool == true, saved["active"] as? Bool == true,
+                          result["reply"] as? String == "ChatGPT", result["boundWrites"] as? Int == 1,
+                          let expected = result["replyBinding"] as? String, expected.count == 64 else {
+                        note = "Couldn’t confirm ChatGPT. Refresh the connection before sending."
                         return
                     }
-                    ais.take(result)
+                    let live = try await SharedConfig.readFromChat("/v1/ais")
+                    guard valid() else { return }
+                    guard live["reply"] as? String == "ChatGPT", live["replyBinding"] as? String == expected,
+                          live["boundWrites"] as? Int == 1, AiReceipt(live) != nil else {
+                        note = "The server model changed. Choose ChatGPT again."
+                        return
+                    }
+                    ais.take(live)
+                    guard ais.pinSelection() else { note = "Choose ChatGPT again."; return }
                 }
                 advice = target == "advice"
                 SharedConfig.flowMode = false
                 local = false
-                note = target == "advice" ? "Advice selected. Return to the chat to send your draft." : "Server default saved."
+                note = ""
                 await assistant.refresh()
-            } catch { if valid() { note = error.localizedDescription } }
+            } catch {
+                guard valid() else { return }
+                note = error.localizedDescription
+                connected = false
+                await assistant.refresh()
+                guard valid() else { return }
+                await ais.load()
+            }
         }
     }
 
@@ -192,6 +219,7 @@ struct ChatGPTSection: View {
         generation += 1
         let mine = generation
         if action == "status" { polling = true } else { busy = true }
+        if action == "logout" { ais.protectDisconnect(selected: assistant.selected) }
         if action == "cancel" || action == "logout" { code = ""; verifyUntil = nil; connected = false }
         defer { if action == "status" { polling = false } else { busy = false } }
         @MainActor func valid() -> Bool { allowed && !Task.isCancelled && generation == mine && book === DraftBook.shared }
@@ -207,15 +235,21 @@ struct ChatGPTSection: View {
             plan = account.plan
             connected = account.connected
             note = result["message"] as? String ?? ""
-            if action == "logout" { advice = false }
+            if action == "verify" && !connected && note.isEmpty && code.isEmpty {
+                note = "Access wasn’t verified. Sign in again before choosing ChatGPT."
+            }
+            // Keep answers-only selected while disconnected. Signing out never opts into a different provider.
             if connected || !code.isEmpty || !note.isEmpty || action == "cancel" || action == "logout" {
                 verifyUntil = nil
             } else if account.verifying || hadCode || verifyUntil != nil {
                 if verifyUntil == nil { verifyUntil = Date().addingTimeInterval(30) }
                 if !verifying { verifyUntil = nil; note = "Sign-in still isn’t verified. Check again." }
             }
-            if action == "login" && !code.isEmpty { openSignIn() }
-            if connected || action == "logout" { await assistant.refresh() }
+            if connected || action == "logout" || action == "verify" || assistant.selected {
+                await assistant.refresh()
+                guard valid() else { return }
+                await ais.load()
+            }
         } catch {
             guard valid() else { return }
             connected = false

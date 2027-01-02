@@ -1,4 +1,4 @@
-// The other models on this device, and those on your own computer: get one, pick one, add one. Winglet stands on the page before.
+// Download, import or connect a model.
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -17,8 +17,8 @@ struct LocalModelsView: View {
     var body: some View {
         Listing {
             Section {
-                ForEach(models.all.filter { !MiniRules.supports($0.id) }) { ModelRow(model: $0) }
-            } header: { Text("On this \(UIDevice.word)") } footer: { Footnote("These models run on this device with Wingman open. To use the internet, choose Search online or Check sources in chat and review the terms before sending.") }
+                ForEach(models.all) { ModelRow(model: $0) }
+            } header: { Text("On this \(UIDevice.word)") } footer: { Footnote("These models run on this device with Wingman open. To use the internet, choose Search the web or Check sources in chat and review the terms before sending.") }
             Section {
                 Button("Import GGUF from Files") { importing = true }.disabled(copying)
                 if copying { ProgressView("Copying model…") }
@@ -83,7 +83,7 @@ struct LocalModelsView: View {
             if computerFirst && (kept || Alone.on) {
                 Button("Switch to on-device Auto") { LocalAnswer.chooseDevice("") }
             }
-        } header: { Text("On my computer") } footer: { Footnote("For Ollama, LM Studio or llama.cpp, use the computer’s Wi-Fi address and port. On this device, localhost means this device. Only connect to a server you trust. No computer? Use an installed model in Your AIs.") }
+        } header: { Text("On my computer") } footer: { Footnote("For Ollama, LM Studio or llama.cpp, use the computer’s Wi-Fi address and port. On this device, localhost means this device. Only connect to a server you trust. No computer? Choose a model installed on this device.") }
     }
 
     private func look() { Task { await home.check() } }

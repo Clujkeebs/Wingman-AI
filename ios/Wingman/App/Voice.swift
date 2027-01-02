@@ -14,7 +14,35 @@ import UIKit
 final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let shared = Voice()
     enum Mode { case off, wake, command }
-    @Published var mode: Mode = .off
+    // Bind the utterance before recognition. Never reinterpret old words for a new route.
+    private struct Recording {
+        let owner: DraftBook
+        let local: LocalAnswer.Selection
+        let advice: Bool
+        let dictate: Bool
+        let binding: String?
+        let call: Date?
+        let agent: String?
+    }
+    private var recording: Recording?
+    @Published var mode: Mode = .off {
+        didSet {
+            if mode == .command && oldValue != .command {
+                recording = Recording(owner: DraftBook.shared, local: LocalAnswer.selection,
+                                      advice: SharedConfig.useChatGPT, dictate: SharedConfig.flowMode,
+                                      binding: OwnAis.shared.sendingRoute, call: LiveCall.shared.started,
+                                      agent: LiveCall.shared.agent)
+            }
+        }
+    }
+    var recordingIsCurrent: Bool {
+        guard let recording, recording.owner === DraftBook.shared,
+              recording.advice == SharedConfig.useChatGPT, recording.dictate == SharedConfig.flowMode,
+              recording.local == LocalAnswer.selection, recording.call == LiveCall.shared.started,
+              recording.agent == LiveCall.shared.agent else { return false }
+        return recording.local.privateMode || recording.advice || recording.dictate ||
+            recording.binding == OwnAis.shared.sendingRoute
+    }
     @Published var problem = ""
     private var recognitionID = 0
     static var wakeEnabled: Bool { UserDefaults.standard.bool(forKey: "alwaysListen") }
@@ -110,6 +138,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         objectWillChange.send()
     }
     struct Unsent {
+        let id = UUID()
+        let owner: DraftBook
         let place: Place
         let text: String
     }
@@ -752,14 +782,32 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         }
     }
 
+    func submitRoot(_ text: String, original: String, changed: Bool, others: [String], brain: Brain) {
+        let book = DraftBook.shared
+        if !brain.submitEditor(text, original: original, codex: SharedConfig.useChatGPT, jpeg: nil,
+                               spoken: true, heard: changed ? original : nil, others: others),
+           book === DraftBook.shared {
+            unsent = Unsent(owner: book, place: .wingman, text: original)
+        }
+    }
+
+    func takeUnsent(_ item: Unsent) -> Bool {
+        guard item.id == unsent?.id, item.owner === DraftBook.shared else { return false }
+        unsent = nil
+        problem = ""
+        return true
+    }
+
     private func keepUnsent(_ text: String) {
+        guard let recording, recording.owner === DraftBook.shared,
+              recording.call == LiveCall.shared.started, recording.agent == LiveCall.shared.agent else { return }
         let place: Place
         if live { place = LiveCall.shared.agent.map { .agent($0) } ?? .wingman }
         else if let target = Stage.shared.hearing {
             let prefix = Stage.ear("")
             place = target.hasPrefix(prefix) ? .group(String(target.dropFirst(prefix.count))) : .agent(target)
-        } else { place = .wingman }
-        unsent = Unsent(place: place, text: text)
+        } else { place = Stage.shared.before == NewAgent.mark ? .new : .wingman }
+        unsent = Unsent(owner: recording.owner, place: place, text: text)
     }
 
     func onResult(_ result: SFSpeechRecognitionResult?, _ error: Error?) {
@@ -914,8 +962,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         endpoint?.cancel()
         level = 0
         request?.endAudio(); request = nil
+        let generation = recognitionID
         finishing = Task { [weak self] in
             do { try await Task.sleep(for: Voice.lastWord) } catch { return }
+            guard !Task.isCancelled, self?.recognitionID == generation else { return }
             self?.deliver()
         }
     }
@@ -943,8 +993,33 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         onListening?(false)
         if alwaysOn && recognizer?.supportsOnDeviceRecognition == true { beginTask() }
         else { rest() }
+        defer { if mode != .command { self.recording = nil } }
+        guard let recording, recording.owner === DraftBook.shared else {
+            problem = "Account changed. Nothing was sent."
+            return
+        }
+        if !recordingIsCurrent {
+            // Only immediate safety controls may outlive the choice of model.
+            let phrase = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            if reply == nil && !talkMode && !noting {
+                if VisualPrivacy.command(WakeWords.strip(t)) == true { VisualPrivacy.shared.set(true); return }
+                if phrase == "stop everything" { Brain.shared.kill(); return }
+                if let started = recording.call, started == LiveCall.shared.started {
+                    if LiveCall.endsCall(phrase) { LiveCall.shared.end(); return }
+                    if ["mute", "mute my mic", "mute microphone"].contains(phrase) { LiveCall.shared.mute(); return }
+                }
+                if !t.isEmpty && !recording.dictate { keepUnsent(t) }
+            }
+            problem = "Voice destination changed. Nothing was sent."
+            return
+        }
         if t.isEmpty, let pending, !talkMode, reply == nil {
             say(pending.text, kept: pending.kept)
+            return
+        }
+        if !noting, !SharedConfig.flowMode, let held = MiniRules.shared.withdrawn(t) {
+            problem = held
+            keepUnsent(t)
             return
         }
         if let reply {
@@ -1211,7 +1286,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAu
         c.togglePlayPauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.talk() }; return .success }
         c.nextTrackCommand.isEnabled = true
         c.nextTrackCommand.removeTarget(nil)
-        c.nextTrackCommand.addTarget { _ in Task { @MainActor in Brain.shared.cancelCurrent() }; return .success }
+        c.nextTrackCommand.addTarget { _ in Task { @MainActor in Brain.shared.stop() }; return .success }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [MPMediaItemPropertyTitle: "Wingman", MPMediaItemPropertyArtist: "Listening"]
     }
 }

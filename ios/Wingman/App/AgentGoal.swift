@@ -43,12 +43,16 @@ struct MissionSkill: Identifiable, Equatable {
 struct AgentGoal: Equatable {
     enum State: String { case on, done, stuck, over }
     let ref: UUID?
+    let delivered: [String]
     let method: String?
     let what: String, state: State, said: String, runs: Int, most: Int, since: Date?, until: Date?, ended: Date?
     init?(_ row: [String: Any]?) {
         guard let row, let state = State(rawValue: words(row["state"])), !words(row["what"]).isEmpty else { return nil }
         ref = (row["ref"] as? String).flatMap { UUID(uuidString: $0) }
         if row["ref"] != nil && ref == nil { return nil }
+        delivered = (row["evidence"] as? [[String: Any]] ?? []).compactMap {
+            $0["readAtClose"] as? Bool == true ? $0["name"] as? String : nil
+        }
         method = row["method"] as? String
         self.state = state; what = words(row["what"]); said = words(row["said"])
         runs = row["runs"] as? Int ?? 0; most = row["most"] as? Int ?? 0
@@ -67,7 +71,7 @@ struct AgentGoal: Equatable {
     /// How it ended, for a day.
     func end(now: Date = Date()) -> String? {
         guard state != .on, let ended, now.timeIntervalSince(ended) < 86_400 else { return nil }
-        let how = state == .done ? "Got it done" : state == .stuck ? "Got stuck" : "Ended"
+        let how = state == .done ? (delivered.isEmpty ? "Agent report" : "File checked at delivery (" + delivered.joined(separator: ", ") + ")") : state == .stuck ? "Got stuck" : "Ended"
         return said.isEmpty ? how + ": " + what : how + ": " + said
     }
 }

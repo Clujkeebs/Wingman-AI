@@ -38,23 +38,64 @@ export class Jobs {
   done(j: Job, spec?: any) { this.db.prepare("update jobs set last_at=?, next_at=?, spec=coalesce(?, spec) where id=?").run(Date.now(), j.schedule ? nextRun(j.schedule) : null, spec ? JSON.stringify(spec) : null, j.id); }
   stop(id: number) { this.db.prepare("update jobs set active=0 where id=?").run(id); }
 
-  /** Evaluate a watch; returns the instruction to run (with untrusted data fenced) or null. */
-  async check(j: Job, fetchText: (url: string) => Promise<string> = async u => (await fetch(u, { signal: AbortSignal.timeout(15_000) })).text(), metric?: (slug: string) => number | null, payload?: string): Promise<string | null> {
+  private readonly checking = new Set<number>();
+
+  /** Read outside SQLite. Only an unchanged, still-active watch may consume this observation. */
+  async dispatchWatch(j: Job, now: number, metric?: (slug: string) => number | null, payload?: string) {
+    if (j.kind !== "watch") return;
     const s: WatchSpec & { state: string | null } = j.spec;
-    let observed: string;
-    if (s.watch.kind === "webhook") observed = payload ?? "";
-    else if (s.watch.kind === "metric") observed = String(metric?.(s.watch.target) ?? "");
-    else observed = (await fetchText(s.watch.target)).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 20000);
-    const hash = createHash("sha256").update(observed).digest("hex");
-    let fire = false;
-    switch (s.when.kind) {
-      case "changed": fire = s.state !== null && s.state !== hash; break;
-      case "contains": fire = observed.toLowerCase().includes(String(s.when.value).toLowerCase()) && s.state !== hash; break;
-      case "matches": fire = new RegExp(String(s.when.value), "i").test(observed) && s.state !== hash; break;
-      case "above": fire = Number(observed) > Number(s.when.value); break;
-      case "below": fire = Number(observed) < Number(s.when.value); break;
+    const hook = s.watch.kind === "webhook";
+    if (hook !== (payload !== undefined)) return;
+    if (!hook) {
+      if (this.checking.has(j.id)) return;
+      this.checking.add(j.id);
     }
-    this.done(j, { ...s, state: hash });
-    return fire ? `${s.do}\n\n${asData(`watched ${s.watch.kind} ${s.watch.target}`, observed.slice(0, 4000)).text}` : null;
+    try {
+      let observed: string | null = null;
+      if (hook) observed = payload!;
+      else if (s.watch.kind === "metric") {
+        const value = metric?.(s.watch.target);
+        if (typeof value === "number" && Number.isFinite(value)) observed = String(value);
+      } else {
+        try {
+          const response = await fetch(s.watch.target, { signal: AbortSignal.timeout(15_000) });
+          if (response.ok) observed = (await response.text()).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 20000);
+          else await response.body?.cancel();
+        } catch { /* No sample. Keep the last good hash and try at the next interval. */ }
+      }
+      const numeric = s.when.kind === "above" || s.when.kind === "below";
+      if (numeric && (!observed?.trim() || !Number.isFinite(Number(observed)) ||
+          !String(s.when.value ?? "").trim() || !Number.isFinite(Number(s.when.value)))) observed = null;
+
+      let nextSpec = s, goal: string | null = null;
+      if (observed !== null) {
+        const hash = createHash("sha256").update(observed).digest("hex");
+        let fire = false;
+        switch (s.when.kind) {
+          case "changed": fire = s.state !== null && s.state !== hash; break;
+          case "contains": fire = observed.toLowerCase().includes(String(s.when.value).toLowerCase()) && s.state !== hash; break;
+          case "matches": fire = new RegExp(String(s.when.value), "i").test(observed) && s.state !== hash; break;
+          case "above": fire = Number(observed) > Number(s.when.value); break;
+          case "below": fire = Number(observed) < Number(s.when.value); break;
+        }
+        nextSpec = { ...s, state: hash };
+        if (fire) goal = `${s.do}\n\n${asData(`watched ${s.watch.kind} ${s.watch.target}`, observed.slice(0, 4000)).text}`;
+      }
+      const next = j.schedule ? nextRun(j.schedule, Math.max(now, Date.now())) : null;
+      // The checkpoint and its work must both survive restart, or neither does.
+      this.db.exec("begin immediate");
+      try {
+        const claimed = this.db.prepare(`update jobs set last_at=?, next_at=?, spec=?
+          where id=? and kind='watch' and active=1 and next_at is ? and last_at is ?
+          and schedule is ? and project is ? and spec=?`).run(
+          observed === null ? j.last_at : now, next, JSON.stringify(nextSpec),
+          j.id, j.next_at, j.last_at, j.schedule, j.project, JSON.stringify(s));
+        if (claimed.changes && goal) {
+          this.db.prepare("insert into queue(ts,lane,task) values(?,?,?)").run(now, "autopilot",
+            JSON.stringify({ goal, project: j.project, source: "standing-job" }));
+        }
+        this.db.exec("commit");
+      } catch (e) { this.db.exec("rollback"); throw e; }
+    } finally { if (!hook) this.checking.delete(j.id); }
   }
 }

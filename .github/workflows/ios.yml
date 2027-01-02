@@ -15,11 +15,11 @@ on:
 jobs:
   wingman-app:
     if: ${{ !inputs.tests_only && !inputs.reuse }}
-    runs-on: macos-15-intel   # GitHub runs out of one kind of Mac or the other. macos-15 is the newer kind and three times as fast, when there is one
-    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer }   # real alarms (AlarmKit) need the kit of iOS 26. The simulator jobs keep the machine's own Xcode
+    runs-on: macos-15
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer }   # real alarms (AlarmKit) need the kit of iOS 26. Simulator checks below use the matching 26.2 SDK and runtime
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Generate project
         working-directory: ios
         run: xcodegen generate
@@ -71,17 +71,30 @@ jobs:
 
   simulator-app:
     if: ${{ !inputs.reuse }}
-    runs-on: macos-15-intel
+    runs-on: macos-15
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Build the app and its tests for the simulator
         working-directory: ios
         run: |
           set -o pipefail
           xcodegen generate
           xcodebuild -project Wingman.xcodeproj -scheme Wingman -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build-for-testing | tee build.log | tail -120 || { echo "== what failed =="; grep -E "error: " build.log | sort -u | head -20; exit 1; }
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ENABLE_DEBUG_DYLIB=NO build-for-testing | tee build.log | tail -120 || { echo "== what failed =="; grep -E "error: " build.log | sort -u | head -20; exit 1; }
+      - name: Ad-hoc seal and verify the disposable simulator binaries
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          APP=build/Build/Products/Debug-iphonesimulator/Wingman.app
+          test -d "$APP/Frameworks/llama.framework"
+          find "$APP" -depth \( -name '*.dylib' -o -name '*.framework' -o -name '*.appex' -o -name '*.xctest' -o -name '*.app' \) ! -type l -print0 |
+            while IFS= read -r -d '' code; do
+              codesign --force --sign - "$code"
+              codesign --verify --strict "$code"
+            done
+          codesign --verify --deep --strict "$APP"
           tar czf ../sim.tgz build/Build/Products
       - uses: actions/upload-artifact@v4
         with: { name: Wingman-simulator, path: sim.tgz }
@@ -89,8 +102,9 @@ jobs:
   app-tests:
     needs: simulator-app
     if: ${{ !cancelled() && (needs.simulator-app.result == 'success' || inputs.reuse) }}
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 75
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -105,9 +119,9 @@ jobs:
           python3 tools/slow_files.py & sleep 1
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import sys, json
-          devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
+          devs = [x for k, v in json.load(sys.stdin)['devices'].items() if k == 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' for x in v]
           print([x for x in devs if x['name'].startswith('iPad')][-1]['udid'])")
-          tests() { xcodebuild test-without-building -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" -test-timeouts-enabled YES -maximum-test-execution-time-allowance 420 2>&1 | tee tests.log | awk '/Test (Suite|Case)|Executed |error:|Fatal error|TEST (SUCCEEDED|FAILED)|Restarting after/ {print; fflush()}' \
+          tests() { BUNDLE=$(mktemp -d "$RUNNER_TEMP/wingman.XXXXXX")/Results.xcresult; xcodebuild test-without-building -resultBundlePath "$BUNDLE" -xctestrun build/Build/Products/*.xctestrun -destination "id=$UDID" -destination-timeout 180 -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 420 2>&1 | tee tests.log | awk '/Test (Suite|Case)|Executed |error:|Fatal error|TEST (SUCCEEDED|FAILED)|Restarting after/ {print; fflush()}' \
             || { echo "== what failed =="; grep -E "error: |' failed|Fatal error|Restarting after" tests.log | sort -u | head -40; return 1; }; grep -E "skipped|Test skipped" tests.log | sort -u | head -20 || true; }
           photos() { bash tools/photo_check.sh "$UDID" "$(ls -d build/Build/Products/*-iphonesimulator/Wingman.app)"; }
           # Now and then the simulator itself falls over on these Macs. It gets one fresh start, and a mistake of ours fails twice.
@@ -116,6 +130,53 @@ jobs:
           if [ -z "${{ inputs.reuse }}" ]; then tests || { grep -qiE "SpringBoard|simulator.*(crash|died|quit)|failed to (launch|background)|Early unexpected exit|exceeded execution time|lost connection" tests.log || exit 1; anew; tests || exit 1; }; fi
           if [ -z "${{ inputs.reuse }}" ]; then
             grep -E "Test Case .*testReleasedQuickGeneratesOnTheSimulator.* passed" tests.log || { echo "::error::Quick generation did not pass"; exit 1; }
+            python3 - "$BUNDLE" <<'PYTEST' || exit 1
+          # Compare structured XCTest records against source declarations. Individual
+          # console lines can be split by simultaneous simulator diagnostics.
+          import json, re, subprocess, sys
+          from pathlib import Path
+          from urllib.parse import unquote
+          from collections import Counter
+          def cases():
+              for path in Path("ios/Tests").glob("*.swift"):
+                  text = path.read_text()
+                  for cls in re.finditer(r"(?m)^\s*(?:final )?class (\w+)\s*:\s*XCTestCase\b", text):
+                      body = text[cls.end():].split("\n}", 1)[0]
+                      for method in re.findall(r"(?m)^\s*(?:@\w+\s+)*func (test\w+)\(\)", body):
+                          yield cls[1] + "." + method
+          def check(data):
+              expected, seen = Counter(cases()), Counter()
+              if not expected or max(expected.values()) != 1:
+                  sys.exit("Unverified test inventory")
+              nodes = [(n, "") for n in data["testNodes"]]
+              while nodes:
+                  node, suite = nodes.pop()
+                  kind = node["nodeType"]
+                  if node.get("result") in ("Failed", "Skipped", "Expected Failure"):
+                      sys.exit("Unclean test record")
+                  if kind == "Test Suite":
+                      suite = node["name"].split(".")[-1]
+                  if kind == "Test Case":
+                      if node.get("result") != "Passed":
+                          sys.exit("Test not passed")
+                      key = None
+                      for raw in [node.get("nodeIdentifier", ""), node.get("nodeIdentifierURL", ""), suite + "/" + node.get("name", "")]:
+                          match = re.search(r"(\w+)[./](test\w+)(?:\(\))?/?$", unquote(raw))
+                          if match and match[1] + "." + match[2] in expected:
+                              key = match[1] + "." + match[2]
+                              break
+                      if not key:
+                          sys.exit("Unrecognized test case")
+                      seen[key] += 1
+                  nodes.extend((n, suite) for n in node.get("children", []))
+              if seen != expected:
+                  sys.exit("Incomplete or repeated tests: " + ", ".join(k for k in expected if seen[k] != 1)[:450])
+              for key in sorted(seen):
+                  print("Verified XCTest " + key)
+              print("All", len(seen), "declared XCTest cases passed once")
+          if __name__ == "__main__":
+              check(json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", sys.argv[1]])))
+          PYTEST
           fi
           exit $PHOTOS
 
@@ -124,9 +185,10 @@ jobs:
     # Split by size and look, about 20 pictures a job.
     if: ${{ !inputs.tests_only && !inputs.reuse }}
     needs: simulator-app
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 75
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       ALL: home asks empty agent code new full listen answer lock locked settings ais choices
     strategy:
       fail-fast: false
@@ -176,7 +238,7 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import sys, json
           want = sys.argv[1]; kind = want.split()[0]
-          devs = [x for k, v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
+          devs = [x for k, v in json.load(sys.stdin)['devices'].items() if k == 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' for x in v]
           pick = [x for x in devs if x['name'] == want] or [x for x in devs if x['name'].startswith(want.split(' (')[0])] \
               or [x for x in devs if x['name'].startswith(kind)]
           print(pick[-1]['udid'])" "$WANT")

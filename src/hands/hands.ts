@@ -102,7 +102,7 @@ export class Hands {
   // What is known about this connection. A new session forgets it.
   private session?: number;
   private tags?: Set<string>;
-  private asking = false;
+  private asking?: Promise<Record<string, unknown> | undefined>;
   private size?: { w: number; h: number };
   /** On a computer each app can be on another display, and its places are counted from that one. */
   protected manyScreens = false;
@@ -120,20 +120,28 @@ export class Hands {
   newJob() { this.freed = false; this.tappedIn = ""; }
 
   /** Ask for what the runner can do as soon as it is there, so the first command already goes the fast way. */
-  prepare() { if (this.paired) this.learn(); }
+  prepare() { return this.paired ? this.learn() : undefined; }
 
-  /** Learns once per connection what the runner can do and how big the screen is. Never in the way of a step. */
-  private learn() {
-    const now = this.client.transport.session;
-    if (now !== this.session) { this.session = now; this.tags = undefined; this.size = undefined; this.noTapPoints = false; }
-    if (this.tags || this.asking) return;
-    this.asking = true;
-    quietly(() => this.client.call<any>("device_info", {}, 5000)).then(r => {
-      if (this.client.transport.session !== now) return;
+  /** Share one discovery result within this connection. A reconnect must not
+   * wait for an older helper or let that old request clear a newer one. */
+  private learn(): Promise<Record<string, unknown> | undefined> | undefined {
+    const now = this.client.transport.session, paired = this.client.record;
+    if (now !== this.session) {
+      this.session = now; this.tags = undefined; this.size = undefined;
+      this.noTapPoints = false; this.asking = undefined;
+    }
+    if (this.tags || this.asking) return this.asking;
+    const pending = quietly(() => this.client.call<Record<string, unknown>>("device_info", {}, 5000)).then(r => {
+      if (this.client.transport.session !== now || this.client.record !== paired) return;
       this.tags = new Set((Array.isArray(r?.capabilities) ? r.capabilities : []).map(String));
       const w = Number(r?.point_width), h = Number(r?.point_height);
       if (w > 0 && h > 0) this.size = { w, h };
-    }, () => { /* asked again at the next read */ }).finally(() => { this.asking = false; });
+      return r;
+    }, () => undefined).finally(() => {
+      if (this.asking === pending) this.asking = undefined; // a failed read can be tried later
+    });
+    this.asking = pending;
+    return pending;
   }
   private get lean() { return !!this.tags?.has("wingman-lean") && this.session === this.client.transport.session; }
 

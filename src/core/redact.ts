@@ -28,3 +28,10 @@ export function redact(text: string): string {
 export function redactPrivate(text: string, optIn: boolean): string {
   return optIn ? redact(text) : redact(text).replace(/(message|dm|text|email) (from|to) ([^:]+):[\s\S]*/i, "$1 $2 $3: [private]");
 }
+
+
+/** Reject obvious credentials before saving an owner preference or forwarding it to a memory service. */
+export function sensitiveFact(value:string) {
+  const text=value.normalize("NFKC").replace(/[\p{Cf}\p{Cc}]/gu," ").replace(/\s+/g," ");
+  return redactPrivate(text,false)!==text || /\b(?:seed phrase|recovery (?:code|phrase|words)|private key|one.time (?:passcode|password|code)|login code|backup codes?|password|api[_ -]?key|authorization:[ ]*basic|bearer\s+\S{6,}|secret key)\b/i.test(text);
+}

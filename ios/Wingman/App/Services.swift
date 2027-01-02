@@ -99,6 +99,11 @@ final class Services: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         all = r["all"] as? Int ?? 0
         found = (words, (r["found"] as? [[String: Any]] ?? []).compactMap(Service.init))
     }
+    // The built-in sign-in is not a third-party directory entry or an API key.
+    static func chatGPTSignIn(_ typed: String) -> Bool {
+        let term = typed.lowercased().filter { $0.isLetter || $0.isNumber }
+        return ["chatgpt", "chatgptlogin", "chatgptsignin", "signinwithchatgpt", "connectchatgpt", "codex"].contains(term)
+    }
     static func words(_ typed: String) -> String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// What stands there while you type: your own list at once, with its real state, then the rest in the order the server gave. Until the
     /// answer to these words is here, what still fits of the one before.
@@ -227,6 +232,20 @@ struct ServicesView: View {
     @State private var leaving: Service?
     @State private var q = Fixture.scene == "findapp" ? "max" : ""
     @State private var open: Set<String> = []
+    @State private var browse = false
+    @ObservedObject private var feed = HomeFeed.shared
+    @ObservedObject private var assistant = AssistantState.shared
+    private var login: Bool { Services.chatGPTSignIn(q) }
+    @ViewBuilder private var chatGPT: some View {
+        if feed.guest {
+            if login { Text("Only your server owner can sign in with ChatGPT.") }
+        } else {
+            NavigationLink { BrainPage() } label: {
+                Label(assistant.connected ? "ChatGPT" : "Sign in with ChatGPT", systemImage: "person.crop.circle")
+                    .frame(minHeight: 44)
+            }
+        }
+    }
 
     private var found: [Service] { Services.shown(q, mine: services.list, found: services.found) }
     /// The server is still being asked for these words.
@@ -237,28 +256,39 @@ struct ServicesView: View {
     var body: some View {
         Listing {
             if !services.problem.isEmpty { Text(services.problem).foregroundStyle(Palette.bad).font(.callout) }
-            if services.list.isEmpty && services.loading { HStack(spacing: 12) { ProgressView(); Text("Asking each service").foregroundStyle(Palette.ink2) } }
-            if !q.isEmpty { results } else {
-                if !services.linked.isEmpty { Section("In use") { ForEach(services.linked) { row($0) } } }
+            if services.list.isEmpty && services.loading { HStack(spacing: 12) { ProgressView(); Text("Loading connections…").foregroundStyle(Palette.ink2) } }
+            if login {
+                Section("Models") { chatGPT }
+            } else if !q.isEmpty {
+                results
+            } else {
+                Section("Models") { chatGPT }
+                if !services.linked.isEmpty {
+                    Section("Your connections") { ForEach(services.linked) { row($0) } }
+                }
                 SitesSection()
-                ForEach(ServiceGroup.order, id: \.self) { g in part(g) }
-                if !services.list.isEmpty { Section {} footer: { Footnote(more + "You sign in on each service’s own page, and some ask for a key there. Wingman never sees your password; only for other mail you make an app password, which you can take back at any time. Spending, sharing access and posting in public always need your yes.") } }
+                Section {
+                    Button(browse ? "Hide available apps" : "Browse available apps") { browse.toggle() }
+                        .frame(minHeight: 44)
+                } footer: { Text("Search or browse to connect another app. Available apps have no access until you connect them.") }
+                if browse {
+                    ForEach(ServiceGroup.order, id: \.self) { g in part(g) }
+                }
             }
         }
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
         .titled("Apps and accounts")
         .task(id: phase) { if phase == .active { await services.load() } }.refreshable { await services.load() }
-        .task(id: q) { await services.seek(q) }
+        .task(id: q) { if !login { await services.seek(q) } }
         .confirmationDialog("Disconnect \(leaving?.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { if let s = leaving { services.disconnect(s) } }
         }
     }
-    private var more: String { services.all > 0 ? "There are \(services.all.formatted()) in all: search for the one you need. " : "" }
     @ViewBuilder private var results: some View {
         let list = found
         ForEach(list) { row($0) }
         if asking { HStack(spacing: 12) { Spinner(); Text("Looking through all of them").foregroundStyle(Palette.ink2) } }
-        else if list.isEmpty { Text("Nothing by that name yet. Ask Wingman for it: many more can be added by voice.").foregroundStyle(Palette.ink2) }
+        else if list.isEmpty { Text("No matching apps. Try a different name.").foregroundStyle(Palette.ink2) }
     }
     /// The four best known of each part, and the rest a tap away.
     @ViewBuilder private func part(_ g: String) -> some View {

@@ -15,6 +15,15 @@ final class ServicesTests: XCTestCase {
         XCTAssertEqual(names("", mine, "mail", found), [])
     }
 
+    func testBuiltInChatGPTLoginIsSeparateFromAPIsAndOtherServices() {
+        for q in ["ChatGPT", "Chat GPT", "ChatGPT sign-in", "Sign in with ChatGPT", "Codex"] {
+            XCTAssertTrue(Services.chatGPTSignIn(q))
+        }
+        for q in ["", "OpenAI API", "ChatGPT API", "chat", "my codex app"] {
+            XCTAssertFalse(Services.chatGPTSignIn(q))
+        }
+    }
+
     func testWhileTheServerStillLooks() {
         let mine = [service("gmail", "Gmail", "connected")], found = [service("mailchimp", "Mailchimp"), service("mailjet", "Mailjet")]
         XCTAssertEqual(names("mailch", mine, "mail", found), ["Mailchimp"], "what still fits of the answer before")

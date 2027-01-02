@@ -69,7 +69,7 @@ struct AloneSetup: View {
         }
     }
     private var mini: some View {
-        MiniOffer(title: models.suggested.short, text: "An optional download for everyday requests. Works offline. Choose your model later in Settings → Your AIs.")
+        MiniOffer(title: models.suggested.short, text: "An optional download for everyday requests. Works offline. Choose your model later in Settings → Models & sign-in.")
     }
     private func quiet(_ text: String) -> some View { Text(text).font(.subheadline).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
 }
@@ -111,6 +111,7 @@ enum SaidHere {
         // Optional for older history. Never save URLs, queries, excerpts or authority.
         var search: String? = nil
         var computer: Bool? = nil
+        var codeDraft: Bool? = nil
     }
     static let most = 40
     static let file = URL.applicationSupportDirectory.appendingPathComponent("said.json")
@@ -136,7 +137,7 @@ extension Brain.Request {
         let requiresWeb = l.search == "lookup"
         self.init(id: l.id, text: l.text, codex: false, progress: requiresWeb ? "Choose a source" : l.failed ? "Needs attention" : "Done",
                   here: l.here, onComputer: l.computer == true, needsWeb: requiresWeb,
-                  canCheckSources: requiresWeb || l.search == "optional", kept: true,
+                  canCheckSources: requiresWeb || l.search == "optional", draftOnly: l.codeDraft == true, codeOnly: l.codeDraft == true, kept: true,
                   reply: l.reply, finished: true, failed: l.failed, started: l.at, ended: l.ended)
     }
     /// Nil for what a server answered, and for what is still running.
@@ -144,6 +145,6 @@ extension Brain.Request {
         guard finished, !here.isEmpty else { return nil }
         return SaidHere.Line(id: id, text: text, reply: reply, here: here, failed: failed, at: started, ended: ended,
                              search: needsWeb ? "lookup" : canCheckSources ? "optional" : nil,
-                             computer: onComputer ? true : nil)
+                             computer: onComputer ? true : nil, codeDraft: codeOnly ? true : nil)
     }
 }

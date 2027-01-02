@@ -67,11 +67,11 @@ struct BrainPage: View {
                     Toggle("Use paired devices in the background", isOn: assistant.value("unattended"))
                 } footer: { Footnote("Both are off unless you turn them on. Without images, ChatGPT works from the text on the screen.") }
             }
-            if assistant.connected {
-                Section { Toggle("Ask ChatGPT about photos", isOn: $photos) } footer: { Footnote("Adds a photo button to the ask field. Answers only: Wingman does no work while this is on.") }
+            if assistant.connected && photos {
+                Section { Text("Answers only is on. Choose Use ChatGPT above to enable tasks.") }
             }
         }
-        .disabled(assistant.saving).titled("Default assistant")
+        .disabled(assistant.saving).titled("ChatGPT")
         .task(id: phase) { if phase == .active { await assistant.refresh() } }
     }
 }

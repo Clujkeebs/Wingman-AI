@@ -85,9 +85,11 @@ struct ThingsRoom: View {
                     if !shelf.files.isEmpty { line("tray.full.fill", "Files", shelf.files.count == 1 ? shelf.files[0].name : "\(shelf.files.count)", .files) }
                     if !online.list.isEmpty { line("globe", "Online", online.list.count == 1 ? online.list[0].name : "\(online.list.count)", .online) }
                     line("waveform", "Notes", notes.list.isEmpty ? "Wingman listens and writes along" : notes.list.count == 1 ? notes.list[0].title : "\(notes.list.count)", .notes)
-                    line("camera.fill", "Show it something", "Hold it up and ask", .eyes)
-                    row("timer", "Lock in", feed.lock.on ? "You’re in a session" : "Time for one thing") { Stage.shared.go(.lock) }
-                    line("arrow.triangle.branch", "Tact", "What all your AIs know about you", .tact)
+                    DisclosureGroup("More tools") {
+                        line("camera.fill", "Camera", "Show Wingman something", .eyes)
+                        row("timer", "Focus", feed.lock.on ? "In session" : "Start a session") { Stage.shared.go(.lock) }
+                        line("arrow.triangle.branch", "Tact", "Shared context", .tact)
+                    }.padding(.vertical, 10)
                 }
                 if !apps.list.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {

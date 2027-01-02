@@ -160,11 +160,17 @@ enum SharedConfig {
         return try checked(data, response)
     }
 
-    @MainActor static func readFromChat(_ path: String) async throws -> [String: Any] {
+    // Capture the destination and authorization before the caller's actor yields.
+    // Reconciliation and preference search can also return arrays.
+    @MainActor static func readChatValue(_ path: String) async throws -> Any {
         var req = URLRequest(url: try address(path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: req)
-        guard let result = try checked(data, response) as? [String: Any] else { throw APIError.invalid }
+        return try checked(data, response)
+    }
+
+    @MainActor static func readFromChat(_ path: String) async throws -> [String: Any] {
+        guard let result = try await readChatValue(path) as? [String: Any] else { throw APIError.invalid }
         return result
     }
 

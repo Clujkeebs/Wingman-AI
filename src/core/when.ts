@@ -34,16 +34,25 @@ export function duration(text: string): number | null {
   return Number.isFinite(ms) && ms > 0 && ms <= 366 * 86_400_000 ? Math.round(ms) : null;
 }
 
-/** The parts of a moment on the owner's clock. */
-function local(at: number, tz: string) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "long", hourCycle: "h23" }).formatToParts(at).map(x => [x.type, x.value]));
+// A single calculation can try several instants. Reuse the formatter, never the computed offset.
+const civilClock = (tz: string) => new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "long", hourCycle: "h23" });
+function local(at: number, tz: string, clock = civilClock(tz)) {
+  const p = Object.fromEntries(clock.formatToParts(at).map(x => [x.type, x.value]));
   return { y: +p.year!, mo: +p.month!, d: +p.day!, h: +p.hour!, mi: +p.minute!, wd: DAYS.indexOf(p.weekday!.toLowerCase()) };
 }
 /** That clock time on that day, as a moment. Right across a change of the clocks too. */
 export function moment(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
+  return wallTime(y, mo, d, h, mi, tz, civilClock(tz));
+}
+function wallTime(y: number, mo: number, d: number, h: number, mi: number, tz: string, clock: Intl.DateTimeFormat) {
   const want = Date.UTC(y, mo - 1, d, h, mi);
   let at = want;
-  for (let i = 0; i < 3; i++) { const l = local(at, tz); at += want - Date.UTC(l.y, l.mo - 1, l.d, l.h, l.mi); }
+  for (let i = 0; i < 3; i++) {
+    const l = local(at, tz, clock);
+    const delta = want - Date.UTC(l.y, l.mo - 1, l.d, l.h, l.mi);
+    if (delta === 0) break;
+    at += delta;
+  }
   return at;
 }
 
@@ -71,10 +80,48 @@ const dayPart = (text: string): string => ` ${text} `
     const x = Number(h); if (!lead && !m || x < 1 || x > 12) return all;
     return ` ${lead ?? ""}${h}${m ?? ""} ${night ? (x >= 6 && x < 12 ? "pm" : "am") : /morning/i.test(part) ? "am" : "pm"}`; })
   .replace(new RegExp(` (${DAYS.join("|")}|today|tomorrow) in the (morning|afternoon|evening)(?= )`, "gi"), " $1 $2").trim();
+// Recognize the day in "on Mondays" but keep "read the daily news" in a reminder title.
+const repeatDay = "(?:weekday|" + DAYS.join("|") + ")";
+const pluralDay = new RegExp("\\bon (" + repeatDay + ")s\\b", "ig");
+const eachDay = new RegExp("\\beach (" + repeatDay + "|day|morning|evening|night)\\b", "ig");
+const repeatWords = new RegExp("\\b(?:every|each|weekdays|weekends|daily|weekly|monthly|on " + repeatDay + "s)\\b", "i");
+export const mentionsRepeat = (text: string) => repeatWords.test(text);
+function repeatPhrases(text: string, alarm: boolean) {
+  return text.replace(eachDay, "every $1").replace(pluralDay, "every $1")
+    .replace(alarm ? /\bweekdays\b/ig : /^weekdays(?= (?:at|around|by) )/ig, "every weekday")
+    .replace(/\bdaily(?= (?:at|around|by) |$)/ig, "every day");
+}
+// A bare number is a second hour only in a clock phrase. Durations and quantities in
+// "1 hour and 20 minutes" and "buy 2 eggs and 3 apples" must survive intact.
+const moreTimes = new RegExp(
+  "\\b(?:and|or) (?:then |again )?(?:on |at )?(?:" + repeatDay + "s?|noon|midnight)\\b" +
+  "|\\b(?:and|or) (?:then |again )?at " + HOUR + "\\b" +
+  "|\\b(?:at|by|around|for) " + HOUR + "(?::\\d\\d)?(?: ?[ap]\\.?m\\.?)? (?:and|or) " + HOUR + "(?::\\d\\d)?(?: ?[ap]\\.?m\\.?)?\\b", "i");
+const limitedRepeat = new RegExp("\\bfor (?:the )?(?:next )?" + NUM + " (?:days?|weeks?|months?|years?|times?)\\b", "i");
+/** A shortened proposal must not erase a restriction on the actual alarm. */
+export function scheduleQuestion(said: string, alarm: boolean): string | null {
+  if (/(?:^|[^\d:])(?:0{1,2}|1[3-9]|[2-9]\d)(?::\d\d)?\s*[ap]\.?\s?m\b/i.test(said))
+    return "Which time did you mean? Use a 24-hour time or an hour from 1 to 12 with AM or PM.";
+  const repeated = mentionsRepeat(said);
+  // In a reminder, the infinitive introduces its content. "To skip ..." and
+  // "to check if ..." describe what to remember. A trailing date restriction still counts.
+  const condition = alarm ? said : said.replace(/\bto (?:skip|(?:check|see|ask|verify|find out|confirm) if)\b/ig, " ");
+  if (repeated && (/\b(?:except|excluding|unless|skip|skipping|only (?:on|in|when|if)|until|every other|but not|starting|if)\b/i.test(condition) || limitedRepeat.test(said)))
+    return "I can't apply that repeat condition. Which single day and time should I use?";
+  if (alarm || repeated) {
+    if (/\b(?:weekends?|every other|every two|biweekly|monthly|weekly|(?:every|each) (?:week|month|year|hour|\d+ (?:days?|hours?|weeks?)))\b/i.test(said))
+      return "Which day and time should I use? I can repeat daily, on weekdays, or on one named day.";
+    if (moreTimes.test(said.replace(/\s+/g, " ")))
+      return "I heard more than one day or time. Which one should I use?";
+  }
+  return null;
+}
+
 /** A time in a sentence and the sentence without it, or null when no time is certain. */
 /** `alarm`: one that rings every day at 6:30 wakes somebody. */
 export function when(text: string, now: number, tz: string, alarm = false): { at: number; rest: string; every?: "day" | "weekday" | "week" } | null {
-  const t = ` ${dayPart(digits(text))} `, low = t.toLowerCase();
+  const spoken = repeatPhrases(text, alarm);
+  const t = ` ${dayPart(digits(spoken))} `, low = t.toLowerCase();
   // "Look at 3 listings", "in an hour and two people": a number that is not surely a time is for the model.
   if (new RegExp(` (?:in|after) ${NUM} ${UNIT} and ${NUM}(?= )(?! ${UNIT})(?!${AFTER.replace("(?= ", "(?: ")})`).test(low) && !/ and (?:a )?(?:half|quarter)(?= )/.test(low)) return null;
   const cut = (m: RegExpMatchArray) => (t.slice(0, m.index!) + " " + t.slice(m.index! + m[0].length)).replace(/\s+/g, " ").trim();
@@ -90,13 +137,14 @@ export function when(text: string, now: number, tz: string, alarm = false): { at
   const pick: Pick | null = dc ? { m: dc, day: dc[1], part: dc[2], h: dc[3], mi: dc[4], ap: dc[5], w: dc[6] } : cd ? { m: cd, day: cd[5], part: cd[6], h: cd[1], mi: cd[2], ap: cd[3], w: cd[4] } : c ? { m: c, day: undefined, part: undefined, h: c[1], mi: c[2], ap: c[3], w: c[4] } : day ? { m: day, day: day[1], part: day[2], h: undefined, mi: undefined, ap: undefined, w: undefined } : null;
   if (!pick) return null;
   if (pick.h && !pick.mi && !pick.ap && !new RegExp("^" + AFTER).test(low.slice(low.indexOf(pick.m[0]) < 0 ? low.length - 1 : low.indexOf(pick.m[0]) + pick.m[0].length) || " ")) return null;
-  const n = local(now, tz), part = pick.part ?? (/tonight/.test(pick.day ?? "") ? "night" : pick.day?.match(/morning|afternoon|evening/)?.[0]);
+  const clock = civilClock(tz), n = local(now, tz, clock), part = pick.part ?? (/tonight/.test(pick.day ?? "") ? "night" : pick.day?.match(/morning|afternoon|evening/)?.[0]);
   let h: number, mi = Number(pick.mi ?? 0), guess = false;
   if (pick.w) { h = pick.w === "noon" ? 12 : 24; }
   else if (pick.h) {
     h = Number(pick.h);
     if (h > 23 || mi > 59) return null;
     const ap = pick.ap?.replace(/\./g, "");
+    if ((ap === "am" || ap === "pm") && (h === 0 || h > 12)) return null;
     if (ap === "pm" && h < 12) h += 12; else if (ap === "am" && h === 12) h = 0;
     else if (ap !== "am" && ap !== "pm" && h <= 12) { if (part && /afternoon|evening|night/.test(part)) h = h === 12 ? (part === "night" ? 24 : 12) : h + 12; else if (part !== "morning") guess = true; }
   } else h = part === "morning" ? 9 : part === "afternoon" ? 15 : part === "evening" ? 18 : part === "night" ? 20 : 9;
@@ -104,13 +152,24 @@ export function when(text: string, now: number, tz: string, alarm = false): { at
   if (every && guess) { guess = false; if (h! < (alarm || / (?:wake|run|gym|jog|breakfast|get up|work ?out|walk the dog)\b/.test(low) ? 4 : 7)) h = h! + 12; }
   let add = 0;
   const d = pick.day ?? "";
-  if (/tomorrow/.test(d)) add = 1;
+  if (/tomorrow/.test(d) && e?.[1] !== "morning") add = 1;
   else { const wd = DAYS.findIndex(x => d.includes(x)); if (wd >= 0) { add = (wd - n.wd + 7) % 7; if (add === 0 && (/next/.test(d) || h * 60 + mi <= n.h * 60 + n.mi)) add = 7; } }
-  const at = (hh: number, dd: number) => { const x = new Date(Date.UTC(n.y, n.mo - 1, n.d + dd + Math.floor(hh / 24))); return moment(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate(), hh % 24, mi, tz); };
-  let when = at(h, add);
+  const at = (hh: number, dd: number) => { const x = new Date(Date.UTC(n.y, n.mo - 1, n.d + dd + Math.floor(hh / 24))); return wallTime(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate(), hh % 24, mi, tz, clock); };
+  let when: number;
   // "At 7" is the next seven o'clock there is, except that nobody means the middle of the night.
-  if (guess && h > 0 && h <= 12) { const o = [at(h % 12, add), at(h % 12 + 12, add)].filter(x => x > now + 30_000); const sane = o.filter(x => { const l = local(x, tz); return l.h >= 6 || add === 0 && n.h < 5; }); when = (sane.length ? sane : o)[0] ?? at(h % 12 + (h < 6 ? 12 : 0), add + 1); }
-  else if (!pick.day && when <= now) when = at(h, 1);
+  if (guess && h > 0 && h <= 12) { const o = [at(h % 12, add), at(h % 12 + 12, add)].filter(x => x > now + 30_000); const sane = o.filter(x => { const l = local(x, tz, clock); return l.h >= 6 || add === 0 && n.h < 5; }); when = (sane.length ? sane : o)[0] ?? at(h % 12 + (h < 6 ? 12 : 0), add + 1); }
+  else {
+    when = at(h, add);
+    if ((!pick.day || every === "day") && when <= now) when = at(h, ++add);
+    if (every === "weekday") {
+      // The first occurrence must be on a permitted local date, even across a DST change.
+      for (let i = 0; i < 3; i++) {
+        const wd = local(when, tz, clock).wd;
+        if (wd >= 1 && wd <= 5) break;
+        when = at(h, ++add);
+      }
+    }
+  }
   if (when <= now) return null;
   const at0 = low.indexOf(pick.m[0].trim());
   let rest = at0 >= 0 ? (t.slice(0, at0) + " " + t.slice(at0 + pick.m[0].trim().length)) : t;

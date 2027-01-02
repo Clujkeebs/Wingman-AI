@@ -1,7 +1,7 @@
 // What an answer can bring besides words. Cards: things to pick, tick, compare or read off, drawn by the iPad itself from
 // a small description, never from code or a page. Files: what an agent made or fetched, there to open and send on, and
 // what the owner shares into Wingman from any app. Pictures on a card are loaded through here, so none can follow them.
-import { chownSync, createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { constants, chownSync, createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -40,6 +40,9 @@ const TYPES: Record<string, string> = { ".pdf": "application/pdf", ".png": "imag
 const MAX = 40 * 1024 * 1024;
 const safeName = (s: string) => basename(s).replace(/[^\p{L}\p{N} ._()-]/gu, "_").replace(/^\.+/, "").slice(0, 100) || "file";
 
+// A conflicting incoming name can acquire up to a dash and 16 hex digits.
+const suffixBytes=8;
+export const incomingNameReserve=1+2*suffixBytes;
 export class Shelf {
   private dir: string;
   constructor(private db: DB, dataDir: string) {
@@ -93,8 +96,29 @@ export class Shelf {
   }
   list(): Kept[] { return (this.db.prepare("select f.id from files f where f.src='agent' and f.path<>'' order by f.id desc limit 100").all() as any[]).map(r => this.file(r.id)!).filter(Boolean); }
   open(id: number) { const r = this.db.prepare("select path, name, type, size from files where id=?").get(id) as any; return r && existsSync(r.path) ? { ...r, stream: () => createReadStream(r.path) } as { path: string; name: string; type: string; size: number; stream: () => ReturnType<typeof createReadStream> } : null; }
-  /** Puts a shared file where an agent can work with it. */
-  into(id: number, home: string): string { const f = this.open(id); if (!f) throw new Error("That file is gone."); const dir = join(home, "from-owner"); mkdirSync(dir, { recursive: true }); const to = join(dir, f.name); copyFileSync(f.path, to); const o = statSync(home); for (const x of [dir, to]) try { chownSync(x, o.uid, o.gid); } catch { /* not root here: it is theirs already */ } return `from-owner/${f.name}`; }
+  /** A later share must never change what an earlier message points to. */
+  into(id: number, home: string): string {
+    const f = this.open(id);
+    if (!f) throw new Error("That file is gone.");
+    const dir = join(home, "from-owner");
+    mkdirSync(dir, {recursive:true});
+    if (!lstatSync(dir).isDirectory()) throw new Error("Can't open the agent's incoming folder.");
+    const owner = statSync(home), ext = extname(f.name);
+    const stem = basename(f.name, ext);
+    // The exclusive copy reserves the destination. Bound the number of
+    // sequential names checked when an older folder already has many files.
+    for (let i=1; ; i++) {
+      const suffix = i===1 ? "" : i<32 ? " (" + i + ")" : "-" + randomBytes(suffixBytes).toString("hex");
+      const name = stem + suffix + ext, to = join(dir,name);
+      try { copyFileSync(f.path, to, constants.COPYFILE_EXCL); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST" && i<32) continue;
+        throw error;
+      }
+      for (const x of [dir,to]) try { chownSync(x,owner.uid,owner.gid); } catch { /* already theirs when running without root */ }
+      return "from-owner/" + name;
+    }
+  }
   /** A fresh start: nothing of it is found any more, and the files themselves lie in that folder. */
   empty(to: string) { this.db.prepare("delete from files").run(); renameSync(this.dir, to); mkdirSync(this.dir, { recursive: true, mode: 0o700 }); }
   drop(id: number) { const f = this.open(id); if (f) rmSync(f.path, { force: true }); this.db.prepare("delete from files where id=?").run(id); }

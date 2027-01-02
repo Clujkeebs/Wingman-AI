@@ -192,9 +192,12 @@ test("the helper is told to end by itself when nobody asks it for anything, and 
   up(false); up(true); await until(() => told().length === 1); assert.deepEqual(told(), [180]);
   w.keepControl(true); await until(() => told().length === 2); assert.deepEqual(told(), [180, 0], "he wants it on all the time");
   up(false); up(true); await until(() => told().length === 3); assert.equal(told()[2], 0);
-  w.keepControl(false); await until(() => w.relay.runner === false); up(true); await wait(30);
-  // A long look-up in the middle of a request makes no call to the iPad.
+  w.keepControl(false); await until(() => w.relay.runner === false); up(true);
+  // All three reconnects must reach the runner before measuring idle traffic.
+  // An arbitrary sleep also counted already-sent discovery reads on a busy host.
   const looks = () => runner.calls.filter(c => c === "device_info").length;
+  await until(() => looks() === 3 && told().length === 4);
+  assert.deepEqual(told(), [180, 0, 0, 180]);
   await w.rest(); const idle = looks(); await wait(20); assert.equal(looks(), idle, "nothing needs it: it is left to end");
   w.running.set(99, { lane: "quick", text: "x", started: Date.now() });
   await w.rest(Date.now() + 61_000); await wait(30); const once = looks(); assert.equal(once, idle + 1);
@@ -288,4 +291,95 @@ test("an old second app is known by its number, and Wingman says what the new on
   const d = mkdtempSync(join(tmpdir(), "wm-old-")), w: any = new Wingman({ dataDir: d, db: openDb(join(d, "w.db")) }), put = (v: string) => w.db.prepare("insert or replace into kv(k,v) values('helper:ipad',?)").run(v);
   assert.equal(HELPER, readFileSync(new URL("../ios/Runner/version", import.meta.url), "utf8").split(" ")[0]); assert.equal(w.helperOld, false, "nobody knows"); put("2026-12-20T10:00:00Z unknown"); assert.equal(w.helperOld, false);
   put("2026-12-20T10:00:00Z 1.1"); assert.equal(w.helperOld, true); assert.match(buildSystem(w), /second app, the one for screen control, is an old one/); put(`2026-12-20T10:00:00Z ${HELPER}`); assert.equal(w.helperOld, false); assert.doesNotMatch(buildSystem(w), /is an old one/); put("x 2.0"); assert.equal(w.helperOld, false);
+});
+
+test("a paired device advertises capabilities and helper status with one read per reconnect, independently of the idle timer",async t=>{
+  const {w,up,runner}=await rig(t);
+  const client=w.hands.client, raw=client.call.bind(client);
+  const probes:{session:number;path:string}[]=[];
+  let release!:()=>void;
+  const gate=new Promise<void>(r=>release=r);
+  let inFlight=0,delayed=false,done=0;
+  client.call=async(method:string,...args:any[])=>{
+    if(method!=="device_info")return raw(method,...args);
+    const stack=new Error().stack??"";
+    probes.push({session:w.relay.session,path:stack.includes("learn")?"capabilities":stack.includes("noteHelper")?"diary":stack.includes("rest (")?"idle":"info"});
+    inFlight++;
+    try{
+      if(delayed)await gate;
+      return await raw(method,...args);
+    } finally {inFlight--;done++}
+  };
+  const arrivals=()=>runner.calls.filter(c=>c==="device_info").length;
+  const reconnect=()=>{up(false);up(true)};
+  const first=arrivals();
+  for(let i=0;i<2;i++){
+    const before=probes.length;
+    reconnect();await until(()=>probes.length>before&&!inFlight);
+  }
+  delayed=true;reconnect();await until(()=>inFlight>0);
+  const onReconnect=probes.length;
+  await w.rest();const before=arrivals(),afterIdle=probes.length;
+  release();await until(()=>!inFlight);
+  const afterDelivery=arrivals();
+  w.running.set(99,{lane:"quick",text:"fixture",started:Date.now()});
+  await w.rest(Date.now()+61_000);await until(()=>done>afterIdle&&!inFlight);
+  const active=arrivals();await w.rest(Date.now()+66_000);
+  console.log(JSON.stringify({probes,onReconnect,afterIdle,first,before,afterDelivery,active,final:arrivals()}));
+  assert.equal(afterIdle,onReconnect,"idle rest must not initiate any read");
+  assert.equal(afterDelivery-before,1,"one pending discovery probe, irrespective of network latency");
+  assert.equal(afterDelivery-first,3,"one device_info per reconnect");
+  assert.equal(active,afterDelivery+1,"active work still gets its own keepalive");
+  assert.equal(probes.length,afterIdle+1);
+});
+
+test("a stale helper response cannot replace the new helper version or its dimensions",async t=>{
+  const {w,up}=await rig(t);
+  const client=w.hands.client, raw=client.call.bind(client);
+  let first:number|undefined,release!:()=>void,late=0,waiting=0;
+  const gate=new Promise<void>(r=>release=r);
+  const versions:string[]=[];
+  client.call=async(method:string,...args:any[])=>{
+    if(method!=="device_info")return raw(method,...args);
+    const session=w.relay.session;
+    first??=session;
+    if(first===session){waiting++;await gate;late++}
+    const helper_version=first===session?"1.0":"42.0";
+    versions.push(helper_version);
+    return {helper_version,started_at:session,capabilities:["wingman-lean"],point_width:first===session?400:840,point_height:1000};
+  };
+  const record=()=>w.db.prepare("select v from kv where k='helper:ipad'").get()?.v;
+  up(false);up(true);await until(()=>waiting>0);
+  up(false);up(true);await until(()=>record()?.endsWith("42.0"));
+  const current=record();
+  release();await until(()=>waiting===late);
+  await new Promise(r=>setImmediate(r));
+  console.log(JSON.stringify({versions,current,after:record(),width:w.hands.size?.w}));
+  assert.equal(record(),current,"new session owns the helper record");
+  assert.equal(w.hands.size?.w,840,"new session learns even while an earlier one is pending");
+});
+
+test("failed discovery retries on demand and a late old completion cannot release a new session's probe",async t=>{
+  const {w,up}=await rig(t);
+  const client=w.hands.client, raw=client.call.bind(client);
+  const pending:{success:(r:object)=>void;fail:(e:Error)=>void}[]=[];
+  client.call=(method:string,...args:any[])=>method==="device_info"
+    ?new Promise((success,fail)=>pending.push({success,fail})):raw(method,...args);
+  const tick=()=>new Promise<void>(r=>setImmediate(r));
+  up(false);up(true);await until(()=>pending.length>0);
+  const first=pending.length;
+  up(false);up(true);await until(()=>pending.length>first);
+  const second=pending.length;
+  for(const item of pending.slice(0,first))item.success({helper_version:"1.0"});
+  await tick();
+  w.hands.prepare();w.hands.prepare();
+  assert.equal(pending.length,second,"still waiting for the current handshake");
+  for(const item of pending.slice(first))item.fail(Error("synthetic discovery unavailable"));
+  await tick();
+  assert.equal(pending.length,second,"no background retry");
+  assert.equal(w.db.prepare("select v from kv where k='helper:ipad'").get(),undefined);
+  w.hands.prepare();w.hands.prepare();await until(()=>pending.length>second);
+  assert.equal(pending.length,second+1,"one shared new read");
+  pending.at(-1)!.success({point_width:650,point_height:730,capabilities:["wingman-lean"]});
+  await tick();assert.equal(w.hands.size?.w,650);
 });

@@ -20,7 +20,7 @@ enum ModelWords {
     /// Asked for something only a model can do while there is none.
     static func missing(coming: String?, fits: Bool, device: String) -> String {
         if let coming { return "That takes a model, and \(coming) is still on its way. Ask me again when it’s here." }
-        return fits ? "That takes a model, and none is on this device yet. Get Winglet in Settings, Your AIs." : "That takes a model, and this \(device) has too little memory for one."
+        return fits ? "No model is installed. Open Models & sign-in → Get more models to download Winglet." : "That takes a model, and this \(device) has too little memory for one."
     }
 }
 

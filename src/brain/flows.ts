@@ -11,6 +11,7 @@ import { asData } from "../core/firewall.js";
 import { all, checkFlow, COMES, GIVES, HOW_FLOWS, reach, sayFlow, sayOn, sayStep, type FlowSpec } from "../core/flows.js";
 import { Flows, hint, type Flow, type FlowRun } from "../core/flow-runs.js";
 import { kvGet } from "../core/db.js";
+import type { Agent } from "../core/agents.js";
 import { noteContent, type Taint } from "./agent.js";
 import { ownerOf, runAs } from "./apart.js";
 import { fromTemplate, TEMPLATES } from "./flow-templates.js";
@@ -19,6 +20,7 @@ import { mailboxOf, matchesSender } from "./sender.js";
 import type { Msg } from "./mail.js";
 import { jsonOf, think } from "./think.js";
 import { PICK } from "./whens.js";
+import { ownerInputFolder } from "./agent-uploads.js";
 import type { Wingman } from "./wingman.js";
 
 const DAY = 86_400_000, TEXTS = /\.(?:txt|md|csv|json|html?|xml|ics|log|ya?ml|tsv)$/i, cut = (s: string, n: number) => s.length > n ? `${s.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : s;
@@ -108,7 +110,7 @@ export class Automations {
   private agents() { for (const r of this.w.db.prepare("select s.run, json_extract(s.wait,'$.later.agent') a from flow_steps s join flow_runs r on r.id=s.run where s.state='waiting' and r.state='waiting' and json_extract(s.wait,'$.later.agent') is not null").all() as any[]) if (!this.w.agentBusy(Number(r.a))) this.flows.poke(Number(r.run)); }
   private fits(name: string, like?: string): boolean { if (!like) return true; const n = name.toLowerCase(), l = like.toLowerCase().trim(); return l.includes("*") ? new RegExp(`^${l.split("*").map(x => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(n) : l.split(/\s+/).every(x => n.includes(x)); }
   /** Name, size and time of what lies in an agent's folder. Nothing in it is opened, and links are not followed. */
-  private folder(slug: string): Record<string, string> { const root = resolve(this.w.workdir(`agent-${slug}`)), out: Record<string, string> = {}; let n = 0; const go = (dir: string, at: string, deep: number) => { let l; try { l = readdirSync(dir, { withFileTypes: true }); } catch { return; } for (const e of l) { if (n > 2000) return; if (e.name.startsWith(".") || e.name === "node_modules" || !at && e.name === "from-owner") continue; if (e.isDirectory()) { if (deep < 4) go(join(dir, e.name), `${at}${e.name}/`, deep + 1); } else if (e.isFile()) try { const s = lstatSync(join(dir, e.name)); n++; out[`${at}${e.name}`] = `${Math.round(s.mtimeMs)}:${s.size}`; } catch { /* gone this moment */ } } }; go(root, "", 0); return out; }
+  private folder(slug: string): Record<string, string> { const root = resolve(this.w.workdir(`agent-${slug}`)), out: Record<string, string> = {}; let n = 0; const go = (dir: string, at: string, deep: number) => { let l; try { l = readdirSync(dir, { withFileTypes: true }); } catch { return; } for (const e of l) { if (n > 2000) return; if (e.name.startsWith(".") || e.name === "node_modules" || !at && ownerInputFolder.test(e.name)) continue; if (e.isDirectory()) { if (deep < 4) go(join(dir, e.name), `${at}${e.name}/`, deep + 1); } else if (e.isFile()) try { const s = lstatSync(join(dir, e.name)); n++; out[`${at}${e.name}`] = `${Math.round(s.mtimeMs)}:${s.size}`; } catch { /* gone this moment */ } } }; go(root, "", 0); return out; }
   private files() {
     const l = this.on("file"); if (!l.length) return; const w = this.w, made = new Set<number>(JSON.parse(kvGet(w.db, "flow:files") ?? "[]"));
     for (const f of l) {
@@ -172,19 +174,37 @@ export class Automations {
   /** Text that lies ready to copy, the newest first. */
   copies(n = 20) { return (this.w.db.prepare("select s.run, s.key, s.end, r.flow from flow_steps s join flow_runs r on r.id=s.run where s.do='copy' and s.state='done' order by s.id desc limit ?").all(n) as any[]).flatMap(s => { const c = this.copyOf(s.run, s.key); return c ? [{ run: s.run, flow: s.flow, at: s.end, title: c.title, text: c.text }] : []; }); }
   /** What was set up before there were automations. It works as it always did and is switched where it lives. */
-  others() {
-    const w = this.w, out: { key: string; title: string; when: string; then: string; on: boolean; next: number | null; last: number | null; agent: string | null; path: string }[] = [];
+  others(target?: (a: Agent) => string) {
+    const w = this.w, out: { key: string; title: string; when: string; then: string; on: boolean; next: number | null; last: number | null; agent: string | null; path: string; schedule?: string; timezone?: string; switch?: { id:string; to:string; revision:string } }[] = [];
     for (const r of w.whens.view()) { const a = w.whens.get(r.id)?.spec.agent ?? null; out.push({ key: `w${r.id}`, title: r.title, when: r.when, then: r.then, on: r.on, next: null, last: r.last, agent: a, path: `/v1/whens/${r.id}` }); }
-    for (const a of w.agents.list()) if (a.origin !== "wingman" && (w.testing || a.origin !== "test")) for (const r of w.routines.list(a)) if (r.id[0] !== "w") out.push({ key: `${a.slug}:${r.id}`, title: r.title, when: r.when, then: r.task, on: r.on, next: r.next, last: r.last, agent: a.slug, path: `/v1/agents/${a.slug}/routines/${r.id}` }); return out;
+    const events = new Map(out.map(row => [row.key,row]));
+    for (const a of w.agents.list()) if (a.origin !== "wingman" && (w.testing || a.origin !== "test")) {
+      let to: string | undefined;
+      for (const r of w.routines.list(a,!!target)) {
+        const row: typeof out[number] | undefined = r.id[0] === "w" ? events.get(r.id) :
+          { key: `${a.slug}:${r.id}`, title:r.title, when:r.when, then:r.task, on:r.on, next:r.next, last:r.last,
+            agent:a.slug, path:`/v1/agents/${a.slug}/routines/${r.id}` };
+        if (!row || row.agent !== a.slug) continue;
+        if (target && r.edit) {
+          row.switch = {id:r.id,revision:r.edit,to:to ??= target(a)};
+          if (r.schedule) {
+            row.schedule = r.schedule;
+            row.timezone = r.timezone;
+          }
+        }
+        if (r.id[0] !== "w") out.push(row);
+      }
+    }
+    return out;
   }
   /** What can be picked while one is put together. */
   parts() { const w = this.w; return { agents: w.agentList().filter(a => !a.own).map(a => ({ id: a.slug, name: a.name, tables: w.tables.list(w.agents.get(a.slug)!.id).map(t => ({ name: t.name, columns: t.columns })) })), apps: w.minis.list().map(m => ({ id: m.slug, name: m.spec.title, fields: m.spec.fields.filter(f => !f.sum).map(f => ({ id: f.key, name: f.label, type: f.type })) })), pages: w.online.list().map(p => ({ id: p.slug, name: p.name })), flows: this.flows.list().map(f => ({ id: f.id, name: f.title })), keys: w.vault.list().map(l => ({ name: l.label || l.user, site: l.site })), mail: w.mail.linked, gives: GIVES, comes: COMES }; }
 
-  async serve(req: IncomingMessage, res: ServerResponse, url: URL, read: () => Promise<string>): Promise<boolean> {
+  async serve(req: IncomingMessage, res: ServerResponse, url: URL, read: () => Promise<string>, target?: (a: Agent) => string): Promise<boolean> {
     const p = url.pathname.slice("/v1/flows".length), way = req.method ?? "GET", say = (code: number, o: unknown) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(o)); return true; }, got = async <T extends z.ZodTypeAny>(shape: T): Promise<z.infer<T>> => { const raw = await read(), b = shape.safeParse(JSON.parse(raw || "{}")); if (!b.success) throw new Error("That can't be read."); return b.data; }, F = this.flows, any = z.record(z.string(), z.unknown());
     try {
       if (way === "GET") {
-        if (p === "") return say(200, { flows: F.list().map(f => this.view(f)), others: this.others() }); if (p === "/stats") return say(200, F.stats()); if (p === "/templates") return say(200, TEMPLATES.map(({ spec: _, ...t }) => t)); if (p === "/copies") return say(200, this.copies()); if (p === "/parts") return say(200, this.parts());
+        if (p === "") return say(200, { flows: F.list().map(f => this.view(f)), others: this.others(target) }); if (p === "/stats") return say(200, F.stats()); if (p === "/templates") return say(200, TEMPLATES.map(({ spec: _, ...t }) => t)); if (p === "/copies") return say(200, this.copies()); if (p === "/parts") return say(200, this.parts());
         let m = p.match(/^\/runs\/(\d+)$/); if (m) return say(200, this.runFull(Number(m[1]))); m = p.match(/^\/(\d+)$/); if (m) return say(200, this.full(Number(m[1]))); m = p.match(/^\/(\d+)\/versions\/(\d+)$/); if (m) { const s = F.version(Number(m[1]), Number(m[2])); return say(200, { spec: s, says: this.say(s), lines: this.lines(s) }); } return say(404, { error: "not found" });
       }
       const told = (spec: FlowSpec) => ({ spec, says: this.say(spec), when: sayOn(spec.on, this.steps.names), lines: this.lines(spec), reach: reach(spec, this.steps.names) });

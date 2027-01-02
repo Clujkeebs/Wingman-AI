@@ -426,7 +426,7 @@ final class LocalModels: NSObject, ObservableObject {
         case nothing, busy, away, memory, link, parts, eyes, gated, gone, offline
         var errorDescription: String? {
             switch self {
-            case .nothing: return "Get a model first, under Your AIs."
+            case .nothing: return "Open Models & sign-in → Get more models."
             case .busy: return "The model is still answering. Wait for it, or stop it first."
             case .away: return "The model only works while Wingman is on the screen. Open Wingman and ask again."
             case .memory: return "This device ran low on memory, so the model stopped. Close other apps, or use a smaller model."
@@ -453,13 +453,13 @@ final class LocalModels: NSObject, ObservableObject {
         try Task.checkCancellation()
         // A downloaded release imported via Files should get the same local tools as Get.
         if let known = [Self.mini, Self.quick].first(where: { $0.sha256 == model.sha256 || ($0.id == Self.mini.id && model.sha256 == WingletUpdate.oldHash) }) {
-            if states[known.id] == .ready { return known.short + " is already installed. Check its version in Your AIs." }
+            if states[known.id] == .ready { return known.short + " is already installed. Check its version in Get more models." }
             guard active[known.id] == nil, checks[known.id] == nil, !recovering.contains(known.id) else { throw Problem.busy }
             try FileManager.default.moveItem(at: temp, to: known.file)
             if known.id == Self.mini.id { betaOne = model.sha256 == WingletUpdate.oldHash; updateMessage = "" }
             states[known.id] = .ready
             for url in [known.rest, known.pieces, known.part] { try? FileManager.default.removeItem(at: url) }
-            return known.short + " is ready in Your AIs."
+            return known.short + " is ready in Models & sign-in."
         }
         if let ready = all.first(where: { states[$0.id] == .ready && $0.sha256 == model.sha256 }) {
             return ready.name + " is already here."
@@ -616,7 +616,7 @@ final class LocalModels: NSObject, ObservableObject {
         if current == m || (automatic && MiniRules.supports(m.id)) { job?.cancel(); Task { await engine.unload() } }
         for file in [m.file, m.part, m.rest, m.pieces] { try? FileManager.default.removeItem(at: file) }
         states[m.id] = nil
-        if chosen == m.id { chosen = "" }
+        // Keep an explicit choice unavailable until another model is selected. Empty means Auto.
         if added.contains(m) { added.removeAll { $0.id == m.id }; keep() }
     }
 

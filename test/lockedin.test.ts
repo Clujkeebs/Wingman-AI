@@ -30,7 +30,7 @@ test("locked in: round after round along its list, done only with proof, and the
     if (n === 2) { assert.match(await g({ do: "done", said: "all of it is done now" }), /2 things are still open/); await l({ do: "done", id: 1, proof: "three mails came back" }); return "Three answers are in."; }
     await l({ do: "done", id: 2, proof: "Friday at 10, says the mail" }); assert.match(await g({ do: "done", said: "ok" }), /what shows that/); await g({ do: "done", said: "The viewing is on Friday at 10, confirmed by mail." }); return "You see the flat on Friday at 10."; }), { w, heard, idle, news } = r;
   const a = w.makeAgent({ name: "Scout", role: "finds a flat" }); assert.match(await r.tool("me", "agent_goal", { agent: "Scout", do: "start", what: "Get me a viewing for a flat in Queens" }), /locked in and has started/); await until(() => heard.length === 3); await idle();
-  assert.match(heard[0]![1], /YOU ARE LOCKED IN on one thing: “Get me a viewing.*round 1 of at most 12/); assert.match(heard[2]![1], /round 3 of/); assert.equal(heard.length, 3, "and then it stops"); assert.deepEqual(news(), ["Scout got it done"]); assert.deepEqual([w.goals.view(a).state, w.goals.view(a).runs], ["done", 3]);
+  assert.match(heard[0]![1], /YOU ARE LOCKED IN on one thing: “Get me a viewing.*round 1 of at most 12/); assert.match(heard[2]![1], /round 3 of/); assert.equal(heard.length, 3, "and then it stops"); assert.deepEqual(news(), ["Scout reported a result"]); assert.deepEqual([w.goals.view(a).state, w.goals.view(a).runs], ["done", 3]);
 });
 
 test("it ends by itself: out of rounds, stuck, three failures, or when the owner says stop", async t => {
@@ -101,7 +101,11 @@ test("launch work survives multiple rounds and wakes a teammate only on completi
   const r = rig(t, (name, run, n) => {
     if (name !== "Builder") return "Recorded the launch.";
     if (n === 1) { run.onAnswer("Brief ready."); return "Build under way."; }
-    for (const item of r.w.runs.items(a.id)) r.w.runs.close(item.id, a.id, "done", "Evidence in the test project");
+    for (const item of r.w.runs.items(a.id)) {
+      const file = r.w.shelf.made("check-" + item.id + ".txt", Buffer.from(item.done_when),a.id);
+      r.w.goals.recordFile(a,r.w.goals.on(a.id).revision,file.id);
+      r.w.runs.close(item.id,a.id,"done","file #"+file.id+" in the test project");
+    }
     r.w.goals.end(a, "done", "Preview and drafts are ready");
     run.onAnswer("Tests passed.");
     return "Preview and drafts are ready.";
@@ -399,4 +403,18 @@ test("mission receipt: a matched stop retires work once and an untagged legacy r
   assert.equal((await post({ what: "Check notes", rounds:1 })).status, 200);
   await idle();
   assert.equal(heard.length, 2);
+});
+
+test("the agent memory tool requires review and cannot store a secret or override a refusal",async t=>{
+  const {w,tool}=rig(t,()=>"");
+  let prompts=0;
+  w.askConfirm=async()=>++prompts===1 ? "stopped" : "approved";
+  const ask=(text:string)=>tool("me","remember",{text});
+  await ask("my password is a placeholder");
+  assert.equal(prompts,0);
+  await ask("I like red");
+  assert.equal(w.memory.list().length,0);
+  await ask("I like blue");
+  assert.equal(prompts,2);
+  assert.deepEqual(w.memory.list().map((m:any)=>m.body),["I like blue"]);
 });

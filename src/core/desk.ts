@@ -52,6 +52,9 @@ export function deskWords(said: string, ctx: DeskCtx = {}): DeskAsk | null {
   const low = raw.toLowerCase(), u = low.replace(POLITE, "").replace(/,? (?:please|for me|right now|now)$/, ""), orig = raw.slice(low.indexOf(u) < 0 ? 0 : low.indexOf(u)); let m: RegExpMatchArray | null;
   // One of the files that were just listed.
   if (ctx.shown?.length && (m = u.match(/^(open|show me|show|send me|send|get me|get|give me|delete|trash)(?::)? (.+?)(?: (?:to me|over|here))?$/))) { const i = named(m[2]!, ctx.shown); if (i !== undefined) { const what = ctx.shown[i]!, file = { words: what }; return /^(?:delete|trash)$/.test(m[1]!) ? { do: "bin", file, what, shown: i } : /^(?:open|show)/.test(m[1]!) ? { do: "open", what, shown: i } : { do: "send", file, what, shown: i }; } }
+  // After file replies, remote commands all need a machine. Reuse PC without
+  // narrowing its spelling. At the desk, bare commands still have full context.
+  if (!ctx.here && !new RegExp(PC).test(low)) return null;
   if (new RegExp(`^(?:(?:how (?:do|can) (?:i|you)|can (?:i|you)|i want to|let me) )?(?:let (?:you|wingman) (?:use|control|see|onto)|(?:use|control|take over|work on)|give (?:you|wingman) (?:access to|control (?:of|over))) ${MINE}$`).test(low.replace(/^please /, "").replace(/,? please$/, ""))) return { do: "how" };
 
   // "How do I clean my laptop screen" is a question about computers, not something to do on theirs.

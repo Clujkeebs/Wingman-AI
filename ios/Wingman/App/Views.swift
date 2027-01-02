@@ -408,7 +408,7 @@ struct ServerPage: View {
             Section {
                 LabeledContent("Mode", value: Alone.on ? "On this device" : "Server paired")
                 Text("Your server is the computer that runs agents, stores sign-ins and handles tasks while the app is closed. Only connect one you trust.").font(.callout)
-                if !Alone.on { Text("You’re already paired. To sign in with ChatGPT, open Your AIs. For GitHub, open Apps and accounts.").font(.callout) }
+                if !Alone.on { Text("You’re already paired. To sign in with ChatGPT, open Models & sign-in. For GitHub, open Apps and accounts.").font(.callout) }
             }
             if Alone.on { link }
             Section(Alone.on ? "By hand" : "Connection") {
@@ -533,34 +533,47 @@ struct VoicePage: View {
 
 /// Everything Wingman keeps about you, in one list: facts, and lessons from your corrections.
 struct MemoryView: View {
-    private struct Row: Identifiable { let id: String; let key: Int; let kind: String; let body: String }
-    @State private var facts: [Row] = []
-    @State private var lessons: [Row] = []
-    @State private var q = ""
+    private typealias Row = MemoryLookup.Row
+    @State private var lookup = MemoryLookup()
+    @State private var refreshing = false
     @State private var fact = ""
+    @State private var editing: Row?
+    @State private var scope: DraftBook?
+    @State private var saving = false
+    @State private var loadID = UUID()
     @State private var problem = ""
     @State private var loaded = false
 
     var body: some View {
+        let shown = lookup.visible
         Listing {
             Section {
+                if editing != nil { Button("Cancel edit") { editing = nil; fact = "" } }
                 HStack {
                     TextField("Remember that I…", text: $fact, axis: .vertical).lineLimit(1...4)
-                    Button("Save") { save() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(Palette.buttonText).controlSize(.small)
-                        .disabled(fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(editing == nil ? "Save" : "Update") { save() }.buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(Palette.buttonText).frame(minHeight: 44)
+                        .disabled(saving || fact.utf16.count > 300 || fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                Text("Saving adds this preference to your Wingman server. Future AI providers may see it. Never enter passwords, codes or payment details. Forget removes this preference. Past chats and backups can still contain it.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             Section { NavigationLink("What it learned from you", value: "learned") }
             if !problem.isEmpty { Text(problem).foregroundStyle(Palette.bad) }
-            if loaded && facts.isEmpty && lessons.isEmpty && problem.isEmpty {
-                ContentUnavailableView(q.isEmpty ? "Nothing remembered yet" : "No match", systemImage: "brain.head.profile",
-                                       description: Text(q.isEmpty ? "Tell Wingman what you like and how you work." : "Try another word."))
+            if lookup.pending != nil { ProgressView("Searching your server…") }
+            if loaded, let hint = lookup.hint { Footnote(hint) }
+            if loaded && shown.facts.isEmpty && shown.lessons.isEmpty && problem.isEmpty &&
+                lookup.pending == nil && !shown.restricted && !lookup.failed && lookup.query.utf16.count <= 300 {
+                ContentUnavailableView(lookup.query.isEmpty ? "Nothing remembered yet" : "No match in this list", systemImage: "brain.head.profile",
+                                       description: Text(lookup.query.isEmpty ? "Tell Wingman what you like and how you work." : "Try another word."))
             }
-            rows("About you", facts)
-            rows("Your corrections", lessons)
+            rows("About you", shown.facts)
+            rows("Your corrections", shown.lessons)
         }
-        .searchable(text: $q, prompt: "Search memory").onSubmit(of: .search) { Task { await load() } }
-        .onChange(of: q) { _, now in if now.isEmpty { Task { await load() } } }
+        .searchable(text: $lookup.text, prompt: "Search memory")
+        .onSubmit(of: .search) { find() }
+        .onChange(of: lookup.text) { _, text in
+            if text.isEmpty && !saving && !refreshing { Task { await load() } }
+        }
         .titled("What it remembers").task { await load() }.refreshable { await load() }
     }
 
@@ -568,7 +581,14 @@ struct MemoryView: View {
         if !list.isEmpty {
             Section(title) {
                 ForEach(list) { row in
-                    Text(row.body).textSelection(.enabled)
+                    VStack(alignment: .leading) {
+                        Text(row.body).textSelection(.enabled)
+                        if row.revision != nil {
+                            Button("Edit preference") { editing = row; fact = row.body }
+                                .disabled(saving || (!fact.isEmpty && editing?.key != row.key))
+                                .frame(minHeight: 44)
+                        }
+                    }
                         .swipeActions(allowsFullSwipe: false) { Button("Forget", role: .destructive) { forget(row) } }
                 }
             }
@@ -577,34 +597,75 @@ struct MemoryView: View {
 
     private func save() {
         let text = fact.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let scope, scope === DraftBook.shared, !saving else { return }
+        let original = fact
+        var payload: [String: Any] = ["text": text, "consent": true]
+        if let editing, let revision = editing.revision { payload["revision"] = revision; payload["id"] = editing.key }
+        saving = true
         Task {
-            do { _ = try await SharedConfig.post("/v1/memory", ["text": text]); fact = ""; await load() }
-            catch { problem = error.localizedDescription }
+            defer { saving = false }
+            guard scope === DraftBook.shared else { return }
+            do {
+                let result = try await SharedConfig.postFromChat("/v1/context/fact", payload)
+                guard scope === DraftBook.shared, result["id"] is Int, result["revision"] is String else { return }
+                if let editing { lookup.remove(editing) }
+                if fact == original { fact = ""; editing = nil }
+                lookup.text = ""
+                await load()
+            } catch { if scope === DraftBook.shared { problem = error.localizedDescription } }
         }
     }
     private func forget(_ row: Row) {
+        guard let scope, scope === DraftBook.shared, !saving else { return }
+        var payload: [String: Any] = ["kind": row.kind, "id": row.key]
+        if let revision = row.revision { payload["revision"] = revision }
         Task {
-            do { _ = try await SharedConfig.post("/v1/context/forget", ["kind": row.kind, "id": row.key]); await load() }
-            catch { problem = error.localizedDescription }
+            guard scope === DraftBook.shared else { return }
+            do {
+                _ = try await SharedConfig.postFromChat("/v1/context/forget", payload)
+                guard scope === DraftBook.shared else { return }
+                if editing?.id == row.id { editing = nil; fact = "" }
+                lookup.remove(row)
+                await load()
+            } catch { if scope === DraftBook.shared { problem = error.localizedDescription } }
         }
     }
-    private func parse(_ list: Any?, _ kind: String) -> [Row] {
-        (list as? [[String: Any]] ?? []).compactMap { r in
-            guard let id = r["id"] as? Int, let body = r["body"] as? String else { return nil }
-            return Row(id: kind + String(id), key: id, kind: kind, body: body)
-        }
-    }
-    private func load() async {
-        do {
-            if q.isEmpty {
-                let all = try await SharedConfig.get("/v1/context") as? [String: Any]
-                facts = parse(all?["facts"], "fact"); lessons = parse(all?["lessons"], "lesson")
-            } else {
-                let hits = try await SharedConfig.get("/v1/memory?q=" + (q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")) as? [[String: Any]] ?? []
-                facts = parse(hits.filter { $0["layer"] as? String == "semantic" }, "fact"); lessons = []
+    private func find() {
+        guard let book = scope, book === DraftBook.shared, !refreshing, !saving,
+              let request = lookup.begin() else { return }
+        Task {
+            guard book === DraftBook.shared, lookup.pending == request else { return }
+            do {
+                let response = try await SharedConfig.postFromChat(request.path, request.payload, timeout: 20)
+                guard book === DraftBook.shared, !Task.isCancelled else { return }
+                lookup.finish(request, page: MemoryLookup.Page.parse(response))
+            } catch {
+                guard book === DraftBook.shared, !Task.isCancelled else { return }
+                lookup.finish(request, page: nil)
             }
+        }
+    }
+
+    private func load() async {
+        let book = DraftBook.shared, token = UUID()
+        if scope !== book {
+            if scope != nil { editing = nil; fact = ""; lookup = MemoryLookup(); loaded = false }
+            scope = book
+        }
+        loadID = token
+        refreshing = true
+        lookup.invalidate()
+        defer { if loadID == token { refreshing = false } }
+        do {
+            let data = try await SharedConfig.readFromChat("/v1/context?preferences=all")
+            guard loadID == token, book === DraftBook.shared, !Task.isCancelled else { return }
+            guard let page = MemoryLookup.Page.parse(data) else { throw SharedConfig.APIError.invalid }
+            lookup.replace(page, supportsFind: data["localFind"] as? Int == 1)
             problem = ""
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        } catch {
+            guard loadID == token, book === DraftBook.shared, !Task.isCancelled else { return }
+            problem = error.localizedDescription
+        }
         loaded = true
     }
 }

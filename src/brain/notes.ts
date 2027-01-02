@@ -7,6 +7,7 @@ import { asData, scan } from "../core/firewall.js";
 import { type DB, kvGet, kvSet } from "../core/db.js";
 import { events } from "./brief.js";
 import { jsonOf, think } from "./think.js";
+import { Transcripts } from "./transcripts.js";
 import { hearFile } from "./transcribe.js";
 import type { Wingman } from "./wingman.js";
 
@@ -39,7 +40,9 @@ export class Notes {
   private busy = new Set<string>(); private next = 0;
   /** Set in tests. */
   think: typeof think = think; hear: typeof hearFile = hearFile; events: typeof events = events;
+  readonly transcripts:Transcripts;
   constructor(private w: Wingman) {
+    this.transcripts=new Transcripts(w,(...args)=>this.hear(...args));
     this.db.exec("create table if not exists notes (id text primary key, at integer not null, heard integer not null, secs integer not null default 0, title text not null default '', named integer not null default 0, wish text not null default '', state text not null, why text not null default '', tries integer not null default 0, file integer, lines text not null default '[]', sum text not null default '{}')");
   }
   private get db(): DB { return this.w.db; }

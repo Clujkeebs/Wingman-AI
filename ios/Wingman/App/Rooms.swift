@@ -186,7 +186,7 @@ struct WorkRow: View {
     let item: WorkItem
     @EnvironmentObject var brain: Brain
     @ObservedObject private var feed = HomeFeed.shared
-    private var step: String { brain.jobSteps[item.id]?.last.flatMap { OwnerStep.shown($0.text) }.map { Speech.plain($0).replacing("\n", with: " ") } ?? item.step }
+    private var step: String { brain.currentSteps[item.id].flatMap { OwnerStep.shown($0.text) }.map { Speech.plain($0).replacing("\n", with: " ") } ?? item.step }
     var body: some View {
         HStack(spacing: 16) {
             Spinner(size: 22).frame(width: 26)
@@ -413,7 +413,8 @@ struct AgentTalk: View {
         return cards.of(helper: slug).filter { $0.at > from && $0.at <= m.at }
     }
     private func working(_ a: AgentItem) -> some View {
-        let now = OwnerStep.shown(a.step) ?? "Working", steps = live.last?.text == now ? Array(live.dropLast()) : live
+        let now = brain.activity(a) ?? (a.run == nil ? "Queued on server" : "Working on server")
+        let steps = live.last?.text == now ? Array(live.dropLast()) : live
         return VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(steps.suffix(3).enumerated()), id: \.offset) { _, s in StepRow(text: s.text, state: .done) }
             StepRow(text: now, state: .now)
@@ -437,15 +438,20 @@ struct AgentTalk: View {
         let name = agent?.name ?? "", code = agent?.code == true
         let headerStopsRun = agent?.working == true && agent?.run != nil
         let needsStop = voice.speaking || (!headerStopsRun && (agent?.working == true || agent?.run != nil))
-        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: needsStop, typed: $typed, typing: $typing, level: voice.level, questionPending: !questions.isEmpty,
+        return Dock(place: .agent(slug), prompt: code ? "Say what to change" : "Talk to \(name)", hint: code ? "Describe a change" : "Message \(name)", listening: listening, running: needsStop, typed: $typed, typing: $typing, level: voice.level, questionPending: !questions.isEmpty || agent?.waiting == true,
                     talk: { typing = false; stage.listen(for: slug) }, cancel: { stage.hearing = nil; voice.cancelCommand() }, stop: {
                         if voice.speaking { voice.stopSpeaking() }
                         else { Task { await chat.say("stop") } }
-                    }, send: send) {
+                    }, send: { send() }) {
                         ShareStatus()
+                        if let a = agent, a.waiting, a.options.isEmpty, !a.questionID.isEmpty, !typed.isEmpty,
+                           MiniRules.shared.agentIntent(typed) == "work" {
+                            Button("Answer this question") { send(answering: a.questionID) }
+                                .frame(minHeight: 44).accessibilityHint(Text(a.question))
+                        }
                         if chat.pending > 0 { ProgressView("Sending…").font(.footnote) }
                         if privateAnswers && !Alone.on {
-                            NoteLine(text: "This agent runs on your server. Private mode is on.", button: "Use server") { privateAnswers = false }
+                            NoteLine(text: "This agent needs a connected model.", button: "Models") { stage.settings("ais") }
                         }
                         if !chat.screenReply.isEmpty {
                             HStack(alignment: .top) {
@@ -460,10 +466,11 @@ struct AgentTalk: View {
             .padding(.horizontal, page.gutter).padding(.vertical, 8).frame(maxWidth: Page.column).frame(maxWidth: .infinity)
             .background { Palette.page.ignoresSafeArea(edges: .bottom) }
     }
-    private func send() {
+    private func send(answering questionID: String? = nil) {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let held = MiniRules.shared.withdrawn(text) { Brain.shared.notice = held; return }
         let words = typed
-        if Hand.shared.give(words, on: .agent(slug), accepted: {
+        if questionID == nil, Hand.shared.give(words, on: .agent(slug), accepted: {
             if typed == words { typed = "" }
             if stage.drafts[.agent(slug)] == words { stage.drafts[.agent(slug)] = "" }
         }) { Haptics.tick(); return }
@@ -472,12 +479,12 @@ struct AgentTalk: View {
         let book = DraftBook.shared
         guard !LocalAnswer.on else { Brain.shared.notice = "Private chat is on. This draft is still here."; return }
         guard book.begin(id, place: .agent(slug), text: typed, mode: "Agent") else { return }
-        typed = ""; typing = false
+        typed = ""
         stage.drafts[.agent(slug)] = "" // here too: the page may be gone before the field says so
         Haptics.tick()
         Task {
             guard book === DraftBook.shared else { book.hold(id, rejected: true); return }
-            await chat.say(text, reference: id)
+            await chat.say(text, reference: id, questionID: questionID)
         }
     }
     private func follow() async {
@@ -565,7 +572,11 @@ struct AgentTop: View {
             Spacer(minLength: 8)
             LiveCallButton(target: agent).labelStyle(.iconOnly)
             if agent.working, agent.run != nil { Button(action: stop) { QuietLabel(text: "Stop") }.buttonStyle(Pressed()).disabled(stopping).keyboardShortcut(.escape, modifiers: []).accessibilityLabel("Stop \(agent.name)") }
-            Button(action: more) { RoundKey(icon: "ellipsis", size: 44) }.buttonStyle(Pressed()).accessibilityLabel("More about \(agent.name)")
+            Menu {
+                Button("Check progress") { Task { await AgentChat.open(agent.slug).inspect() } }
+                    .disabled(LocalAnswer.on)
+                Button("Details", action: more)
+            } label: { RoundKey(icon: "ellipsis", size: 44) }.accessibilityLabel("More about \(agent.name)")
         }
         .modifier(TalkTop(page: page, alone: alone))
     }
@@ -611,34 +622,56 @@ final class NewAgent: ObservableObject {
     @Published var problem = ""
     /// The same words sent again are the same agent: it may exist although no answer came back.
     private var sent = (text: "", ref: "")
-    func make(_ said: String) {
+    private weak var owner: DraftBook?
+    @discardableResult func make(_ said: String) -> Bool {
         let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, making.isEmpty else { return }
-        problem = ""
-        guard !LocalAnswer.on else {
-            back(text, "Private is on, so I didn’t send that. Agents work on your server. To make one, turn private off in Settings, Your AIs.")
-            return
+        let book = DraftBook.shared
+        if owner !== book {
+            owner = book; sent = ("", ""); making = ""; problem = ""
         }
+        guard !text.isEmpty, making.isEmpty else { return false }
+        problem = ""
+        if let held = MiniRules.shared.withdrawn(text) { back(said, held); return false }
+        guard !LocalAnswer.on else {
+            back(said, "Choose a connected model to create an agent. Your draft is here.")
+            return false
+        }
+        guard !OwnAis.shared.selectionChanged, !AssistantState.shared.selected || AssistantState.shared.active else {
+            back(said, "Reconnect your model before creating an agent. Nothing was sent.")
+            return false
+        }
+        guard !Fixture.on else { return false }
         if sent.text != text { sent = (text, UUID().uuidString) }
         let ref = sent.ref
-        withAnimation(Spring.room) { making = text }
-        guard !Fixture.on else { return }
-        let hold = BackgroundHold("Make an agent") // you may look at something else while it is made
-        Task {
-            defer { hold.end() }
+        making = text
+        let hold = BackgroundHold("Make an agent")
+        Task { @MainActor in
+            defer { hold.end(); if owner === book && sent.ref == ref { making = "" } }
+            @MainActor func current() -> Bool {
+                owner === book && book === DraftBook.shared && sent.ref == ref && !Task.isCancelled
+            }
+            guard current() else { return }
+            guard !LocalAnswer.on, !OwnAis.shared.selectionChanged else {
+                back(said, "Your model changed. Check Models before sending.")
+                return
+            }
             do {
-                let row = try await SharedConfig.post("/v1/agents/make", ["text": text, "ref": ref], timeout: 40)
-                sent = ("", "")
-                if let new = AgentItem(row), !HomeFeed.shared.has(new.slug) { HomeFeed.shared.agents.insert(new, at: 0) }
-                making = ""; Haptics.tick()
-                if let slug = row["slug"] as? String { if Stage.shared.at == .new { Stage.shared.go(.agent(slug)) } }
+                let row = try await SharedConfig.postFromChat("/v1/agents/make", ["text": text, "ref": ref], timeout: 40)
+                guard current() else { return }
+                guard let agent = AgentItem(row), !agent.slug.isEmpty else { throw SharedConfig.APIError.invalid }
+                sent = ("", ""); making = ""
+                if !HomeFeed.shared.has(agent.slug) { HomeFeed.shared.agents.insert(agent, at: 0) }
+                Haptics.tick()
+                if Stage.shared.at == .new { Stage.shared.go(.agent(agent.slug)) }
                 await HomeFeed.shared.load()
             } catch {
-                await HomeFeed.shared.load()
-                withAnimation(Spring.room) { making = "" }
-                back(text, "No answer came back. Send it again: if it is already at work, you won’t get a second one. " + error.localizedDescription)
+                guard current() else { return }
+                let note = DraftBook.rejected(error) ? error.localizedDescription :
+                    "No confirmation. Check your agents before trying again."
+                back(said, note)
             }
         }
+        return true
     }
     /// Your words stay, and you are told why where you are.
     private func back(_ text: String, _ why: String) {
@@ -662,7 +695,7 @@ struct NewTalk: View {
     @State private var typed = Stage.shared.drafts[.new] ?? ""
     @State private var typing = !(Stage.shared.drafts[.new] ?? "").isEmpty
     private var listening: Bool { voice.mode == .command && stage.before == NewAgent.mark }
-    static let ideas = ["Answer the messages buyers send me on eBay", "Every morning at 8, tell me what’s new in trading cards", "Find apartments in my city under $2,000 and tell me when a new one shows up", "Build me a page for my shop", "Plan my next trip, day by day"]
+    static let ideas = ["Compare three laptops under $900 and link the sources", "Draft a weekend itinerary for Chicago"]
 
     var body: some View {
         ScrollView {
@@ -683,12 +716,16 @@ struct NewTalk: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("What should your agent do?").headline1().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                Text("One sentence is enough. It gets its own computer and browser, starts right away, and keeps going when your \(UIDevice.current.model) is off.").font(.title3).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                if LocalAnswer.on || OwnAis.shared.selectionChanged || (AssistantState.shared.selected && !AssistantState.shared.active) {
+                    Button("Choose a connected model") { Stage.shared.settings("ais") }.frame(minHeight: 44)
+                } else {
+                    Text("Server tasks can continue after you close Wingman. Device steps wait for you.").font(.subheadline).foregroundStyle(Palette.ink2)
+                }
             }
             if !new.problem.isEmpty { Text(new.problem).font(.callout.weight(.medium)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
             if typed.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Self.ideas.prefix(page.short ? 2 : 5), id: \.self) { idea in
+                DisclosureGroup("Examples") {
+                    ForEach(Self.ideas, id: \.self) { idea in
                         Button { typed = idea; typing = true } label: {
                             HStack(spacing: 12) {
                                 Text(idea).font(.body.weight(.medium)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -697,7 +734,7 @@ struct NewTalk: View {
                             .padding(.vertical, 14).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityHint("Puts it in the field, to change or send")
-                        if idea != Self.ideas.prefix(page.short ? 2 : 5).last { Rectangle().fill(Palette.line).frame(height: 1) }
+                        if idea != Self.ideas.last { Rectangle().fill(Palette.line).frame(height: 1) }
                     }
                 }
             }
@@ -706,7 +743,7 @@ struct NewTalk: View {
     private var making: some View {
         VStack(alignment: .leading, spacing: 16) {
             BirdView(bird: Bird(.pip, .cobalt), size: 84, state: .working, behind: Palette.page)
-            Text("Getting it ready").headline1().accessibilityAddTraits(.isHeader)
+            Text("Creating agent…").headline1().accessibilityAddTraits(.isHeader)
             Text(new.making).font(.title3).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -719,8 +756,8 @@ struct NewTalk: View {
     }
     private func send() {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        if let held = MiniRules.shared.withdrawn(text) { Brain.shared.notice = held; return }
+        guard !text.isEmpty, new.make(typed) else { return }
         typed = ""; typing = false; stage.drafts[.new] = ""
-        new.make(text)
     }
 }
