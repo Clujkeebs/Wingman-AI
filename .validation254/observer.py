@@ -1,5 +1,6 @@
 """Serial XCTest observer. Untrusted runner strings never become output fields."""
 from collections import Counter
+from urllib.parse import unquote
 import hashlib
 import json
 from pathlib import Path
@@ -69,6 +70,31 @@ def labels(text):
 def receipt(stage, **data):
     print(json.dumps(dict(stage=stage, **data), sort_keys=True, separators=(',', ':')), flush=True)
 
+def case_counts(data):
+    seen, expected = Counter(), ALL
+    nodes = [(n, "") for n in data["testNodes"]]
+    while nodes:
+        node, suite = nodes.pop()
+        kind = node["nodeType"]
+        if node.get("result") in ("Failed", "Skipped", "Expected Failure"):
+            raise ValueError
+        if kind == "Test Suite":
+            suite = node["name"].split(".")[-1]
+        if kind == "Test Case":
+            if node.get("result") != "Passed":
+                raise ValueError
+            key = None
+            for raw in [node.get("nodeIdentifier", ""), node.get("nodeIdentifierURL", ""), suite + "/" + node.get("name", "")]:
+                match = re.search(r"(\w+)[./](test\w+)(?:\(\))?/?$", unquote(raw))
+                if match and match[1] + "." + match[2] in expected:
+                    key = match[1] + "." + match[2]
+                    break
+            if not key:
+                raise ValueError
+            seen[key] += 1
+        nodes.extend((n, suite) for n in node.get("children", []))
+    return seen
+
 def inspect_bundle(path, early, invoke=subprocess.run):
     """Supplementary evidence only. No pass or start is ever inferred from test nodes."""
     exists = path.exists()
@@ -117,6 +143,17 @@ def inspect_bundle(path, early, invoke=subprocess.run):
                     name = ".".join(str(node.get("nodeIdentifier", "")).removesuffix("()").split("/")[-2:])
                     if name in ALL:
                         failed.add(name)
+            if kind == "tests":
+                try:
+                    seen = case_counts(doc)
+                    out["caseRecords"] = sum(seen.values())
+                    out["uniqueRecords"] = len(seen)
+                    out["completeSmoke"] = seen == Counter([SMOKE])
+                    out["completeFull"] = seen == Counter(ALL)
+                    out["requiredPasses"] = len([k for k in REQUIRED if seen[k] == 1])
+                    out["missingFull"] = sorted(ALL-set(seen))[:4] if len(seen)>1 else []
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    out["invalidCaseRecords"] = True
         except subprocess.TimeoutExpired:
             out[kind] = "timeout"
         except OSError:
@@ -153,6 +190,16 @@ class Observer:
         if not self.started:
             for label in labels(line):
                 self.hints.setdefault(label, self.lines)
+        # A simulator diagnostic can be spliced immediately before or
+        # after stdout from XCTest. Split only on complete XCTest records.
+        # Preserve both surrounding fragments for failure and leak checks.
+        if "Test Case '-[WingmanTests." in line and not CASE.fullmatch(line):
+            event = CASE.search(line)
+            if event:
+                for part in (line[:event.start()],event.group(0),line[event.end():]):
+                    if part.strip():
+                        self.consume(part)
+                return
         event = CASE.fullmatch(line)
         if event:
             name, state = event[1] + "." + event[2], event[3]

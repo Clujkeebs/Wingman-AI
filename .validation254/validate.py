@@ -212,7 +212,11 @@ def observe(mode, runner, uid, scratch):
     status = capture(observer, test_args(runner, uid, mode, result), scratch/(mode+".log"),
                      900 if mode=="smoke" else 3600)
     receipt(mode+"-process", exit=status, observed=len(observer.started), bundleDirectory=result.is_dir())
-    return observer.finish(status, inspect_bundle(result, not observer.started))
+    bundle = inspect_bundle(result, not observer.started)
+    key = "completeSmoke" if mode == "smoke" else "completeFull"
+    if not bundle.get(key):
+        observer.problem("incomplete-structured-case-records")
+    return observer.finish(status, bundle)
 
 def stages(prepare, execute):
     for mode in ("smoke","full"):
